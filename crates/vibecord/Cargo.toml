@@ -1,0 +1,26 @@
+[package]
+name = "vibecord"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+dirs.workspace = true
+libc.workspace = true
+memchr.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+vibecord-plugin-api.workspace = true
+vibecord-inject.workspace = true
+vibecord-plugins.workspace = true
+vibecord-proxy.workspace = true
+vibecord-surface.workspace = true
+
+[lints]
+workspace = true

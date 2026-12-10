@@ -1,0 +1,94 @@
+use http::HeaderMap;
+
+use crate::{
+    Dispatch, GatewayCommand, Opcode, RequestHead, RestRequest, RestResponse, Session, SettingSpec,
+    SyntheticResponse, settings::PluginSettings,
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct PluginMeta {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub authors: &'static [&'static str],
+    pub enabled_by_default: bool,
+    pub settings: &'static [SettingSpec],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DispatchFlow {
+    Forward,
+    Drop,
+    Replace(Vec<Dispatch>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendFlow {
+    Forward,
+    Drop,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RequestFlow {
+    Forward,
+    Respond(SyntheticResponse),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct HookContext<'a> {
+    pub session: &'a Session,
+}
+
+pub trait Plugin: Send + 'static {
+    fn meta(&self) -> &'static PluginMeta;
+
+    fn configure(&mut self, _settings: &PluginSettings) {}
+
+    fn wants_dispatch(&self, _name: &str) -> bool {
+        false
+    }
+
+    fn on_dispatch(&mut self, _context: HookContext<'_>, _event: &mut Dispatch) -> DispatchFlow {
+        DispatchFlow::Forward
+    }
+
+    fn wants_command(&self, _op: Opcode) -> bool {
+        false
+    }
+
+    fn on_command(&mut self, _context: HookContext<'_>, _command: &mut GatewayCommand) -> SendFlow {
+        SendFlow::Forward
+    }
+
+    fn wants_request_headers(&self, _head: &RequestHead) -> bool {
+        false
+    }
+
+    fn on_request_headers(
+        &mut self,
+        _context: HookContext<'_>,
+        _head: &RequestHead,
+        _headers: &mut HeaderMap,
+    ) {
+    }
+
+    fn wants_request(&self, _head: &RequestHead) -> bool {
+        false
+    }
+
+    fn on_request(&mut self, _context: HookContext<'_>, _request: &mut RestRequest) -> RequestFlow {
+        RequestFlow::Forward
+    }
+
+    fn wants_response(&self, _head: &RequestHead) -> bool {
+        false
+    }
+
+    fn on_response(
+        &mut self,
+        _context: HookContext<'_>,
+        _head: &RequestHead,
+        _response: &mut RestResponse,
+    ) {
+    }
+}

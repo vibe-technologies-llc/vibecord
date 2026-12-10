@@ -1,0 +1,34 @@
+---
+paths:
+  - crates/vibecord-plugins/**
+  - crates/vibecord-plugin-api/**
+---
+
+# Writing plugins
+
+A plugin is a type implementing `vibecord_plugin_api::Plugin`, added to `builtin()` in
+`crates/vibecord-plugins/src/lib.rs`. Its `PluginMeta` is a `static` holding a kebab-case `id` (the config table name),
+the display name, a description, `enabled_by_default` and its `SettingSpec`s.
+
+- **Gate before hooking.** Every hook has a `wants_*` companion (`wants_dispatch(name)`, `wants_command(op)`,
+  `wants_request_headers(head)`, `wants_request(head)`, `wants_response(head)`). The host only parses, buffers or re-serialises traffic some plugin
+  wants, so a `wants_*` that returns `true` too broadly costs every user bandwidth and latency.
+- **Hooks are synchronous and must not block or do I/O.** The host holds the plugin's mutex while calling it.
+- **Dispatch results:** `DispatchFlow::Forward`, `Drop`, or `Replace(events)`. Replacements flow through the remaining
+  plugins. `SendFlow::Drop` swallows a client command. `RequestFlow::Respond` answers a request locally without
+  reaching Discord.
+- **Headers vs bodies:** `on_request_headers` edits the `HeaderMap` of every request it wants (including WebSocket
+  upgrades) without buffering anything; prefer it over `on_request` whenever the body is irrelevant.
+- **Panics are contained:** the host catches them, disables that plugin for the session and keeps traffic flowing.
+- **Session:** `HookContext::session` is a read-only `Session` that the host updates from `READY`, guild, channel,
+  emoji, sticker, relationship and user events before plugins run, so it reflects the real account even when a plugin
+  rewrites those events for the client (FakeNitro's premium spoof relies on this).
+- **Routes:** `RequestHead::matches(&Method, &["channels", "*", "messages"])` matches the API route with the
+  `/api/v<n>` prefix stripped; `crates/vibecord-plugins/src/routes.rs` collects shared route predicates.
+- **Settings:** declare a `SettingSpec` per key; `configure` receives validated values and reads them with
+  `settings.bool/integer/text(key)`. Reading an undeclared key panics, which disables the plugin.
+- **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `request(..)`, `head(..)` and `context(..)`.
+  `lib.rs` tests check that ids are unique kebab-case and that every plugin accepts its defaults.
+
+Renaming or removing a plugin id or setting key breaks existing configs (unknown settings are errors): it needs a
+config migration (`.claude/rules/config.md`).

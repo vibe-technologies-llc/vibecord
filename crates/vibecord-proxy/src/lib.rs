@@ -1,0 +1,78 @@
+mod authority;
+mod codec;
+mod crypto;
+mod error;
+mod exchange;
+mod gateway;
+mod host;
+mod upstream;
+
+use std::{net::SocketAddr, sync::Arc};
+
+use tokio::net::TcpListener;
+use tracing::{debug, info};
+use vibecord_surface::Surface;
+
+pub use self::{
+    authority::{AuthorityError, CertificateAuthority},
+    codec::GatewayEncoder,
+    error::ProxyError,
+    gateway::{GatewayPlan, PassthroughReason},
+    host::{EnabledPlugin, Inbound, Outbound, PluginHost},
+    upstream::{Resolver, Upstream},
+};
+
+pub struct Proxy {
+    listener: TcpListener,
+    shared: Arc<Shared>,
+}
+
+pub(crate) struct Shared {
+    pub authority: CertificateAuthority,
+    pub upstream: Upstream,
+    pub plugins: PluginHost,
+    pub surface: Surface,
+}
+
+impl Proxy {
+    pub async fn bind(
+        address: SocketAddr,
+        authority: CertificateAuthority,
+        upstream: Upstream,
+        plugins: PluginHost,
+        surface: Surface,
+    ) -> Result<Self, ProxyError> {
+        let listener = TcpListener::bind(address)
+            .await
+            .map_err(|source| ProxyError::Bind { address, source })?;
+
+        Ok(Self {
+            listener,
+            shared: Arc::new(Shared {
+                authority,
+                upstream,
+                plugins,
+                surface,
+            }),
+        })
+    }
+
+    pub fn local_addr(&self) -> Result<SocketAddr, ProxyError> {
+        self.listener.local_addr().map_err(ProxyError::LocalAddress)
+    }
+
+    pub async fn run(self) -> Result<(), ProxyError> {
+        info!(address = ?self.listener.local_addr().ok(), "proxy listening");
+
+        loop {
+            let (stream, peer) = self.listener.accept().await.map_err(ProxyError::Accept)?;
+            let shared = Arc::clone(&self.shared);
+
+            tokio::spawn(async move {
+                if let Err(error) = exchange::serve(stream, shared).await {
+                    debug!(%peer, error = %error, "client connection ended with an error");
+                }
+            });
+        }
+    }
+}

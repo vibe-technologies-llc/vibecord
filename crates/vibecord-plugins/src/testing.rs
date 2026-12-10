@@ -1,0 +1,32 @@
+use http::Method;
+use serde_json::Value;
+use vibecord_plugin_api::{HookContext, Plugin, PluginSettings, RequestHead, RestRequest, Session};
+
+pub fn head(method: Method, path: &str) -> RequestHead {
+    RequestHead {
+        method,
+        host: "discord.com".into(),
+        path: path.into(),
+        query: None,
+    }
+}
+
+pub fn request(method: Method, path: &str, body: Value) -> RestRequest {
+    RestRequest {
+        head: head(method, path),
+        body: Some(body),
+    }
+}
+
+pub fn context(session: &Session) -> HookContext<'_> {
+    HookContext { session }
+}
+
+pub fn configured<P: Plugin>(mut plugin: P, overrides: Value) -> P {
+    let raw = overrides.as_object().cloned().unwrap_or_default();
+    let settings = PluginSettings::resolve(plugin.meta().settings, &raw).unwrap();
+
+    plugin.configure(&settings);
+
+    plugin
+}

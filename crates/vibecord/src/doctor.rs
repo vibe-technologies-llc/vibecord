@@ -1,0 +1,386 @@
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::Path,
+};
+
+use memchr::memmem::Finder;
+use vibecord_inject::InjectReport;
+use vibecord_surface::Surface;
+
+use crate::{config::Config, paths::Paths, phoenix, trust};
+
+const ELF_MAGIC: &[u8] = b"\x7fELF";
+const SCAN_CHUNK: usize = 8 * 1024 * 1024;
+const SETUID_BITS: u32 = 0o6000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Pass,
+    Warn,
+    Fail,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    pub probe: &'static str,
+    pub verdict: Verdict,
+    pub detail: String,
+}
+
+impl Finding {
+    fn new(probe: &'static str, verdict: Verdict, detail: impl Into<String>) -> Self {
+        Self {
+            probe,
+            verdict,
+            detail: detail.into(),
+        }
+    }
+}
+
+fn scan(path: &Path, needles: &[&[u8]]) -> io::Result<Vec<bool>> {
+    let finders: Vec<Finder<'_>> = needles.iter().map(Finder::new).collect();
+    let overlap = needles
+        .iter()
+        .map(|needle| needle.len())
+        .max()
+        .unwrap_or(1)
+        .saturating_sub(1);
+
+    let mut found = vec![false; needles.len()];
+    let mut buffer = vec![0; SCAN_CHUNK + overlap];
+    let mut carried = 0;
+    let mut file = File::open(path)?;
+
+    loop {
+        let read = file.read(&mut buffer[carried..])?;
+
+        if read == 0 {
+            return Ok(found);
+        }
+
+        let filled = carried + read;
+
+        for (index, finder) in finders.iter().enumerate() {
+            if !found[index] && finder.find(&buffer[..filled]).is_some() {
+                found[index] = true;
+            }
+        }
+
+        if found.iter().all(|hit| *hit) {
+            return Ok(found);
+        }
+
+        carried = overlap.min(filled);
+        buffer.copy_within(filled - carried..filled, 0);
+    }
+}
+
+fn is_elf(path: &Path) -> bool {
+    let mut magic = [0; 4];
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok()
+        && magic == ELF_MAGIC
+}
+
+fn probe_binary(
+    binary: &Path,
+    surface: &Surface,
+    mod_fields: &[String],
+    findings: &mut Vec<Finding>,
+) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        match std::fs::metadata(binary) {
+            Ok(metadata) if metadata.permissions().mode() & SETUID_BITS != 0 => {
+                findings.push(Finding::new(
+                    "preload",
+                    Verdict::Fail,
+                    format!(
+                        "{} is setuid/setgid, so the dynamic loader ignores LD_PRELOAD",
+                        binary.display()
+                    ),
+                ))
+            }
+            Ok(_) => findings.push(Finding::new(
+                "preload",
+                Verdict::Pass,
+                "binary is not setuid, LD_PRELOAD applies",
+            )),
+            Err(error) => findings.push(Finding::new(
+                "preload",
+                Verdict::Fail,
+                format!("cannot stat {}: {error}", binary.display()),
+            )),
+        }
+    }
+
+    let compression_names: Vec<&[u8]> = surface.compressions.keys().map(String::as_bytes).collect();
+
+    let mut needles: Vec<&[u8]> = vec![
+        b"getaddrinfo",
+        b"\0connect\0",
+        b"hickory-proto",
+        b"SSL_CERT_FILE",
+    ];
+
+    needles.extend(&compression_names);
+    needles.extend(mod_fields.iter().map(String::as_bytes));
+
+    let found = match scan(binary, &needles) {
+        Ok(found) => found,
+        Err(error) => {
+            findings.push(Finding::new(
+                "binary",
+                Verdict::Fail,
+                format!("cannot read {}: {error}", binary.display()),
+            ));
+            return;
+        }
+    };
+
+    let has = |needle: &[u8]| {
+        needles
+            .iter()
+            .zip(&found)
+            .any(|(candidate, hit)| *hit && *candidate == needle)
+    };
+
+    findings.push(match (has(b"getaddrinfo") && has(b"\0connect\0"), has(b"hickory-proto")) {
+        (true, false) => Finding::new("dns", Verdict::Pass, "client resolves through libc getaddrinfo and connects through libc connect"),
+        (true, true) => Finding::new(
+            "dns",
+            Verdict::Warn,
+            "client imports getaddrinfo but also carries its own resolver (hickory); some lookups may bypass the shim",
+        ),
+        (false, _) => Finding::new(
+            "dns",
+            Verdict::Fail,
+            "client no longer imports getaddrinfo/connect from libc; the LD_PRELOAD shim cannot redirect it",
+        ),
+    });
+
+    findings.push(if has(b"SSL_CERT_FILE") {
+        Finding::new("trust", Verdict::Pass, "client reads SSL_CERT_FILE, so the vibecord authority can be trusted per launch")
+    } else {
+        Finding::new(
+            "trust",
+            Verdict::Fail,
+            "client no longer mentions SSL_CERT_FILE; it may pin its own roots and reject the vibecord authority",
+        )
+    });
+
+    let known: Vec<String> = compression_names
+        .iter()
+        .filter(|name| has(name))
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect();
+
+    let missing_fields: Vec<&str> = mod_fields
+        .iter()
+        .filter(|field| !has(field.as_bytes()))
+        .map(String::as_str)
+        .collect();
+
+    if !mod_fields.is_empty() {
+        findings.push(if missing_fields.is_empty() {
+            Finding::new("mod-flag", Verdict::Pass, format!("client mod flags still named {}", mod_fields.join(", ")))
+        } else {
+            Finding::new(
+                "mod-flag",
+                Verdict::Warn,
+                format!(
+                    "client no longer mentions {}; if it reports mods under a new name, add it to `plugins.hide-client-mods.fields`",
+                    missing_fields.join(", ")
+                ),
+            )
+        });
+    }
+
+    findings.push(if known.is_empty() {
+        Finding::new(
+            "gateway",
+            Verdict::Warn,
+            "client mentions none of the configured gateway compressions; its gateway will be relayed without plugins until `surface.gateway_compressions` names the new one",
+        )
+    } else {
+        Finding::new("gateway", Verdict::Pass, format!("client speaks {}", known.join(", ")))
+    });
+}
+
+fn mod_fields(config: &Config) -> Vec<String> {
+    let plugin = vibecord_plugins::HideClientMods::default();
+
+    match (config.is_enabled(&plugin), config.settings_for(&plugin)) {
+        (Ok(true), Ok(settings)) => vibecord_plugins::HideClientMods::fields_from(&settings),
+        _ => Vec::new(),
+    }
+}
+
+pub fn diagnose(paths: &Paths) -> Vec<Finding> {
+    let mut findings = Vec::new();
+
+    let config = match Config::load(&paths.config_file) {
+        Ok(config) => {
+            findings.push(Finding::new(
+                "config",
+                Verdict::Pass,
+                format!("{} loads", paths.config_file.display()),
+            ));
+            config
+        }
+        Err(error) => {
+            findings.push(Finding::new("config", Verdict::Fail, format!("{error}")));
+            Config::default()
+        }
+    };
+
+    if let Err(error) = config.enabled_plugins(vibecord_plugins::builtin()) {
+        findings.push(Finding::new("plugins", Verdict::Fail, format!("{error}")));
+    }
+
+    let surface = match Surface::from_overrides(&config.surface) {
+        Ok(surface) => {
+            findings.push(Finding::new(
+                "surface",
+                Verdict::Pass,
+                format!(
+                    "intercepting {}",
+                    surface.intercept_env().replace(',', ", ")
+                ),
+            ));
+            surface
+        }
+        Err(error) => {
+            findings.push(Finding::new("surface", Verdict::Fail, format!("{error}")));
+            Surface::default()
+        }
+    };
+
+    findings.push(match trust::system_bundle() {
+        Ok(path) => Finding::new("system-roots", Verdict::Pass, format!("{}", path.display())),
+        Err(error) => Finding::new("system-roots", Verdict::Fail, format!("{error}")),
+    });
+
+    findings.push(if paths.shim.is_file() {
+        Finding::new("shim", Verdict::Pass, format!("{}", paths.shim.display()))
+    } else {
+        Finding::new(
+            "shim",
+            Verdict::Fail,
+            format!(
+                "{} is missing; build the whole workspace so it sits next to vibecord",
+                paths.shim.display()
+            ),
+        )
+    });
+
+    let install = match phoenix::locate(&config.phoenix) {
+        Ok(install) => {
+            findings.push(Finding::new(
+                "install",
+                Verdict::Pass,
+                format!(
+                    "Phoenix {} at {}, launched through {}",
+                    install.version_label(),
+                    install.root.display(),
+                    install.launcher.display()
+                ),
+            ));
+            install
+        }
+        Err(error) => {
+            findings.push(Finding::new("install", Verdict::Fail, format!("{error}")));
+            return findings;
+        }
+    };
+
+    match phoenix::running_processes(&install.root) {
+        Ok(pids) if pids.is_empty() => {}
+        Ok(pids) => findings.push(Finding::new(
+            "running",
+            Verdict::Warn,
+            format!("Phoenix is already running (pid {pids:?}); close it before `vibecord run`"),
+        )),
+        Err(error) => findings.push(Finding::new(
+            "running",
+            Verdict::Warn,
+            format!("cannot list processes: {error}"),
+        )),
+    }
+
+    match install
+        .client_binaries()
+        .into_iter()
+        .find(|path| is_elf(path))
+    {
+        Some(binary) => probe_binary(&binary, &surface, &mod_fields(&config), &mut findings),
+        None => findings.push(Finding::new(
+            "binary",
+            Verdict::Fail,
+            format!("no ELF client binary under {}/bin", install.root.display()),
+        )),
+    }
+
+    probe_inject(&config, paths, &mut findings);
+
+    findings
+}
+
+fn probe_inject(config: &Config, paths: &Paths, findings: &mut Vec<Finding>) {
+    if !config.inject.enabled {
+        findings.push(Finding::new(
+            "inject",
+            Verdict::Pass,
+            "in-client injection is off (`[inject] enabled = false`)",
+        ));
+        return;
+    }
+
+    match InjectReport::load(&paths.inject_status) {
+        Err(_) => findings.push(Finding::new(
+            "inject",
+            Verdict::Warn,
+            "in-client injection is on but no status was reported yet; run vibecord once with Phoenix",
+        )),
+        Ok(report) => {
+            findings.push(Finding::new(
+                "inject",
+                Verdict::Pass,
+                format!("{} of {} hooks installed in {}", report.installed(), report.hooks.len(), report.image),
+            ));
+
+            for hook in report.hooks.iter().filter(|hook| !hook.state.is_installed()) {
+                findings.push(Finding::new(
+                    "hook",
+                    Verdict::Warn,
+                    format!("{}: {}", hook.id, hook.detail),
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_finds_needles_across_chunk_boundaries() {
+        let path = std::env::temp_dir().join(format!("vibecord-scan-{}", std::process::id()));
+        let mut contents = vec![b'x'; SCAN_CHUNK - 3];
+
+        contents.extend_from_slice(b"getaddrinfo");
+        contents.extend(vec![b'y'; 100]);
+        std::fs::write(&path, &contents).unwrap();
+
+        let found = scan(&path, &[b"getaddrinfo", b"SSL_CERT_FILE"]).unwrap();
+
+        assert_eq!(found, vec![true, false]);
+
+        std::fs::remove_file(&path).unwrap();
+    }
+}

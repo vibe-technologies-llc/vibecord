@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cargo build:*)",
+      "Bash(cargo test:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo check:*)",
+      "Bash(rust-formatter:*)",
+      "Bash(~/.cargo/bin/rust-formatter:*)",
+      "Bash(./target/debug/vibecord doctor)",
+      "Bash(./target/debug/vibecord plugins)",
+      "Bash(./target/debug/vibecord paths)"
+    ]
+  }
+}

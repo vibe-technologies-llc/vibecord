@@ -1,0 +1,427 @@
+use std::{convert::Infallible, sync::Arc};
+
+use bytes::Bytes;
+use http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Uri, header, request};
+use http_body_util::{BodyExt, Empty, Full, Limited, combinators::BoxBody};
+use hyper::{
+    body::Incoming,
+    client::conn::http1::{self as client_http1, SendRequest},
+    server::conn::http1 as server_http1,
+    service::service_fn,
+    upgrade::OnUpgrade,
+};
+use hyper_util::rt::TokioIo;
+use rustls::server::Acceptor;
+use serde_json::Value;
+use tokio::{net::TcpStream, sync::Mutex};
+use tokio_rustls::LazyConfigAcceptor;
+use tracing::{debug, warn};
+use vibecord_plugin_api::{RequestFlow, RequestHead, RestRequest, RestResponse, SyntheticResponse};
+
+use crate::{GatewayPlan, PassthroughReason, ProxyError, Shared, gateway};
+
+type ProxyBody = BoxBody<Bytes, hyper::Error>;
+
+const BODY_LIMIT: usize = 16 * 1024 * 1024;
+const JSON: &str = "application/json";
+
+pub async fn serve(stream: TcpStream, shared: Arc<Shared>) -> Result<(), ProxyError> {
+    let _ = stream.set_nodelay(true);
+
+    let start = LazyConfigAcceptor::new(Acceptor::default(), stream)
+        .await
+        .map_err(ProxyError::ClientHandshake)?;
+    let host = start
+        .client_hello()
+        .server_name()
+        .ok_or(ProxyError::MissingServerName)?
+        .to_ascii_lowercase();
+    let config = shared.authority.server_config(&host)?;
+
+    let tls = start
+        .into_stream(config)
+        .await
+        .map_err(ProxyError::ClientHandshake)?;
+
+    let connection = Arc::new(Connection {
+        host,
+        shared,
+        upstream: Mutex::new(None),
+    });
+    let service = service_fn(move |request| {
+        let connection = Arc::clone(&connection);
+        async move { Ok::<_, Infallible>(connection.handle(request).await) }
+    });
+
+    server_http1::Builder::new()
+        .serve_connection(TokioIo::new(tls), service)
+        .with_upgrades()
+        .await?;
+
+    Ok(())
+}
+
+enum Hooked {
+    Forward(ProxyBody),
+    Respond(Response<ProxyBody>),
+}
+
+struct Connection {
+    host: String,
+    shared: Arc<Shared>,
+    upstream: Mutex<Option<SendRequest<ProxyBody>>>,
+}
+
+impl Connection {
+    async fn handle(&self, request: Request<Incoming>) -> Response<ProxyBody> {
+        let head = RequestHead {
+            method: request.method().clone(),
+            host: self.host.clone(),
+            path: request.uri().path().to_owned(),
+            query: request.uri().query().map(str::to_owned),
+        };
+
+        let outcome = if is_websocket_upgrade(request.headers()) {
+            self.upgrade(request, head.clone()).await
+        } else {
+            self.exchange(request, head.clone()).await
+        };
+
+        outcome.unwrap_or_else(|error| {
+            warn!(host = %head.host, path = %head.path, %error, "proxying a request failed");
+            status_only(StatusCode::BAD_GATEWAY)
+        })
+    }
+
+    async fn connect(&self) -> Result<SendRequest<ProxyBody>, ProxyError> {
+        let tls = self.shared.upstream.connect(&self.host).await?;
+        let (sender, connection) = client_http1::handshake(TokioIo::new(tls)).await?;
+        let host = self.host.clone();
+
+        tokio::spawn(async move {
+            if let Err(error) = connection.with_upgrades().await {
+                debug!(%host, %error, "upstream connection ended with an error");
+            }
+        });
+
+        Ok(sender)
+    }
+
+    async fn send(
+        &self,
+        request: Request<ProxyBody>,
+        hands_off_connection: bool,
+    ) -> Result<Response<Incoming>, ProxyError> {
+        let mut slot = self.upstream.lock().await;
+
+        let mut sender = match slot.take() {
+            Some(sender) if !sender.is_closed() => sender,
+            _ => self.connect().await?,
+        };
+
+        if sender.ready().await.is_err() {
+            sender = self.connect().await?;
+            sender.ready().await?;
+        }
+
+        let response = sender.send_request(request).await?;
+
+        if !hands_off_connection {
+            *slot = Some(sender);
+        }
+
+        Ok(response)
+    }
+
+    async fn exchange(
+        &self,
+        request: Request<Incoming>,
+        head: RequestHead,
+    ) -> Result<Response<ProxyBody>, ProxyError> {
+        let plugins = &self.shared.plugins;
+        let wants_response = plugins.wants_response(&head);
+        let (mut parts, body) = request.into_parts();
+
+        plugins.request_headers(&head, &mut parts.headers);
+
+        let body = if plugins.wants_request(&head) {
+            match self
+                .run_request_hooks(&mut parts, body, head.clone())
+                .await?
+            {
+                Hooked::Forward(body) => body,
+                Hooked::Respond(response) => return Ok(response),
+            }
+        } else {
+            body.boxed()
+        };
+
+        if wants_response {
+            parts.headers.insert(
+                header::ACCEPT_ENCODING,
+                HeaderValue::from_static("identity"),
+            );
+        }
+
+        let response = self.send(Request::from_parts(parts, body), false).await?;
+        let (mut parts, body) = response.into_parts();
+
+        parts.headers.remove(header::ALT_SVC);
+
+        if !wants_response || !is_json(&parts.headers) {
+            return Ok(Response::from_parts(parts, body.boxed()));
+        }
+
+        let bytes = body
+            .collect()
+            .await
+            .map_err(ProxyError::ResponseBody)?
+            .to_bytes();
+
+        let Ok(json) = serde_json::from_slice::<Value>(&bytes) else {
+            return Ok(Response::from_parts(parts, full(bytes)));
+        };
+
+        let original = RestResponse {
+            status: parts.status.as_u16(),
+            body: Some(json),
+        };
+        let mut rewritten = original.clone();
+
+        plugins.response(&head, &mut rewritten);
+
+        if rewritten == original {
+            return Ok(Response::from_parts(parts, full(bytes)));
+        }
+
+        parts.status = StatusCode::from_u16(rewritten.status).unwrap_or(parts.status);
+
+        let bytes = rewritten
+            .body
+            .map_or(bytes, |body| Bytes::from(body.to_string()));
+
+        set_length(&mut parts.headers, bytes.len());
+
+        Ok(Response::from_parts(parts, full(bytes)))
+    }
+
+    async fn run_request_hooks(
+        &self,
+        parts: &mut request::Parts,
+        body: Incoming,
+        head: RequestHead,
+    ) -> Result<Hooked, ProxyError> {
+        let plugins = &self.shared.plugins;
+
+        if !is_json(&parts.headers) {
+            let mut request = RestRequest { head, body: None };
+
+            return Ok(match plugins.request(&mut request) {
+                RequestFlow::Forward => Hooked::Forward(body.boxed()),
+                RequestFlow::Respond(response) => Hooked::Respond(synthetic(response)),
+            });
+        }
+
+        let bytes = Limited::new(body, BODY_LIMIT)
+            .collect()
+            .await
+            .map_err(ProxyError::RequestBody)?
+            .to_bytes();
+
+        let original = serde_json::from_slice::<Value>(&bytes).ok();
+        let mut request = RestRequest {
+            head,
+            body: original.clone(),
+        };
+
+        if let RequestFlow::Respond(response) = plugins.request(&mut request) {
+            return Ok(Hooked::Respond(synthetic(response)));
+        }
+
+        let bytes = match request.body {
+            Some(body) if Some(&body) != original.as_ref() => Bytes::from(body.to_string()),
+            _ => bytes,
+        };
+
+        set_length(&mut parts.headers, bytes.len());
+
+        Ok(Hooked::Forward(full(bytes)))
+    }
+
+    async fn upgrade(
+        &self,
+        mut request: Request<Incoming>,
+        head: RequestHead,
+    ) -> Result<Response<ProxyBody>, ProxyError> {
+        let plan =
+            GatewayPlan::for_request(&self.shared.surface, &self.host, head.query.as_deref());
+
+        match &plan {
+            GatewayPlan::Bridge { upstream_query, .. } => {
+                let target = if upstream_query.is_empty() {
+                    head.path.clone()
+                } else {
+                    format!("{}?{upstream_query}", head.path)
+                };
+
+                *request.uri_mut() = Uri::builder().path_and_query(target).build()?;
+            }
+            GatewayPlan::Passthrough(PassthroughReason::NotGateway) => {}
+            GatewayPlan::Passthrough(reason) => {
+                warn!(host = %self.host, ?reason, "gateway connection has an unrecognised shape; relaying it without plugins");
+            }
+        }
+
+        request
+            .headers_mut()
+            .remove(header::SEC_WEBSOCKET_EXTENSIONS);
+        self.shared
+            .plugins
+            .request_headers(&head, request.headers_mut());
+
+        let downstream = hyper::upgrade::on(&mut request);
+        let (parts, body) = request.into_parts();
+
+        let mut response = self
+            .send(Request::from_parts(parts, body.boxed()), true)
+            .await?;
+
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+            return Ok(response.map(BodyExt::boxed));
+        }
+
+        let upstream = hyper::upgrade::on(&mut response);
+        let shared = Arc::clone(&self.shared);
+        let host = self.host.clone();
+
+        tokio::spawn(async move {
+            if let Err(error) = relay(downstream, upstream, plan, shared).await {
+                debug!(%host, %error, "websocket relay ended with an error");
+            }
+        });
+
+        let (parts, _) = response.into_parts();
+
+        Ok(Response::from_parts(
+            parts,
+            Empty::new().map_err(|never| match never {}).boxed(),
+        ))
+    }
+}
+
+async fn relay(
+    downstream: OnUpgrade,
+    upstream: OnUpgrade,
+    plan: GatewayPlan,
+    shared: Arc<Shared>,
+) -> Result<(), ProxyError> {
+    let (downstream, upstream) = tokio::try_join!(downstream, upstream)?;
+    let mut downstream = TokioIo::new(downstream);
+    let mut upstream = TokioIo::new(upstream);
+
+    match plan {
+        GatewayPlan::Bridge { compression, .. } => {
+            gateway::bridge(downstream, upstream, compression, shared).await
+        }
+        GatewayPlan::Passthrough(_) => {
+            tokio::io::copy_bidirectional(&mut downstream, &mut upstream)
+                .await
+                .map(drop)
+                .map_err(ProxyError::Relay)
+        }
+    }
+}
+
+fn header_has_token(headers: &HeaderMap, name: header::HeaderName, token: &str) -> bool {
+    headers
+        .get_all(name)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|part| part.trim().eq_ignore_ascii_case(token))
+}
+
+fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
+    header_has_token(headers, header::CONNECTION, "upgrade")
+        && header_has_token(headers, header::UPGRADE, "websocket")
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with(JSON))
+}
+
+fn set_length(headers: &mut HeaderMap, length: usize) {
+    headers.remove(header::TRANSFER_ENCODING);
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+}
+
+fn full(bytes: Bytes) -> ProxyBody {
+    Full::new(bytes).map_err(|never| match never {}).boxed()
+}
+
+fn status_only(status: StatusCode) -> Response<ProxyBody> {
+    let mut response = Response::new(full(Bytes::new()));
+
+    *response.status_mut() = status;
+    response
+}
+
+fn synthetic(synthetic: SyntheticResponse) -> Response<ProxyBody> {
+    let status = StatusCode::from_u16(synthetic.status).unwrap_or(StatusCode::OK);
+
+    let Some(body) = synthetic.body else {
+        return status_only(status);
+    };
+
+    let mut response = Response::new(full(Bytes::from(body.to_string())));
+
+    *response.status_mut() = status;
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(JSON));
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_websocket_upgrades() {
+        let mut headers = HeaderMap::new();
+
+        headers.insert(
+            header::CONNECTION,
+            HeaderValue::from_static("keep-alive, Upgrade"),
+        );
+        headers.insert(header::UPGRADE, HeaderValue::from_static("WebSocket"));
+
+        assert!(is_websocket_upgrade(&headers));
+
+        headers.insert(header::UPGRADE, HeaderValue::from_static("h2c"));
+
+        assert!(!is_websocket_upgrade(&headers));
+    }
+
+    #[test]
+    fn json_detection_ignores_parameters() {
+        let mut headers = HeaderMap::new();
+
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("Application/JSON; charset=utf-8"),
+        );
+
+        assert!(is_json(&headers));
+
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("multipart/form-data; boundary=x"),
+        );
+
+        assert!(!is_json(&headers));
+    }
+}

@@ -1,0 +1,42 @@
+---
+paths:
+  - crates/vibecord-surface/**
+  - crates/vibecord/src/phoenix.rs
+  - crates/vibecord/src/doctor.rs
+---
+
+# The Phoenix surface
+
+`Surface` (`crates/vibecord-surface/src/surface.rs`) is the single description of what vibecord assumes about Phoenix:
+which hosts to intercept, which of them are gateways, the gateway query parameter names, the encoding the bridge
+understands, and the transport compression names it can re-frame. Its defaults are built from `DEFAULT_*` constants;
+`SurfaceOverrides` (the `[surface]` config section) replaces or extends each one. Gateway hosts are always added to the
+intercept list.
+
+`HostPattern` accepts an exact host, `*.domain` (any depth of subdomain) or one `*` inside the first label
+(`gateway-*.discord.gg`). Wildcards need at least two labels after them, so a pattern can never cover a whole TLD.
+`Surface::certificate_domains` reduces the patterns to the minimal set of domains used as the authority's
+name constraints.
+
+## Observed in Phoenix 2.0.101321 (client `0.1.0`, December 2026)
+
+- Production builds ignore the `LIBDISCORD_API_BASE` / `LIBDISCORD_GATEWAY_URL` / `LIBDISCORD_ENV` environment knobs
+  (the binary says they need the `dev` feature), so redirecting at the network layer is the only route.
+- The binary imports `getaddrinfo` and `connect` from glibc, has no own DNS resolver, and is not setuid: preloading
+  works. HTTP goes through reqwest/hyper with rustls and `rustls-platform-verifier`, which honours `SSL_CERT_FILE`.
+- The gateway URL is `wss://gateway.discord.gg/?encoding=json&v=<n>&compress=zstd-stream`. The client decodes zstd
+  with ruzstd and falls back to `zlib-stream` if zstd fails. Resume URLs use `gateway-<region>.discord.gg`.
+- API host `discord.com`, gateway `gateway.discord.gg`, QR login `remote-auth-gateway.discord.gg` (deliberately not
+  bridged), crash reports to `*.ingest.us.sentry.io`.
+- The startup log (`~/.config/discord/phoenix/logs/libdiscord.log`, `"message":"endpoints"`) prints the hosts it uses.
+  Super properties (`X-Super-Properties` header, base64 JSON, and the IDENTIFY `properties`) carry
+  `has_client_mods`; analytics events carry `uses_client_mods`. HideClientMods forces both to `false` and the
+  `mod-flag` doctor probe warns if the client stops mentioning them.
+- Install layout: `phoenix-<version>/{Discord, discord-packaging.json, bin/discord-phoenix, lib/discord-phoenix/}`.
+  `discord-packaging.json` names the launcher in `runtime_executable`; `phoenix.rs` prefers it and falls back to
+  `Discord` then `bin/discord-phoenix`. The newest version directory wins, compared numerically.
+
+## Changing assumptions
+
+A new fact about Phoenix goes into the surface defaults (or `phoenix.rs`) and gets a probe in `doctor.rs`, so the next
+update that breaks it is reported by `vibecord doctor` instead of surfacing as a silent failure.

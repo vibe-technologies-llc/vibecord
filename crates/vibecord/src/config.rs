@@ -1,0 +1,311 @@
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use serde::Deserialize;
+use tracing::warn;
+use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError};
+use vibecord_proxy::EnabledPlugin;
+use vibecord_surface::SurfaceOverrides;
+
+pub const CURRENT_VERSION: i64 = 1;
+
+const MIGRATIONS: &[fn(&mut toml::Table)] = &[];
+
+const ENABLED_KEY: &str = "enabled";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("reading {path} failed")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{path} is not valid TOML")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: toml::de::Error,
+    },
+    #[error(
+        "{path} has `version = {found}`, but this build understands versions up to {supported}; update vibecord"
+    )]
+    UnsupportedVersion {
+        path: PathBuf,
+        found: i64,
+        supported: i64,
+    },
+    #[error("{path} has `version = {found}`, which is not a valid config version")]
+    InvalidVersion { path: PathBuf, found: i64 },
+    #[error("`plugins.{plugin}.enabled` must be true or false")]
+    EnabledNotBoolean { plugin: String },
+    #[error("`plugins.{plugin}` settings are invalid")]
+    PluginSettings {
+        plugin: String,
+        #[source]
+        source: SettingsError,
+    },
+    #[error("`plugins.{plugin}` cannot be represented as plugin settings")]
+    PluginSettingsShape {
+        plugin: String,
+        #[source]
+        source: serde_json::Error,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PhoenixConfig {
+    pub executable: Option<PathBuf>,
+    pub install_roots: Option<Vec<PathBuf>>,
+    pub args: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct InjectConfig {
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub version: i64,
+    pub phoenix: PhoenixConfig,
+    pub inject: InjectConfig,
+    pub surface: SurfaceOverrides,
+    pub plugins: BTreeMap<String, toml::Table>,
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(path, &text),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self {
+                version: CURRENT_VERSION,
+                ..Self::default()
+            }),
+            Err(source) => Err(ConfigError::Read {
+                path: path.to_owned(),
+                source,
+            }),
+        }
+    }
+
+    pub fn parse(path: &Path, text: &str) -> Result<Self, ConfigError> {
+        let parse_error = |source| ConfigError::Parse {
+            path: path.to_owned(),
+            source,
+        };
+
+        let mut table: toml::Table = toml::from_str(text).map_err(parse_error)?;
+
+        let found = table
+            .get("version")
+            .and_then(toml::Value::as_integer)
+            .unwrap_or(CURRENT_VERSION);
+
+        if found > CURRENT_VERSION {
+            return Err(ConfigError::UnsupportedVersion {
+                path: path.to_owned(),
+                found,
+                supported: CURRENT_VERSION,
+            });
+        }
+
+        let Ok(first_step) = usize::try_from(found - 1) else {
+            return Err(ConfigError::InvalidVersion {
+                path: path.to_owned(),
+                found,
+            });
+        };
+
+        for migrate in MIGRATIONS.iter().skip(first_step) {
+            migrate(&mut table);
+        }
+
+        table.insert("version".into(), toml::Value::Integer(CURRENT_VERSION));
+
+        toml::Value::Table(table).try_into().map_err(parse_error)
+    }
+
+    pub fn is_enabled(&self, plugin: &dyn Plugin) -> Result<bool, ConfigError> {
+        let meta = plugin.meta();
+
+        match self
+            .plugins
+            .get(meta.id)
+            .and_then(|table| table.get(ENABLED_KEY))
+        {
+            None => Ok(meta.enabled_by_default),
+            Some(toml::Value::Boolean(enabled)) => Ok(*enabled),
+            Some(_) => Err(ConfigError::EnabledNotBoolean {
+                plugin: meta.id.to_owned(),
+            }),
+        }
+    }
+
+    pub fn settings_for(&self, plugin: &dyn Plugin) -> Result<PluginSettings, ConfigError> {
+        let meta = plugin.meta();
+
+        let mut table = self.plugins.get(meta.id).cloned().unwrap_or_default();
+
+        table.remove(ENABLED_KEY);
+
+        let raw = match serde_json::to_value(table).map_err(|source| {
+            ConfigError::PluginSettingsShape {
+                plugin: meta.id.to_owned(),
+                source,
+            }
+        })? {
+            serde_json::Value::Object(raw) => raw,
+            _ => serde_json::Map::new(),
+        };
+
+        PluginSettings::resolve(meta.settings, &raw).map_err(|source| ConfigError::PluginSettings {
+            plugin: meta.id.to_owned(),
+            source,
+        })
+    }
+
+    pub fn enabled_plugins(
+        &self,
+        available: Vec<Box<dyn Plugin>>,
+    ) -> Result<Vec<EnabledPlugin>, ConfigError> {
+        for id in self.plugins.keys() {
+            if !available.iter().any(|plugin| plugin.meta().id == id) {
+                warn!(plugin = %id, "config mentions a plugin this build does not have; ignoring it");
+            }
+        }
+
+        let mut enabled = Vec::new();
+
+        for plugin in available {
+            if self.is_enabled(plugin.as_ref())? {
+                let settings = self.settings_for(plugin.as_ref())?;
+
+                enabled.push(EnabledPlugin { plugin, settings });
+            }
+        }
+
+        Ok(enabled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Result<Config, ConfigError> {
+        Config::parse(Path::new("config.toml"), text)
+    }
+
+    fn ids(enabled: &[EnabledPlugin]) -> Vec<&'static str> {
+        enabled
+            .iter()
+            .map(|plugin| plugin.plugin.meta().id)
+            .collect()
+    }
+
+    #[test]
+    fn empty_config_enables_default_plugins() {
+        let config = parse("").unwrap();
+        let enabled = config.enabled_plugins(vibecord_plugins::builtin()).unwrap();
+
+        assert_eq!(config.version, CURRENT_VERSION);
+        assert_eq!(
+            ids(&enabled),
+            vec![
+                "no-track",
+                "hide-client-mods",
+                "message-logger",
+                "clear-urls"
+            ]
+        );
+    }
+
+    #[test]
+    fn plugin_tables_toggle_and_configure() {
+        let config = parse(
+            r#"
+            version = 1
+
+            [plugins.message-logger]
+            enabled = false
+
+            [plugins.fake-nitro]
+            enabled = true
+            emoji_size = 96
+
+            [plugins.retired-plugin]
+            enabled = true
+            "#,
+        )
+        .unwrap();
+
+        let enabled = config.enabled_plugins(vibecord_plugins::builtin()).unwrap();
+
+        assert_eq!(
+            ids(&enabled),
+            vec!["no-track", "hide-client-mods", "clear-urls", "fake-nitro"]
+        );
+        assert_eq!(enabled[3].settings.integer("emoji_size"), 96);
+    }
+
+    #[test]
+    fn invalid_plugin_settings_are_reported_with_the_plugin() {
+        let config = parse("[plugins.fake-nitro]\nenabled = true\nemoji_size = 4\n").unwrap();
+
+        assert!(matches!(
+            config.enabled_plugins(vibecord_plugins::builtin()),
+            Err(ConfigError::PluginSettings { plugin, .. }) if plugin == "fake-nitro"
+        ));
+
+        let config = parse("[plugins.no-track]\nenabled = \"yes\"\n").unwrap();
+
+        assert!(matches!(
+            config.enabled_plugins(vibecord_plugins::builtin()),
+            Err(ConfigError::EnabledNotBoolean { plugin }) if plugin == "no-track"
+        ));
+    }
+
+    #[test]
+    fn rejects_future_and_invalid_versions() {
+        assert!(matches!(
+            parse("version = 99"),
+            Err(ConfigError::UnsupportedVersion { found: 99, .. })
+        ));
+        assert!(matches!(
+            parse("version = 0"),
+            Err(ConfigError::InvalidVersion { found: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn surface_and_phoenix_sections_parse() {
+        let config = parse(
+            r#"
+            [phoenix]
+            executable = "/opt/phoenix/Discord"
+            args = ["--verbose"]
+
+            [surface]
+            extra_intercept_hosts = ["canary.discord.com"]
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            config.phoenix.executable,
+            Some(PathBuf::from("/opt/phoenix/Discord"))
+        );
+        assert_eq!(
+            config.surface.extra_intercept_hosts,
+            vec!["canary.discord.com".to_owned()]
+        );
+        assert!(parse("[phoenix]\nexecutible = \"/x\"\n").is_err());
+    }
+}

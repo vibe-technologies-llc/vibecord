@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+vibecord-inject.path = "crates/vibecord-inject"
+vibecord-plugin-api.path = "crates/vibecord-plugin-api"
+vibecord-plugins.path = "crates/vibecord-plugins"
+vibecord-proxy.path = "crates/vibecord-proxy"
+vibecord-surface.path = "crates/vibecord-surface"
+
+bytes = "1.12.2"
+clap = { version = "4.6.10", features = ["derive"] }
+dirs = "7.0.0"
+fastrand = "2.5.0"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+http = "1.6.0"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+base64 = "0.23.1"
+iced-x86 = {
+    version = "1.22.0",
+    default-features = false,
+    features = ["std", "decoder", "encoder", "block_encoder"]
+}
+libc = "0.2.191"
+memchr = "2.8.4"
+parking_lot = "0.13.0"
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
+ruzstd = "0.9.1"
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+thiserror = "2.0.21"
+time = { version = "0.3.55", default-features = false, features = ["std"] }
+tokio = {
+    version = "1.54.1",
+    features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"]
+}
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false }
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = {
+    version = "0.3.23",
+    default-features = false,
+    features = ["ansi", "env-filter", "fmt"]
+}
+webpki-roots = "1.0.12"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "allow"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

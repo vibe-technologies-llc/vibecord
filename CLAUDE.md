@@ -1,0 +1,82 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+vibecord is a Vencord-style client mod for **Discord Phoenix**, Discord's native Rust/GPUI client (installed by the
+Discord launcher as `~/.config/discord/phoenix-<version>/`, distribution `phoenix`). Phoenix has no JavaScript layer
+to patch, so vibecord works at two layers. The **network layer** (always on) puts a local TLS-intercepting proxy
+between the client and Discord and runs plugins on REST and gateway traffic. The **injection layer** (`[inject]`, off
+by default) loads an inline-hook engine into the client process for integration the wire cannot reach — entries in
+Discord's own menus and settings, message decorations, theming. Neither layer depends on any address, offset or
+symbol inside the stripped binary. Linux only for now.
+
+## How a launch works
+
+1. `vibecord run` loads `~/.config/vibecord/config.toml` (versioned, migrated), builds the `Surface`, finds the newest
+   `phoenix-*` install and refuses if Phoenix is already running.
+2. It loads or creates the authority key (`~/.local/share/vibecord/authority.key.pem`, 0600), builds a CA certificate
+   **name-constrained to the intercepted domains**, and writes `trust-bundle.pem` = system roots + that CA.
+3. It starts the proxy on `127.0.0.1:<ephemeral>` and spawns Phoenix's launcher with `LD_PRELOAD=libvibecord_shim.so`,
+   `SSL_CERT_FILE=<trust bundle>` and the `VIBECORD_*` variables (`vibecord-surface/src/lib.rs`).
+4. Inside Phoenix the shim maps intercepted host names to the sentinel `127.86.67.1` in `getaddrinfo`, and rewrites
+   `connect` to `sentinel:443` into `127.0.0.1:<proxy port>`. It stays inert in any process outside the install root.
+5. The proxy reads the SNI, issues a leaf, terminates TLS (ALPN `http/1.1` only), opens one upstream TLS connection per
+   client connection (webpki roots), and runs REST hooks. WebSocket upgrades to gateway hosts are bridged frame by
+   frame through the plugin host; any other upgrade is relayed raw.
+
+## Crates
+
+| Crate | Role |
+| --- | --- |
+| `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`): config, install discovery, trust bundle, launch loop |
+| `vibecord-surface` | Every Phoenix-specific fact (hosts, gateway query names, compressions) as overridable data |
+| `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (off by default) |
+| `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost` |
+| `vibecord-shim` | `cdylib` preloaded into Phoenix; the only `unsafe` FFI lives in `src/interpose.rs` |
+| `vibecord-plugin-api` | The `Plugin` trait, typed events, `Session` model, settings schema |
+| `vibecord-plugins` | Built-in plugins, registered in `builtin()` in `src/lib.rs` |
+
+## Invariants
+
+- **Update resilience comes from never depending on the binary's internals.** No offsets, signatures or symbol
+  names of Discord code anywhere; vibecord hooks only libc, TLS and Discord's wire protocol.
+- **Phoenix knowledge lives in `vibecord-surface` (plus `phoenix.rs` and `doctor.rs` in the CLI)**, and the user can
+  override it through the `[surface]` config section without a rebuild. The proxy and plugins never hard-code Discord
+  hosts or query parameter names.
+- **Fail open.** Unknown gateway encodings or compressions, non-JSON bodies, unparseable payloads and non-gateway
+  WebSockets are relayed untouched. A panicking plugin is disabled for the session and traffic continues.
+- **Every compatibility assumption has a `vibecord doctor` probe.** A new assumption about Phoenix gets a new probe.
+- **Plugins only see typed events** (`Dispatch`, `GatewayCommand`, `RestRequest`, `RestResponse`, `Session`), so
+  transport changes are absorbed in the proxy.
+
+## Commands
+
+```sh
+cargo build --workspace            # builds the shim too; `-p vibecord` alone leaves libvibecord_shim.so stale or missing
+cargo test --workspace
+cargo test -p vibecord-plugins message_logger::tests::edits_show_history_and_survive_deletion
+cargo test -p vibecord-proxy --test end_to_end
+cargo clippy --workspace --all-targets
+rust-formatter .                   # never cargo fmt
+./target/debug/vibecord doctor     # checks the installed Phoenix against every assumption
+./target/debug/vibecord plugins    # lists plugins, state and settings
+./target/debug/vibecord run -- <phoenix args>
+```
+
+`VIBECORD_LOG` takes an `EnvFilter` (`VIBECORD_LOG=info,vibecord_proxy=debug`). `VIBECORD_SHIM` overrides the shim path.
+
+## Rules and skills
+
+| File | Covers |
+| --- | --- |
+| `.claude/rules/surface.md` | What Phoenix was observed to do, where that knowledge lives, how overrides work |
+| `.claude/rules/proxy.md` | TLS interception, REST body handling, gateway bridging and framing, the authority |
+| `.claude/rules/shim.md` | The preload contract: sentinel scheme, environment, install-root gate |
+| `.claude/rules/plugins.md` | Writing a plugin: hooks, gating, settings, session, tests |
+| `.claude/rules/config.md` | Config versioning, migrations and strictness |
+| `.claude/skills/phoenix-update/` | Procedure when a Phoenix update breaks something |
+| `.claude/skills/live-check/` | Exercising the real launch path without restarting the user's Discord |
+
+Open work is in `ROADMAP.md`.

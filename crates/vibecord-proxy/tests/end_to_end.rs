@@ -1,0 +1,406 @@
+use std::{convert::Infallible, io::Read, net::SocketAddr, sync::Arc};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use bytes::Bytes;
+use futures_util::{SinkExt, StreamExt};
+use http::{Request, Response, StatusCode, header};
+use http_body_util::{BodyExt, Full};
+use hyper::{body::Incoming, service::service_fn};
+use hyper_util::rt::TokioIo;
+use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+use rustls::{
+    ClientConfig, RootCertStore, ServerConfig,
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName},
+};
+use serde_json::{Value, json};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::Mutex,
+};
+use tokio_rustls::{TlsAcceptor, TlsConnector, client::TlsStream};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{Message, handshake::derive_accept_key, protocol::Role},
+};
+use vibecord_plugin_api::{Plugin, PluginSettings};
+use vibecord_proxy::{CertificateAuthority, EnabledPlugin, PluginHost, Proxy, Resolver, Upstream};
+use vibecord_surface::Surface;
+
+#[expect(deprecated, reason = "tests share the proxy's ring provider")]
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+struct FakeDiscord {
+    address: SocketAddr,
+    roots: RootCertStore,
+    gateway_queries: Arc<Mutex<Vec<String>>>,
+}
+
+async fn fake_discord() -> FakeDiscord {
+    let authority_key = KeyPair::generate().unwrap();
+    let mut authority_params = CertificateParams::default();
+
+    authority_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+
+    let authority_certificate = authority_params.self_signed(&authority_key).unwrap();
+    let issuer = Issuer::new(authority_params, authority_key);
+
+    let leaf_key = KeyPair::generate().unwrap();
+    let leaf = CertificateParams::new(vec!["discord.com".into(), "gateway.discord.gg".into()])
+        .unwrap()
+        .signed_by(&leaf_key, &issuer)
+        .unwrap();
+
+    let config = ServerConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der())),
+        )
+        .unwrap();
+
+    let mut roots = RootCertStore::empty();
+
+    roots.add(authority_certificate.der().clone()).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let gateway_queries = Arc::new(Mutex::new(Vec::new()));
+    let queries = Arc::clone(&gateway_queries);
+
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let acceptor = acceptor.clone();
+            let queries = Arc::clone(&queries);
+
+            tokio::spawn(async move {
+                let tls = acceptor.accept(stream).await.unwrap();
+                let service =
+                    service_fn(move |request| upstream_service(request, Arc::clone(&queries)));
+
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(tls), service)
+                    .with_upgrades()
+                    .await;
+            });
+        }
+    });
+
+    FakeDiscord {
+        address,
+        roots,
+        gateway_queries,
+    }
+}
+
+async fn upstream_service(
+    mut request: Request<Incoming>,
+    queries: Arc<Mutex<Vec<String>>>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    if let Some(key) = request.headers().get(header::SEC_WEBSOCKET_KEY).cloned() {
+        queries
+            .lock()
+            .await
+            .push(request.uri().query().unwrap_or_default().to_owned());
+
+        let upgrade = hyper::upgrade::on(&mut request);
+
+        tokio::spawn(async move {
+            let socket = TokioIo::new(upgrade.await.unwrap());
+            let mut gateway = WebSocketStream::from_raw_socket(socket, Role::Server, None).await;
+
+            gateway
+                .send(Message::text(
+                    json!({ "op": 0, "t": "MESSAGE_CREATE", "s": 1, "d": { "id": "1", "channel_id": "2", "author": { "id": "3" }, "content": "hey" } })
+                        .to_string(),
+                ))
+                .await
+                .unwrap();
+            gateway
+                .send(Message::text(json!({ "op": 0, "t": "MESSAGE_DELETE", "s": 2, "d": { "id": "1", "channel_id": "2" } }).to_string()))
+                .await
+                .unwrap();
+
+            if let Some(Ok(Message::Text(identify))) = gateway.next().await {
+                let identify: Value = serde_json::from_str(identify.as_str()).unwrap();
+
+                gateway
+                    .send(Message::text(
+                        json!({ "op": 0, "t": "ECHO", "s": 3, "d": identify }).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let response = Response::builder()
+            .status(StatusCode::SWITCHING_PROTOCOLS)
+            .header(header::CONNECTION, "Upgrade")
+            .header(header::UPGRADE, "websocket")
+            .header(
+                header::SEC_WEBSOCKET_ACCEPT,
+                derive_accept_key(key.as_bytes()),
+            )
+            .body(Full::default())
+            .unwrap();
+
+        return Ok(response);
+    }
+
+    let path = request.uri().path().to_owned();
+    let super_properties = request
+        .headers()
+        .get("x-super-properties")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let body = request.into_body().collect().await.unwrap().to_bytes();
+
+    let response = match path.as_str() {
+        "/api/v9/users/@me" => {
+            json!({ "id": "3", "username": "tester", "super_properties": super_properties })
+        }
+        "/api/v9/channels/2/messages" => serde_json::from_slice(&body).unwrap(),
+        other => json!({ "unexpected": other }),
+    };
+
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ALT_SVC, "h3=\":443\"")
+        .body(Full::new(Bytes::from(response.to_string())))
+        .unwrap())
+}
+
+fn enabled(plugin: Box<dyn Plugin>, overrides: Value) -> EnabledPlugin {
+    let raw = overrides.as_object().cloned().unwrap_or_default();
+
+    EnabledPlugin {
+        settings: PluginSettings::resolve(plugin.meta().settings, &raw).unwrap(),
+        plugin,
+    }
+}
+
+async fn start_proxy(upstream: &FakeDiscord) -> (SocketAddr, CertificateDer<'static>) {
+    let surface = Surface::default();
+    let authority = CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap();
+    let authority_certificate = authority.certificate_der().clone();
+
+    let plugins = PluginHost::new(vec![
+        enabled(
+            Box::new(vibecord_plugins::MessageLogger::default()),
+            json!({}),
+        ),
+        enabled(Box::new(vibecord_plugins::SilentTyping), json!({})),
+        enabled(
+            Box::new(vibecord_plugins::HideClientMods::default()),
+            json!({}),
+        ),
+        enabled(Box::new(vibecord_plugins::ClearUrls), json!({})),
+        enabled(
+            Box::new(vibecord_plugins::PlatformSpoof::default()),
+            json!({ "platform": "android" }),
+        ),
+    ]);
+
+    let proxy = Proxy::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        authority,
+        Upstream::new(upstream.roots.clone(), Resolver::Fixed(upstream.address)),
+        plugins,
+        surface,
+    )
+    .await
+    .unwrap();
+    let address = proxy.local_addr().unwrap();
+
+    tokio::spawn(proxy.run());
+
+    (address, authority_certificate)
+}
+
+async fn connect_through(
+    proxy: SocketAddr,
+    authority: &CertificateDer<'static>,
+    host: &str,
+) -> TlsStream<TcpStream> {
+    let mut roots = RootCertStore::empty();
+
+    roots.add(authority.clone()).unwrap();
+
+    let mut config = ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+
+    let tcp = TcpStream::connect(proxy).await.unwrap();
+
+    TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from(host.to_owned()).unwrap(), tcp)
+        .await
+        .unwrap()
+}
+
+async fn call(
+    sender: &mut hyper::client::conn::http1::SendRequest<Full<Bytes>>,
+    method: http::Method,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, http::HeaderMap, Bytes) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "discord.com")
+        .header(
+            "x-super-properties",
+            STANDARD.encode(json!({ "os": "Linux", "has_client_mods": true }).to_string()),
+        );
+
+    if body.is_some() {
+        builder = builder.header(header::CONTENT_TYPE, "application/json");
+    }
+
+    let request = builder
+        .body(Full::new(
+            body.map(|body| Bytes::from(body.to_string()))
+                .unwrap_or_default(),
+        ))
+        .unwrap();
+    let response = sender.send_request(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+
+    (
+        status,
+        headers,
+        response.into_body().collect().await.unwrap().to_bytes(),
+    )
+}
+
+#[tokio::test]
+async fn rest_requests_pass_through_plugins() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = start_proxy(&upstream).await;
+
+    let tls = connect_through(proxy, &authority, "discord.com").await;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+        .await
+        .unwrap();
+
+    tokio::spawn(connection);
+
+    let (status, headers, body) =
+        call(&mut sender, http::Method::GET, "/api/v9/users/@me", None).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::ALT_SVC).is_none());
+
+    let profile = serde_json::from_slice::<Value>(&body).unwrap();
+    let forwarded_properties = STANDARD
+        .decode(profile["super_properties"].as_str().unwrap())
+        .unwrap();
+
+    assert_eq!(profile["username"], json!("tester"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&forwarded_properties).unwrap(),
+        json!({ "os": "Linux", "has_client_mods": false })
+    );
+
+    let (status, _, _) = call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/channels/2/typing",
+        Some(json!({})),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _, body) = call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/channels/2/messages",
+        Some(json!({ "content": "https://youtu.be/x?si=track&t=5" })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["content"],
+        json!("https://youtu.be/x?t=5")
+    );
+}
+
+#[tokio::test]
+async fn gateway_is_bridged_with_plugins_and_zstd_framing() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = start_proxy(&upstream).await;
+
+    let tls = connect_through(proxy, &authority, "gateway.discord.gg").await;
+    let (mut gateway, _) = tokio_tungstenite::client_async(
+        "wss://gateway.discord.gg/?encoding=json&v=9&compress=zstd-stream",
+        tls,
+    )
+    .await
+    .unwrap();
+
+    let mut compressed = Vec::new();
+
+    for _ in 0..2 {
+        match gateway.next().await.unwrap().unwrap() {
+            Message::Binary(bytes) => compressed.extend_from_slice(&bytes),
+            other => panic!("expected a zstd frame, got {other:?}"),
+        }
+    }
+
+    gateway
+        .send(Message::text(
+            json!({ "op": 2, "d": { "token": "t", "compress": true, "properties": { "os": "Linux", "browser": "Discord Client", "has_client_mods": true } } })
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+
+    match gateway.next().await.unwrap().unwrap() {
+        Message::Binary(bytes) => compressed.extend_from_slice(&bytes),
+        other => panic!("expected a zstd frame, got {other:?}"),
+    }
+
+    compressed.extend_from_slice(&[0x01, 0x00, 0x00]);
+
+    let mut decoded = Vec::new();
+
+    ruzstd::decoding::StreamingDecoder::new(&mut compressed.as_slice())
+        .unwrap()
+        .read_to_end(&mut decoded)
+        .unwrap();
+
+    let payloads: Vec<Value> = serde_json::Deserializer::from_slice(&decoded)
+        .into_iter::<Value>()
+        .map(Result::unwrap)
+        .collect();
+
+    assert_eq!(payloads.len(), 3);
+    assert_eq!(payloads[0]["t"], json!("MESSAGE_CREATE"));
+    assert_eq!(payloads[1]["t"], json!("MESSAGE_UPDATE"));
+    assert_eq!(payloads[1]["d"]["content"], json!("hey\n-# [deleted]"));
+    assert_eq!(payloads[2]["d"]["d"]["compress"], json!(false));
+    assert_eq!(
+        payloads[2]["d"]["d"]["properties"]["browser"],
+        json!("Discord Android")
+    );
+    assert_eq!(
+        payloads[2]["d"]["d"]["properties"]["has_client_mods"],
+        json!(false)
+    );
+    assert_eq!(
+        *upstream.gateway_queries.lock().await,
+        vec!["encoding=json&v=9".to_owned()]
+    );
+}

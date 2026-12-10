@@ -1,0 +1,68 @@
+mod anonymise_file_names;
+mod clear_urls;
+mod experiments;
+mod fake_nitro;
+mod hide_client_mods;
+mod message_logger;
+mod no_blocked_messages;
+mod no_reply_mention;
+mod no_track;
+mod platform_spoof;
+mod routes;
+mod silent_typing;
+
+#[cfg(test)]
+mod testing;
+
+use vibecord_plugin_api::Plugin;
+
+pub use self::{
+    anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, experiments::Experiments,
+    fake_nitro::FakeNitro, hide_client_mods::HideClientMods, message_logger::MessageLogger,
+    no_blocked_messages::NoBlockedMessages, no_reply_mention::NoReplyMention, no_track::NoTrack,
+    platform_spoof::PlatformSpoof, silent_typing::SilentTyping,
+};
+
+pub fn builtin() -> Vec<Box<dyn Plugin>> {
+    vec![
+        Box::new(NoTrack::default()),
+        Box::new(HideClientMods::default()),
+        Box::new(SilentTyping),
+        Box::new(MessageLogger::default()),
+        Box::new(NoBlockedMessages),
+        Box::new(NoReplyMention),
+        Box::new(ClearUrls),
+        Box::new(FakeNitro::default()),
+        Box::new(AnonymiseFileNames::default()),
+        Box::new(PlatformSpoof::default()),
+        Box::new(Experiments),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn plugin_ids_are_unique_kebab_case() {
+        let plugins = builtin();
+        let ids: HashSet<_> = plugins.iter().map(|plugin| plugin.meta().id).collect();
+
+        assert_eq!(ids.len(), plugins.len());
+        assert!(ids.iter().all(|id| {
+            id.bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+        }));
+    }
+
+    #[test]
+    fn every_plugin_accepts_its_default_settings() {
+        for mut plugin in builtin() {
+            let settings = vibecord_plugin_api::PluginSettings::defaults(plugin.meta().settings);
+
+            plugin.configure(&settings);
+        }
+    }
+}
