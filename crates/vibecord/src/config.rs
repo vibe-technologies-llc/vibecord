@@ -64,10 +64,16 @@ pub struct PhoenixConfig {
     pub args: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct InjectConfig {
     pub enabled: bool,
+}
+
+impl Default for InjectConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -220,6 +226,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(config.version, CURRENT_VERSION);
+        assert!(config.inject.enabled);
         assert_eq!(
             ids(&enabled),
             vec![
@@ -229,6 +236,12 @@ mod tests {
                 "clear-urls"
             ]
         );
+    }
+
+    #[test]
+    fn injection_can_be_turned_off() {
+        assert!(parse("[inject]\n").unwrap().inject.enabled);
+        assert!(!parse("[inject]\nenabled = false\n").unwrap().inject.enabled);
     }
 
     #[test]

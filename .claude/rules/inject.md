@@ -18,7 +18,8 @@ pattern** (`scan::Pattern`, `?` wildcards) rather than trusting an address. At s
 and a hook whose pattern no longer matches uniquely resolves to `NotFound`/`Ambiguous`, `verify` can reject a wrong
 site, installation is wrapped in `catch_unwind`, and the outcome of every hook is written to `inject-status.json`.
 A Phoenix update therefore disables the hooks it broke and leaves the rest — and `vibecord doctor` / `vibecord hooks`
-name exactly which broke. The whole layer is off by default (`[inject] enabled = false`).
+name exactly which broke. The layer is on by default; `[inject] enabled = false` turns it off, and a launch without a client binary
+skips it with a warning.
 
 ## Engine pieces
 

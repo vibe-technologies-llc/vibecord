@@ -16,6 +16,6 @@ paths:
   errors. A `[plugins.<id>]` table for a plugin this build does not have only logs a warning, so configs survive
   plugin removals.
 - `[plugins.<id>]` takes `enabled` plus the plugin's settings; `[phoenix]` takes `executable`, `install_roots` and
-  `args`; `[inject]` takes `enabled` (default `false`, `inject.md`); `[surface]` takes `SurfaceOverrides`.
+  `args`; `[inject]` takes `enabled` (default `true`, `inject.md`); `[surface]` takes `SurfaceOverrides`.
 - Settings are validated by kind (`bool`, `integer` within `min..=max`, `text`, `choice` among `options`) in
   `vibecord-plugin-api/src/settings.rs`; `vibecord plugins` prints each with its kind and default.

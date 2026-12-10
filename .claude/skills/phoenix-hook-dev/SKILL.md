@@ -39,7 +39,7 @@ without confirming it.
 
 ## 4. Confirm live
 
-`[inject] enabled = true`, build the workspace, close Discord, `vibecord run`, then `vibecord hooks` — the hook should
+With `[inject]` on (the default), build the workspace, close Discord, `vibecord run`, then `vibecord hooks` — the hook should
 read `on`. If Phoenix crashes on boot the detour's ABI or a relocated prologue is wrong; narrow by shrinking the
 detour to a pass-through that only calls the original. `VIBECORD_LOG=debug` surfaces the engine's install log.
 

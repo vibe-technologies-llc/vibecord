@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 vibecord is a Vencord-style client mod for **Discord Phoenix**, Discord's native Rust/GPUI client (installed by the
 Discord launcher as `~/.config/discord/phoenix-<version>/`, distribution `phoenix`). Phoenix has no JavaScript layer
 to patch, so vibecord works at two layers. The **network layer** (always on) puts a local TLS-intercepting proxy
-between the client and Discord and runs plugins on REST and gateway traffic. The **injection layer** (`[inject]`, off
-by default) loads an inline-hook engine into the client process for integration the wire cannot reach — entries in
+between the client and Discord and runs plugins on REST and gateway traffic. The **injection layer** (`[inject]`, on by
+default) loads an inline-hook engine into the client process for integration the wire cannot reach — entries in
 Discord's own menus and settings, message decorations, theming. Neither layer depends on any address, offset or
 symbol inside the stripped binary. Linux only for now.
 
@@ -32,7 +32,7 @@ symbol inside the stripped binary. Linux only for now.
 | --- | --- |
 | `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`): config, install discovery, trust bundle, launch loop |
 | `vibecord-surface` | Every Phoenix-specific fact (hosts, gateway query names, compressions) as overridable data |
-| `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (off by default) |
+| `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (on by default) |
 | `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost` |
 | `vibecord-shim` | `cdylib` preloaded into Phoenix; the only `unsafe` FFI lives in `src/interpose.rs` |
 | `vibecord-plugin-api` | The `Plugin` trait, typed events, `Session` model, settings schema |
