@@ -7,7 +7,10 @@ mod gateway;
 mod host;
 mod upstream;
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use tokio::net::TcpListener;
 use tracing::{debug, info};
@@ -15,7 +18,7 @@ use vibecord_surface::Surface;
 
 pub use self::{
     authority::{AuthorityError, CertificateAuthority},
-    codec::GatewayEncoder,
+    codec::{GatewayEncoder, ZlibInflater},
     error::ProxyError,
     gateway::{GatewayPlan, PassthroughReason},
     host::{EnabledPlugin, Inbound, Outbound, PluginHost},
@@ -32,6 +35,7 @@ pub(crate) struct Shared {
     pub upstream: Upstream,
     pub plugins: PluginHost,
     pub surface: Surface,
+    pub upstream_inflate_failed: AtomicBool,
 }
 
 impl Proxy {
@@ -53,6 +57,7 @@ impl Proxy {
                 upstream,
                 plugins,
                 surface,
+                upstream_inflate_failed: AtomicBool::new(false),
             }),
         })
     }

@@ -48,6 +48,12 @@ pub enum ProxyError {
     WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
     #[error("compressing a gateway payload failed")]
     Compress(#[from] flate2::CompressError),
+    #[error("inflating the upstream gateway stream failed")]
+    Inflate(#[from] flate2::DecompressError),
+    #[error("the upstream gateway stream stopped inflating before its sync flush")]
+    InflateStalled,
+    #[error("an inflated gateway payload is not UTF-8")]
+    GatewayPayloadNotUtf8(#[source] std::string::FromUtf8Error),
     #[error("relaying a passthrough connection failed")]
     Relay(#[source] io::Error),
 }

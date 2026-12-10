@@ -24,8 +24,10 @@ use tokio_tungstenite::{
     tungstenite::{Message, handshake::derive_accept_key, protocol::Role},
 };
 use vibecord_plugin_api::{Plugin, PluginSettings};
-use vibecord_proxy::{CertificateAuthority, EnabledPlugin, PluginHost, Proxy, Resolver, Upstream};
-use vibecord_surface::Surface;
+use vibecord_proxy::{
+    CertificateAuthority, EnabledPlugin, GatewayEncoder, PluginHost, Proxy, Resolver, Upstream,
+};
+use vibecord_surface::{Surface, TransportCompression};
 
 #[expect(deprecated, reason = "tests share the proxy's ring provider")]
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
@@ -109,36 +111,34 @@ async fn upstream_service(
     queries: Arc<Mutex<Vec<String>>>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     if let Some(key) = request.headers().get(header::SEC_WEBSOCKET_KEY).cloned() {
-        queries
-            .lock()
-            .await
-            .push(request.uri().query().unwrap_or_default().to_owned());
+        let query = request.uri().query().unwrap_or_default().to_owned();
+        let zlib = query.split('&').any(|pair| pair == "compress=zlib-stream");
+
+        queries.lock().await.push(query);
 
         let upgrade = hyper::upgrade::on(&mut request);
 
         tokio::spawn(async move {
             let socket = TokioIo::new(upgrade.await.unwrap());
             let mut gateway = WebSocketStream::from_raw_socket(socket, Role::Server, None).await;
+            let mut encoder = GatewayEncoder::new(zlib.then_some(TransportCompression::ZlibStream));
 
-            gateway
-                .send(Message::text(
-                    json!({ "op": 0, "t": "MESSAGE_CREATE", "s": 1, "d": { "id": "1", "channel_id": "2", "author": { "id": "3" }, "content": "hey" } })
-                        .to_string(),
-                ))
-                .await
-                .unwrap();
-            gateway
-                .send(Message::text(json!({ "op": 0, "t": "MESSAGE_DELETE", "s": 2, "d": { "id": "1", "channel_id": "2" } }).to_string()))
-                .await
-                .unwrap();
+            for payload in [
+                json!({ "op": 0, "t": "MESSAGE_CREATE", "s": 1, "d": { "id": "1", "channel_id": "2", "author": { "id": "3" }, "content": "hey" } }),
+                json!({ "op": 0, "t": "MESSAGE_DELETE", "s": 2, "d": { "id": "1", "channel_id": "2" } }),
+            ] {
+                gateway
+                    .send(encoder.encode(payload.to_string()).unwrap())
+                    .await
+                    .unwrap();
+            }
 
             if let Some(Ok(Message::Text(identify))) = gateway.next().await {
                 let identify: Value = serde_json::from_str(identify.as_str()).unwrap();
+                let echo = json!({ "op": 0, "t": "ECHO", "s": 3, "d": identify });
 
                 gateway
-                    .send(Message::text(
-                        json!({ "op": 0, "t": "ECHO", "s": 3, "d": identify }).to_string(),
-                    ))
+                    .send(encoder.encode(echo.to_string()).unwrap())
                     .await
                     .unwrap();
             }
@@ -414,7 +414,7 @@ async fn gateway_is_bridged_with_plugins_and_zstd_framing() {
     );
     assert_eq!(
         *upstream.gateway_queries.lock().await,
-        vec!["encoding=json&v=9".to_owned()]
+        vec!["encoding=json&v=9&compress=zlib-stream".to_owned()]
     );
 }
 

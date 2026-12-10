@@ -1,4 +1,7 @@
-use std::{convert::Infallible, sync::Arc};
+use std::{
+    convert::Infallible,
+    sync::{Arc, atomic::Ordering},
+};
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Request, Response, StatusCode, Uri, header, request};
@@ -264,8 +267,12 @@ impl Connection {
         mut request: Request<Incoming>,
         head: RequestHead,
     ) -> Result<Response<ProxyBody>, ProxyError> {
-        let plan =
-            GatewayPlan::for_request(&self.shared.surface, &self.host, head.query.as_deref());
+        let plan = GatewayPlan::for_request(
+            &self.shared.surface,
+            &self.host,
+            head.query.as_deref(),
+            !self.shared.upstream_inflate_failed.load(Ordering::Relaxed),
+        );
 
         debug!(host = %head.host, query = ?head.query, ?plan, "websocket upgrade");
 
@@ -334,9 +341,11 @@ async fn relay(
     let mut upstream = TokioIo::new(upstream);
 
     match plan {
-        GatewayPlan::Bridge { compression, .. } => {
-            gateway::bridge(downstream, upstream, compression, shared).await
-        }
+        GatewayPlan::Bridge {
+            compression,
+            inflate_upstream,
+            ..
+        } => gateway::bridge(downstream, upstream, compression, inflate_upstream, shared).await,
         GatewayPlan::Passthrough(_) => {
             tokio::io::copy_bidirectional(&mut downstream, &mut upstream)
                 .await

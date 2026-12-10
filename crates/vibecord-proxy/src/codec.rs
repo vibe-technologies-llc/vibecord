@@ -1,4 +1,4 @@
-use flate2::{Compress, Compression, FlushCompress};
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
 use tokio_tungstenite::tungstenite::Message;
 use vibecord_surface::TransportCompression;
 
@@ -10,6 +10,7 @@ const ZSTD_WINDOW_LOG_17: u8 = 0x38;
 const ZSTD_MAX_BLOCK: usize = 128 * 1024;
 const ZSTD_RAW_BLOCK: u32 = 0;
 const ZLIB_SYNC_TRAILER: [u8; 4] = [0x00, 0x00, 0xFF, 0xFF];
+const INFLATE_HEADROOM: usize = 32 * 1024;
 
 pub enum GatewayEncoder {
     Plain,
@@ -42,6 +43,65 @@ impl GatewayEncoder {
                 payload.as_bytes(),
             )?)),
         }
+    }
+}
+
+pub struct ZlibInflater {
+    inflate: Decompress,
+    pending: Vec<u8>,
+}
+
+impl Default for ZlibInflater {
+    fn default() -> Self {
+        Self {
+            inflate: Decompress::new(true),
+            pending: Vec::new(),
+        }
+    }
+}
+
+impl ZlibInflater {
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Option<String>, ProxyError> {
+        self.pending.extend_from_slice(chunk);
+
+        if !self.pending.ends_with(&ZLIB_SYNC_TRAILER) {
+            return Ok(None);
+        }
+
+        let mut output = Vec::with_capacity(self.pending.len() * 4);
+        let mut consumed = 0;
+
+        loop {
+            if output.capacity() - output.len() < INFLATE_HEADROOM {
+                output.reserve(self.pending.len().max(INFLATE_HEADROOM) * 2);
+            }
+
+            let in_before = self.inflate.total_in();
+            let out_before = self.inflate.total_out();
+
+            self.inflate.decompress_vec(
+                &self.pending[consumed..],
+                &mut output,
+                FlushDecompress::Sync,
+            )?;
+
+            consumed += usize::try_from(self.inflate.total_in() - in_before)
+                .expect("consumed bytes fit in memory");
+
+            if consumed == self.pending.len() && output.len() < output.capacity() {
+                break;
+            }
+
+            if self.inflate.total_in() == in_before && self.inflate.total_out() == out_before {
+                return Err(ProxyError::InflateStalled);
+            }
+        }
+
+        self.pending.clear();
+
+        String::from_utf8(output)
+            .map(Some)
+            .map_err(ProxyError::GatewayPayloadNotUtf8)
     }
 }
 
@@ -167,6 +227,36 @@ mod tests {
 
             assert_eq!(output, payload.into_bytes());
         }
+    }
+
+    #[test]
+    fn inflater_waits_for_the_sync_flush_and_keeps_its_window() {
+        let mut encoder = GatewayEncoder::new(Some(TransportCompression::ZlibStream));
+        let mut inflater = ZlibInflater::default();
+        let repeated = r#"{"op":0,"t":"MESSAGE_CREATE","d":{"content":"hello"}}"#;
+
+        for payload in [
+            repeated.to_owned(),
+            "z".repeat(400_000),
+            repeated.to_owned(),
+        ] {
+            let chunk = bytes(encoder.encode(payload.clone()).unwrap());
+            let (head, tail) = chunk.split_at(chunk.len() / 2);
+
+            assert_eq!(inflater.push(head).unwrap(), None);
+            assert_eq!(inflater.push(tail).unwrap(), Some(payload));
+        }
+    }
+
+    #[test]
+    fn inflater_rejects_a_corrupt_stream() {
+        let mut inflater = ZlibInflater::default();
+
+        assert!(
+            inflater
+                .push(&[0x78, 0x9C, 0xFF, 0x00, 0x00, 0xFF, 0xFF])
+                .is_err()
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -9,7 +9,7 @@ use tokio_tungstenite::{
 use tracing::{debug, warn};
 use vibecord_surface::{Surface, TransportCompression};
 
-use crate::{GatewayEncoder, Inbound, Outbound, ProxyError, Shared};
+use crate::{GatewayEncoder, Inbound, Outbound, ProxyError, Shared, ZlibInflater};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PassthroughReason {
@@ -22,13 +22,19 @@ pub enum PassthroughReason {
 pub enum GatewayPlan {
     Bridge {
         compression: Option<TransportCompression>,
+        inflate_upstream: bool,
         upstream_query: String,
     },
     Passthrough(PassthroughReason),
 }
 
 impl GatewayPlan {
-    pub fn for_request(surface: &Surface, host: &str, query: Option<&str>) -> Self {
+    pub fn for_request(
+        surface: &Surface,
+        host: &str,
+        query: Option<&str>,
+        compress_upstream: bool,
+    ) -> Self {
         if !surface.is_gateway(host) {
             return Self::Passthrough(PassthroughReason::NotGateway);
         }
@@ -66,7 +72,11 @@ impl GatewayPlan {
             },
         };
 
-        let upstream_query = pairs
+        let inflate_upstream = compress_upstream
+            && surface.compression(&names.upstream_compression)
+                == Some(TransportCompression::ZlibStream);
+
+        let mut upstream_pairs: Vec<String> = pairs
             .iter()
             .filter(|(name, _)| *name != names.compress_param)
             .map(|(name, value)| {
@@ -76,20 +86,50 @@ impl GatewayPlan {
                     format!("{name}={value}")
                 }
             })
-            .collect::<Vec<_>>()
-            .join("&");
+            .collect();
+
+        if inflate_upstream {
+            upstream_pairs.push(format!(
+                "{}={}",
+                names.compress_param, names.upstream_compression
+            ));
+        }
 
         Self::Bridge {
             compression,
-            upstream_query,
+            inflate_upstream,
+            upstream_query: upstream_pairs.join("&"),
         }
     }
+}
+
+async fn forward_inbound<D>(
+    client: &mut WebSocketStream<D>,
+    encoder: &mut GatewayEncoder,
+    shared: &Shared,
+    text: String,
+) -> Result<(), ProxyError>
+where
+    D: AsyncRead + AsyncWrite + Unpin,
+{
+    match shared.plugins.inbound(&text) {
+        Inbound::Unchanged => client.send(encoder.encode(text)?).await?,
+        Inbound::Rewritten(frames) => {
+            for frame in frames {
+                client.feed(encoder.encode(frame)?).await?;
+            }
+            client.flush().await?;
+        }
+    }
+
+    Ok(())
 }
 
 pub async fn bridge<D, U>(
     downstream: D,
     upstream: U,
     compression: Option<TransportCompression>,
+    inflate_upstream: bool,
     shared: Arc<Shared>,
 ) -> Result<(), ProxyError>
 where
@@ -99,24 +139,41 @@ where
     let mut client = WebSocketStream::from_raw_socket(downstream, Role::Server, None).await;
     let mut server = WebSocketStream::from_raw_socket(upstream, Role::Client, None).await;
     let mut encoder = GatewayEncoder::new(compression);
+    let mut inflater = inflate_upstream.then(ZlibInflater::default);
+    let mut wire_bytes = 0_usize;
+    let mut payload_bytes = 0_usize;
 
     loop {
         tokio::select! {
             frame = server.next() => match frame {
                 None => break,
                 Some(frame) => match frame? {
-                    Message::Text(text) => match shared.plugins.inbound(text.as_str()) {
-                        Inbound::Unchanged => client.send(encoder.encode(text.as_str().to_owned())?).await?,
-                        Inbound::Rewritten(frames) => {
-                            for frame in frames {
-                                client.feed(encoder.encode(frame)?).await?;
-                            }
-                            client.flush().await?;
-                        }
-                    },
+                    Message::Text(text) => {
+                        wire_bytes += text.len();
+                        payload_bytes += text.len();
+                        forward_inbound(&mut client, &mut encoder, &shared, text.as_str().to_owned()).await?;
+                    }
                     Message::Binary(bytes) => {
-                        warn!(length = bytes.len(), "gateway sent a binary frame on an uncompressed bridge; forwarding untouched");
-                        client.send(Message::Binary(bytes)).await?;
+                        wire_bytes += bytes.len();
+
+                        let Some(inflater) = inflater.as_mut() else {
+                            warn!(length = bytes.len(), "gateway sent a binary frame on an uncompressed bridge; forwarding untouched");
+                            client.send(Message::Binary(bytes)).await?;
+                            continue;
+                        };
+
+                        match inflater.push(&bytes) {
+                            Ok(None) => {}
+                            Ok(Some(text)) => {
+                                payload_bytes += text.len();
+                                forward_inbound(&mut client, &mut encoder, &shared, text).await?;
+                            }
+                            Err(error) => {
+                                warn!(%error, "inflating the upstream gateway failed; closing so the client reconnects uncompressed");
+                                shared.upstream_inflate_failed.store(true, Ordering::Relaxed);
+                                break;
+                            }
+                        }
                     }
                     Message::Close(close) => {
                         debug!(?close, "gateway closed the connection");
@@ -146,6 +203,8 @@ where
         }
     }
 
+    debug!(wire_bytes, payload_bytes, "gateway bridge closed");
+
     let _ = client.close(None).await;
     let _ = server.close(None).await;
 
@@ -157,11 +216,11 @@ mod tests {
     use super::*;
 
     fn plan(host: &str, query: &str) -> GatewayPlan {
-        GatewayPlan::for_request(&Surface::default(), host, Some(query))
+        GatewayPlan::for_request(&Surface::default(), host, Some(query), true)
     }
 
     #[test]
-    fn json_gateway_is_bridged_without_upstream_compression() {
+    fn json_gateway_is_bridged_with_zlib_upstream() {
         assert_eq!(
             plan(
                 "gateway.discord.gg",
@@ -169,16 +228,42 @@ mod tests {
             ),
             GatewayPlan::Bridge {
                 compression: Some(TransportCompression::ZstdStream),
-                upstream_query: "encoding=json&v=9".into(),
+                inflate_upstream: true,
+                upstream_query: "encoding=json&v=9&compress=zlib-stream".into(),
             }
         );
         assert_eq!(
             plan("gateway-us-east1-b.discord.gg", "v=9&encoding=json"),
             GatewayPlan::Bridge {
                 compression: None,
-                upstream_query: "v=9&encoding=json".into(),
+                inflate_upstream: true,
+                upstream_query: "v=9&encoding=json&compress=zlib-stream".into(),
             }
         );
+    }
+
+    #[test]
+    fn upstream_stays_plain_after_a_failure_or_when_unset() {
+        let surface = Surface::default();
+        let mut unset = Surface::default();
+
+        unset.gateway_query.upstream_compression = String::new();
+
+        for (surface, compress_upstream) in [(&surface, false), (&unset, true)] {
+            assert_eq!(
+                GatewayPlan::for_request(
+                    surface,
+                    "gateway.discord.gg",
+                    Some("encoding=json&v=9&compress=zstd-stream"),
+                    compress_upstream
+                ),
+                GatewayPlan::Bridge {
+                    compression: Some(TransportCompression::ZstdStream),
+                    inflate_upstream: false,
+                    upstream_query: "encoding=json&v=9".into(),
+                }
+            );
+        }
     }
 
     #[test]

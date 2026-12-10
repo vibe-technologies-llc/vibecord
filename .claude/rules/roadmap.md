@@ -1,9 +1,8 @@
 # Roadmap
 
 `docs/ROADMAP.md` is the index of open work and states the entry format: one entry per piece of
-work in one of the files its table lists (`VERIFICATION.md`, `BUGS.md`, `FEATURES.md`,
-`PERFORMANCE.md`, `QUALITY.md`), each opening with a size bracket (`[S]`, `[M: blocked decision]`,
-`[L: blocked <title>]`) and ending in **Done when**.
+work in one of the files its table lists, each opening with a size bracket (`[S]`,
+`[M: blocked decision]`, `[L: blocked <title>]`) and ending in **Done when**.
 
 - A finished entry is deleted in the commit that finishes it, never ticked. What it established
   goes into `CLAUDE.md`, a rules file or the code first; a part still open stays as a rewritten
