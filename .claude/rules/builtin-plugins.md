@@ -13,7 +13,7 @@ depends on in Discord's wire format:
 | NoTrack (`no-track`) | on | `on_request` | Answers `routes::is_telemetry` (`science`/`metrics`/`track`) with 204, and uploads to the surface's crash-report hosts with `200 {}` when `block_crash_reports`, so nothing leaves the machine |
 | HideClientMods (`hide-client-mods`) | on | headers, IDENTIFY, analytics bodies | Forces every field named in `fields` to `false`, recursively, in the base64 `X-Super-Properties` header, IDENTIFY `properties` and analytics events. The `mod-flag` doctor probe watches the same names |
 | SilentTyping (`silent-typing`) | off | `on_request` | Answers `POST channels/*/typing` locally with 204 |
-| MessageLogger (`message-logger`) | on | dispatches | Remembers up to `cache_size` recent messages from `MESSAGE_CREATE`; on `MESSAGE_UPDATE` keeps the old text and appends it as `edited_prefix` lines; replaces `MESSAGE_DELETE` (and the known ids of `MESSAGE_DELETE_BULK`) with a `MESSAGE_UPDATE` tombstone carrying the history and `deleted_marker` |
+| MessageLogger (`message-logger`) | on | dispatches, Apps ▸ Edit History / Remove Deleted | Remembers up to `cache_size` recent messages from `MESSAGE_CREATE`. On `MESSAGE_UPDATE` keeps the old text with the time it was replaced and appends each earlier version as a subtext line (`-# <edited_prefix> old · <t:…:R>`). Replaces `MESSAGE_DELETE` (and the known ids of `MESSAGE_DELETE_BULK`) with a `MESSAGE_UPDATE` tombstone: with `deleted_style = "red"` the text becomes an `ansi` code block coloured red (mentions resolved to names, custom emoji to `:name:`, fences broken with a zero-width space), with `"subtext"` it stays as written; then the history and `-# <deleted_marker> · <t:…:R>`. A kept deletion stays remembered, later updates to it are dropped, and **Remove Deleted** forgets it and sends the client a real `MESSAGE_DELETE`. Older configs that put `-# ` into `deleted_marker`/`edited_prefix` are read without it |
 | NoBlockedMessages (`no-blocked-messages`) | off | dispatches | Drops `MESSAGE_CREATE`/`MESSAGE_UPDATE` whose author is in `Session::blocked_users` |
 | NoReplyMention (`no-reply-mention`) | off | `on_request` | On a message send with a `message_reference`, sets `allowed_mentions.replied_user = false`, adding an `allowed_mentions` that parses users, roles and everyone when the client sent none |
 | ClearURLs (`clear-urls`) | on | `on_request` | Strips tracking parameters from links in sent and edited message content |
@@ -21,6 +21,7 @@ depends on in Discord's wire format:
 | AnonymiseFileNames (`anonymise-file-names`) | off | `on_request` | Renames `attachments[].filename` on message sends, keeping the extension and a `SPOILER_` prefix |
 | PlatformSpoof (`platform-spoof`) | off | IDENTIFY | Rewrites `properties.browser` and `os` to the chosen platform's values |
 | Experiments (`experiments`) | off | READY/USER_UPDATE | Sets the staff bit in the user's `flags` in what the client sees |
+| ViewRaw (`view-raw`) | on | Apps ▸ View Raw / View JSON | Answers with the target message's markdown source in a code block, or its JSON as Discord returns it |
 
 ## Conventions
 
@@ -31,5 +32,7 @@ depends on in Discord's wire format:
   USER_UPDATE user objects go through `routes::user_object`, and NoTrack and HideClientMods share
   `routes::is_telemetry`. A new shared route goes in
   `routes.rs`, not into a second plugin's constants.
+- Markdown helpers shared by plugins (code blocks with broken fences, subtext lines, readable
+  mentions) live in `markdown.rs`.
 - Body rewrites see only JSON message requests today, so messages sent as multipart are missed
   (`docs/BUGS.md`).

@@ -5,8 +5,19 @@ paths:
 
 # The plugin host
 
-`PluginHost` owns the enabled plugins in `vibecord_plugins::builtin()` order, each in a `Slot`
-with its own `Mutex` and a `faulted` flag, plus the shared `Session` behind an `RwLock`.
+`PluginHost` owns every plugin in `vibecord_plugins::builtin()` order as a `HostedPlugin`, each in
+a `Slot` with its own `Mutex`, its current `PluginSettings`, an `enabled` and a `faulted` flag,
+plus the shared `Session` behind an `RwLock`. A slot is active when enabled and not faulted; only
+active slots are asked `wants_*` or run hooks.
+
+- **Runtime control.** `plugins()` / `plugin(id)` report `PluginState`; `set_enabled` flips the
+  flag; `update_setting` validates one value with `PluginSettings::update` and calls `configure`
+  again with the result. Both fail with `ControlError`. The `/vibecord` panel drives them
+  (`app.md`).
+- **Message commands.** `message_commands()` lists the `MessageCommand`s of active plugins and
+  `run_message_command` calls `on_message_command` under the same panic isolation.
+- **Sequence.** `inbound` records the highest gateway `s` it has seen (`last_sequence`), which
+  injected dispatches reuse.
 
 - **Panic isolation.** `Slot::call` runs every hook, `configure` and `wants_*` included, under
   `catch_unwind`. A panic marks the slot faulted, logs it, returns the hook's fallback (forward,
@@ -22,4 +33,4 @@ with its own `Mutex` and a `faulted` flag, plus the shared `Session` behind an `
   compression, then runs command hooks in order; the first `SendFlow::Drop` swallows the command.
 - **REST.** `request_headers`, `request` and `response` run the interested plugins in order. In
   `request` the first `RequestFlow::Respond` answers locally and later plugins do not see it.
-- `enabled()` lists the plugins not faulted, which is what the launch log prints.
+- `enabled()` lists the active plugins, which is what the launch log prints.

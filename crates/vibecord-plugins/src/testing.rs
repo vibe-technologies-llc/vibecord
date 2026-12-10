@@ -1,6 +1,10 @@
 use http::Method;
 use serde_json::Value;
-use vibecord_plugin_api::{HookContext, Plugin, PluginSettings, RequestHead, RestRequest, Session};
+use vibecord_plugin_api::{
+    HookContext, Plugin, PluginSettings, RequestHead, RestRequest, Session, Timestamp,
+};
+
+pub const NOW: Timestamp = Timestamp::from_unix_millis(1_765_400_000_000);
 
 pub fn head(method: Method, path: &str) -> RequestHead {
     RequestHead {
@@ -19,7 +23,7 @@ pub fn request(method: Method, path: &str, body: Value) -> RestRequest {
 }
 
 pub fn context(session: &Session) -> HookContext<'_> {
-    HookContext { session }
+    HookContext { session, now: NOW }
 }
 
 pub fn configured<P: Plugin>(mut plugin: P, overrides: Value) -> P {

@@ -12,6 +12,11 @@ paths:
   current version and only then deserialises. A file without `version` counts as the current version.
 - A change to the stored shape (renamed section, renamed or removed plugin id or setting, changed meaning) bumps
   `CURRENT_VERSION` and adds a migration tested against the older shape. Existing files must keep loading.
+- vibecord writes the file only when the user changes something on the `/vibecord` panel
+  (`settings_file.rs`, `app.md`): one key under `[plugins.<id>]`, comments and layout kept, and
+  never into a file at another version.
+- Every plugin is hosted, on or off; a turned-off plugin whose settings are invalid only warns and
+  starts from its defaults if turned on, so a typo in an unused table never stops a launch.
 - Sections are strict (`deny_unknown_fields`) and plugin settings are validated against their specs, so typos are
   errors. A `[plugins.<id>]` table for a plugin this build does not have only logs a warning, so configs survive
   plugin removals.

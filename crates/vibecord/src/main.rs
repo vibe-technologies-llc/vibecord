@@ -3,6 +3,7 @@ mod doctor;
 mod launch;
 mod paths;
 mod phoenix;
+mod settings_file;
 mod trust;
 
 use std::{error::Error, process::ExitCode};
@@ -96,10 +97,14 @@ fn list_plugins(paths: &Paths) -> Result<(), config::ConfigError> {
                 setting.description
             );
         }
+
+        for command in meta.message_commands {
+            println!("      Apps ▸ {}: {}", command.name, command.description);
+        }
     }
 
     println!(
-        "\nToggle and configure plugins in {}, e.g. [plugins.fake-nitro] enabled = true",
+        "\nToggle and configure plugins with /vibecord inside Discord, or in {}, e.g. [plugins.fake-nitro] enabled = true",
         paths.config_file.display()
     );
 

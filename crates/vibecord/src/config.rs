@@ -7,14 +7,16 @@ use std::{
 use serde::Deserialize;
 use tracing::warn;
 use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError};
-use vibecord_proxy::EnabledPlugin;
+use vibecord_proxy::HostedPlugin;
 use vibecord_surface::SurfaceOverrides;
 
 pub const CURRENT_VERSION: i64 = 1;
 
 const MIGRATIONS: &[fn(&mut toml::Table)] = &[];
 
-const ENABLED_KEY: &str = "enabled";
+pub const VERSION_KEY: &str = "version";
+pub const PLUGINS_KEY: &str = "plugins";
+pub const ENABLED_KEY: &str = "enabled";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -110,7 +112,7 @@ impl Config {
         let mut table: toml::Table = toml::from_str(text).map_err(parse_error)?;
 
         let found = table
-            .get("version")
+            .get(VERSION_KEY)
             .and_then(toml::Value::as_integer)
             .unwrap_or(CURRENT_VERSION);
 
@@ -133,7 +135,7 @@ impl Config {
             migrate(&mut table);
         }
 
-        table.insert("version".into(), toml::Value::Integer(CURRENT_VERSION));
+        table.insert(VERSION_KEY.into(), toml::Value::Integer(CURRENT_VERSION));
 
         toml::Value::Table(table).try_into().map_err(parse_error)
     }
@@ -177,27 +179,37 @@ impl Config {
         })
     }
 
-    pub fn enabled_plugins(
+    pub fn hosted_plugins(
         &self,
         available: Vec<Box<dyn Plugin>>,
-    ) -> Result<Vec<EnabledPlugin>, ConfigError> {
+    ) -> Result<Vec<HostedPlugin>, ConfigError> {
         for id in self.plugins.keys() {
             if !available.iter().any(|plugin| plugin.meta().id == id) {
                 warn!(plugin = %id, "config mentions a plugin this build does not have; ignoring it");
             }
         }
 
-        let mut enabled = Vec::new();
+        let mut hosted = Vec::with_capacity(available.len());
 
         for plugin in available {
-            if self.is_enabled(plugin.as_ref())? {
-                let settings = self.settings_for(plugin.as_ref())?;
+            let enabled = self.is_enabled(plugin.as_ref())?;
+            let settings = match self.settings_for(plugin.as_ref()) {
+                Ok(settings) => settings,
+                Err(error) if !enabled => {
+                    warn!(plugin = plugin.meta().id, error = %error, "a turned-off plugin has invalid settings; it starts with its defaults if turned on");
+                    PluginSettings::defaults(plugin.meta().settings)
+                }
+                Err(error) => return Err(error),
+            };
 
-                enabled.push(EnabledPlugin { plugin, settings });
-            }
+            hosted.push(HostedPlugin {
+                plugin,
+                settings,
+                enabled,
+            });
         }
 
-        Ok(enabled)
+        Ok(hosted)
     }
 }
 
@@ -211,7 +223,15 @@ mod tests {
         Config::parse(Path::new("config.toml"), text)
     }
 
-    fn ids(enabled: &[EnabledPlugin]) -> Vec<&'static str> {
+    fn enabled(config: &Config) -> Result<Vec<HostedPlugin>, ConfigError> {
+        Ok(config
+            .hosted_plugins(vibecord_plugins::builtin(&Surface::default()))?
+            .into_iter()
+            .filter(|hosted| hosted.enabled)
+            .collect())
+    }
+
+    fn ids(enabled: &[HostedPlugin]) -> Vec<&'static str> {
         enabled
             .iter()
             .map(|plugin| plugin.plugin.meta().id)
@@ -221,9 +241,7 @@ mod tests {
     #[test]
     fn empty_config_enables_default_plugins() {
         let config = parse("").unwrap();
-        let enabled = config
-            .enabled_plugins(vibecord_plugins::builtin(&Surface::default()))
-            .unwrap();
+        let enabled = enabled(&config).unwrap();
 
         assert_eq!(config.version, CURRENT_VERSION);
         assert!(config.inject.enabled);
@@ -233,7 +251,8 @@ mod tests {
                 "no-track",
                 "hide-client-mods",
                 "message-logger",
-                "clear-urls"
+                "clear-urls",
+                "view-raw"
             ]
         );
     }
@@ -263,13 +282,17 @@ mod tests {
         )
         .unwrap();
 
-        let enabled = config
-            .enabled_plugins(vibecord_plugins::builtin(&Surface::default()))
-            .unwrap();
+        let enabled = enabled(&config).unwrap();
 
         assert_eq!(
             ids(&enabled),
-            vec!["no-track", "hide-client-mods", "clear-urls", "fake-nitro"]
+            vec![
+                "no-track",
+                "hide-client-mods",
+                "clear-urls",
+                "fake-nitro",
+                "view-raw"
+            ]
         );
         assert_eq!(enabled[3].settings.integer("emoji_size"), 96);
     }
@@ -279,16 +302,32 @@ mod tests {
         let config = parse("[plugins.fake-nitro]\nenabled = true\nemoji_size = 4\n").unwrap();
 
         assert!(matches!(
-            config.enabled_plugins(vibecord_plugins::builtin(&Surface::default())),
+            enabled(&config),
             Err(ConfigError::PluginSettings { plugin, .. }) if plugin == "fake-nitro"
         ));
 
         let config = parse("[plugins.no-track]\nenabled = \"yes\"\n").unwrap();
 
         assert!(matches!(
-            config.enabled_plugins(vibecord_plugins::builtin(&Surface::default())),
+            enabled(&config),
             Err(ConfigError::EnabledNotBoolean { plugin }) if plugin == "no-track"
         ));
+    }
+
+    #[test]
+    fn turned_off_plugins_with_bad_settings_fall_back_to_defaults() {
+        let config = parse("[plugins.fake-nitro]\nemoji_size = 4\n").unwrap();
+
+        let hosted = config
+            .hosted_plugins(vibecord_plugins::builtin(&Surface::default()))
+            .unwrap();
+        let fake_nitro = hosted
+            .iter()
+            .find(|hosted| hosted.plugin.meta().id == "fake-nitro")
+            .unwrap();
+
+        assert!(!fake_nitro.enabled);
+        assert_eq!(fake_nitro.settings.integer("emoji_size"), 48);
     }
 
     #[test]

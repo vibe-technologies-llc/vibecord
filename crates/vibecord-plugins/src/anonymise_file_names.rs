@@ -16,6 +16,7 @@ static META: PluginMeta = PluginMeta {
     description: "Replaces the names of files you upload with random or timestamp names.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    message_commands: &[],
     settings: &[
         SettingSpec {
             key: "method",

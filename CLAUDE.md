@@ -8,9 +8,10 @@ vibecord is a Vencord-style client mod for **Discord Phoenix**, Discord's native
 Discord launcher as `~/.config/discord/phoenix-<version>/`, distribution `phoenix`). Phoenix has no JavaScript layer
 to patch, so vibecord works at two layers. The **network layer** (always on) puts a local TLS-intercepting proxy
 between the client and Discord and runs plugins on REST and gateway traffic. The **injection layer** (`[inject]`, on by
-default) loads an inline-hook engine into the client process for integration the wire cannot reach — entries in
-Discord's own menus and settings, message decorations, theming. Neither layer depends on any address, offset or
-symbol inside the stripped binary. Linux only for now.
+default) loads an inline-hook engine into the client process for integration the wire cannot reach, such as a
+top-level settings entry or theming. vibecord's own settings panel and its context-menu entries ride the network
+layer as a virtual Discord application the proxy answers itself (`/vibecord`, **Apps ▸** on messages). Neither layer
+depends on any address, offset or symbol inside the stripped binary. Linux only for now.
 
 ## How a launch works
 
@@ -30,10 +31,10 @@ symbol inside the stripped binary. Linux only for now.
 
 | Crate | Role |
 | --- | --- |
-| `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`): config, install discovery, trust bundle, launch loop |
+| `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`, `hooks`): config and its panel writer, install discovery, trust bundle, launch loop |
 | `vibecord-surface` | Every Phoenix-specific fact (hosts, gateway query names, compressions) as overridable data |
 | `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (on by default) |
-| `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost` |
+| `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost`, the vibecord application (`app/`) |
 | `vibecord-shim` | `cdylib` preloaded into Phoenix; the only `unsafe` FFI lives in `src/interpose.rs` |
 | `vibecord-plugin-api` | The `Plugin` trait, typed events, `Session` model, settings schema |
 | `vibecord-plugins` | Built-in plugins, registered in `builtin()` in `src/lib.rs` |
@@ -48,8 +49,10 @@ symbol inside the stripped binary. Linux only for now.
 - **Fail open.** Unknown gateway encodings or compressions, non-JSON bodies, unparseable payloads and non-gateway
   WebSockets are relayed untouched. A panicking plugin is disabled for the session and traffic continues.
 - **Every compatibility assumption has a `vibecord doctor` probe.** A new assumption about Phoenix gets a new probe.
-- **Plugins only see typed events** (`Dispatch`, `GatewayCommand`, `RestRequest`, `RestResponse`, `Session`), so
-  transport changes are absorbed in the proxy.
+- **Plugins only see typed events** (`Dispatch`, `GatewayCommand`, `RestRequest`, `RestResponse`, `Session`,
+  `MessageInvocation`), so transport changes are absorbed in the proxy.
+- **The config file is the user's.** vibecord writes it only for a change made on the `/vibecord` panel, one key at a
+  time with comments kept.
 
 ## Commands
 
@@ -85,7 +88,8 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 | `.claude/rules/proxy-authority.md` | The name-constrained CA, leaves and the crypto provider |
 | `.claude/rules/proxy-rest.md` | TLS termination, REST body handling, upgrades, the end-to-end test |
 | `.claude/rules/proxy-gateway.md` | Gateway bridging decisions and the zstd/zlib re-framing |
-| `.claude/rules/plugin-host.md` | Plugin order, panic isolation, gating, session updates |
+| `.claude/rules/plugin-host.md` | Plugin order, panic isolation, gating, session updates, runtime on/off and settings |
+| `.claude/rules/app.md` | The virtual vibecord application: `/vibecord` panel, Apps menu commands, interactions, saving |
 | `.claude/rules/plugins.md` | Writing a plugin: hooks, gating, settings, session, tests |
 | `.claude/rules/builtin-plugins.md` | What each built-in plugin does and the conventions they share |
 | `.claude/rules/inject.md` | The in-client hook engine, its loading gate and what real hooks attach to |

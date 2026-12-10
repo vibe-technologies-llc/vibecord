@@ -3,6 +3,7 @@ mod clear_urls;
 mod experiments;
 mod fake_nitro;
 mod hide_client_mods;
+mod markdown;
 mod message_logger;
 mod no_blocked_messages;
 mod no_reply_mention;
@@ -10,6 +11,7 @@ mod no_track;
 mod platform_spoof;
 mod routes;
 mod silent_typing;
+mod view_raw;
 
 #[cfg(test)]
 mod testing;
@@ -21,7 +23,7 @@ pub use self::{
     anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, experiments::Experiments,
     fake_nitro::FakeNitro, hide_client_mods::HideClientMods, message_logger::MessageLogger,
     no_blocked_messages::NoBlockedMessages, no_reply_mention::NoReplyMention, no_track::NoTrack,
-    platform_spoof::PlatformSpoof, silent_typing::SilentTyping,
+    platform_spoof::PlatformSpoof, silent_typing::SilentTyping, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -37,6 +39,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(AnonymiseFileNames::default()),
         Box::new(PlatformSpoof::default()),
         Box::new(Experiments),
+        Box::new(ViewRaw),
     ]
 }
 

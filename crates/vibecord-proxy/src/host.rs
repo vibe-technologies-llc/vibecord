@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use http::HeaderMap;
@@ -10,22 +10,59 @@ use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use tracing::{error, warn};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta,
-    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow, Session,
+    CommandReply, Dispatch, DispatchFlow, GatewayCommand, HookContext, MessageCommand,
+    MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead,
+    RestRequest, RestResponse, SendFlow, Session, SettingValue, SettingsError,
 };
 
-pub struct EnabledPlugin {
+pub struct HostedPlugin {
     pub plugin: Box<dyn Plugin>,
     pub settings: PluginSettings,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct PluginState {
+    pub meta: &'static PluginMeta,
+    pub enabled: bool,
+    pub faulted: bool,
+    pub settings: PluginSettings,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ControlError {
+    #[error("there is no plugin `{id}`")]
+    UnknownPlugin { id: String },
+    #[error("plugin `{plugin}` refused the setting")]
+    Setting {
+        plugin: &'static str,
+        #[source]
+        source: SettingsError,
+    },
 }
 
 struct Slot {
     meta: &'static PluginMeta,
     plugin: Mutex<Box<dyn Plugin>>,
+    settings: Mutex<PluginSettings>,
+    enabled: AtomicBool,
     faulted: AtomicBool,
 }
 
 impl Slot {
+    fn is_active(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed) && !self.faulted.load(Ordering::Relaxed)
+    }
+
+    fn state(&self) -> PluginState {
+        PluginState {
+            meta: self.meta,
+            enabled: self.enabled.load(Ordering::Relaxed),
+            faulted: self.faulted.load(Ordering::Relaxed),
+            settings: self.settings.lock().clone(),
+        }
+    }
+
     fn call<T>(
         &self,
         hook: &'static str,
@@ -76,42 +113,134 @@ struct Envelope<'a> {
     d: Option<&'a RawValue>,
 }
 
+const NO_SEQUENCE: u64 = 0;
+
 pub struct PluginHost {
     slots: Vec<Slot>,
     session: RwLock<Session>,
+    last_sequence: AtomicU64,
 }
 
 impl PluginHost {
-    pub fn new(plugins: Vec<EnabledPlugin>) -> Self {
+    pub fn new(plugins: Vec<HostedPlugin>) -> Self {
         let slots = plugins
             .into_iter()
-            .map(|EnabledPlugin { plugin, settings }| {
-                let slot = Slot {
-                    meta: plugin.meta(),
-                    plugin: Mutex::new(plugin),
-                    faulted: AtomicBool::new(false),
-                };
+            .map(
+                |HostedPlugin {
+                     plugin,
+                     settings,
+                     enabled,
+                 }| {
+                    let slot = Slot {
+                        meta: plugin.meta(),
+                        plugin: Mutex::new(plugin),
+                        settings: Mutex::new(settings.clone()),
+                        enabled: AtomicBool::new(enabled),
+                        faulted: AtomicBool::new(false),
+                    };
 
-                slot.call("configure", (), |plugin| plugin.configure(&settings));
-                slot
-            })
+                    slot.call("configure", (), |plugin| plugin.configure(&settings));
+                    slot
+                },
+            )
             .collect();
 
         Self {
             slots,
             session: RwLock::new(Session::default()),
+            last_sequence: AtomicU64::new(NO_SEQUENCE),
         }
     }
 
     pub fn enabled(&self) -> impl Iterator<Item = &'static PluginMeta> + '_ {
         self.slots
             .iter()
-            .filter(|slot| !slot.faulted.load(Ordering::Relaxed))
+            .filter(|slot| slot.is_active())
             .map(|slot| slot.meta)
     }
 
     pub fn session(&self) -> Session {
         self.session.read().clone()
+    }
+
+    pub fn last_sequence(&self) -> Option<u64> {
+        Some(self.last_sequence.load(Ordering::Relaxed)).filter(|seq| *seq != NO_SEQUENCE)
+    }
+
+    pub fn plugins(&self) -> Vec<PluginState> {
+        self.slots.iter().map(Slot::state).collect()
+    }
+
+    pub fn plugin(&self, id: &str) -> Result<PluginState, ControlError> {
+        self.slot(id).map(Slot::state)
+    }
+
+    fn slot(&self, id: &str) -> Result<&Slot, ControlError> {
+        self.slots
+            .iter()
+            .find(|slot| slot.meta.id == id)
+            .ok_or_else(|| ControlError::UnknownPlugin { id: id.to_owned() })
+    }
+
+    pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<PluginState, ControlError> {
+        let slot = self.slot(id)?;
+
+        slot.enabled.store(enabled, Ordering::Relaxed);
+
+        Ok(slot.state())
+    }
+
+    pub fn update_setting(
+        &self,
+        id: &str,
+        key: &str,
+        value: &Value,
+    ) -> Result<(PluginState, SettingValue), ControlError> {
+        let slot = self.slot(id)?;
+
+        let (settings, stored) = {
+            let mut settings = slot.settings.lock();
+
+            let stored = settings
+                .update(slot.meta.settings, key, value)
+                .map_err(|source| ControlError::Setting {
+                    plugin: slot.meta.id,
+                    source,
+                })?;
+
+            (settings.clone(), stored)
+        };
+
+        slot.call("configure", (), |plugin| plugin.configure(&settings));
+
+        Ok((slot.state(), stored))
+    }
+
+    pub fn message_commands(&self) -> Vec<(&'static PluginMeta, &'static MessageCommand)> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.is_active())
+            .flat_map(|slot| {
+                slot.meta
+                    .message_commands
+                    .iter()
+                    .map(move |command| (slot.meta, command))
+            })
+            .collect()
+    }
+
+    pub fn run_message_command(
+        &self,
+        plugin: &str,
+        invocation: &MessageInvocation<'_>,
+    ) -> Option<CommandReply> {
+        let slot = self.slot(plugin).ok().filter(|slot| slot.is_active())?;
+        let session = self.session.read();
+        let context = HookContext::new(&session);
+
+        slot.call("on_message_command", None, |plugin| {
+            Some(plugin.on_message_command(context, invocation))
+        })
     }
 
     fn wanting<'a>(
@@ -121,13 +250,17 @@ impl PluginHost {
     ) -> impl Iterator<Item = &'a Slot> + 'a {
         self.slots
             .iter()
-            .filter(move |slot| slot.call(hook, false, |plugin| wants(plugin)))
+            .filter(move |slot| slot.is_active() && slot.call(hook, false, |plugin| wants(plugin)))
     }
 
     pub fn inbound(&self, text: &str) -> Inbound {
         let Ok(envelope) = serde_json::from_str::<Envelope<'_>>(text) else {
             return Inbound::Unchanged;
         };
+
+        if let Some(seq) = envelope.s {
+            self.last_sequence.fetch_max(seq, Ordering::Relaxed);
+        }
 
         let (Opcode::DISPATCH, Some(name)) = (Opcode(envelope.op), envelope.t) else {
             return Inbound::Unchanged;
@@ -138,9 +271,10 @@ impl PluginHost {
             .slots
             .iter()
             .filter(|slot| {
-                slot.call("wants_dispatch", false, |plugin| {
-                    plugin.wants_dispatch(&name)
-                })
+                slot.is_active()
+                    && slot.call("wants_dispatch", false, |plugin| {
+                        plugin.wants_dispatch(&name)
+                    })
             })
             .collect();
 
@@ -171,7 +305,7 @@ impl PluginHost {
         }
 
         let session = self.session.read();
-        let context = HookContext { session: &session };
+        let context = HookContext::new(&session);
         let mut events = vec![event];
 
         for slot in interested {
@@ -234,7 +368,7 @@ impl PluginHost {
         }
 
         let session = self.session.read();
-        let context = HookContext { session: &session };
+        let context = HookContext::new(&session);
 
         for slot in self.wanting("wants_command", |plugin| plugin.wants_command(op)) {
             changed = true;
@@ -259,7 +393,7 @@ impl PluginHost {
 
     pub fn request_headers(&self, head: &RequestHead, headers: &mut HeaderMap) {
         let session = self.session.read();
-        let context = HookContext { session: &session };
+        let context = HookContext::new(&session);
 
         for slot in self.wanting("wants_request_headers", |plugin| {
             plugin.wants_request_headers(head)
@@ -278,7 +412,7 @@ impl PluginHost {
 
     pub fn request(&self, request: &mut RestRequest) -> RequestFlow {
         let session = self.session.read();
-        let context = HookContext { session: &session };
+        let context = HookContext::new(&session);
         let head = request.head.clone();
 
         for slot in self.wanting("wants_request", |plugin| plugin.wants_request(&head)) {
@@ -302,7 +436,7 @@ impl PluginHost {
 
     pub fn response(&self, head: &RequestHead, response: &mut RestResponse) {
         let session = self.session.read();
-        let context = HookContext { session: &session };
+        let context = HookContext::new(&session);
 
         for slot in self.wanting("wants_response", |plugin| plugin.wants_response(head)) {
             slot.call("on_response", (), |plugin| {
@@ -325,6 +459,7 @@ mod tests {
         authors: &[],
         enabled_by_default: true,
         settings: &[],
+        message_commands: &[],
     };
 
     struct Panicky;
@@ -351,9 +486,10 @@ mod tests {
         PluginHost::new(
             plugins
                 .into_iter()
-                .map(|plugin| EnabledPlugin {
+                .map(|plugin| HostedPlugin {
                     settings: PluginSettings::defaults(plugin.meta().settings),
                     plugin,
+                    enabled: true,
                 })
                 .collect(),
         )
@@ -401,7 +537,12 @@ mod tests {
 
         assert_eq!(frame["t"], json!("MESSAGE_UPDATE"));
         assert_eq!(frame["s"], json!(3));
-        assert_eq!(frame["d"]["content"], json!("hey\n-# [deleted]"));
+        assert!(
+            frame["d"]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("```ansi\n\u{1b}[31mhey\u{1b}[0m\n```\n-# 🗑️ Deleted · <t:")
+        );
     }
 
     #[test]
@@ -414,6 +555,60 @@ mod tests {
         assert!(matches!(first, Inbound::Rewritten(ref frames) if frames.len() == 1));
         assert_eq!(second, Inbound::Unchanged);
         assert_eq!(host.enabled().count(), 0);
+    }
+
+    #[test]
+    fn disabled_plugins_sit_out_until_enabled_at_runtime() {
+        let host = PluginHost::new(vec![HostedPlugin {
+            plugin: Box::new(vibecord_plugins::SilentTyping),
+            settings: PluginSettings::default(),
+            enabled: false,
+        }]);
+        let head = RequestHead {
+            method: http::Method::POST,
+            host: "discord.com".into(),
+            path: "/api/v9/channels/1/typing".into(),
+            query: None,
+        };
+
+        assert!(!host.wants_request(&head));
+        assert_eq!(host.enabled().count(), 0);
+
+        let state = host.set_enabled("silent-typing", true).unwrap();
+
+        assert!(state.enabled);
+        assert!(host.wants_request(&head));
+        assert!(matches!(
+            host.set_enabled("nope", true),
+            Err(ControlError::UnknownPlugin { id }) if id == "nope"
+        ));
+    }
+
+    #[test]
+    fn settings_update_reconfigures_the_running_plugin() {
+        let host = host(vec![Box::new(vibecord_plugins::MessageLogger::default())]);
+
+        host.update_setting("message-logger", "log_deletes", &json!(false))
+            .unwrap();
+
+        host.inbound(r#"{"op":0,"t":"MESSAGE_CREATE","s":2,"d":{"id":"1","channel_id":"3","author":{"id":"4"},"content":"hey"}}"#);
+
+        assert_eq!(
+            host.inbound(r#"{"op":0,"t":"MESSAGE_DELETE","s":3,"d":{"id":"1","channel_id":"3"}}"#),
+            Inbound::Unchanged
+        );
+        assert!(matches!(
+            host.update_setting("message-logger", "cache_size", &json!(1)),
+            Err(ControlError::Setting { .. })
+        ));
+        assert_eq!(
+            host.plugin("message-logger")
+                .unwrap()
+                .settings
+                .integer("cache_size"),
+            5000
+        );
+        assert_eq!(host.last_sequence(), Some(3));
     }
 
     #[test]

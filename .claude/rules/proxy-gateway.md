@@ -32,4 +32,5 @@ Downstream the bridge re-frames into whatever the client asked for:
 - No `compress` parameter: `GatewayEncoder::Plain`, text frames as received.
 
 Frames go through `PluginHost::inbound` and `outbound` (`plugin-host.md`) one by one, so a
-replacement or dropped event never reorders the rest.
+replacement or dropped event never reorders the rest. Between them the bridge writes the
+dispatches the vibecord application publishes (`app.md`), with the last real sequence number.

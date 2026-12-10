@@ -84,6 +84,13 @@ fn is_elf(path: &Path) -> bool {
         && magic == ELF_MAGIC
 }
 
+const APP_NEEDLES: &[&[u8]] = &[
+    b"/application-command-index",
+    b"INTERACTION_SUCCESS",
+    b"INTERACTION_MODAL_CREATE",
+];
+const ANSI_NEEDLE: &[u8] = b"ansi-red";
+
 fn probe_binary(
     binary: &Path,
     surface: &Surface,
@@ -126,6 +133,9 @@ fn probe_binary(
         b"hickory-proto",
         b"SSL_CERT_FILE",
     ];
+
+    needles.extend(APP_NEEDLES);
+    needles.push(ANSI_NEEDLE);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -200,6 +210,39 @@ fn probe_binary(
         });
     }
 
+    let missing_app: Vec<String> = APP_NEEDLES
+        .iter()
+        .filter(|needle| !has(needle))
+        .map(|needle| String::from_utf8_lossy(needle).into_owned())
+        .collect();
+
+    findings.push(if missing_app.is_empty() {
+        Finding::new(
+            "app",
+            Verdict::Pass,
+            "client loads the user command index and handles interaction events, so /vibecord and the Apps menu entries can work",
+        )
+    } else {
+        Finding::new(
+            "app",
+            Verdict::Warn,
+            format!(
+                "client no longer mentions {}; the /vibecord panel and plugin entries in the Apps menu may not appear or answer",
+                missing_app.join(", ")
+            ),
+        )
+    });
+
+    findings.push(if has(ANSI_NEEDLE) {
+        Finding::new("ansi", Verdict::Pass, "client carries ANSI colours for code blocks, so MessageLogger can draw deleted messages red")
+    } else {
+        Finding::new(
+            "ansi",
+            Verdict::Warn,
+            "client no longer carries ANSI code-block colours; set `plugins.message-logger.deleted_style = \"subtext\"` if deleted messages show escape codes",
+        )
+    });
+
     findings.push(if known.is_empty() {
         Finding::new(
             "gateway",
@@ -256,7 +299,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
         }
     };
 
-    if let Err(error) = config.enabled_plugins(vibecord_plugins::builtin(&surface)) {
+    if let Err(error) = config.hosted_plugins(vibecord_plugins::builtin(&surface)) {
         findings.push(Finding::new("plugins", Verdict::Fail, format!("{error}")));
     }
 

@@ -1,6 +1,7 @@
 use std::{
     convert::Infallible,
     sync::{Arc, atomic::Ordering},
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -16,17 +17,22 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use rustls::server::Acceptor;
 use serde_json::Value;
-use tokio::{net::TcpStream, sync::Mutex};
+use tokio::{net::TcpStream, sync::Mutex, time::sleep};
 use tokio_rustls::LazyConfigAcceptor;
 use tracing::{debug, warn};
-use vibecord_plugin_api::{RequestFlow, RequestHead, RestRequest, RestResponse, SyntheticResponse};
+use vibecord_plugin_api::{
+    RequestFlow, RequestHead, RestRequest, RestResponse, Snowflake, SyntheticResponse, Timestamp,
+};
 
-use crate::{GatewayPlan, PassthroughReason, ProxyError, Shared, gateway};
+use crate::{App, GatewayPlan, Interaction, PassthroughReason, ProxyError, Shared, gateway};
 
 type ProxyBody = BoxBody<Bytes, hyper::Error>;
 
 const BODY_LIMIT: usize = 16 * 1024 * 1024;
 const JSON: &str = "application/json";
+const INTERACTION_ROUTE_SUFFIX: &str = "/interactions";
+const TARGET_FETCH_WINDOW: u8 = 3;
+const REPLY_DELAY: Duration = Duration::from_millis(60);
 
 pub async fn serve(stream: TcpStream, shared: Arc<Shared>) -> Result<(), ProxyError> {
     let _ = stream.set_nodelay(true);
@@ -146,7 +152,9 @@ impl Connection {
         head: RequestHead,
     ) -> Result<Response<ProxyBody>, ProxyError> {
         let plugins = &self.shared.plugins;
-        let wants_response = plugins.wants_response(&head);
+        let extends_index = App::is_command_index(&head);
+
+        let wants_response = plugins.wants_response(&head) || extends_index;
         let (mut parts, body) = request.into_parts();
 
         debug!(
@@ -158,7 +166,24 @@ impl Connection {
         );
         plugins.request_headers(&head, &mut parts.headers);
 
-        let body = if plugins.wants_request(&head) {
+        let body = if App::is_interaction(&head) {
+            let bytes = Limited::new(body, BODY_LIMIT)
+                .collect()
+                .await
+                .map_err(ProxyError::RequestBody)?
+                .to_bytes();
+            let content_type = parts
+                .headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default();
+
+            if let Some(interaction) = App::recognise(content_type, &bytes) {
+                return Ok(self.answer(&interaction, &parts.headers, &head).await);
+            }
+
+            full(bytes)
+        } else if plugins.wants_request(&head) {
             match self
                 .run_request_hooks(&mut parts, body, head.clone())
                 .await?
@@ -204,6 +229,10 @@ impl Connection {
 
         plugins.response(&head, &mut rewritten);
 
+        if extends_index && let Some(index) = rewritten.body.as_mut() {
+            self.shared.app.extend_index(index, plugins);
+        }
+
         if rewritten == original {
             return Ok(Response::from_parts(parts, full(bytes)));
         }
@@ -217,6 +246,101 @@ impl Connection {
         set_length(&mut parts.headers, bytes.len());
 
         Ok(Response::from_parts(parts, full(bytes)))
+    }
+
+    async fn answer(
+        &self,
+        interaction: &Interaction,
+        headers: &HeaderMap,
+        head: &RequestHead,
+    ) -> Response<ProxyBody> {
+        let target = match App::message_target(interaction) {
+            Some((channel, message)) => self.fetch_message(headers, head, channel, message).await,
+            None => None,
+        };
+
+        debug!(
+            ?interaction,
+            found_target = target.is_some(),
+            "answering a vibecord interaction locally"
+        );
+
+        let events = self.shared.app.respond(
+            interaction,
+            target.as_ref(),
+            &self.shared.plugins,
+            Timestamp::now(),
+        );
+        let shared = Arc::clone(&self.shared);
+
+        tokio::spawn(async move {
+            sleep(REPLY_DELAY).await;
+            shared.app.publish(events);
+        });
+
+        status_only(StatusCode::NO_CONTENT)
+    }
+
+    async fn fetch_message(
+        &self,
+        headers: &HeaderMap,
+        head: &RequestHead,
+        channel: Snowflake,
+        message: Snowflake,
+    ) -> Option<Value> {
+        let prefix = head.path.strip_suffix(INTERACTION_ROUTE_SUFFIX)?;
+        let fetch = RequestHead {
+            method: http::Method::GET,
+            host: head.host.clone(),
+            path: format!("{prefix}/channels/{channel}/messages"),
+            query: Some(format!("around={message}&limit={TARGET_FETCH_WINDOW}")),
+        };
+
+        let mut request = Request::builder()
+            .method(http::Method::GET)
+            .uri(format!(
+                "{}?{}",
+                fetch.path,
+                fetch.query.as_deref().unwrap_or_default()
+            ))
+            .body(full(Bytes::new()))
+            .ok()?;
+
+        for (name, value) in headers {
+            if name != header::CONTENT_TYPE
+                && name != header::CONTENT_LENGTH
+                && name != header::TRANSFER_ENCODING
+            {
+                request.headers_mut().append(name, value.clone());
+            }
+        }
+
+        request.headers_mut().insert(
+            header::ACCEPT_ENCODING,
+            HeaderValue::from_static("identity"),
+        );
+        self.shared
+            .plugins
+            .request_headers(&fetch, request.headers_mut());
+
+        let response = match self.send(request, false).await {
+            Ok(response) if response.status().is_success() => response,
+            Ok(response) => {
+                debug!(status = %response.status(), "fetching the message a command targets was refused");
+                return None;
+            }
+            Err(error) => {
+                debug!(%error, "fetching the message a command targets failed");
+                return None;
+            }
+        };
+
+        let bytes = response.into_body().collect().await.ok()?.to_bytes();
+        let messages: Vec<Value> = serde_json::from_slice(&bytes).ok()?;
+
+        messages
+            .into_iter()
+            .find(|candidate| Snowflake::field(candidate, "id") == Some(message))
     }
 
     async fn run_request_hooks(

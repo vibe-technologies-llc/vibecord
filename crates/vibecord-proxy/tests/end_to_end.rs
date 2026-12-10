@@ -25,7 +25,8 @@ use tokio_tungstenite::{
 };
 use vibecord_plugin_api::{Plugin, PluginSettings};
 use vibecord_proxy::{
-    CertificateAuthority, EnabledPlugin, GatewayEncoder, PluginHost, Proxy, Resolver, Upstream,
+    APPLICATION_ID, CertificateAuthority, GatewayEncoder, HostedPlugin, PluginHost, Proxy,
+    Resolver, SessionOnlySettings, Upstream,
 };
 use vibecord_surface::{Surface, TransportCompression};
 
@@ -163,6 +164,7 @@ async fn upstream_service(
     }
 
     let path = request.uri().path().to_owned();
+    let query = request.uri().query().map(str::to_owned);
     let super_properties = request
         .headers()
         .get("x-super-properties")
@@ -174,7 +176,14 @@ async fn upstream_service(
         "/api/v9/users/@me" => {
             json!({ "id": "3", "username": "tester", "super_properties": super_properties })
         }
+        "/api/v9/channels/2/messages" if body.is_empty() => {
+            assert_eq!(query.as_deref(), Some("around=1&limit=3"));
+            json!([{ "id": "0", "content": "older" }, { "id": "1", "channel_id": "2", "content": "raw *text*" }])
+        }
         "/api/v9/channels/2/messages" => serde_json::from_slice(&body).unwrap(),
+        "/api/v9/users/@me/application-command-index" => {
+            json!({ "applications": [], "application_commands": [], "version": "7" })
+        }
         other => json!({ "unexpected": other }),
     };
 
@@ -185,12 +194,13 @@ async fn upstream_service(
         .unwrap())
 }
 
-fn enabled(plugin: Box<dyn Plugin>, overrides: Value) -> EnabledPlugin {
+fn enabled(plugin: Box<dyn Plugin>, overrides: Value) -> HostedPlugin {
     let raw = overrides.as_object().cloned().unwrap_or_default();
 
-    EnabledPlugin {
+    HostedPlugin {
         settings: PluginSettings::resolve(plugin.meta().settings, &raw).unwrap(),
         plugin,
+        enabled: true,
     }
 }
 
@@ -217,6 +227,7 @@ async fn start_proxy_to(
             json!({}),
         ),
         enabled(Box::new(vibecord_plugins::ClearUrls), json!({})),
+        enabled(Box::new(vibecord_plugins::ViewRaw), json!({})),
         enabled(
             Box::new(vibecord_plugins::PlatformSpoof::default()),
             json!({ "platform": "android" }),
@@ -228,6 +239,7 @@ async fn start_proxy_to(
         authority,
         Upstream::new(roots, Resolver::Fixed(upstream)),
         plugins,
+        Box::new(SessionOnlySettings),
         surface,
     )
     .await
@@ -406,7 +418,12 @@ async fn gateway_is_bridged_with_plugins_and_zstd_framing() {
     assert_eq!(payloads.len(), 3);
     assert_eq!(payloads[0]["t"], json!("MESSAGE_CREATE"));
     assert_eq!(payloads[1]["t"], json!("MESSAGE_UPDATE"));
-    assert_eq!(payloads[1]["d"]["content"], json!("hey\n-# [deleted]"));
+    assert!(
+        payloads[1]["d"]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("```ansi\n\u{1b}[31mhey\u{1b}[0m\n```\n-# 🗑️ Deleted · <t:")
+    );
     assert_eq!(payloads[2]["d"]["d"]["compress"], json!(false));
     assert_eq!(
         payloads[2]["d"]["d"]["properties"]["browser"],
@@ -420,6 +437,92 @@ async fn gateway_is_bridged_with_plugins_and_zstd_framing() {
         *upstream.gateway_queries.lock().await,
         vec!["encoding=json&v=9&compress=zlib-stream".to_owned()]
     );
+}
+
+async fn next_text(gateway: &mut WebSocketStream<TlsStream<TcpStream>>) -> Value {
+    match gateway.next().await.unwrap().unwrap() {
+        Message::Text(text) => serde_json::from_str(text.as_str()).unwrap(),
+        other => panic!("expected a text frame, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn vibecord_app_is_listed_and_answers_over_the_gateway() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = start_proxy(&upstream).await;
+
+    let tls = connect_through(proxy, &authority, "gateway.discord.gg").await;
+    let (mut gateway, _) =
+        tokio_tungstenite::client_async("wss://gateway.discord.gg/?encoding=json&v=9", tls)
+            .await
+            .unwrap();
+
+    assert_eq!(next_text(&mut gateway).await["t"], json!("MESSAGE_CREATE"));
+    assert_eq!(next_text(&mut gateway).await["s"], json!(2));
+
+    let rest = connect_through(proxy, &authority, "discord.com").await;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(rest))
+        .await
+        .unwrap();
+
+    tokio::spawn(connection);
+
+    let (status, _, body) = call(
+        &mut sender,
+        http::Method::GET,
+        "/api/v9/users/@me/application-command-index",
+        None,
+    )
+    .await;
+    let index: Value = serde_json::from_slice(&body).unwrap();
+    let names: Vec<&str> = index["application_commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|command| command["name"].as_str())
+        .collect();
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(index["applications"][0]["id"], APPLICATION_ID.json());
+    assert_eq!(index["version"], json!("7"));
+    assert_eq!(
+        names,
+        vec![
+            "vibecord",
+            "Edit History",
+            "Remove Deleted",
+            "View Raw",
+            "View JSON"
+        ]
+    );
+
+    let (status, _, _) = call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/interactions",
+        Some(json!({
+            "type": 2,
+            "application_id": APPLICATION_ID.json(),
+            "channel_id": "2",
+            "nonce": "42",
+            "data": { "type": 3, "name": "View Raw", "target_id": "1" },
+        })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let created = next_text(&mut gateway).await;
+    let succeeded = next_text(&mut gateway).await;
+    let reply = next_text(&mut gateway).await;
+
+    assert_eq!(created["t"], json!("INTERACTION_CREATE"));
+    assert_eq!(created["s"], json!(2));
+    assert_eq!(created["d"]["nonce"], json!("42"));
+    assert_eq!(succeeded["t"], json!("INTERACTION_SUCCESS"));
+    assert_eq!(reply["t"], json!("MESSAGE_CREATE"));
+    assert_eq!(reply["d"]["flags"], json!(64));
+    assert_eq!(reply["d"]["content"], json!("```\nraw *text*\n```"));
 }
 
 async fn read_head(stream: &mut (impl AsyncReadExt + Unpin)) -> String {

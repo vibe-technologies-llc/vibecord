@@ -1,13 +1,28 @@
 # Verification
 
 Built and tested headless, never seen in the real client. The `live-check` skill covers the launch
-path without Phoenix; a real run is `./target/debug/vibecord run` with Discord closed first.
+path without Phoenix; a real run is `./target/debug/vibecord run` with Discord closed first. Live
+UI checks happen in the user's test server only (never in their DMs).
 
 ## Network layer
 
 - [S] **MessageLogger in the real client.** Phoenix logs in through the proxy and decodes the
   bridged `zstd-stream` (`.claude/rules/surface.md`), but no message has yet been edited or
   deleted in a channel it showed during a vibecord run. Watch one of each happen. **Done when**
-  Phoenix renders the edit history under an edited message and the tombstone in place of a
-  deleted one, and how it draws them (markdown `-#` subtext or raw text) is recorded in
-  `.claude/rules/builtin-plugins.md`.
+  an edited message shows its earlier versions as subtext with a relative time, a deleted one
+  shows red (the `ansi` block renders coloured, not as escape codes) with the deletion note, and
+  what Phoenix drew is recorded in `.claude/rules/builtin-plugins.md`; if `ansi` blocks do not
+  colour, `deleted_style` defaults to `subtext` instead.
+
+## vibecord application
+
+- [M] **`/vibecord` panel and Apps entries in the real client.** Phoenix fetched
+  `users/@me/application-command-index` live and its context menu has **Apps ▸**, but the
+  injected application has not been seen there yet (`.claude/rules/app.md`). Open the picker,
+  run `/vibecord`, use each control (plugin picker, on/off, a toggle, a choice, **Edit values**
+  and its modal), then **Apps ▸ View Raw**, **View JSON**, **Edit History** and **Remove
+  Deleted**. Record in `app.md` what Phoenix needed that the fake upstream did not (body
+  encoding of `POST /interactions`, fields it requires on the injected messages, whether it
+  sends a resolved message). **Done when** each one answers in the client without "The
+  application did not respond", a panel change lands in `config.toml`, and nothing for the
+  vibecord application id reaches Discord.

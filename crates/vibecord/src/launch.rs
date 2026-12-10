@@ -25,6 +25,7 @@ use crate::{
     config::{Config, ConfigError},
     paths::Paths,
     phoenix::{self, LocateError},
+    settings_file::ConfigFileSettings,
     trust::{self, TrustError},
 };
 
@@ -117,7 +118,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         authority.certificate_pem(),
     )?;
 
-    let plugins = PluginHost::new(config.enabled_plugins(vibecord_plugins::builtin(&surface))?);
+    let plugins = PluginHost::new(config.hosted_plugins(vibecord_plugins::builtin(&surface))?);
     let enabled: Vec<&str> = plugins.enabled().map(|meta| meta.id).collect();
 
     let inject_client = config
@@ -141,6 +142,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         authority,
         Upstream::public(Resolver::System),
         plugins,
+        Box::new(ConfigFileSettings::new(paths.config_file.clone())),
         surface.clone(),
     )
     .await?;

@@ -1,8 +1,9 @@
 use http::HeaderMap;
 
 use crate::{
-    Dispatch, GatewayCommand, Opcode, RequestHead, RestRequest, RestResponse, Session, SettingSpec,
-    SyntheticResponse, settings::PluginSettings,
+    CommandReply, Dispatch, GatewayCommand, MessageCommand, MessageInvocation, Opcode, RequestHead,
+    RestRequest, RestResponse, Session, SettingSpec, SyntheticResponse, Timestamp,
+    settings::PluginSettings,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -13,6 +14,7 @@ pub struct PluginMeta {
     pub authors: &'static [&'static str],
     pub enabled_by_default: bool,
     pub settings: &'static [SettingSpec],
+    pub message_commands: &'static [MessageCommand],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +39,16 @@ pub enum RequestFlow {
 #[derive(Clone, Copy, Debug)]
 pub struct HookContext<'a> {
     pub session: &'a Session,
+    pub now: Timestamp,
+}
+
+impl<'a> HookContext<'a> {
+    pub fn new(session: &'a Session) -> Self {
+        Self {
+            session,
+            now: Timestamp::now(),
+        }
+    }
 }
 
 pub trait Plugin: Send + 'static {
@@ -90,5 +102,13 @@ pub trait Plugin: Send + 'static {
         _head: &RequestHead,
         _response: &mut RestResponse,
     ) {
+    }
+
+    fn on_message_command(
+        &mut self,
+        _context: HookContext<'_>,
+        _invocation: &MessageInvocation<'_>,
+    ) -> CommandReply {
+        CommandReply::default()
     }
 }

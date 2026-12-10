@@ -1,3 +1,4 @@
+mod app;
 mod authority;
 mod codec;
 mod crypto;
@@ -18,12 +19,16 @@ use tracing::{debug, info};
 use vibecord_surface::Surface;
 
 pub use self::{
+    app::{
+        APPLICATION_ID, App, Interaction, SessionOnlySettings, SettingsChange, SettingsStore,
+        StoreError,
+    },
     authority::{AuthorityError, CertificateAuthority},
     codec::{GatewayEncoder, ZlibInflater},
     crypto::missing_cpu_features,
     error::ProxyError,
     gateway::{GatewayPlan, PassthroughReason},
-    host::{EnabledPlugin, Inbound, Outbound, PluginHost},
+    host::{ControlError, HostedPlugin, Inbound, Outbound, PluginHost, PluginState},
     upstream::{Resolver, Upstream},
 };
 
@@ -36,6 +41,7 @@ pub(crate) struct Shared {
     pub authority: CertificateAuthority,
     pub upstream: Upstream,
     pub plugins: PluginHost,
+    pub app: App,
     pub surface: Surface,
     pub upstream_inflate_failed: AtomicBool,
 }
@@ -46,6 +52,7 @@ impl Proxy {
         authority: CertificateAuthority,
         upstream: Upstream,
         plugins: PluginHost,
+        settings: Box<dyn SettingsStore>,
         surface: Surface,
     ) -> Result<Self, ProxyError> {
         let listener = TcpListener::bind(address)
@@ -58,6 +65,7 @@ impl Proxy {
                 authority,
                 upstream,
                 plugins,
+                app: App::new(settings),
                 surface,
                 upstream_inflate_failed: AtomicBool::new(false),
             }),

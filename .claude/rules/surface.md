@@ -39,6 +39,12 @@ name constraints.
   Super properties (`X-Super-Properties` header, base64 JSON, and the IDENTIFY `properties`) carry
   `has_client_mods`; analytics events carry `uses_client_mods`. HideClientMods forces both to `false` and the
   `mod-flag` doctor probe warns if the client stops mentioning them.
+- Typing `/` in the composer fetches `GET /api/v9/users/@me/application-command-index`
+  (`applications`, `application_commands`, `version`) and lists user-installed apps' commands
+  with Discord's own picker. The message context menu has an **Apps ▸** submenu for type-3
+  commands. The binary handles `INTERACTION_CREATE`/`SUCCESS`/`FAILURE`/`MODAL_CREATE`, and its
+  theme carries `ansi-*` colours for `ansi` code blocks. The vibecord application builds on all of
+  this (`app.md`); the `app` and `ansi` doctor probes watch it.
 - Install layout: `phoenix-<version>/{Discord, discord-packaging.json, bin/discord-phoenix, lib/discord-phoenix/}`.
   `discord-packaging.json` names the launcher in `runtime_executable`; `phoenix.rs` prefers it and falls back to
   `Discord` then `bin/discord-phoenix`. The newest version directory wins, compared numerically.

@@ -1,0 +1,569 @@
+use serde_json::{Value, json};
+use vibecord_plugin_api::{PluginSettings, SettingKind, SettingSpec, SettingValue, Snowflake};
+
+use crate::PluginState;
+
+const PREFIX: &str = "vibecord";
+const MAX_ROWS: usize = 5;
+const BUTTONS_PER_ROW: usize = 5;
+const MAX_MODAL_INPUTS: usize = 5;
+const MAX_SELECT_OPTIONS: usize = 25;
+const LABEL_LIMIT: usize = 80;
+const MODAL_LABEL_LIMIT: usize = 45;
+const PLACEHOLDER_LIMIT: usize = 100;
+const SUMMARY_LIMIT: usize = 90;
+const PARAGRAPH_THRESHOLD: usize = 60;
+
+const ACTION_ROW: u64 = 1;
+const BUTTON: u64 = 2;
+const STRING_SELECT: u64 = 3;
+const TEXT_INPUT: u64 = 4;
+const PRIMARY: u64 = 1;
+const SECONDARY: u64 = 2;
+const SUCCESS: u64 = 3;
+const DANGER: u64 = 4;
+const SHORT: u64 = 1;
+const PARAGRAPH: u64 = 2;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Home,
+    Open {
+        plugin: String,
+    },
+    SetEnabled {
+        plugin: String,
+        enabled: bool,
+    },
+    Flip {
+        plugin: String,
+        key: String,
+    },
+    Choose {
+        plugin: String,
+        key: String,
+        value: String,
+    },
+    Edit {
+        plugin: String,
+    },
+    Save {
+        plugin: String,
+        panel: Snowflake,
+    },
+}
+
+impl Action {
+    pub fn parse(custom_id: &str, values: &[String]) -> Option<Self> {
+        let mut parts = custom_id.split(':');
+
+        if parts.next()? != PREFIX {
+            return None;
+        }
+
+        let verb = parts.next()?;
+        let mut owned = || parts.next().map(str::to_owned);
+
+        match verb {
+            "home" => Some(Self::Home),
+            "open" => Some(Self::Open {
+                plugin: values.first()?.clone(),
+            }),
+            "enable" => Some(Self::SetEnabled {
+                plugin: owned()?,
+                enabled: owned()? == "on",
+            }),
+            "flip" => Some(Self::Flip {
+                plugin: owned()?,
+                key: owned()?,
+            }),
+            "choose" => Some(Self::Choose {
+                plugin: owned()?,
+                key: owned()?,
+                value: values.first()?.clone(),
+            }),
+            "edit" => Some(Self::Edit { plugin: owned()? }),
+            "save" => Some(Self::Save {
+                plugin: owned()?,
+                panel: owned()?.parse().ok()?,
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    pub content: String,
+    pub components: Vec<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Modal {
+    pub custom_id: String,
+    pub title: String,
+    pub components: Vec<Value>,
+}
+
+pub fn overview(plugins: &[PluginState], notice: Option<&str>) -> Panel {
+    let mut lines = vec![
+        "## vibecord".to_owned(),
+        "-# Pick a plugin to turn it on or off and change its settings. Changes apply at once and are saved to your config.".to_owned(),
+    ];
+
+    lines.extend(plugins.iter().map(|state| {
+        format!(
+            "{} **{}** — {}",
+            status_mark(state),
+            state.meta.name,
+            clip(state.meta.description, SUMMARY_LIMIT)
+        )
+    }));
+
+    push_notice(&mut lines, notice);
+
+    Panel {
+        content: lines.join("\n"),
+        components: vec![picker(plugins, None)],
+    }
+}
+
+pub fn plugin(state: &PluginState, plugins: &[PluginState], notice: Option<&str>) -> Panel {
+    let meta = state.meta;
+    let mut lines = vec![
+        format!("## {} {}", status_mark(state), meta.name),
+        meta.description.to_owned(),
+        format!("**Status:** {}", status_word(state)),
+    ];
+
+    if !meta.settings.is_empty() {
+        lines.push("**Settings**".to_owned());
+        lines.extend(
+            meta.settings
+                .iter()
+                .map(|spec| setting_line(spec, &state.settings)),
+        );
+    }
+
+    let mut rows = vec![picker(plugins, Some(meta.id)), actions(state)];
+    let mut dropped = false;
+
+    let toggles: Vec<Value> = meta
+        .settings
+        .iter()
+        .filter_map(|spec| toggle(meta.id, spec, &state.settings))
+        .collect();
+
+    for chunk in toggles.chunks(BUTTONS_PER_ROW) {
+        if rows.len() < MAX_ROWS {
+            rows.push(row(chunk.to_vec()));
+        } else {
+            dropped = true;
+        }
+    }
+
+    for select in meta
+        .settings
+        .iter()
+        .filter_map(|spec| choice(meta.id, spec, &state.settings))
+    {
+        if rows.len() < MAX_ROWS {
+            rows.push(row(vec![select]));
+        } else {
+            dropped = true;
+        }
+    }
+
+    if dropped {
+        lines
+            .push("-# Some settings do not fit on this panel; set them in config.toml.".to_owned());
+    }
+
+    push_notice(&mut lines, notice);
+
+    Panel {
+        content: lines.join("\n"),
+        components: rows,
+    }
+}
+
+pub fn editor(state: &PluginState, panel: Snowflake) -> Option<Modal> {
+    let meta = state.meta;
+    let inputs: Vec<Value> = meta
+        .settings
+        .iter()
+        .filter(|spec| is_typed_in(spec))
+        .take(MAX_MODAL_INPUTS)
+        .map(|spec| {
+            let current = match state.settings.get(spec.key) {
+                Some(SettingValue::Integer(value)) => value.to_string(),
+                Some(SettingValue::Text(value)) => value.clone(),
+                _ => String::new(),
+            };
+            let label = match spec.kind {
+                SettingKind::Integer { min, max, .. } => {
+                    format!("{} ({min}–{max})", humanize(spec.key))
+                }
+                _ => humanize(spec.key),
+            };
+            let style = if current.chars().count() > PARAGRAPH_THRESHOLD {
+                PARAGRAPH
+            } else {
+                SHORT
+            };
+
+            row(vec![json!({
+                "type": TEXT_INPUT,
+                "custom_id": spec.key,
+                "label": clip(&label, MODAL_LABEL_LIMIT),
+                "style": style,
+                "value": current,
+                "placeholder": clip(spec.description, PLACEHOLDER_LIMIT),
+                "required": false,
+            })])
+        })
+        .collect();
+
+    (!inputs.is_empty()).then(|| Modal {
+        custom_id: format!("{PREFIX}:save:{}:{panel}", meta.id),
+        title: clip(&format!("{} settings", meta.name), MODAL_LABEL_LIMIT),
+        components: inputs,
+    })
+}
+
+pub fn typed_value(spec: &SettingSpec, raw: &str) -> Value {
+    match spec.kind {
+        SettingKind::Integer { .. } => raw
+            .trim()
+            .parse::<i64>()
+            .map_or_else(|_| Value::String(raw.to_owned()), Value::from),
+        _ => Value::String(raw.to_owned()),
+    }
+}
+
+fn is_typed_in(spec: &SettingSpec) -> bool {
+    matches!(
+        spec.kind,
+        SettingKind::Integer { .. } | SettingKind::Text { .. }
+    )
+}
+
+fn status_mark(state: &PluginState) -> &'static str {
+    match (state.faulted, state.enabled) {
+        (true, _) => "🔴",
+        (false, true) => "🟢",
+        (false, false) => "⚫",
+    }
+}
+
+fn status_word(state: &PluginState) -> &'static str {
+    match (state.faulted, state.enabled) {
+        (true, _) => "stopped after a crash; it stays off until Discord restarts",
+        (false, true) => "on",
+        (false, false) => "off",
+    }
+}
+
+fn setting_line(spec: &SettingSpec, settings: &PluginSettings) -> String {
+    let value = match settings.get(spec.key) {
+        Some(SettingValue::Bool(true)) => "**on**".to_owned(),
+        Some(SettingValue::Bool(false)) => "**off**".to_owned(),
+        Some(SettingValue::Integer(value)) => format!("**{value}**"),
+        Some(SettingValue::Text(value)) if value.is_empty() => "*(empty)*".to_owned(),
+        Some(SettingValue::Text(value)) => format!("`{}`", value.replace('`', "ˋ")),
+        None => "*(unset)*".to_owned(),
+    };
+
+    format!("- {}: {value} — {}", humanize(spec.key), spec.description)
+}
+
+fn picker(plugins: &[PluginState], selected: Option<&str>) -> Value {
+    let options: Vec<Value> = plugins
+        .iter()
+        .take(MAX_SELECT_OPTIONS)
+        .map(|state| {
+            json!({
+                "label": clip(state.meta.name, LABEL_LIMIT),
+                "value": state.meta.id,
+                "description": clip(&format!("{} · {}", status_word_short(state), state.meta.description), PLACEHOLDER_LIMIT),
+                "default": selected == Some(state.meta.id),
+            })
+        })
+        .collect();
+
+    row(vec![json!({
+        "type": STRING_SELECT,
+        "custom_id": format!("{PREFIX}:open"),
+        "placeholder": "Choose a plugin",
+        "options": options,
+        "min_values": 1,
+        "max_values": 1,
+    })])
+}
+
+fn status_word_short(state: &PluginState) -> &'static str {
+    match (state.faulted, state.enabled) {
+        (true, _) => "Crashed",
+        (false, true) => "On",
+        (false, false) => "Off",
+    }
+}
+
+fn actions(state: &PluginState) -> Value {
+    let id = state.meta.id;
+    let mut buttons = vec![if state.enabled {
+        button(format!("{PREFIX}:enable:{id}:off"), "Turn off", DANGER)
+    } else {
+        button(format!("{PREFIX}:enable:{id}:on"), "Turn on", SUCCESS)
+    }];
+
+    if state.meta.settings.iter().any(is_typed_in) {
+        buttons.push(button(
+            format!("{PREFIX}:edit:{id}"),
+            "Edit values",
+            PRIMARY,
+        ));
+    }
+
+    buttons.push(button(format!("{PREFIX}:home"), "All plugins", SECONDARY));
+
+    row(buttons)
+}
+
+fn toggle(plugin: &str, spec: &SettingSpec, settings: &PluginSettings) -> Option<Value> {
+    let SettingKind::Bool { .. } = spec.kind else {
+        return None;
+    };
+
+    let on = settings.get(spec.key) == Some(&SettingValue::Bool(true));
+    let label = format!("{}: {}", humanize(spec.key), if on { "on" } else { "off" });
+
+    Some(button(
+        format!("{PREFIX}:flip:{plugin}:{}", spec.key),
+        &label,
+        if on { SUCCESS } else { SECONDARY },
+    ))
+}
+
+fn choice(plugin: &str, spec: &SettingSpec, settings: &PluginSettings) -> Option<Value> {
+    let SettingKind::Choice { options, .. } = spec.kind else {
+        return None;
+    };
+
+    let current = match settings.get(spec.key) {
+        Some(SettingValue::Text(value)) => value.as_str(),
+        _ => "",
+    };
+
+    Some(json!({
+        "type": STRING_SELECT,
+        "custom_id": format!("{PREFIX}:choose:{plugin}:{}", spec.key),
+        "placeholder": clip(&humanize(spec.key), PLACEHOLDER_LIMIT),
+        "options": options.iter().take(MAX_SELECT_OPTIONS).map(|option| json!({
+            "label": clip(&format!("{}: {option}", humanize(spec.key)), LABEL_LIMIT),
+            "value": option,
+            "default": *option == current,
+        })).collect::<Vec<_>>(),
+        "min_values": 1,
+        "max_values": 1,
+    }))
+}
+
+fn button(custom_id: String, label: &str, style: u64) -> Value {
+    json!({
+        "type": BUTTON,
+        "custom_id": custom_id,
+        "label": clip(label, LABEL_LIMIT),
+        "style": style,
+    })
+}
+
+fn row(components: Vec<Value>) -> Value {
+    json!({ "type": ACTION_ROW, "components": components })
+}
+
+fn push_notice(lines: &mut Vec<String>, notice: Option<&str>) {
+    if let Some(notice) = notice {
+        lines.push(format!("> {notice}"));
+    }
+}
+
+fn humanize(key: &str) -> String {
+    let spaced = key.replace(['_', '-'], " ");
+    let mut characters = spaced.chars();
+
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => String::new(),
+    }
+}
+
+pub fn clip(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+
+    let mut clipped: String = text.chars().take(limit.saturating_sub(1)).collect();
+
+    clipped.push('…');
+    clipped
+}
+
+#[cfg(test)]
+mod tests {
+    use vibecord_plugin_api::PluginMeta;
+
+    use super::*;
+
+    static META: PluginMeta = PluginMeta {
+        id: "sample",
+        name: "Sample",
+        description: "Does sample things.",
+        authors: &[],
+        enabled_by_default: true,
+        message_commands: &[],
+        settings: &[
+            SettingSpec {
+                key: "log_edits",
+                description: "Log edits.",
+                kind: SettingKind::Bool { default: true },
+            },
+            SettingSpec {
+                key: "cache_size",
+                description: "Cache size.",
+                kind: SettingKind::Integer {
+                    default: 10,
+                    min: 1,
+                    max: 100,
+                },
+            },
+            SettingSpec {
+                key: "style",
+                description: "Style.",
+                kind: SettingKind::Choice {
+                    default: "red",
+                    options: &["red", "plain"],
+                },
+            },
+        ],
+    };
+
+    fn state(enabled: bool) -> PluginState {
+        PluginState {
+            meta: &META,
+            enabled,
+            faulted: false,
+            settings: PluginSettings::defaults(META.settings),
+        }
+    }
+
+    fn custom_ids(panel: &Panel) -> Vec<String> {
+        panel
+            .components
+            .iter()
+            .flat_map(|row| row["components"].as_array().cloned().unwrap_or_default())
+            .map(|component| {
+                component["custom_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn custom_ids_round_trip_into_actions() {
+        assert_eq!(Action::parse("vibecord:home", &[]), Some(Action::Home));
+        assert_eq!(
+            Action::parse("vibecord:open", &["sample".into()]),
+            Some(Action::Open {
+                plugin: "sample".into()
+            })
+        );
+        assert_eq!(
+            Action::parse("vibecord:enable:sample:off", &[]),
+            Some(Action::SetEnabled {
+                plugin: "sample".into(),
+                enabled: false
+            })
+        );
+        assert_eq!(
+            Action::parse("vibecord:choose:sample:style", &["plain".into()]),
+            Some(Action::Choose {
+                plugin: "sample".into(),
+                key: "style".into(),
+                value: "plain".into()
+            })
+        );
+        assert_eq!(
+            Action::parse("vibecord:save:sample:42", &[]),
+            Some(Action::Save {
+                plugin: "sample".into(),
+                panel: Snowflake(42)
+            })
+        );
+        assert_eq!(Action::parse("other:home", &[]), None);
+        assert_eq!(Action::parse("vibecord:open", &[]), None);
+    }
+
+    #[test]
+    fn plugin_panel_offers_every_kind_of_control() {
+        let states = [state(true)];
+
+        let panel = plugin(&states[0], &states, Some("saved"));
+
+        assert_eq!(
+            custom_ids(&panel),
+            vec![
+                "vibecord:open",
+                "vibecord:enable:sample:off",
+                "vibecord:edit:sample",
+                "vibecord:home",
+                "vibecord:flip:sample:log_edits",
+                "vibecord:choose:sample:style",
+            ]
+        );
+        assert!(panel.content.contains("## 🟢 Sample"));
+        assert!(panel.content.contains("- Cache size: **10** — Cache size."));
+        assert!(panel.content.ends_with("> saved"));
+        assert_eq!(
+            panel.components[0]["components"][0]["options"][0]["default"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn overview_lists_plugins_with_their_state() {
+        let panel = overview(&[state(false)], None);
+
+        assert!(
+            panel
+                .content
+                .contains("⚫ **Sample** — Does sample things.")
+        );
+        assert_eq!(custom_ids(&panel), vec!["vibecord:open"]);
+    }
+
+    #[test]
+    fn editor_holds_typed_settings_only() {
+        let modal = editor(&state(true), Snowflake(9)).unwrap();
+
+        assert_eq!(modal.custom_id, "vibecord:save:sample:9");
+        assert_eq!(modal.components.len(), 1);
+        assert_eq!(
+            modal.components[0]["components"][0]["custom_id"],
+            json!("cache_size")
+        );
+        assert_eq!(modal.components[0]["components"][0]["value"], json!("10"));
+        assert_eq!(
+            modal.components[0]["components"][0]["label"],
+            json!("Cache size (1–100)")
+        );
+    }
+
+    #[test]
+    fn typed_values_follow_the_setting_kind() {
+        assert_eq!(typed_value(&META.settings[1], " 42 "), json!(42));
+        assert_eq!(typed_value(&META.settings[1], "many"), json!("many"));
+    }
+}

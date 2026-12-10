@@ -9,6 +9,7 @@ static META: PluginMeta = PluginMeta {
     description: "Stops the client from telling others that you are typing.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    message_commands: &[],
     settings: &[],
 };
 

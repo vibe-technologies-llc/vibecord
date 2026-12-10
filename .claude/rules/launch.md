@@ -31,9 +31,10 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
 3. Load or create the authority, write `authority.pem`, and write `trust-bundle.pem` as the system
    bundle plus the authority. The system bundle is `$SSL_CERT_FILE` if set, else the first of the
    distribution paths in `SYSTEM_BUNDLES`. Both files are written to a `.tmp` sibling and renamed.
-4. Build the `PluginHost` from the enabled plugins. When `[inject]` is on and a client binary is
+4. Build the `PluginHost` from every plugin, each marked on or off. When `[inject]` is on and a client binary is
    found, delete the old `inject-status.json` so a stale report is never read as this launch's.
-5. Bind the proxy on `127.0.0.1:0` and spawn it.
+5. Bind the proxy on `127.0.0.1:0` with a `ConfigFileSettings` store for panel changes, and
+   spawn it.
 6. Spawn the launcher with `[phoenix] args` then the CLI's extra args, `LD_PRELOAD` = shim
    prepended to any existing value, the `VIBECORD_*` shim variables, `SSL_CERT_FILE` = the bundle,
    and `VIBECORD_INJECT_CLIENT` / `VIBECORD_INJECT_STATUS` only when injecting. `kill_on_drop`.

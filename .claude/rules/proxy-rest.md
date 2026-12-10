@@ -30,6 +30,9 @@ paths:
   for `accept-encoding: identity`. Unchanged bodies are forwarded byte for byte; rewritten ones
   get a fresh `content-length`.
 - `RequestFlow::Respond` answers without opening anything upstream.
+- Two routes belong to the vibecord application (`app.md`): the user command-index response is
+  always buffered and extended, and `POST /interactions` is always buffered so interactions with
+  vibecord are answered locally; other interactions are forwarded byte for byte.
 - WebSocket upgrades to a gateway host go to the bridge (`proxy-gateway.md`); any other upgrade is
   relayed raw.
 - Any failure becomes a `502` for that request; it never takes the connection's other requests

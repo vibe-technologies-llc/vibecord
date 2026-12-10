@@ -1,12 +1,17 @@
 use std::sync::{Arc, atomic::Ordering};
 
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncRead, AsyncWrite};
+use serde_json::json;
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::broadcast::{Receiver, error::RecvError},
+};
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{Message, protocol::Role},
 };
 use tracing::{debug, warn};
+use vibecord_plugin_api::{Dispatch, Opcode};
 use vibecord_surface::{Surface, TransportCompression};
 
 use crate::{GatewayEncoder, Inbound, Outbound, ProxyError, Shared, ZlibInflater};
@@ -125,6 +130,43 @@ where
     Ok(())
 }
 
+async fn inject<D>(
+    client: &mut WebSocketStream<D>,
+    encoder: &mut GatewayEncoder,
+    shared: &Shared,
+    events: Vec<Dispatch>,
+) -> Result<(), ProxyError>
+where
+    D: AsyncRead + AsyncWrite + Unpin,
+{
+    let seq = shared.plugins.last_sequence();
+
+    for event in events {
+        let frame = json!({ "op": Opcode::DISPATCH.0, "t": event.name, "s": seq, "d": event.data });
+
+        client.feed(encoder.encode(frame.to_string())?).await?;
+    }
+
+    client.flush().await?;
+
+    Ok(())
+}
+
+async fn next_injection(feed: &mut Receiver<Vec<Dispatch>>) -> Option<Vec<Dispatch>> {
+    loop {
+        match feed.recv().await {
+            Ok(events) => return Some(events),
+            Err(RecvError::Lagged(skipped)) => {
+                warn!(
+                    skipped,
+                    "dropped vibecord replies the client was too slow to take"
+                );
+            }
+            Err(RecvError::Closed) => return None,
+        }
+    }
+}
+
 pub async fn bridge<D, U>(
     downstream: D,
     upstream: U,
@@ -142,9 +184,13 @@ where
     let mut inflater = inflate_upstream.then(ZlibInflater::default);
     let mut wire_bytes = 0_usize;
     let mut payload_bytes = 0_usize;
+    let mut feed = shared.app.subscribe();
 
     loop {
         tokio::select! {
+            Some(events) = next_injection(&mut feed) => {
+                inject(&mut client, &mut encoder, &shared, events).await?;
+            },
             frame = server.next() => match frame {
                 None => break,
                 Some(frame) => match frame? {

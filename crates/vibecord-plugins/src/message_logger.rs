@@ -2,16 +2,37 @@ use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, SettingKind,
-    SettingSpec, Snowflake,
+    CommandReply, Dispatch, DispatchFlow, HookContext, MessageCommand, MessageInvocation, Plugin,
+    PluginMeta, PluginSettings, SettingKind, SettingSpec, Snowflake, Timestamp, TimestampStyle,
 };
+
+use crate::markdown;
+
+const EDIT_HISTORY: &str = "Edit History";
+const REMOVE_DELETED: &str = "Remove Deleted";
+const RED_STYLE: &str = "red";
+const SUBTEXT_STYLE: &str = "subtext";
+const SUBTEXT_MARK: &str = "-# ";
+const ANSI_RED: &str = "\u{1b}[31m";
+const ANSI_RESET: &str = "\u{1b}[0m";
+const SEPARATOR: &str = " · ";
 
 static META: PluginMeta = PluginMeta {
     id: "message-logger",
     name: "MessageLogger",
-    description: "Keeps deleted messages visible and shows the previous text of edited ones.",
+    description: "Keeps deleted messages visible in red and shows the earlier text of edited ones.",
     authors: &["vibecord"],
     enabled_by_default: true,
+    message_commands: &[
+        MessageCommand {
+            name: EDIT_HISTORY,
+            description: "Lists every version of the message MessageLogger saw.",
+        },
+        MessageCommand {
+            name: REMOVE_DELETED,
+            description: "Removes a deleted message that MessageLogger kept in view.",
+        },
+    ],
     settings: &[
         SettingSpec {
             key: "log_deletes",
@@ -43,25 +64,43 @@ static META: PluginMeta = PluginMeta {
             },
         },
         SettingSpec {
+            key: "deleted_style",
+            description: "How a deleted message is drawn: red text, or unchanged with a note under it.",
+            kind: SettingKind::Choice {
+                default: RED_STYLE,
+                options: &[RED_STYLE, SUBTEXT_STYLE],
+            },
+        },
+        SettingSpec {
             key: "deleted_marker",
-            description: "Line appended to deleted messages.",
+            description: "Note under a deleted message, followed by when it was deleted.",
             kind: SettingKind::Text {
-                default: "-# [deleted]",
+                default: "🗑️ Deleted",
             },
         },
         SettingSpec {
             key: "edited_prefix",
-            description: "Prefix of each line that shows an earlier version.",
-            kind: SettingKind::Text {
-                default: "-# [edited] ",
-            },
+            description: "Mark in front of each earlier version of an edited message.",
+            kind: SettingKind::Text { default: "✏️" },
         },
     ],
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeletedStyle {
+    Red,
+    Subtext,
+}
+
+struct Version {
+    content: String,
+    replaced_at: Timestamp,
+}
+
 struct Remembered {
     message: Value,
-    history: Vec<String>,
+    history: Vec<Version>,
+    deleted_at: Option<Timestamp>,
 }
 
 pub struct MessageLogger {
@@ -70,6 +109,7 @@ pub struct MessageLogger {
     ignore_bots: bool,
     ignore_self: bool,
     capacity: usize,
+    deleted_style: DeletedStyle,
     deleted_marker: String,
     edited_prefix: String,
     messages: HashMap<Snowflake, Remembered>,
@@ -78,17 +118,21 @@ pub struct MessageLogger {
 
 impl Default for MessageLogger {
     fn default() -> Self {
-        Self {
+        let mut logger = Self {
             log_deletes: true,
             log_edits: true,
             ignore_bots: false,
             ignore_self: true,
-            capacity: 5000,
-            deleted_marker: "-# [deleted]".into(),
-            edited_prefix: "-# [edited] ".into(),
+            capacity: 0,
+            deleted_style: DeletedStyle::Red,
+            deleted_marker: String::new(),
+            edited_prefix: String::new(),
             messages: HashMap::new(),
             arrival: VecDeque::new(),
-        }
+        };
+
+        logger.configure(&PluginSettings::defaults(META.settings));
+        logger
     }
 }
 
@@ -112,6 +156,7 @@ impl MessageLogger {
             Remembered {
                 message,
                 history: Vec::new(),
+                deleted_at: None,
             },
         );
 
@@ -133,25 +178,62 @@ impl MessageLogger {
             .unwrap_or_default()
     }
 
-    fn decorate(&self, content: &str, history: &[String], deleted: bool) -> String {
-        let mut lines: Vec<String> = Vec::with_capacity(history.len() + 2);
-
-        if !content.is_empty() {
-            lines.push(content.to_owned());
+    fn history_lines(&self, history: &[Version]) -> Vec<String> {
+        if !self.log_edits {
+            return Vec::new();
         }
 
-        if self.log_edits {
-            lines.extend(
-                history
-                    .iter()
-                    .map(|old| format!("{}{}", self.edited_prefix, old.replace('\n', " "))),
-            );
+        history
+            .iter()
+            .map(|version| {
+                let text = if version.content.trim().is_empty() {
+                    "*(no text)*".to_owned()
+                } else {
+                    version.content.clone()
+                };
+                let stamped = format!(
+                    "{} {text}{SEPARATOR}{}",
+                    self.edited_prefix,
+                    version.replaced_at.markdown(TimestampStyle::Relative)
+                );
+
+                markdown::subtext(stamped.trim_start())
+            })
+            .collect()
+    }
+
+    fn edited(&self, content: &str, history: &[Version]) -> String {
+        let mut lines = vec![content.to_owned()];
+
+        lines.extend(self.history_lines(history));
+        lines.retain(|line| !line.is_empty());
+        lines.join("\n")
+    }
+
+    fn deleted(&self, message: &Value, history: &[Version], deleted_at: Timestamp) -> String {
+        let content = Self::content(message);
+        let mut lines = Vec::new();
+
+        match self.deleted_style {
+            DeletedStyle::Red if !content.trim().is_empty() => {
+                let readable = markdown::readable_mentions(content, message);
+                let red: Vec<String> = markdown::escape_fences(&readable)
+                    .lines()
+                    .map(|line| format!("{ANSI_RED}{line}{ANSI_RESET}"))
+                    .collect();
+
+                lines.push(format!("```ansi\n{}\n```", red.join("\n")));
+            }
+            _ if !content.is_empty() => lines.push(content.to_owned()),
+            _ => {}
         }
 
-        if deleted {
-            lines.push(self.deleted_marker.clone());
-        }
-
+        lines.extend(self.history_lines(history));
+        lines.push(markdown::subtext(&format!(
+            "{}{SEPARATOR}{}",
+            self.deleted_marker,
+            deleted_at.markdown(TimestampStyle::Relative)
+        )));
         lines.join("\n")
     }
 
@@ -165,7 +247,7 @@ impl MessageLogger {
         DispatchFlow::Forward
     }
 
-    fn on_update(&mut self, event: &mut Dispatch) -> DispatchFlow {
+    fn on_update(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
         let Some(id) = Snowflake::field(&event.data, "id") else {
             return DispatchFlow::Forward;
         };
@@ -185,32 +267,49 @@ impl MessageLogger {
             return DispatchFlow::Forward;
         };
 
+        if remembered.deleted_at.is_some() {
+            return DispatchFlow::Drop;
+        }
+
         let old_content = Self::content(&remembered.message).to_owned();
 
-        if log_edits && old_content != new_content && !old_content.is_empty() {
-            remembered.history.push(old_content);
+        if log_edits && old_content != new_content {
+            remembered.history.push(Version {
+                content: old_content,
+                replaced_at: context.now,
+            });
         }
 
         remembered.message = event.data.clone();
 
-        let history = remembered.history.clone();
+        let Some(remembered) = self.messages.get(&id) else {
+            return DispatchFlow::Forward;
+        };
 
-        if log_edits && !history.is_empty() {
-            event.data["content"] = Value::String(self.decorate(&new_content, &history, false));
+        if log_edits && !remembered.history.is_empty() {
+            event.data["content"] = Value::String(self.edited(&new_content, &remembered.history));
         }
 
         DispatchFlow::Forward
     }
 
-    fn tombstone(&mut self, id: Snowflake, seq: Option<u64>, location: &Value) -> Option<Dispatch> {
-        let Remembered {
-            mut message,
-            history,
-        } = self.messages.remove(&id)?;
+    fn tombstone(
+        &mut self,
+        id: Snowflake,
+        seq: Option<u64>,
+        location: &Value,
+        now: Timestamp,
+    ) -> Option<Dispatch> {
+        let remembered = self.messages.get(&id)?;
 
-        let content = self.decorate(Self::content(&message), &history, true);
+        if remembered.deleted_at.is_some() {
+            return None;
+        }
 
-        message["content"] = Value::String(content);
+        let mut message = remembered.message.clone();
+
+        message["content"] =
+            Value::String(self.deleted(&remembered.message, &remembered.history, now));
 
         for key in ["channel_id", "guild_id"] {
             if let Some(value) = location.get(key) {
@@ -218,12 +317,16 @@ impl MessageLogger {
             }
         }
 
+        if let Some(remembered) = self.messages.get_mut(&id) {
+            remembered.deleted_at = Some(now);
+        }
+
         Some(Dispatch::new("MESSAGE_UPDATE", seq, message))
     }
 
-    fn on_delete(&mut self, event: &Dispatch) -> DispatchFlow {
+    fn on_delete(&mut self, context: HookContext<'_>, event: &Dispatch) -> DispatchFlow {
         let tombstone = Snowflake::field(&event.data, "id")
-            .and_then(|id| self.tombstone(id, event.seq, &event.data));
+            .and_then(|id| self.tombstone(id, event.seq, &event.data, context.now));
 
         match tombstone {
             Some(update) => DispatchFlow::Replace(vec![update]),
@@ -231,7 +334,7 @@ impl MessageLogger {
         }
     }
 
-    fn on_delete_bulk(&mut self, event: &Dispatch) -> DispatchFlow {
+    fn on_delete_bulk(&mut self, context: HookContext<'_>, event: &Dispatch) -> DispatchFlow {
         let ids: Vec<Snowflake> = event
             .data
             .get("ids")
@@ -245,9 +348,9 @@ impl MessageLogger {
         let mut forgotten = Vec::new();
 
         for id in ids {
-            match self.tombstone(id, event.seq, &event.data) {
+            match self.tombstone(id, event.seq, &event.data, context.now) {
                 Some(update) => replacements.push(update),
-                None => forgotten.push(Value::String(id.to_string())),
+                None => forgotten.push(id.json()),
             }
         }
 
@@ -264,6 +367,97 @@ impl MessageLogger {
 
         DispatchFlow::Replace(replacements)
     }
+
+    fn history_report(&self, id: Snowflake) -> String {
+        let Some(remembered) = self.messages.get(&id) else {
+            return "MessageLogger has not seen this message change since Discord started."
+                .to_owned();
+        };
+
+        let mut written_at = id.created_at();
+        let mut sections = vec!["**Edit history**".to_owned()];
+
+        for version in &remembered.history {
+            sections.push(Self::version_section(&version.content, written_at));
+            written_at = version.replaced_at;
+        }
+
+        sections.push(Self::version_section(
+            Self::content(&remembered.message),
+            written_at,
+        ));
+
+        if let Some(deleted_at) = remembered.deleted_at {
+            sections.push(format!(
+                "🗑️ Deleted {}",
+                deleted_at.markdown(TimestampStyle::ShortDateTime)
+            ));
+        }
+
+        if remembered.history.is_empty() && remembered.deleted_at.is_none() {
+            sections.push("-# Not edited while MessageLogger watched.".to_owned());
+        }
+
+        sections.join("\n")
+    }
+
+    fn version_section(content: &str, written_at: Timestamp) -> String {
+        let quoted = if content.trim().is_empty() {
+            "> *(no text)*".to_owned()
+        } else {
+            content
+                .lines()
+                .map(|line| format!("> {line}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        format!(
+            "{}\n{quoted}",
+            written_at.markdown(TimestampStyle::ShortDateTime)
+        )
+    }
+
+    fn remove_deleted(&mut self, invocation: &MessageInvocation<'_>) -> CommandReply {
+        let id = invocation.message_id;
+
+        let is_deleted = self
+            .messages
+            .get(&id)
+            .is_some_and(|remembered| remembered.deleted_at.is_some());
+
+        if !is_deleted {
+            return CommandReply::text(
+                "This message was not deleted, so there is nothing to remove.",
+            );
+        }
+
+        self.messages.remove(&id);
+        self.arrival.retain(|kept| *kept != id);
+
+        let mut deletion = json!({
+            "id": id.json(),
+            "channel_id": invocation.channel_id.json(),
+        });
+
+        if let Some(guild) = invocation.guild_id {
+            deletion["guild_id"] = guild.json();
+        }
+
+        CommandReply::text("Removed the deleted message from view.").with_dispatch(Dispatch::new(
+            "MESSAGE_DELETE",
+            None,
+            deletion,
+        ))
+    }
+}
+
+fn without_subtext_mark(text: &str) -> String {
+    text.trim()
+        .strip_prefix(SUBTEXT_MARK.trim_end())
+        .unwrap_or(text.trim())
+        .trim()
+        .to_owned()
 }
 
 impl Plugin for MessageLogger {
@@ -277,8 +471,12 @@ impl Plugin for MessageLogger {
         self.ignore_bots = settings.bool("ignore_bots");
         self.ignore_self = settings.bool("ignore_self");
         self.capacity = usize::try_from(settings.integer("cache_size")).unwrap_or(usize::MAX);
-        self.deleted_marker = settings.text("deleted_marker").to_owned();
-        self.edited_prefix = settings.text("edited_prefix").to_owned();
+        self.deleted_style = match settings.text("deleted_style") {
+            SUBTEXT_STYLE => DeletedStyle::Subtext,
+            _ => DeletedStyle::Red,
+        };
+        self.deleted_marker = without_subtext_mark(settings.text("deleted_marker"));
+        self.edited_prefix = without_subtext_mark(settings.text("edited_prefix"));
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
@@ -292,10 +490,22 @@ impl Plugin for MessageLogger {
     fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
         match event.name.as_str() {
             "MESSAGE_CREATE" => self.on_create(context, event),
-            "MESSAGE_UPDATE" => self.on_update(event),
-            "MESSAGE_DELETE" => self.on_delete(event),
-            "MESSAGE_DELETE_BULK" => self.on_delete_bulk(event),
+            "MESSAGE_UPDATE" => self.on_update(context, event),
+            "MESSAGE_DELETE" => self.on_delete(context, event),
+            "MESSAGE_DELETE_BULK" => self.on_delete_bulk(context, event),
             _ => DispatchFlow::Forward,
+        }
+    }
+
+    fn on_message_command(
+        &mut self,
+        _context: HookContext<'_>,
+        invocation: &MessageInvocation<'_>,
+    ) -> CommandReply {
+        match invocation.command {
+            EDIT_HISTORY => CommandReply::text(self.history_report(invocation.message_id)),
+            REMOVE_DELETED => self.remove_deleted(invocation),
+            _ => CommandReply::default(),
         }
     }
 }
@@ -305,7 +515,9 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{configured, context};
+    use crate::testing::{NOW, configured, context};
+
+    const STAMP: &str = "<t:1765400000:R>";
 
     fn created(id: &str, author: &str, content: &str) -> Dispatch {
         Dispatch::new(
@@ -315,48 +527,110 @@ mod tests {
         )
     }
 
+    fn edit(id: &str, content: &str) -> Dispatch {
+        Dispatch::new(
+            "MESSAGE_UPDATE",
+            Some(2),
+            json!({ "id": id, "channel_id": "50", "content": content }),
+        )
+    }
+
+    fn delete(id: &str) -> Dispatch {
+        Dispatch::new(
+            "MESSAGE_DELETE",
+            Some(3),
+            json!({ "id": id, "channel_id": "50" }),
+        )
+    }
+
     fn logger() -> MessageLogger {
         configured(MessageLogger::default(), json!({}))
     }
 
+    fn replaced(flow: DispatchFlow) -> Vec<Dispatch> {
+        match flow {
+            DispatchFlow::Replace(events) => events,
+            other => panic!("expected a replacement, got {other:?}"),
+        }
+    }
+
+    fn invoke(plugin: &mut MessageLogger, command: &str, id: u64) -> CommandReply {
+        let session = Session::default();
+
+        plugin.on_message_command(
+            context(&session),
+            &MessageInvocation {
+                command,
+                message_id: Snowflake(id),
+                channel_id: Snowflake(50),
+                guild_id: Some(Snowflake(60)),
+                message: None,
+            },
+        )
+    }
+
     #[test]
-    fn deleted_message_becomes_marked_update() {
+    fn deleted_message_turns_red_with_a_timed_note() {
         let session = Session::default();
         let mut plugin = logger();
 
-        plugin.on_dispatch(context(&session), &mut created("1", "9", "hello"));
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "hello\nworld"));
 
-        let mut delete = Dispatch::new(
-            "MESSAGE_DELETE",
-            Some(2),
-            json!({ "id": "1", "channel_id": "50" }),
-        );
-
-        let flow = plugin.on_dispatch(context(&session), &mut delete);
-
-        let DispatchFlow::Replace(events) = flow else {
-            panic!("expected a replacement, got {flow:?}");
-        };
+        let events = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
 
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].name, "MESSAGE_UPDATE");
-        assert_eq!(events[0].seq, Some(2));
-        assert_eq!(events[0].data["content"], json!("hello\n-# [deleted]"));
+        assert_eq!(events[0].seq, Some(3));
+        assert_eq!(
+            events[0].data["content"],
+            json!(format!(
+                "```ansi\n\u{1b}[31mhello\u{1b}[0m\n\u{1b}[31mworld\u{1b}[0m\n```\n-# 🗑️ Deleted · {STAMP}"
+            ))
+        );
         assert_eq!(events[0].data["channel_id"], json!("50"));
+    }
+
+    #[test]
+    fn subtext_style_keeps_the_original_markdown() {
+        let session = Session::default();
+        let mut plugin = configured(
+            MessageLogger::default(),
+            json!({ "deleted_style": "subtext", "deleted_marker": "-# [deleted]" }),
+        );
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "**hey**"));
+
+        let events = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
+
+        assert_eq!(
+            events[0].data["content"],
+            json!(format!("**hey**\n-# [deleted] · {STAMP}"))
+        );
+    }
+
+    #[test]
+    fn red_text_shows_names_instead_of_raw_mentions() {
+        let session = Session::default();
+        let mut plugin = logger();
+        let mut message = created("1", "9", "hi <@5> ```x``` <:wave:7>");
+
+        message.data["mentions"] = json!([{ "id": "5", "username": "kim" }]);
+        plugin.on_dispatch(context(&session), &mut message);
+
+        let events = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
+
+        assert!(events[0].data["content"].as_str().unwrap().starts_with(
+            "```ansi\n\u{1b}[31mhi @kim `\u{200b}``x`\u{200b}`` :wave:\u{1b}[0m\n```"
+        ));
     }
 
     #[test]
     fn unknown_deletions_pass_through() {
         let session = Session::default();
         let mut plugin = logger();
-        let mut delete = Dispatch::new(
-            "MESSAGE_DELETE",
-            Some(2),
-            json!({ "id": "1", "channel_id": "50" }),
-        );
 
         assert_eq!(
-            plugin.on_dispatch(context(&session), &mut delete),
+            plugin.on_dispatch(context(&session), &mut delete("1")),
             DispatchFlow::Forward
         );
     }
@@ -368,30 +642,68 @@ mod tests {
 
         plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
 
-        let mut edit = Dispatch::new(
-            "MESSAGE_UPDATE",
-            Some(2),
-            json!({ "id": "1", "channel_id": "50", "content": "second" }),
+        let mut second = edit("1", "second");
+
+        plugin.on_dispatch(context(&session), &mut second);
+
+        assert_eq!(
+            second.data["content"],
+            json!(format!("second\n-# ✏️ first · {STAMP}"))
         );
 
-        plugin.on_dispatch(context(&session), &mut edit);
+        let mut third = edit("1", "third\nline");
 
-        assert_eq!(edit.data["content"], json!("second\n-# [edited] first"));
+        plugin.on_dispatch(context(&session), &mut third);
 
-        let mut delete = Dispatch::new(
-            "MESSAGE_DELETE",
-            Some(3),
-            json!({ "id": "1", "channel_id": "50" }),
+        assert_eq!(
+            third.data["content"],
+            json!(format!(
+                "third\nline\n-# ✏️ first · {STAMP}\n-# ✏️ second · {STAMP}"
+            ))
         );
 
-        let DispatchFlow::Replace(events) = plugin.on_dispatch(context(&session), &mut delete)
-        else {
-            panic!("expected a replacement");
-        };
+        let events = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
 
         assert_eq!(
             events[0].data["content"],
-            json!("second\n-# [edited] first\n-# [deleted]")
+            json!(format!(
+                "```ansi\n\u{1b}[31mthird\u{1b}[0m\n\u{1b}[31mline\u{1b}[0m\n```\n-# ✏️ first · {STAMP}\n-# ✏️ second · {STAMP}\n-# 🗑️ Deleted · {STAMP}"
+            ))
+        );
+    }
+
+    #[test]
+    fn multi_line_earlier_versions_stay_subtext() {
+        let session = Session::default();
+        let mut plugin = logger();
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "a\nb"));
+
+        let mut update = edit("1", "c");
+
+        plugin.on_dispatch(context(&session), &mut update);
+
+        assert_eq!(
+            update.data["content"],
+            json!(format!("c\n-# ✏️ a\n-# b · {STAMP}"))
+        );
+    }
+
+    #[test]
+    fn unchanged_updates_keep_the_history_visible() {
+        let session = Session::default();
+        let mut plugin = logger();
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
+        plugin.on_dispatch(context(&session), &mut edit("1", "second"));
+
+        let mut unfurl = edit("1", "second");
+
+        plugin.on_dispatch(context(&session), &mut unfurl);
+
+        assert_eq!(
+            unfurl.data["content"],
+            json!(format!("second\n-# ✏️ first · {STAMP}"))
         );
     }
 
@@ -408,9 +720,7 @@ mod tests {
             json!({ "ids": ["1", "2"], "channel_id": "50" }),
         );
 
-        let DispatchFlow::Replace(events) = plugin.on_dispatch(context(&session), &mut bulk) else {
-            panic!("expected a replacement");
-        };
+        let events = replaced(plugin.on_dispatch(context(&session), &mut bulk));
 
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].name, "MESSAGE_UPDATE");
@@ -428,10 +738,8 @@ mod tests {
 
         plugin.on_dispatch(context(&session), &mut created("1", "9", "mine"));
 
-        let mut delete = Dispatch::new("MESSAGE_DELETE", Some(2), json!({ "id": "1" }));
-
         assert_eq!(
-            plugin.on_dispatch(context(&session), &mut delete),
+            plugin.on_dispatch(context(&session), &mut delete("1")),
             DispatchFlow::Forward
         );
     }
@@ -448,5 +756,64 @@ mod tests {
         assert!(!plugin.messages.contains_key(&Snowflake(1)));
         assert!(plugin.messages.contains_key(&Snowflake(101)));
         assert_eq!(plugin.arrival.len(), 100);
+    }
+
+    #[test]
+    fn edit_history_command_lists_every_version() {
+        let session = Session::default();
+        let mut plugin = logger();
+        let id = Snowflake::minted(NOW, 0);
+
+        plugin.on_dispatch(
+            context(&session),
+            &mut created(&id.to_string(), "9", "first"),
+        );
+        plugin.on_dispatch(context(&session), &mut edit(&id.to_string(), "second"));
+
+        assert_eq!(
+            invoke(&mut plugin, EDIT_HISTORY, id.0).content,
+            "**Edit history**\n<t:1765400000:f>\n> first\n<t:1765400000:f>\n> second"
+        );
+        assert!(
+            invoke(&mut plugin, EDIT_HISTORY, 404)
+                .content
+                .starts_with("MessageLogger has not seen")
+        );
+    }
+
+    #[test]
+    fn remove_deleted_takes_the_tombstone_away() {
+        let session = Session::default();
+        let mut plugin = logger();
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "gone"));
+
+        assert!(invoke(&mut plugin, REMOVE_DELETED, 1).dispatches.is_empty());
+
+        plugin.on_dispatch(context(&session), &mut delete("1"));
+
+        let reply = invoke(&mut plugin, REMOVE_DELETED, 1);
+
+        assert_eq!(reply.dispatches.len(), 1);
+        assert_eq!(reply.dispatches[0].name, "MESSAGE_DELETE");
+        assert_eq!(
+            reply.dispatches[0].data,
+            json!({ "id": "1", "channel_id": "50", "guild_id": "60" })
+        );
+        assert!(!plugin.messages.contains_key(&Snowflake(1)));
+    }
+
+    #[test]
+    fn updates_to_a_kept_deletion_are_dropped() {
+        let session = Session::default();
+        let mut plugin = logger();
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "x"));
+        plugin.on_dispatch(context(&session), &mut delete("1"));
+
+        assert_eq!(
+            plugin.on_dispatch(context(&session), &mut edit("1", "y")),
+            DispatchFlow::Drop
+        );
     }
 }

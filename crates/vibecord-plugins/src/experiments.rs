@@ -11,6 +11,7 @@ static META: PluginMeta = PluginMeta {
     description: "Marks your account as staff on this client only, unlocking the client's staff-gated experiment and developer tooling.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    message_commands: &[],
     settings: &[],
 };
 

@@ -35,6 +35,7 @@ const BLOCKED_RELATIONSHIP: u64 = 2;
 #[derive(Clone, Debug, Default)]
 pub struct Session {
     pub user_id: Option<Snowflake>,
+    pub user: Option<Value>,
     pub premium: PremiumType,
     pub user_flags: u64,
     pub blocked_users: HashSet<Snowflake>,
@@ -124,6 +125,7 @@ impl Session {
     fn observe_user(&mut self, user: &Value) {
         if let Some(id) = Snowflake::field(user, "id") {
             self.user_id = Some(id);
+            self.user = Some(user.clone());
         }
 
         if let Some(code) = user.get("premium_type").and_then(Value::as_u64) {

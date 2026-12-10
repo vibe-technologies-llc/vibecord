@@ -29,9 +29,17 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   host change is a `[surface]` override instead of a rebuild.
 - **Routes:** `RequestHead::matches(&Method, &["channels", "*", "messages"])` matches the API route with the
   `/api/v<n>` prefix stripped; `crates/vibecord-plugins/src/routes.rs` collects shared route predicates.
+- **Context-menu entries:** `PluginMeta::message_commands` lists `MessageCommand`s (name ≤ 32
+  characters); the vibecord application shows them under **Apps ▸** on every message
+  (`app.md`). `on_message_command` gets a `MessageInvocation` with the target message as
+  Discord has it (`None` once deleted) and returns a `CommandReply`: ephemeral markdown, plus
+  dispatches to push to the client (MessageLogger's **Remove Deleted** sends `MESSAGE_DELETE`).
+- **Time:** `HookContext::now` is the moment the host called the hook; tests use
+  `testing::NOW`. `Timestamp::markdown` renders Discord's `<t:…>` markup, which the client shows
+  in the user's own time zone.
 - **Settings:** declare a `SettingSpec` per key; `configure` receives validated values and reads them with
   `settings.bool/integer/text(key)`. Reading an undeclared key panics, which disables the plugin.
-- **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `request(..)`, `head(..)` and `context(..)`.
+- **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `request(..)`, `head(..)`, `context(..)` and `NOW`.
   `lib.rs` tests check that ids are unique kebab-case and that every plugin accepts its defaults.
 
 Renaming or removing a plugin id or setting key breaks existing configs (unknown settings are errors): it needs a

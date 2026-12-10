@@ -10,6 +10,7 @@ static META: PluginMeta = PluginMeta {
     description: "Reports a different platform when connecting, changing the device indicator others see.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    message_commands: &[],
     settings: &[SettingSpec {
         key: "platform",
         description: "Platform to present as.",

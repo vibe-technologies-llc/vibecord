@@ -56,6 +56,16 @@ pub enum SettingValue {
     Text(String),
 }
 
+impl SettingValue {
+    pub fn to_json(&self) -> Value {
+        match self {
+            Self::Bool(value) => Value::Bool(*value),
+            Self::Integer(value) => Value::from(*value),
+            Self::Text(value) => Value::String(value.clone()),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsError {
     #[error("unknown setting `{key}`")]
@@ -116,6 +126,25 @@ impl PluginSettings {
         }
 
         Ok(settings)
+    }
+
+    pub fn update(
+        &mut self,
+        specs: &'static [SettingSpec],
+        key: &str,
+        value: &Value,
+    ) -> Result<SettingValue, SettingsError> {
+        let spec = specs.iter().find(|spec| spec.key == key).ok_or_else(|| {
+            SettingsError::UnknownSetting {
+                key: key.to_owned(),
+            }
+        })?;
+
+        let validated = Self::validate(spec, value)?;
+
+        self.values.insert(spec.key, validated.clone());
+
+        Ok(validated)
     }
 
     fn validate(spec: &SettingSpec, value: &Value) -> Result<SettingValue, SettingsError> {
@@ -244,6 +273,26 @@ mod tests {
         assert!(!settings.bool("enabled_thing"));
         assert_eq!(settings.integer("size"), 50);
         assert_eq!(settings.text("mode"), "b");
+    }
+
+    #[test]
+    fn update_validates_and_replaces_one_value() {
+        let mut settings = PluginSettings::defaults(SPECS);
+
+        assert_eq!(
+            settings.update(SPECS, "size", &json!(42)),
+            Ok(SettingValue::Integer(42))
+        );
+        assert_eq!(settings.integer("size"), 42);
+        assert!(matches!(
+            settings.update(SPECS, "size", &json!(0)),
+            Err(SettingsError::OutOfRange { value: 0, .. })
+        ));
+        assert_eq!(settings.integer("size"), 42);
+        assert!(matches!(
+            settings.update(SPECS, "nope", &json!(true)),
+            Err(SettingsError::UnknownSetting { .. })
+        ));
     }
 
     #[test]

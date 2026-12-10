@@ -3,20 +3,23 @@
 ## In-client integration
 
 - [L] **First concrete in-client hooks.** `hooks::builtin()` in `vibecord-inject` holds only the
-  `mutex-probe` diagnostic. Author real hooks with the `phoenix-hook-dev` skill: a vibecord entry
-  in the settings sidebar (anchor `discord-desktop/src/nav/settings/user/footer.rs`) and message
-  context-menu items (anchor `discord-desktop-chat/src/chat/context_menu.rs`). They attach to
-  Phoenix's own GPUI render and menu functions located by pattern, since FreeType and libc
-  pthread symbols are off the hot path (`.claude/rules/inject.md`); a hot hook uses
-  `InlineHook::install_with` so the trampoline is set before the patch. Each target needs live
-  iteration against the client. **Done when** both hooks resolve uniquely and install on the
+  `mutex-probe` diagnostic. vibecord's settings panel and its message context-menu entries now
+  ride the network layer (`/vibecord` and **Apps ▸**, `.claude/rules/app.md`); what still needs
+  code inside Phoenix is placement Discord's own UI does not offer an application: a top-level
+  vibecord entry in the settings sidebar (anchor `discord-desktop/src/nav/settings/user/footer.rs`)
+  that opens the same panel, and entries at the top level of the message menu (anchor
+  `discord-desktop-chat/src/chat/context_menu.rs`). Author them with the `phoenix-hook-dev`
+  skill against Phoenix's own GPUI render and menu functions located by pattern, since FreeType
+  and libc pthread symbols are off the hot path (`.claude/rules/inject.md`); a hot hook uses
+  `InlineHook::install_with`. **Done when** both hooks resolve uniquely and install on the
   current Phoenix (`vibecord hooks` shows them on), their detours run while the UI is used, and
   `mutex-probe` is gone from `builtin()`.
-- [L: blocked First concrete in-client hooks] **GPUI panels and theming.** Once a hook runs inside
-  a render path, build vibecord's panels and message decorations as GPUI elements and read
-  Discord's design tokens, confirming each struct layout live before relying on it and keeping
-  layouts out of fixed offsets (`.claude/rules/inject.md`). **Done when** the settings entry opens
-  a vibecord panel listing the plugins and their state, drawn in Discord's colours.
+- [L: blocked First concrete in-client hooks] **GPUI theming and message decorations.** Once a
+  hook runs inside a render path, draw decorations the wire cannot express (MessageLogger's red
+  is an `ansi` code block today, so deleted text loses its formatting) and read Discord's design
+  tokens, confirming each struct layout live before relying on it and keeping layouts out of
+  fixed offsets (`.claude/rules/inject.md`). **Done when** a deleted message keeps its markdown
+  and is tinted with Discord's danger colour by an in-client hook.
 
 ## Platforms
 
