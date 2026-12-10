@@ -572,10 +572,7 @@ fn settings_command(plugins: &[PluginState]) -> Value {
 }
 
 fn message_command(id: Snowflake, command: &MessageCommand) -> Value {
-    let mut entry = command_base(id, MESSAGE_TARGET, command.name);
-
-    entry["description"] = json!("");
-    entry
+    command_base(id, MESSAGE_TARGET, command.name)
 }
 
 fn catalog(plugins: &[PluginState]) -> Vec<(Snowflake, &PluginState, &'static MessageCommand)> {

@@ -113,6 +113,11 @@ fn command_index_gains_the_app_and_its_commands() {
     );
     assert_eq!(index["application_commands"][1]["name"], json!("Echo It"));
     assert_eq!(index["application_commands"][1]["type"], json!(3));
+    assert!(
+        index["application_commands"][1]
+            .get("description")
+            .is_none()
+    );
     assert_eq!(index["version"], json!("9"));
 
     host.set_enabled("echo", false).unwrap();
