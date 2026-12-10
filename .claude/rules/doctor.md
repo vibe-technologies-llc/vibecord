@@ -1,0 +1,33 @@
+---
+paths:
+  - crates/vibecord/src/doctor.rs
+---
+
+# `vibecord doctor`
+
+Every compatibility assumption vibecord makes about Phoenix has a probe here, so an update that
+breaks one is named instead of surfacing as a silent failure. `doctor` never launches or touches
+the running client; it reads the config, the install and the client binary on disk.
+
+Each probe yields a `Finding` with a `Verdict`: `Pass`, `Warn` (vibecord still runs but something
+degrades, such as a gateway relayed without plugins) or `Fail` (a launch cannot work). Any `Fail`
+makes the command exit non-zero. A probe that cannot read what it checks never passes.
+
+| Probe | Checks |
+|---|---|
+| `config`, `plugins`, `surface` | The config parses, every plugin accepts its settings, the `[surface]` overrides are valid |
+| `system-roots`, `shim` | A system CA bundle exists to build the trust bundle on; the shim is where `paths.rs` expects it |
+| `install`, `running` | A Phoenix install is found; it is not already running (warn) |
+| `binary` | An ELF client binary exists under the install's `bin/` and can be read |
+| `preload` | The client is not setuid/setgid, so the loader honours `LD_PRELOAD` |
+| `dns` | It imports `getaddrinfo` and `connect` from libc; warns if it also carries `hickory-proto` |
+| `trust` | It mentions `SSL_CERT_FILE`, so the per-launch bundle is read |
+| `mod-flag` | It still names the fields HideClientMods scrubs (taken from that plugin's configured `fields`) |
+| `gateway` | It mentions at least one of the surface's gateway compressions |
+| `inject`, `hook` | With `[inject]` on: the last launch's status report, and one warning per hook that did not install |
+
+Binary probes stream the file in chunks and look for byte needles, carrying the overlap so a needle
+split across a chunk boundary is still found (`scan_finds_needles_across_chunk_boundaries`).
+
+A new assumption gets a new probe in the same change. Its detail line says what broke and, where
+the user can fix it without a rebuild, which config key does it.

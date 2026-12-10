@@ -62,6 +62,7 @@ cargo clippy --workspace --all-targets
 rust-formatter .                   # never cargo fmt
 ./target/debug/vibecord doctor     # checks the installed Phoenix against every assumption
 ./target/debug/vibecord plugins    # lists plugins, state and settings
+./target/debug/vibecord hooks      # in-client hooks and whether each installed at the last launch
 ./target/debug/vibecord run -- <phoenix args>
 ```
 
@@ -71,12 +72,27 @@ rust-formatter .                   # never cargo fmt
 
 | File | Covers |
 | --- | --- |
+| `.claude/rules/style.md` | Comments, layout, imports, edition, sync primitives, where `unsafe` lives, lints (always loaded) |
+| `.claude/rules/errors.md` | Error enums, sources and `Display`, what may stop a launch (always loaded) |
+| `.claude/rules/roadmap.md` | How `docs/ROADMAP.md` and its lists are kept (always loaded) |
+| `.claude/rules/dependencies.md` | Workspace dependencies, versions, features, pure-Rust choices |
+| `.claude/rules/launch.md` | The CLI commands, paths, trust bundle and the launch loop |
+| `.claude/rules/config.md` | Config versioning, migrations, sections and strictness |
 | `.claude/rules/surface.md` | What Phoenix was observed to do, where that knowledge lives, how overrides work |
-| `.claude/rules/proxy.md` | TLS interception, REST body handling, gateway bridging and framing, the authority |
+| `.claude/rules/doctor.md` | The `vibecord doctor` probes and their verdicts |
 | `.claude/rules/shim.md` | The preload contract: sentinel scheme, environment, install-root gate |
+| `.claude/rules/proxy-authority.md` | The name-constrained CA, leaves and the crypto provider |
+| `.claude/rules/proxy-rest.md` | TLS termination, REST body handling, upgrades, the end-to-end test |
+| `.claude/rules/proxy-gateway.md` | Gateway bridging decisions and the zstd/zlib re-framing |
+| `.claude/rules/plugin-host.md` | Plugin order, panic isolation, gating, session updates |
 | `.claude/rules/plugins.md` | Writing a plugin: hooks, gating, settings, session, tests |
-| `.claude/rules/config.md` | Config versioning, migrations and strictness |
+| `.claude/rules/builtin-plugins.md` | What each built-in plugin does and the conventions they share |
+| `.claude/rules/inject.md` | The in-client hook engine, its loading gate and what real hooks attach to |
+
+| Skill | Use |
+| --- | --- |
 | `.claude/skills/phoenix-update/` | Procedure when a Phoenix update breaks something |
 | `.claude/skills/live-check/` | Exercising the real launch path without restarting the user's Discord |
+| `.claude/skills/phoenix-hook-dev/` | Authoring or repairing an in-client hook against the running client |
 
-Open work is in `ROADMAP.md`.
+Open work is in `docs/ROADMAP.md`, an index of the lists under `docs/`.

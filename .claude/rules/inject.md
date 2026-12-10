@@ -40,25 +40,23 @@ The shim's `boot.rs` registers an `.init_array` constructor that calls `vibecord
 which inherit `LD_PRELOAD`, never inject. `init()` is a no-op unless `VIBECORD_INJECT_STATUS` is set. The launcher
 sets both only when `[inject]` is enabled and a client binary was found.
 
-## Status
+## What a real hook attaches to
 
-The engine is complete, tested (including a live self-hook in the test process), and **proven live**: it has inline-
-hooked functions inside the running Phoenix client (both an exported symbol in the main image and `pthread_mutex_lock`
-in libc), the client booted, logged in and rendered its real UI with the patches in place, the detour executed, and
-the hooks restored on exit. `vibecord hooks` reported them installed.
+The engine has inline-hooked functions inside the running client (Phoenix 2.0.101321) with the
+client healthy and the hooks restored on exit, so the mechanism is not in question; what is open
+is the targets (`docs/FEATURES.md`). `hooks::builtin()` holds only `mutex-probe`, a diagnostic
+that counts `pthread_mutex_lock` calls to prove a hot hook runs; it is not a feature.
 
-`hooks::builtin()` currently holds only `mutex-probe`, a diagnostic that counts `pthread_mutex_lock` to confirm a hot
-hook runs. It is not a feature; replace it with real hooks.
+Two facts from the live runs steer the targets:
 
-Findings from the live runs (Phoenix 2.0.101321), both of which steer where real hooks attach:
-
-- **FreeType is cold.** The client exports and links FreeType (`FT_Get_Char_Index`, `FT_Load_Glyph`,
-  `FT_Get_Advance`, `FT_Get_First_Char`) but calls none of them while rendering — all four counters stayed at 0 while
-  the real UI drew. GPUI shapes and rasterizes with Rust crates (`harfrust`, `read-fonts`, `swash`). Do not target
+- **FreeType is cold.** The client exports and links FreeType (`FT_Get_Char_Index`,
+  `FT_Load_Glyph`, `FT_Get_Advance`, `FT_Get_First_Char`) but calls none of them while rendering.
+  GPUI shapes and rasterizes with Rust crates (`harfrust`, `read-fonts`, `swash`). Never target
   FreeType for render-path work.
-- **Locking is futex-based.** `pthread_mutex_lock` is hit only a handful of times (C-library init), because the Rust
-  sync primitives (`parking_lot`, `std`) use futex syscalls directly. Hot Rust paths are not reachable through libc
-  pthread symbols.
+- **Locking is futex-based.** `pthread_mutex_lock` is hit only during C-library init, because
+  `parking_lot` and `std` locks use futex syscalls directly. Hot Rust paths are not reachable
+  through libc pthread symbols.
 
-So the real UI hooks must attach to Phoenix's own GPUI render/paint/menu functions, located by pattern
-(`phoenix-hook-dev`). The exported-symbol and libc routes only serve diagnostics.
+So UI hooks attach to Phoenix's own GPUI render, paint and menu functions, located by pattern with
+the `phoenix-hook-dev` skill; exported-symbol and libc routes serve only diagnostics. A hook on a
+hot path uses `InlineHook::install_with`, which sets the trampoline before the patch goes live.

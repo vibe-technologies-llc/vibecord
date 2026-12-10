@@ -1,0 +1,32 @@
+---
+paths:
+  - "**/Cargo.toml"
+  - Cargo.lock
+---
+
+# Dependencies
+
+- Every third-party dependency is declared once in the root `[workspace.dependencies]` with a full
+  three-part version (`serde = "1.0.230"`) and `default-features = false` whenever its defaults
+  carry more than vibecord uses. Member crates write `name.workspace = true` and add only the
+  features they need (the proxy's dev-dependency on `tokio-tungstenite` adds `handshake` for the
+  test client). Workspace crates are listed there by path too.
+- A new dependency gets the latest published version, looked up with `cargo search` or `cargo add`
+  at that moment, never recalled from memory.
+- **Pure Rust first.** A crate that links or builds a C library is used only where no Rust
+  alternative covers the need, and features that switch a crate to a C backend stay off. The one
+  C build left is `ring` (C and assembly through `cc`, under `rustls`, `rustls-webpki` and
+  `rcgen`); replacing it is open in `docs/QUALITY.md`. The choices that keep the rest pure:
+
+  | Need | Choice | Why |
+  |---|---|---|
+  | TLS and certificates | `rustls`, `tokio-rustls`, `rcgen` on `ring` | not `aws-lc` (C and cmake); `crypto::provider()` is the only place a provider is picked |
+  | Upstream roots | `webpki-roots` | bundled, not the system store |
+  | zlib-stream | `flate2` with `rust_backend` | no `zlib`/`zlib-ng` |
+  | zstd | none at runtime: the bridge writes raw blocks; `ruzstd` decodes in tests | no `zstd-sys` |
+  | x86-64 relocation | `iced-x86` with `decoder`, `encoder`, `block_encoder` only | |
+
+- `libc` is the one system interface, for the shim's interposition, the hook engine's `mmap` and
+  `mprotect`, and signals.
+- No `repository`, `authors`, `homepage` or `rust-version` fields, and no personal details in any
+  manifest. Every crate sets `version`, `edition` and `publish` from `[workspace.package]`.

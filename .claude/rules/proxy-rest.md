@@ -1,0 +1,36 @@
+---
+paths:
+  - crates/vibecord-proxy/src/exchange.rs
+  - crates/vibecord-proxy/src/upstream.rs
+  - crates/vibecord-proxy/src/lib.rs
+  - crates/vibecord-proxy/src/error.rs
+---
+
+# The REST exchange
+
+- The proxy reads the SNI, issues a leaf for it and terminates TLS with ALPN `http/1.1` only, so
+  every request is visible as HTTP/1.1.
+- Each client connection owns one upstream TLS connection (webpki roots). HTTP/1.1 is sequential,
+  so its `Mutex<Option<SendRequest>>` is never contended; a closed upstream is reconnected before
+  the next request.
+- `Alt-Svc` is stripped from every response so the client never tries HTTP/3: QUIC would bypass
+  the proxy.
+- Header hooks run first on every request, upgrades included, and never buffer.
+- A request body is buffered only when a plugin `wants_request` it **and** it is
+  `application/json` (limit 16 MiB). Non-JSON requests still run the hooks with `body: None`, so
+  plugins can answer them locally (Sentry envelopes). Multipart bodies are not parsed yet
+  (`docs/BUGS.md`).
+- A response body is buffered only when a plugin `wants_response`; the request then asks upstream
+  for `accept-encoding: identity`. Unchanged bodies are forwarded byte for byte; rewritten ones
+  get a fresh `content-length`.
+- `RequestFlow::Respond` answers without opening anything upstream.
+- WebSocket upgrades to a gateway host go to the bridge (`proxy-gateway.md`); any other upgrade is
+  relayed raw.
+- Any failure becomes a `502` for that request; it never takes the connection's other requests
+  down.
+
+## Tests
+
+`tests/end_to_end.rs` runs a fake TLS Discord (REST and a WebSocket gateway) behind the real
+proxy, with a client that trusts only the vibecord authority, and decodes the zstd stream with
+ruzstd. A change to the exchange or the bridge gets a case there.

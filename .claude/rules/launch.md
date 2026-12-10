@@ -1,0 +1,45 @@
+---
+paths:
+  - crates/vibecord/src/main.rs
+  - crates/vibecord/src/launch.rs
+  - crates/vibecord/src/paths.rs
+  - crates/vibecord/src/trust.rs
+---
+
+# The CLI and the launch loop
+
+## Commands
+
+`run` (the default with no subcommand; arguments after `--` go to Phoenix), `plugins`, `doctor`,
+`paths` and `hooks`. Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
+`info`). Any error is printed by `report` with its `caused by:` chain (`errors.md`), and `run`
+exits with Phoenix's own exit code.
+
+## Paths (`paths.rs`)
+
+Config at `<config dir>/vibecord/config.toml`; data under `<local data dir>/vibecord/`:
+`authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`. The shim is
+`libvibecord_shim.so` next to the running `vibecord` binary unless `VIBECORD_SHIM` names it, which
+is why `cargo build --workspace`, not `-p vibecord`, is the build.
+
+## `launch::run`, in order
+
+1. Load the config, build the `Surface` from `[surface]`, `phoenix::locate` the install.
+2. Refuse with `AlreadyRunning` if any process runs from the install root: a client started
+   outside vibecord is not behind the proxy, so the user closes it and vibecord starts it again.
+   Refuse with `ShimMissing` before writing anything.
+3. Load or create the authority, write `authority.pem`, and write `trust-bundle.pem` as the system
+   bundle plus the authority. The system bundle is `$SSL_CERT_FILE` if set, else the first of the
+   distribution paths in `SYSTEM_BUNDLES`. Both files are written to a `.tmp` sibling and renamed.
+4. Build the `PluginHost` from the enabled plugins. When `[inject]` is on and a client binary is
+   found, delete the old `inject-status.json` so a stale report is never read as this launch's.
+5. Bind the proxy on `127.0.0.1:0` and spawn it.
+6. Spawn the launcher with `[phoenix] args` then the CLI's extra args, `LD_PRELOAD` = shim
+   prepended to any existing value, the `VIBECORD_*` shim variables, `SSL_CERT_FILE` = the bundle,
+   and `VIBECORD_INJECT_CLIENT` / `VIBECORD_INJECT_STATUS` only when injecting. `kill_on_drop`.
+7. Wait: Phoenix exiting ends the run; the proxy task ending kills Phoenix (`ProxyStopped`), since
+   a client without its proxy would fail every request; `SIGTERM` is forwarded to Phoenix;
+   `SIGINT` only logs, because the terminal already delivered it to Phoenix's process group.
+
+The authority and trust bundle are per user and rebuilt every launch; nothing is installed into
+the system trust store.
