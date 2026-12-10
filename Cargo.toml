@@ -25,6 +25,7 @@ http-body-util = "0.1.5"
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
 base64 = "0.23.1"
+graviola = "0.4.6"
 iced-x86 = {
     version = "1.22.0",
     default-features = false,
@@ -33,9 +34,10 @@ iced-x86 = {
 libc = "0.2.191"
 memchr = "2.8.4"
 parking_lot = "0.13.0"
-rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["pem"] }
 ruzstd = "0.9.1"
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23.48", default-features = false, features = ["std"] }
+rustls-graviola = "0.4.6"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 thiserror = "2.0.21"
@@ -44,7 +46,7 @@ tokio = {
     version = "1.54.1",
     features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"]
 }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
 tokio-tungstenite = { version = "0.30.0", default-features = false }
 toml = "1.2.3"
 tracing = "0.1.44"

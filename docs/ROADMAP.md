@@ -12,7 +12,6 @@ commit, not into a commit message.
 | [VERIFICATION.md](VERIFICATION.md) | Built and tested against the fake upstream or curl, never seen working in the real Phoenix client. |
 | [BUGS.md](BUGS.md) | Shipped behaviour that is wrong or silently incomplete: plugins that miss traffic they claim to handle. |
 | [FEATURES.md](FEATURES.md) | What is not built: in-client hooks and the UI on top of them, other platforms, other gateway encodings. |
-| [QUALITY.md](QUALITY.md) | Structure, dependencies and checks that change no behaviour: the last C build. |
 
 A file for another kind of work is created with its first entry and gets a row here. A file whose
 last entry goes is deleted with its row; this index stays and then says there is no open work.

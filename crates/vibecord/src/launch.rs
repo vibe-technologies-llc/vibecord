@@ -49,6 +49,10 @@ pub enum LaunchError {
         "Phoenix is already running (pid {pids:?}); close it first so it restarts through vibecord"
     )]
     AlreadyRunning { pids: Vec<u32> },
+    #[error(
+        "this CPU lacks {missing:?}, which the TLS provider (graviola) needs; vibecord cannot intercept on it"
+    )]
+    UnsupportedCpu { missing: Vec<&'static str> },
     #[error("listing running processes failed")]
     ProcessList(#[source] io::Error),
     #[error(
@@ -89,6 +93,12 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
 
     if !running.is_empty() {
         return Err(LaunchError::AlreadyRunning { pids: running });
+    }
+
+    let missing = vibecord_proxy::missing_cpu_features();
+
+    if !missing.is_empty() {
+        return Err(LaunchError::UnsupportedCpu { missing });
     }
 
     if !paths.shim.is_file() {

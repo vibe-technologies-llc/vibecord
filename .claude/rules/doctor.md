@@ -16,6 +16,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | Probe | Checks |
 |---|---|
 | `config`, `plugins`, `surface` | The config parses, every plugin accepts its settings, the `[surface]` overrides are valid |
+| `cpu` | The CPU has the features graviola, the rustls provider, needs (`missing_cpu_features`; `vibecord run` refuses with `UnsupportedCpu` too) |
 | `system-roots`, `shim` | A system CA bundle exists to build the trust bundle on; the shim is where `paths.rs` expects it |
 | `install`, `running` | A Phoenix install is found; it is not already running (warn) |
 | `binary` | An ELF client binary exists under the install's `bin/` and can be read |

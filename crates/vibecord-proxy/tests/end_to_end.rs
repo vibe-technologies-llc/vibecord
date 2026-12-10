@@ -7,10 +7,10 @@ use http::{Request, Response, StatusCode, header};
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn};
 use hyper_util::rt::TokioIo;
-use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use rustls::{
-    ClientConfig, RootCertStore, ServerConfig,
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName},
+    ClientConfig, RootCertStore,
+    pki_types::{CertificateDer, ServerName},
+    server::Acceptor,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -18,7 +18,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::Mutex,
 };
-use tokio_rustls::{TlsAcceptor, TlsConnector, client::TlsStream};
+use tokio_rustls::{LazyConfigAcceptor, TlsConnector, client::TlsStream};
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{Message, handshake::derive_accept_key, protocol::Role},
@@ -29,9 +29,8 @@ use vibecord_proxy::{
 };
 use vibecord_surface::{Surface, TransportCompression};
 
-#[expect(deprecated, reason = "tests share the proxy's ring provider")]
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls_graviola::default_provider())
 }
 
 struct FakeDiscord {
@@ -40,54 +39,59 @@ struct FakeDiscord {
     gateway_queries: Arc<Mutex<Vec<String>>>,
 }
 
-fn fake_tls() -> (ServerConfig, RootCertStore) {
-    let authority_key = KeyPair::generate().unwrap();
-    let mut authority_params = CertificateParams::default();
+struct FakeTls {
+    authority: Arc<CertificateAuthority>,
+    roots: RootCertStore,
+}
 
-    authority_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-
-    let authority_certificate = authority_params.self_signed(&authority_key).unwrap();
-    let issuer = Issuer::new(authority_params, authority_key);
-
-    let leaf_key = KeyPair::generate().unwrap();
-    let leaf = CertificateParams::new(vec!["discord.com".into(), "gateway.discord.gg".into()])
-        .unwrap()
-        .signed_by(&leaf_key, &issuer)
+impl FakeTls {
+    fn new() -> Self {
+        let authority = CertificateAuthority::ephemeral(vec![
+            "discord.com".into(),
+            "gateway.discord.gg".into(),
+        ])
         .unwrap();
+        let mut roots = RootCertStore::empty();
 
-    let config = ServerConfig::builder_with_provider(provider())
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![leaf.der().clone()],
-            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der())),
-        )
-        .unwrap();
+        roots.add(authority.certificate_der().clone()).unwrap();
 
-    let mut roots = RootCertStore::empty();
+        Self {
+            authority: Arc::new(authority),
+            roots,
+        }
+    }
 
-    roots.add(authority_certificate.der().clone()).unwrap();
+    async fn accept(
+        authority: &CertificateAuthority,
+        stream: TcpStream,
+    ) -> tokio_rustls::server::TlsStream<TcpStream> {
+        let start = LazyConfigAcceptor::new(Acceptor::default(), stream)
+            .await
+            .unwrap();
+        let host = start.client_hello().server_name().unwrap().to_owned();
 
-    (config, roots)
+        start
+            .into_stream(authority.server_config(&host).unwrap())
+            .await
+            .unwrap()
+    }
 }
 
 async fn fake_discord() -> FakeDiscord {
-    let (config, roots) = fake_tls();
+    let FakeTls { authority, roots } = FakeTls::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let acceptor = TlsAcceptor::from(Arc::new(config));
     let gateway_queries = Arc::new(Mutex::new(Vec::new()));
     let queries = Arc::clone(&gateway_queries);
 
     tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
-            let acceptor = acceptor.clone();
+            let authority = Arc::clone(&authority);
             let queries = Arc::clone(&queries);
 
             tokio::spawn(async move {
-                let tls = acceptor.accept(stream).await.unwrap();
+                let tls = FakeTls::accept(&authority, stream).await;
                 let service =
                     service_fn(move |request| upstream_service(request, Arc::clone(&queries)));
 
@@ -432,14 +436,13 @@ async fn read_head(stream: &mut (impl AsyncReadExt + Unpin)) -> String {
 
 #[tokio::test]
 async fn header_case_is_preserved_both_ways() {
-    let (config, roots) = fake_tls();
+    let FakeTls { authority, roots } = FakeTls::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let upstream = listener.local_addr().unwrap();
-    let acceptor = TlsAcceptor::from(Arc::new(config));
 
     let received = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let mut tls = acceptor.accept(stream).await.unwrap();
+        let mut tls = FakeTls::accept(&authority, stream).await;
 
         let head = read_head(&mut tls).await;
 

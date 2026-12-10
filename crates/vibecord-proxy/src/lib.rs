@@ -5,6 +5,7 @@ mod error;
 mod exchange;
 mod gateway;
 mod host;
+mod signing;
 mod upstream;
 
 use std::{
@@ -19,6 +20,7 @@ use vibecord_surface::Surface;
 pub use self::{
     authority::{AuthorityError, CertificateAuthority},
     codec::{GatewayEncoder, ZlibInflater},
+    crypto::missing_cpu_features,
     error::ProxyError,
     gateway::{GatewayPlan, PassthroughReason},
     host::{EnabledPlugin, Inbound, Outbound, PluginHost},

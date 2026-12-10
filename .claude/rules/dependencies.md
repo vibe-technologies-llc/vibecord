@@ -14,13 +14,14 @@ paths:
 - A new dependency gets the latest published version, looked up with `cargo search` or `cargo add`
   at that moment, never recalled from memory.
 - **Pure Rust first.** A crate that links or builds a C library is used only where no Rust
-  alternative covers the need, and features that switch a crate to a C backend stay off. The one
-  C build left is `ring` (C and assembly through `cc`, under `rustls`, `rustls-webpki` and
-  `rcgen`); replacing it is open in `docs/QUALITY.md`. The choices that keep the rest pure:
+  alternative covers the need, and features that switch a crate to a C backend stay off. Nothing
+  in the tree builds C: `cargo tree -i cc --target all` prints nothing and must keep printing
+  nothing. The choices that keep it so:
 
   | Need | Choice | Why |
   |---|---|---|
-  | TLS and certificates | `rustls`, `tokio-rustls`, `rcgen` on `ring` | not `aws-lc` (C and cmake); `crypto::provider()` is the only place a provider is picked |
+  | TLS | `rustls` and `tokio-rustls` without default features, on `rustls-graviola` | `ring` builds C through `cc` and `aws-lc` needs cmake; graviola is Rust and assembly. It needs AES, SSSE3, AVX, AVX2, ADX, BMI2 and PCLMULQDQ on x86-64 (the `cpu` doctor probe) |
+  | Certificates | `rcgen` with only `pem`, signing through `signing::EcdsaKey` (graviola ECDSA P-384) | rcgen's `crypto` feature means ring or aws-lc |
   | Upstream roots | `webpki-roots` | bundled, not the system store |
   | zlib-stream | `flate2` with `rust_backend` | no `zlib`/`zlib-ng` |
   | zstd | none at runtime: the bridge writes raw blocks; `ruzstd` decodes in tests | no `zstd-sys` |

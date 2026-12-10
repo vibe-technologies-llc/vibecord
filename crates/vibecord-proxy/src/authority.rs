@@ -9,14 +9,16 @@ use std::{
 use parking_lot::Mutex;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-    GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
+    GeneralSubtree, IsCa, Issuer, KeyUsagePurpose, NameConstraints,
 };
 use rustls::{
     ServerConfig,
     crypto::CryptoProvider,
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+    pki_types::{CertificateDer, PrivateKeyDer},
 };
 use time::{Duration, OffsetDateTime};
+
+use crate::signing::{EcdsaKey, KeyError, random_serial};
 
 const AUTHORITY_NAME: &str = "vibecord local interception authority";
 const AUTHORITY_VALIDITY: Duration = Duration::days(825);
@@ -42,10 +44,14 @@ pub enum AuthorityError {
     ParseKey {
         path: PathBuf,
         #[source]
-        source: rcgen::Error,
+        source: KeyError,
     },
     #[error("generating a key pair failed")]
-    GenerateKey(#[source] rcgen::Error),
+    GenerateKey(#[source] KeyError),
+    #[error("encoding a private key failed")]
+    EncodeKey(#[source] KeyError),
+    #[error("choosing a certificate serial number failed")]
+    Serial(#[source] KeyError),
     #[error("building the authority certificate failed")]
     AuthorityCertificate(#[source] rcgen::Error),
     #[error("issuing a certificate for {host} failed")]
@@ -65,10 +71,11 @@ pub enum AuthorityError {
 }
 
 pub struct CertificateAuthority {
-    issuer: Issuer<'static, KeyPair>,
+    issuer: Issuer<'static, EcdsaKey>,
     certificate: CertificateDer<'static>,
     certificate_pem: String,
-    leaf_key: KeyPair,
+    leaf_key: EcdsaKey,
+    leaf_key_der: PrivateKeyDer<'static>,
     permitted_domains: Vec<String>,
     provider: Arc<CryptoProvider>,
     configs: Mutex<HashMap<String, Arc<ServerConfig>>>,
@@ -80,14 +87,15 @@ impl CertificateAuthority {
         permitted_domains: Vec<String>,
     ) -> Result<Self, AuthorityError> {
         let key = match fs::read_to_string(key_path) {
-            Ok(pem) => KeyPair::from_pem(&pem).map_err(|source| AuthorityError::ParseKey {
+            Ok(pem) => EcdsaKey::from_pem(&pem).map_err(|source| AuthorityError::ParseKey {
                 path: key_path.to_owned(),
                 source,
             })?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let key = KeyPair::generate().map_err(AuthorityError::GenerateKey)?;
+                let key = EcdsaKey::generate().map_err(AuthorityError::GenerateKey)?;
+                let pem = key.pkcs8_pem().map_err(AuthorityError::EncodeKey)?;
 
-                write_private(key_path, key.serialize_pem().as_bytes())?;
+                write_private(key_path, pem.as_bytes())?;
                 key
             }
             Err(source) => {
@@ -103,12 +111,12 @@ impl CertificateAuthority {
 
     pub fn ephemeral(permitted_domains: Vec<String>) -> Result<Self, AuthorityError> {
         Self::from_key(
-            KeyPair::generate().map_err(AuthorityError::GenerateKey)?,
+            EcdsaKey::generate().map_err(AuthorityError::GenerateKey)?,
             permitted_domains,
         )
     }
 
-    fn from_key(key: KeyPair, permitted_domains: Vec<String>) -> Result<Self, AuthorityError> {
+    fn from_key(key: EcdsaKey, permitted_domains: Vec<String>) -> Result<Self, AuthorityError> {
         let now = OffsetDateTime::now_utc();
 
         let mut params = CertificateParams::default();
@@ -130,17 +138,20 @@ impl CertificateAuthority {
         });
         params.not_before = now - CLOCK_SKEW;
         params.not_after = now + AUTHORITY_VALIDITY;
+        params.serial_number = Some(random_serial().map_err(AuthorityError::Serial)?);
 
         let certificate = params
             .self_signed(&key)
             .map_err(AuthorityError::AuthorityCertificate)?;
-        let leaf_key = KeyPair::generate().map_err(AuthorityError::GenerateKey)?;
+        let leaf_key = EcdsaKey::generate().map_err(AuthorityError::GenerateKey)?;
+        let leaf_key_der = leaf_key.pkcs8_der().map_err(AuthorityError::EncodeKey)?;
 
         Ok(Self {
             certificate_pem: certificate.pem(),
             certificate: certificate.der().clone(),
             issuer: Issuer::new(params, key),
             leaf_key,
+            leaf_key_der,
             permitted_domains,
             provider: crate::crypto::provider(),
             configs: Mutex::new(HashMap::new()),
@@ -197,18 +208,18 @@ impl CertificateAuthority {
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         params.not_before = now - CLOCK_SKEW;
         params.not_after = now + LEAF_VALIDITY;
+        params.serial_number = Some(random_serial().map_err(AuthorityError::Serial)?);
 
         let leaf = params
             .signed_by(&self.leaf_key, &self.issuer)
             .map_err(leaf_error)?;
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.leaf_key.serialize_der()));
-
         let mut config = ServerConfig::builder_with_provider(Arc::clone(&self.provider))
             .with_safe_default_protocol_versions()
             .and_then(|builder| {
-                builder
-                    .with_no_client_auth()
-                    .with_single_cert(vec![leaf.der().clone(), self.certificate.clone()], key)
+                builder.with_no_client_auth().with_single_cert(
+                    vec![leaf.der().clone(), self.certificate.clone()],
+                    self.leaf_key_der.clone_key(),
+                )
             })
             .map_err(|source| AuthorityError::ServerConfig {
                 host: host.to_owned(),
@@ -252,6 +263,8 @@ fn write_private(path: &Path, contents: &[u8]) -> Result<(), AuthorityError> {
 
 #[cfg(test)]
 mod tests {
+    use rcgen::PublicKeyData;
+
     use super::*;
 
     #[test]
@@ -299,8 +312,8 @@ mod tests {
             CertificateAuthority::load_or_create(&key_path, vec!["discord.com".into()]).unwrap();
 
         assert_eq!(
-            first.issuer.key().public_key_pem(),
-            second.issuer.key().public_key_pem()
+            first.issuer.key().der_bytes(),
+            second.issuer.key().der_bytes()
         );
 
         #[cfg(unix)]

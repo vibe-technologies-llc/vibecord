@@ -260,6 +260,22 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
         findings.push(Finding::new("plugins", Verdict::Fail, format!("{error}")));
     }
 
+    let missing = vibecord_proxy::missing_cpu_features();
+
+    findings.push(if missing.is_empty() {
+        Finding::new(
+            "cpu",
+            Verdict::Pass,
+            "has every feature the TLS provider (graviola) needs",
+        )
+    } else {
+        Finding::new(
+            "cpu",
+            Verdict::Fail,
+            format!("lacks {missing:?}, which the TLS provider (graviola) needs"),
+        )
+    });
+
     findings.push(match trust::system_bundle() {
         Ok(path) => Finding::new("system-roots", Verdict::Pass, format!("{}", path.display())),
         Err(error) => Finding::new("system-roots", Verdict::Fail, format!("{error}")),

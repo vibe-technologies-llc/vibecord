@@ -2,6 +2,7 @@
 paths:
   - crates/vibecord-proxy/src/authority.rs
   - crates/vibecord-proxy/src/crypto.rs
+  - crates/vibecord-proxy/src/signing.rs
 ---
 
 # The interception authority
@@ -15,6 +16,12 @@ paths:
 - Trust comes only from the per-launch `trust-bundle.pem` handed to Phoenix through
   `SSL_CERT_FILE` (`launch.md`), never from the system store.
 - One leaf key per run signs every leaf; leaves are cached per host for the run.
-- `crypto::provider()` is the only place a rustls `CryptoProvider` is chosen (ring today: no
-  cmake, no post-quantum key exchange). The upstream client (`upstream.rs`) and the downstream
-  server config (`authority.rs`) both take it. Moving off ring is open in `docs/QUALITY.md`.
+- Keys are ECDSA P-384 in PKCS#8 PEM, the format rcgen's ring backend wrote before, so keys from
+  older installs load unchanged (`loads_a_key_written_by_the_ring_backed_build` reads
+  `tests/fixtures/ring-authority.key.pem`, and the real key loaded live). `signing::EcdsaKey`
+  implements rcgen's `SigningKey` on graviola; rcgen without `crypto` cannot derive serials, so
+  every certificate gets 16 random bytes from `random_serial`.
+- `crypto::provider()` is the only place a rustls `CryptoProvider` is chosen
+  (`rustls_graviola::default_provider()`). The upstream client (`upstream.rs`) and the downstream
+  server config (`authority.rs`) both take it. `missing_cpu_features()` lists what graviola needs
+  and the CPU lacks; `vibecord run` refuses and `doctor` fails on a non-empty list.
