@@ -60,6 +60,7 @@ cargo test -p vibecord-plugins message_logger::tests::edits_show_history_and_sur
 cargo test -p vibecord-proxy --test end_to_end
 cargo clippy --workspace --all-targets
 rust-formatter .                   # never cargo fmt
+python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord doctor     # checks the installed Phoenix against every assumption
 ./target/debug/vibecord plugins    # lists plugins, state and settings
 ./target/debug/vibecord hooks      # in-client hooks and whether each installed at the last launch

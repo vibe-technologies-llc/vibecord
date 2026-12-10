@@ -6,8 +6,9 @@ use vibecord_plugin_api::{
     RequestHead, RestRequest, SendFlow, SettingKind, SettingSpec,
 };
 
+use crate::routes;
+
 const SUPER_PROPERTIES_HEADER: &str = "x-super-properties";
-const TELEMETRY_ROUTES: &[&str] = &["science", "metrics", "track"];
 
 static META: PluginMeta = PluginMeta {
     id: "hide-client-mods",
@@ -75,12 +76,6 @@ impl HideClientMods {
 
         HeaderValue::from_str(&STANDARD.encode(properties.to_string())).ok()
     }
-
-    fn is_telemetry(head: &RequestHead) -> bool {
-        head.route_segments()
-            .and_then(|segments| segments.first().copied())
-            .is_some_and(|first| TELEMETRY_ROUTES.contains(&first))
-    }
 }
 
 impl Plugin for HideClientMods {
@@ -121,7 +116,7 @@ impl Plugin for HideClientMods {
     }
 
     fn wants_request(&self, head: &RequestHead) -> bool {
-        Self::is_telemetry(head)
+        routes::is_telemetry(head)
     }
 
     fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {

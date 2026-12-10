@@ -238,10 +238,6 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
         }
     };
 
-    if let Err(error) = config.enabled_plugins(vibecord_plugins::builtin()) {
-        findings.push(Finding::new("plugins", Verdict::Fail, format!("{error}")));
-    }
-
     let surface = match Surface::from_overrides(&config.surface) {
         Ok(surface) => {
             findings.push(Finding::new(
@@ -259,6 +255,10 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
             Surface::default()
         }
     };
+
+    if let Err(error) = config.enabled_plugins(vibecord_plugins::builtin(&surface)) {
+        findings.push(Finding::new("plugins", Verdict::Fail, format!("{error}")));
+    }
 
     findings.push(match trust::system_bundle() {
         Ok(path) => Finding::new("system-roots", Verdict::Pass, format!("{}", path.display())),

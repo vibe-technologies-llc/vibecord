@@ -10,6 +10,7 @@ use std::{error::Error, process::ExitCode};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 use vibecord_plugin_api::SettingKind;
+use vibecord_surface::Surface;
 
 use crate::{config::Config, doctor::Verdict, paths::Paths};
 
@@ -74,7 +75,9 @@ fn describe_kind(kind: &SettingKind) -> String {
 fn list_plugins(paths: &Paths) -> Result<(), config::ConfigError> {
     let config = Config::load(&paths.config_file)?;
 
-    for plugin in vibecord_plugins::builtin() {
+    let surface = Surface::from_overrides(&config.surface).unwrap_or_default();
+
+    for plugin in vibecord_plugins::builtin(&surface) {
         let meta = plugin.meta();
         let state = if config.is_enabled(plugin.as_ref())? {
             "on "

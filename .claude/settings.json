@@ -9,7 +9,21 @@
       "Bash(~/.cargo/bin/rust-formatter:*)",
       "Bash(./target/debug/vibecord doctor)",
       "Bash(./target/debug/vibecord plugins)",
-      "Bash(./target/debug/vibecord paths)"
+      "Bash(./target/debug/vibecord paths)",
+      "Bash(python3 -I .claude/hooks/no_comments.py --all)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/no_comments.py\""
+          }
+        ]
+      }
     ]
   }
 }

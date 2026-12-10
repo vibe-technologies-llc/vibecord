@@ -2,7 +2,9 @@ mod host_pattern;
 mod surface;
 
 pub use host_pattern::{HostPattern, HostPatternError};
-pub use surface::{GatewayQuery, Surface, SurfaceError, SurfaceOverrides, TransportCompression};
+pub use surface::{
+    GatewayQuery, MediaHosts, Surface, SurfaceError, SurfaceOverrides, TransportCompression,
+};
 
 pub const SHIM_PROXY_PORT_ENV: &str = "VIBECORD_PROXY_PORT";
 pub const SHIM_INTERCEPT_ENV: &str = "VIBECORD_INTERCEPT";

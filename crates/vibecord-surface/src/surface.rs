@@ -31,14 +31,32 @@ impl Default for GatewayQuery {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MediaHosts {
+    pub cdn: String,
+    pub media_proxy: String,
+}
+
+impl Default for MediaHosts {
+    fn default() -> Self {
+        Self {
+            cdn: "cdn.discordapp.com".into(),
+            media_proxy: "media.discordapp.net".into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SurfaceOverrides {
     pub intercept_hosts: Option<Vec<String>>,
     pub extra_intercept_hosts: Vec<String>,
+    pub crash_report_hosts: Option<Vec<String>>,
     pub gateway_hosts: Option<Vec<String>>,
     pub gateway_query: Option<GatewayQuery>,
     pub gateway_compressions: Option<BTreeMap<String, TransportCompression>>,
+    pub media_hosts: Option<MediaHosts>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -51,7 +69,8 @@ pub enum SurfaceError {
     },
 }
 
-const DEFAULT_INTERCEPT: &[&str] = &["discord.com", "*.sentry.io"];
+const DEFAULT_INTERCEPT: &[&str] = &["discord.com"];
+const DEFAULT_CRASH_REPORT: &[&str] = &["*.sentry.io"];
 const DEFAULT_GATEWAY: &[&str] = &["gateway.discord.gg", "gateway-*.discord.gg"];
 const DEFAULT_COMPRESSIONS: &[(&str, TransportCompression)] = &[
     ("zstd-stream", TransportCompression::ZstdStream),
@@ -61,9 +80,11 @@ const DEFAULT_COMPRESSIONS: &[(&str, TransportCompression)] = &[
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Surface {
     intercept: Vec<HostPattern>,
+    crash_report: Vec<HostPattern>,
     gateway: Vec<HostPattern>,
     pub gateway_query: GatewayQuery,
     pub compressions: BTreeMap<String, TransportCompression>,
+    pub media: MediaHosts,
 }
 
 impl Default for Surface {
@@ -85,12 +106,17 @@ impl Surface {
             &overrides.extra_intercept_hosts,
         )?);
 
+        let crash_report = match &overrides.crash_report_hosts {
+            Some(hosts) => parse_all("crash_report_hosts", hosts)?,
+            None => parse_all("crash_report_hosts", DEFAULT_CRASH_REPORT)?,
+        };
+
         let gateway = match &overrides.gateway_hosts {
             Some(hosts) => parse_all("gateway_hosts", hosts)?,
             None => parse_all("gateway_hosts", DEFAULT_GATEWAY)?,
         };
 
-        for pattern in &gateway {
+        for pattern in crash_report.iter().chain(&gateway) {
             if !intercept.contains(pattern) {
                 intercept.push(pattern.clone());
             }
@@ -105,9 +131,11 @@ impl Surface {
 
         Ok(Self {
             intercept,
+            crash_report,
             gateway,
             gateway_query: overrides.gateway_query.clone().unwrap_or_default(),
             compressions,
+            media: overrides.media_hosts.clone().unwrap_or_default(),
         })
     }
 
@@ -117,6 +145,16 @@ impl Surface {
 
     pub fn gateway_patterns(&self) -> &[HostPattern] {
         &self.gateway
+    }
+
+    pub fn crash_report_patterns(&self) -> &[HostPattern] {
+        &self.crash_report
+    }
+
+    pub fn is_crash_report(&self, host: &str) -> bool {
+        self.crash_report
+            .iter()
+            .any(|pattern| pattern.matches(host))
     }
 
     pub fn intercepts(&self, host: &str) -> bool {
@@ -195,6 +233,9 @@ mod tests {
         assert!(!surface.intercepts("remote-auth-gateway.discord.gg"));
         assert!(surface.is_gateway("gateway-us-east1-b.discord.gg"));
         assert!(!surface.is_gateway("discord.com"));
+        assert!(surface.is_crash_report("o64374.ingest.us.sentry.io"));
+        assert!(!surface.is_crash_report("discord.com"));
+        assert_eq!(surface.media.cdn, "cdn.discordapp.com");
         assert_eq!(
             surface.compression("zstd-stream"),
             Some(TransportCompression::ZstdStream)
@@ -212,6 +253,10 @@ mod tests {
             r#"
             extra_intercept_hosts = ["canary.discord.com"]
             gateway_hosts = ["gw*.discord.gg"]
+            crash_report_hosts = ["*.crashes.example.com"]
+
+            [media_hosts]
+            cdn = "cdn.example.com"
 
             [gateway_compressions]
             zstd-stream-v2 = "zstd-stream"
@@ -225,6 +270,10 @@ mod tests {
         assert!(surface.intercepts("gw2.discord.gg"));
         assert!(surface.is_gateway("gw2.discord.gg"));
         assert!(!surface.is_gateway("gateway.discord.gg"));
+        assert!(surface.intercepts("a.crashes.example.com"));
+        assert!(!surface.intercepts("o1.ingest.sentry.io"));
+        assert_eq!(surface.media.cdn, "cdn.example.com");
+        assert_eq!(surface.media.media_proxy, "media.discordapp.net");
         assert_eq!(
             surface.compression("zstd-stream-v2"),
             Some(TransportCompression::ZstdStream)

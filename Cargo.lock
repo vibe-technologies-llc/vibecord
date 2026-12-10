@@ -1377,6 +1377,7 @@ dependencies = [
  "http",
  "serde_json",
  "vibecord-plugin-api",
+ "vibecord-surface",
 ]
 
 [[package]]

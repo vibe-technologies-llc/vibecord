@@ -107,7 +107,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         authority.certificate_pem(),
     )?;
 
-    let plugins = PluginHost::new(config.enabled_plugins(vibecord_plugins::builtin())?);
+    let plugins = PluginHost::new(config.enabled_plugins(vibecord_plugins::builtin(&surface))?);
     let enabled: Vec<&str> = plugins.enabled().map(|meta| meta.id).collect();
 
     let inject_client = config

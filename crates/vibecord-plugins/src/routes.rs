@@ -2,6 +2,14 @@ use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{Dispatch, RequestHead, Snowflake};
 
+const TELEMETRY_ROUTES: &[&str] = &["science", "metrics", "track"];
+
+pub fn is_telemetry(head: &RequestHead) -> bool {
+    head.route_segments()
+        .and_then(|segments| segments.first().copied())
+        .is_some_and(|first| TELEMETRY_ROUTES.contains(&first))
+}
+
 pub fn is_message_send(head: &RequestHead) -> bool {
     head.matches(&Method::POST, &["channels", "*", "messages"])
 }

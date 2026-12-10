@@ -3,9 +3,9 @@ use vibecord_plugin_api::{
     HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest,
     SettingKind, SettingSpec, SyntheticResponse,
 };
+use vibecord_surface::{HostPattern, Surface};
 
-const SENTRY_DOMAIN: &str = "sentry.io";
-const TELEMETRY_ROUTES: &[&str] = &["science", "metrics", "track"];
+use crate::routes;
 
 static META: PluginMeta = PluginMeta {
     id: "no-track",
@@ -20,20 +20,23 @@ static META: PluginMeta = PluginMeta {
     }],
 };
 
-#[derive(Default)]
 pub struct NoTrack {
+    crash_report_hosts: Vec<HostPattern>,
     block_crash_reports: bool,
 }
 
 impl NoTrack {
-    fn is_sentry(head: &RequestHead) -> bool {
-        head.host_is_or_under(SENTRY_DOMAIN)
+    pub fn new(surface: &Surface) -> Self {
+        Self {
+            crash_report_hosts: surface.crash_report_patterns().to_vec(),
+            block_crash_reports: true,
+        }
     }
 
-    fn is_telemetry(head: &RequestHead) -> bool {
-        head.route_segments()
-            .and_then(|segments| segments.first().copied())
-            .is_some_and(|first| TELEMETRY_ROUTES.contains(&first))
+    fn is_crash_report(&self, head: &RequestHead) -> bool {
+        self.crash_report_hosts
+            .iter()
+            .any(|pattern| pattern.matches(&head.host))
     }
 }
 
@@ -47,11 +50,11 @@ impl Plugin for NoTrack {
     }
 
     fn wants_request(&self, head: &RequestHead) -> bool {
-        Self::is_telemetry(head) || (self.block_crash_reports && Self::is_sentry(head))
+        routes::is_telemetry(head) || (self.block_crash_reports && self.is_crash_report(head))
     }
 
     fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
-        if Self::is_sentry(&request.head) {
+        if self.is_crash_report(&request.head) {
             return RequestFlow::Respond(SyntheticResponse::json(200, json!({})));
         }
 
@@ -69,7 +72,7 @@ mod tests {
 
     #[test]
     fn claims_telemetry_and_sentry() {
-        let plugin = configured(NoTrack::default(), json!({}));
+        let plugin = configured(NoTrack::new(&Surface::default()), json!({}));
         let mut sentry = head(Method::POST, "/api/4512273212899328/envelope/");
 
         sentry.host = "o64374.ingest.us.sentry.io".into();
@@ -82,7 +85,10 @@ mod tests {
 
     #[test]
     fn crash_reports_can_be_allowed() {
-        let plugin = configured(NoTrack::default(), json!({ "block_crash_reports": false }));
+        let plugin = configured(
+            NoTrack::new(&Surface::default()),
+            json!({ "block_crash_reports": false }),
+        );
         let mut sentry = head(Method::POST, "/api/1/envelope/");
 
         sentry.host = "o1.ingest.sentry.io".into();

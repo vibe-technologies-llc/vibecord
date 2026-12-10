@@ -3,6 +3,7 @@ use vibecord_plugin_api::{
     Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow,
     RequestHead, RestRequest, Session, SettingKind, SettingSpec, Snowflake,
 };
+use vibecord_surface::{MediaHosts, Surface};
 
 use crate::routes;
 
@@ -82,15 +83,17 @@ fn parse_emoji(text: &str) -> Option<CustomEmoji<'_>> {
 }
 
 pub struct FakeNitro {
+    media: MediaHosts,
     emoji_bypass: bool,
     sticker_bypass: bool,
     spoof_premium: bool,
     emoji_size: i64,
 }
 
-impl Default for FakeNitro {
-    fn default() -> Self {
+impl FakeNitro {
+    pub fn new(surface: &Surface) -> Self {
         Self {
+            media: surface.media.clone(),
             emoji_bypass: true,
             sticker_bypass: true,
             spoof_premium: true,
@@ -120,8 +123,8 @@ impl FakeNitro {
         let extension = if emoji.animated { "gif" } else { "webp" };
 
         format!(
-            "https://cdn.discordapp.com/emojis/{}.{extension}?size={}&quality=lossless&name={}",
-            emoji.id, self.emoji_size, emoji.name
+            "https://{}/emojis/{}.{extension}?size={}&quality=lossless&name={}",
+            self.media.cdn, emoji.id, self.emoji_size, emoji.name
         )
     }
 
@@ -163,6 +166,7 @@ impl FakeNitro {
     }
 
     fn rewrite_stickers(
+        &self,
         session: &Session,
         guild: Option<Snowflake>,
         body: &mut serde_json::Map<String, Value>,
@@ -176,7 +180,8 @@ impl FakeNitro {
         stickers.retain(|sticker| match Snowflake::from_json(sticker) {
             Some(id) if !Self::can_use_sticker(session, guild, id) => {
                 links.push(format!(
-                    "https://media.discordapp.net/stickers/{id}.webp?size=160"
+                    "https://{}/stickers/{id}.webp?size=160",
+                    self.media.media_proxy
                 ));
                 false
             }
@@ -243,7 +248,7 @@ impl Plugin for FakeNitro {
         }
 
         if self.sticker_bypass {
-            for link in Self::rewrite_stickers(context.session, guild, body) {
+            for link in self.rewrite_stickers(context.session, guild, body) {
                 if !content.is_empty() {
                     content.push('\n');
                 }
@@ -300,7 +305,7 @@ mod tests {
     #[test]
     fn replaces_only_unusable_emojis() {
         let session = session();
-        let mut plugin = configured(FakeNitro::default(), json!({}));
+        let mut plugin = configured(FakeNitro::new(&Surface::default()), json!({}));
         let mut send = request(
             Method::POST,
             "/api/v9/channels/10/messages",
@@ -324,7 +329,7 @@ mod tests {
 
         session.premium = PremiumType::Nitro;
 
-        let mut plugin = configured(FakeNitro::default(), json!({}));
+        let mut plugin = configured(FakeNitro::new(&Surface::default()), json!({}));
         let body = json!({ "content": "<a:away:600>", "sticker_ids": ["700"] });
         let mut send = request(Method::POST, "/api/v9/channels/10/messages", body.clone());
 
@@ -336,7 +341,7 @@ mod tests {
     #[test]
     fn foreign_stickers_become_links() {
         let session = session();
-        let mut plugin = configured(FakeNitro::default(), json!({}));
+        let mut plugin = configured(FakeNitro::new(&Surface::default()), json!({}));
         let mut send = request(
             Method::POST,
             "/api/v9/channels/10/messages",
@@ -357,7 +362,7 @@ mod tests {
     #[test]
     fn spoofs_premium_on_ready() {
         let session = Session::default();
-        let mut plugin = configured(FakeNitro::default(), json!({}));
+        let mut plugin = configured(FakeNitro::new(&Surface::default()), json!({}));
         let mut ready = Dispatch::new(
             "READY",
             Some(1),
@@ -368,8 +373,11 @@ mod tests {
 
         assert_eq!(ready.data["user"]["premium_type"], json!(2));
         assert!(
-            !configured(FakeNitro::default(), json!({ "spoof_premium": false }))
-                .wants_dispatch("READY")
+            !configured(
+                FakeNitro::new(&Surface::default()),
+                json!({ "spoof_premium": false })
+            )
+            .wants_dispatch("READY")
         );
     }
 }

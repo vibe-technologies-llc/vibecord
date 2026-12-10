@@ -15,6 +15,7 @@ mod silent_typing;
 mod testing;
 
 use vibecord_plugin_api::Plugin;
+use vibecord_surface::Surface;
 
 pub use self::{
     anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, experiments::Experiments,
@@ -23,16 +24,16 @@ pub use self::{
     platform_spoof::PlatformSpoof, silent_typing::SilentTyping,
 };
 
-pub fn builtin() -> Vec<Box<dyn Plugin>> {
+pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
     vec![
-        Box::new(NoTrack::default()),
+        Box::new(NoTrack::new(surface)),
         Box::new(HideClientMods::default()),
         Box::new(SilentTyping),
         Box::new(MessageLogger::default()),
         Box::new(NoBlockedMessages),
         Box::new(NoReplyMention),
         Box::new(ClearUrls),
-        Box::new(FakeNitro::default()),
+        Box::new(FakeNitro::new(surface)),
         Box::new(AnonymiseFileNames::default()),
         Box::new(PlatformSpoof::default()),
         Box::new(Experiments),
@@ -47,7 +48,7 @@ mod tests {
 
     #[test]
     fn plugin_ids_are_unique_kebab_case() {
-        let plugins = builtin();
+        let plugins = builtin(&Surface::default());
         let ids: HashSet<_> = plugins.iter().map(|plugin| plugin.meta().id).collect();
 
         assert_eq!(ids.len(), plugins.len());
@@ -59,7 +60,7 @@ mod tests {
 
     #[test]
     fn every_plugin_accepts_its_default_settings() {
-        for mut plugin in builtin() {
+        for mut plugin in builtin(&Surface::default()) {
             let settings = vibecord_plugin_api::PluginSettings::defaults(plugin.meta().settings);
 
             plugin.configure(&settings);

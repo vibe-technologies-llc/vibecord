@@ -23,6 +23,10 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
 - **Session:** `HookContext::session` is a read-only `Session` that the host updates from `READY`, guild, channel,
   emoji, sticker, relationship and user events before plugins run, so it reflects the real account even when a plugin
   rewrites those events for the client (FakeNitro's premium spoof relies on this).
+- **Hosts come from the surface.** `builtin(&Surface)` hands each plugin the `Surface` at
+  construction; a plugin that matches or writes a Discord or third-party host takes it from there
+  (`Surface::is_crash_report`, `Surface::media`), never from a constant in its own module, so a
+  host change is a `[surface]` override instead of a rebuild.
 - **Routes:** `RequestHead::matches(&Method, &["channels", "*", "messages"])` matches the API route with the
   `/api/v<n>` prefix stripped; `crates/vibecord-plugins/src/routes.rs` collects shared route predicates.
 - **Settings:** declare a `SettingSpec` per key; `configure` receives validated values and reads them with

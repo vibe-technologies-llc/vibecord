@@ -1,9 +1,9 @@
 # Code style
 
-- **No comments, in any language.** No `//`, `///`, `//!` or `/* */` in Rust and no `#` comments
-  in TOML. What a comment would say becomes a name, a type or an extracted function; design
-  rationale goes into these rules files or `docs/`. When touching a file that has a comment,
-  delete it. The tree has none today; a check is still open (`docs/QUALITY.md`).
+- **No comments, in any language.** `.claude/hooks/no_comments.py` enforces it for `*.rs` and
+  `*.toml`: a `PreToolUse` hook rejects a Write or Edit that would leave one, and `--all` checks
+  every tracked file. What a comment would say becomes a name, a type or an extracted function;
+  design rationale goes into these rules files or `docs/`.
 - **Paragraphs by kind.** Bindings together, then assertions, then the next bindings, a blank line
   between groups. Binding the subject of a test is its own paragraph. A preference, broken where
   following the data flow reads better.

@@ -8,10 +8,12 @@ paths:
 # The Phoenix surface
 
 `Surface` (`crates/vibecord-surface/src/surface.rs`) is the single description of what vibecord assumes about Phoenix:
-which hosts to intercept, which of them are gateways, the gateway query parameter names, the encoding the bridge
-understands, and the transport compression names it can re-frame. Its defaults are built from `DEFAULT_*` constants;
-`SurfaceOverrides` (the `[surface]` config section) replaces or extends each one. Gateway hosts are always added to the
-intercept list.
+which hosts to intercept, which of them are gateways or crash-report sinks, the gateway query parameter names, the
+encoding the bridge understands, the transport compression names it can re-frame, and the CDN and media-proxy hosts
+plugins write links to (`media_hosts`). Its defaults are built from `DEFAULT_*` constants;
+`SurfaceOverrides` (the `[surface]` config section) replaces or extends each one. Gateway and crash-report hosts are always
+added to the intercept list; `crash_report_hosts = []` stops intercepting Sentry. Plugins receive the `Surface` through
+`vibecord_plugins::builtin(&surface)`.
 
 `HostPattern` accepts an exact host, `*.domain` (any depth of subdomain) or one `*` inside the first label
 (`gateway-*.discord.gg`). Wildcards need at least two labels after them, so a pattern can never cover a whole TLD.

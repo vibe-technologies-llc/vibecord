@@ -197,6 +197,8 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    use vibecord_surface::Surface;
+
     use super::*;
 
     fn parse(text: &str) -> Result<Config, ConfigError> {
@@ -213,7 +215,9 @@ mod tests {
     #[test]
     fn empty_config_enables_default_plugins() {
         let config = parse("").unwrap();
-        let enabled = config.enabled_plugins(vibecord_plugins::builtin()).unwrap();
+        let enabled = config
+            .enabled_plugins(vibecord_plugins::builtin(&Surface::default()))
+            .unwrap();
 
         assert_eq!(config.version, CURRENT_VERSION);
         assert_eq!(
@@ -246,7 +250,9 @@ mod tests {
         )
         .unwrap();
 
-        let enabled = config.enabled_plugins(vibecord_plugins::builtin()).unwrap();
+        let enabled = config
+            .enabled_plugins(vibecord_plugins::builtin(&Surface::default()))
+            .unwrap();
 
         assert_eq!(
             ids(&enabled),
@@ -260,14 +266,14 @@ mod tests {
         let config = parse("[plugins.fake-nitro]\nenabled = true\nemoji_size = 4\n").unwrap();
 
         assert!(matches!(
-            config.enabled_plugins(vibecord_plugins::builtin()),
+            config.enabled_plugins(vibecord_plugins::builtin(&Surface::default())),
             Err(ConfigError::PluginSettings { plugin, .. }) if plugin == "fake-nitro"
         ));
 
         let config = parse("[plugins.no-track]\nenabled = \"yes\"\n").unwrap();
 
         assert!(matches!(
-            config.enabled_plugins(vibecord_plugins::builtin()),
+            config.enabled_plugins(vibecord_plugins::builtin(&Surface::default())),
             Err(ConfigError::EnabledNotBoolean { plugin }) if plugin == "no-track"
         ));
     }
