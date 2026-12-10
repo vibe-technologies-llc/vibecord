@@ -22,5 +22,8 @@ extern "C" fn start() {
 }
 
 #[used]
+static FINGERPRINT_TAG: &str = vibecord_inject::FINGERPRINT_TAG;
+
+#[used]
 #[unsafe(link_section = ".init_array")]
 static INIT: extern "C" fn() = start;

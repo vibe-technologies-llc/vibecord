@@ -5,6 +5,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::ExitStatus,
+    time::Duration,
 };
 
 use tokio::{
@@ -12,7 +13,7 @@ use tokio::{
     signal::unix::{SignalKind, signal},
 };
 use tracing::{info, warn};
-use vibecord_inject::STATUS_PATH_ENV as INJECT_STATUS_ENV;
+use vibecord_inject::{FINGERPRINT_TAG, InjectReport, STATUS_PATH_ENV as INJECT_STATUS_ENV};
 use vibecord_proxy::{
     AuthorityError, CertificateAuthority, PluginHost, Proxy, ProxyError, Resolver, Upstream,
 };
@@ -31,6 +32,10 @@ use crate::{
 
 const PRELOAD_ENV: &str = "LD_PRELOAD";
 const CERT_FILE_ENV: &str = "SSL_CERT_FILE";
+const FINGERPRINT_PREFIX: &str = "vibecord-inject-fingerprint:";
+const FINGERPRINT_END: u8 = b';';
+const STATUS_POLL: Duration = Duration::from_millis(500);
+const STATUS_WAIT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -60,6 +65,20 @@ pub enum LaunchError {
         "the interposition library {path} is missing; build the whole workspace (`cargo build --workspace`) so it sits next to vibecord"
     )]
     ShimMissing { path: PathBuf },
+    #[error("reading the interposition library {path} failed")]
+    ShimUnreadable {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error(
+        "the interposition library {path} was built from other in-client code than this vibecord (it carries {found}, vibecord expects {expected}); build the whole workspace (`cargo build --workspace`), since `-p vibecord` leaves the library stale"
+    )]
+    StaleShim {
+        path: PathBuf,
+        found: String,
+        expected: &'static str,
+    },
     #[error("starting {path} failed")]
     Spawn {
         path: PathBuf,
@@ -72,6 +91,69 @@ pub enum LaunchError {
     Signals(#[source] io::Error),
     #[error("the proxy stopped while Phoenix was running")]
     ProxyStopped,
+}
+
+pub fn shim_fingerprint(library: &[u8]) -> Option<&str> {
+    let start = memchr::memmem::find(library, FINGERPRINT_PREFIX.as_bytes())?;
+    let end = start + memchr::memchr(FINGERPRINT_END, &library[start..])? + 1;
+
+    std::str::from_utf8(&library[start..end]).ok()
+}
+
+fn check_shim(path: &Path) -> Result<(), LaunchError> {
+    let library = std::fs::read(path).map_err(|source| LaunchError::ShimUnreadable {
+        path: path.to_owned(),
+        source,
+    })?;
+
+    match shim_fingerprint(&library) {
+        Some(found) if found == FINGERPRINT_TAG => Ok(()),
+        found => Err(LaunchError::StaleShim {
+            path: path.to_owned(),
+            found: found.unwrap_or("no fingerprint").to_owned(),
+            expected: FINGERPRINT_TAG,
+        }),
+    }
+}
+
+async fn report_hooks(status: PathBuf) {
+    let mut waited = Duration::ZERO;
+
+    let report = loop {
+        if let Ok(report) = InjectReport::load(&status) {
+            break report;
+        }
+
+        if waited >= STATUS_WAIT {
+            warn!(
+                path = %status.display(),
+                "the client wrote no injection status, so no in-client hook ran; `vibecord doctor` checks why"
+            );
+            return;
+        }
+
+        tokio::time::sleep(STATUS_POLL).await;
+        waited += STATUS_POLL;
+    };
+
+    info!(
+        installed = report.installed(),
+        hooks = report.hooks.len(),
+        "in-client hooks reported"
+    );
+
+    for hook in report
+        .hooks
+        .iter()
+        .filter(|hook| !hook.state.is_installed())
+    {
+        warn!(
+            hook = %hook.id,
+            state = ?hook.state,
+            detail = %hook.detail,
+            "an in-client hook did not install; `vibecord hooks` lists them all"
+        );
+    }
 }
 
 fn preload_with(shim: &Path) -> OsString {
@@ -107,6 +189,8 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
             path: paths.shim.clone(),
         });
     }
+
+    check_shim(&paths.shim)?;
 
     let authority =
         CertificateAuthority::load_or_create(&paths.authority_key, surface.certificate_domains())?;
@@ -180,6 +264,10 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         source,
     })?;
 
+    if inject_client.is_some() {
+        tokio::spawn(report_hooks(paths.inject_status.clone()));
+    }
+
     let mut terminate = signal(SignalKind::terminate()).map_err(LaunchError::Signals)?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(LaunchError::Signals)?;
 
@@ -198,5 +286,21 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
             }
             _ = interrupt.recv() => info!("waiting for Phoenix to exit"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_fingerprint_a_library_carries() {
+        let library = b"\x7fELF....vibecord-inject-fingerprint:0123abcd;\0more";
+
+        assert_eq!(
+            shim_fingerprint(library),
+            Some("vibecord-inject-fingerprint:0123abcd;")
+        );
+        assert_eq!(shim_fingerprint(b"\x7fELF without a tag"), None);
     }
 }

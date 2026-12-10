@@ -21,6 +21,12 @@ pub use crate::{
     status::{HookReport, HookState, InjectReport, STATUS_PATH_ENV},
 };
 
+pub const FINGERPRINT_TAG: &str = concat!(
+    "vibecord-inject-fingerprint:",
+    env!("VIBECORD_INJECT_FINGERPRINT"),
+    ";"
+);
+
 static ENGINE: OnceLock<Mutex<Installed>> = OnceLock::new();
 
 pub fn init() {

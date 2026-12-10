@@ -5,10 +5,10 @@ use std::{
 };
 
 use memchr::memmem::Finder;
-use vibecord_inject::InjectReport;
+use vibecord_inject::{FINGERPRINT_TAG, InjectReport};
 use vibecord_surface::Surface;
 
-use crate::{config::Config, paths::Paths, phoenix, trust};
+use crate::{config::Config, launch, paths::Paths, phoenix, trust};
 
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 const SCAN_CHUNK: usize = 8 * 1024 * 1024;
@@ -340,18 +340,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
         Err(error) => Finding::new("system-roots", Verdict::Fail, format!("{error}")),
     });
 
-    findings.push(if paths.shim.is_file() {
-        Finding::new("shim", Verdict::Pass, format!("{}", paths.shim.display()))
-    } else {
-        Finding::new(
-            "shim",
-            Verdict::Fail,
-            format!(
-                "{} is missing; build the whole workspace so it sits next to vibecord",
-                paths.shim.display()
-            ),
-        )
-    });
+    findings.push(shim_finding(&paths.shim));
 
     let install = match phoenix::locate(&config.phoenix) {
         Ok(install) => {
@@ -436,6 +425,33 @@ fn probe_inject(config: &Config, paths: &Paths, findings: &mut Vec<Finding>) {
                 ));
             }
         }
+    }
+}
+
+fn shim_finding(shim: &Path) -> Finding {
+    let Ok(library) = std::fs::read(shim) else {
+        return Finding::new(
+            "shim",
+            Verdict::Fail,
+            format!(
+                "{} is missing; build the whole workspace so it sits next to vibecord",
+                shim.display()
+            ),
+        );
+    };
+
+    match launch::shim_fingerprint(&library) {
+        Some(found) if found == FINGERPRINT_TAG => {
+            Finding::new("shim", Verdict::Pass, format!("{}", shim.display()))
+        }
+        _ => Finding::new(
+            "shim",
+            Verdict::Fail,
+            format!(
+                "{} was built from other in-client code than this vibecord; build the whole workspace (`cargo build --workspace`)",
+                shim.display()
+            ),
+        ),
     }
 }
 
