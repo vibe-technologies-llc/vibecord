@@ -45,6 +45,14 @@ name constraints.
   commands. The binary handles `INTERACTION_CREATE`/`SUCCESS`/`FAILURE`/`MODAL_CREATE`, and its
   theme carries `ansi-*` colours for `ansi` code blocks. The vibecord application builds on all of
   this (`app.md`); the `app` and `ansi` doctor probes watch it.
+- Files are sent through Discord's upload-URL flow: `POST channels/{id}/attachments` with
+  `files[{id, filename, file_size, is_clip}]` answers `attachments[{id, upload_url,
+  upload_filename}]`, the bytes go straight to `upload_url` (cloud storage, not intercepted), and
+  the message send is JSON whose `attachments[]` carry `filename` and `uploaded_filename`. Read
+  from the binary (`upload_url`, `uploaded_filename`, `get_upload_url_time_ms`,
+  `num_upload_attempts`; its one `multipart/form-data` builder sits with the feedback-report
+  `files[`/`logs[` parts), not yet seen on the wire (`docs/VERIFICATION.md`). The `upload` doctor
+  probe watches it.
 - Install layout: `phoenix-<version>/{Discord, discord-packaging.json, bin/discord-phoenix, lib/discord-phoenix/}`.
   `discord-packaging.json` names the launcher in `runtime_executable`; `phoenix.rs` prefers it and falls back to
   `Discord` then `bin/discord-phoenix`. The newest version directory wins, compared numerically.

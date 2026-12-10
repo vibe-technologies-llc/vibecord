@@ -18,7 +18,7 @@ depends on in Discord's wire format:
 | NoReplyMention (`no-reply-mention`) | off | `on_request` | On a message send with a `message_reference`, sets `allowed_mentions.replied_user = false`, adding an `allowed_mentions` that parses users, roles and everyone when the client sent none |
 | ClearURLs (`clear-urls`) | on | `on_request` | Strips tracking parameters from links in sent and edited message content |
 | FakeNitro (`fake-nitro`) | off | READY/USER_UPDATE, sends and edits | Replaces emojis and stickers the real account cannot use (decided from `Session`) with links on the surface's `media_hosts` (`cdn` for emojis, `media_proxy` for stickers); with `spoof_premium` sets `premium_type` to Nitro in what the client sees so it offers the pickers |
-| AnonymiseFileNames (`anonymise-file-names`) | off | `on_request` | Renames `attachments[].filename` on message sends, keeping the extension and a `SPOILER_` prefix |
+| AnonymiseFileNames (`anonymise-file-names`) | off | `on_request` | Renames `files[].filename` on `POST channels/*/attachments` (the upload-URL request, so the name never reaches Discord) and remembers the last 64 names it issued; on the message send that follows, gives each attachment the issued name its `uploaded_filename` ends in, or a fresh one. Keeps the extension and a `SPOILER_` prefix |
 | PlatformSpoof (`platform-spoof`) | off | IDENTIFY | Rewrites `properties.browser` and `os` to the chosen platform's values |
 | Experiments (`experiments`) | off | READY/USER_UPDATE | Sets the staff bit in the user's `flags` in what the client sees |
 | ViewRaw (`view-raw`) | on | Apps ▸ View Raw / View JSON | Answers with the target message's markdown source in a code block, or its JSON as Discord returns it |
@@ -34,5 +34,6 @@ depends on in Discord's wire format:
   `routes.rs`, not into a second plugin's constants.
 - Markdown helpers shared by plugins (code blocks with broken fences, subtext lines, readable
   mentions) live in `markdown.rs`.
-- Body rewrites see only JSON message requests today, so messages sent as multipart are missed
-  (`docs/BUGS.md`).
+- Body rewrites see only JSON requests. Phoenix sends messages with files as JSON after
+  uploading them through upload URLs (`surface.md`); the `upload` doctor probe warns if it stops,
+  since multipart sends would then skip every message plugin.

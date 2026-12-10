@@ -181,6 +181,7 @@ async fn upstream_service(
             json!([{ "id": "0", "content": "older" }, { "id": "1", "channel_id": "2", "content": "raw *text*" }])
         }
         "/api/v9/channels/2/messages" => serde_json::from_slice(&body).unwrap(),
+        "/api/v9/channels/2/attachments" => upload_slots(&serde_json::from_slice(&body).unwrap()),
         "/api/v9/users/@me/application-command-index" => {
             json!({ "applications": [], "application_commands": [], "version": "7" })
         }
@@ -192,6 +193,25 @@ async fn upstream_service(
         .header(header::ALT_SVC, "h3=\":443\"")
         .body(Full::new(Bytes::from(response.to_string())))
         .unwrap())
+}
+
+fn upload_slots(request: &Value) -> Value {
+    let slots: Vec<Value> = request["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| {
+            let filename = file["filename"].as_str().unwrap();
+
+            json!({
+                "id": file["id"],
+                "upload_url": format!("https://uploads.example/{filename}"),
+                "upload_filename": format!("5e1d0a/{filename}"),
+            })
+        })
+        .collect();
+
+    json!({ "attachments": slots })
 }
 
 fn enabled(plugin: Box<dyn Plugin>, overrides: Value) -> HostedPlugin {
@@ -228,6 +248,10 @@ async fn start_proxy_to(
         ),
         enabled(Box::new(vibecord_plugins::ClearUrls), json!({})),
         enabled(Box::new(vibecord_plugins::ViewRaw), json!({})),
+        enabled(
+            Box::new(vibecord_plugins::AnonymiseFileNames::default()),
+            json!({}),
+        ),
         enabled(
             Box::new(vibecord_plugins::PlatformSpoof::default()),
             json!({ "platform": "android" }),
@@ -363,6 +387,57 @@ async fn rest_requests_pass_through_plugins() {
     assert_eq!(
         serde_json::from_slice::<Value>(&body).unwrap()["content"],
         json!("https://youtu.be/x?t=5")
+    );
+}
+
+#[tokio::test]
+async fn uploads_through_upload_urls_are_renamed_and_sent_with_plugins() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = start_proxy(&upstream).await;
+
+    let tls = connect_through(proxy, &authority, "discord.com").await;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+        .await
+        .unwrap();
+
+    tokio::spawn(connection);
+
+    let (status, _, body) = call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/channels/2/attachments",
+        Some(json!({ "files": [{ "id": "0", "filename": "my tax return.pdf", "file_size": 4, "is_clip": false }] })),
+    )
+    .await;
+    let slots = serde_json::from_slice::<Value>(&body).unwrap();
+    let uploaded_filename = slots["attachments"][0]["upload_filename"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let issued = uploaded_filename.rsplit_once('/').unwrap().1.to_owned();
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(!uploaded_filename.contains("tax"));
+    assert!(issued.ends_with(".pdf"));
+
+    let (status, _, body) = call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/channels/2/messages",
+        Some(json!({
+            "content": "https://youtu.be/x?si=track&t=5",
+            "attachments": [{ "id": "0", "filename": "my tax return.pdf", "uploaded_filename": uploaded_filename }],
+        })),
+    )
+    .await;
+    let sent = serde_json::from_slice::<Value>(&body).unwrap();
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sent["content"], json!("https://youtu.be/x?t=5"));
+    assert_eq!(sent["attachments"][0]["filename"], json!(issued));
+    assert_eq!(
+        sent["attachments"][0]["uploaded_filename"],
+        json!(uploaded_filename)
     );
 }
 

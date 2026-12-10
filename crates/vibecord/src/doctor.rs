@@ -90,6 +90,7 @@ const APP_NEEDLES: &[&[u8]] = &[
     b"INTERACTION_MODAL_CREATE",
 ];
 const ANSI_NEEDLE: &[u8] = b"ansi-red";
+const UPLOAD_NEEDLES: &[&[u8]] = &[b"upload_url", b"uploaded_filename"];
 
 fn probe_binary(
     binary: &Path,
@@ -136,6 +137,7 @@ fn probe_binary(
 
     needles.extend(APP_NEEDLES);
     needles.push(ANSI_NEEDLE);
+    needles.extend(UPLOAD_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -240,6 +242,20 @@ fn probe_binary(
             "ansi",
             Verdict::Warn,
             "client no longer carries ANSI code-block colours; set `plugins.message-logger.deleted_style = \"subtext\"` if deleted messages show escape codes",
+        )
+    });
+
+    findings.push(if UPLOAD_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "upload",
+            Verdict::Pass,
+            "client uploads files through upload URLs and sends messages with files as JSON, so message plugins and AnonymiseFileNames see them",
+        )
+    } else {
+        Finding::new(
+            "upload",
+            Verdict::Warn,
+            "client no longer mentions upload_url and uploaded_filename; it may send messages with files as multipart, which plugins skip, so AnonymiseFileNames would leave names untouched",
         )
     });
 

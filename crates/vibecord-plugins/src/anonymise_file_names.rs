@@ -1,4 +1,7 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::VecDeque,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use serde_json::Value;
 use vibecord_plugin_api::{
@@ -9,6 +12,7 @@ use vibecord_plugin_api::{
 use crate::routes;
 
 const SPOILER_PREFIX: &str = "SPOILER_";
+const ISSUED_CAPACITY: usize = 64;
 
 static META: PluginMeta = PluginMeta {
     id: "anonymise-file-names",
@@ -46,12 +50,14 @@ enum Method {
 
 pub struct AnonymiseFileNames {
     method: Method,
+    issued: VecDeque<String>,
 }
 
 impl Default for AnonymiseFileNames {
     fn default() -> Self {
         Self {
             method: Method::Random { length: 7 },
+            issued: VecDeque::with_capacity(ISSUED_CAPACITY),
         }
     }
 }
@@ -94,6 +100,55 @@ impl AnonymiseFileNames {
 
         name
     }
+
+    fn issue(&mut self, original: &str) -> String {
+        let name = self.anonymise(original);
+
+        if self.issued.len() == ISSUED_CAPACITY {
+            self.issued.pop_front();
+        }
+
+        self.issued.push_back(name.clone());
+
+        name
+    }
+
+    fn issued_name_of(&self, uploaded_filename: &str) -> Option<&str> {
+        let stored = uploaded_filename
+            .rsplit_once('/')
+            .map_or(uploaded_filename, |(_, name)| name);
+
+        self.issued
+            .iter()
+            .map(String::as_str)
+            .find(|issued| *issued == stored)
+    }
+
+    fn rename_uploads(&mut self, body: &mut Value) {
+        let files = body.get_mut("files").and_then(Value::as_array_mut);
+
+        for file in files.into_iter().flatten() {
+            if let Some(Value::String(filename)) = file.get_mut("filename") {
+                *filename = self.issue(filename);
+            }
+        }
+    }
+
+    fn rename_attachments(&self, body: &mut Value) {
+        let attachments = body.get_mut("attachments").and_then(Value::as_array_mut);
+
+        for attachment in attachments.into_iter().flatten() {
+            let issued = attachment
+                .get("uploaded_filename")
+                .and_then(Value::as_str)
+                .and_then(|uploaded| self.issued_name_of(uploaded))
+                .map(str::to_owned);
+
+            if let Some(Value::String(filename)) = attachment.get_mut("filename") {
+                *filename = issued.unwrap_or_else(|| self.anonymise(filename));
+            }
+        }
+    }
 }
 
 impl Plugin for AnonymiseFileNames {
@@ -111,20 +166,18 @@ impl Plugin for AnonymiseFileNames {
     }
 
     fn wants_request(&self, head: &RequestHead) -> bool {
-        routes::is_message_send(head)
+        routes::is_attachment_upload(head) || routes::is_message_send(head)
     }
 
     fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
-        let attachments = request
-            .body
-            .as_mut()
-            .and_then(|body| body.get_mut("attachments"))
-            .and_then(Value::as_array_mut);
+        let Some(body) = request.body.as_mut() else {
+            return RequestFlow::Forward;
+        };
 
-        for attachment in attachments.into_iter().flatten() {
-            if let Some(Value::String(filename)) = attachment.get_mut("filename") {
-                *filename = self.anonymise(filename);
-            }
+        if routes::is_attachment_upload(&request.head) {
+            self.rename_uploads(body);
+        } else {
+            self.rename_attachments(body);
         }
 
         RequestFlow::Forward
@@ -137,7 +190,7 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{configured, context, request};
+    use crate::testing::{configured, context, head, request};
 
     #[test]
     fn keeps_extension_and_spoiler_prefix() {
@@ -179,5 +232,58 @@ mod tests {
             body["attachments"][0]["uploaded_filename"],
             json!("abc/me.jpg")
         );
+    }
+
+    #[test]
+    fn upload_url_flow_sends_one_name_for_both_requests() {
+        let session = Session::default();
+        let mut plugin = AnonymiseFileNames::default();
+        let mut upload = request(
+            http::Method::POST,
+            "/api/v9/channels/1/attachments",
+            json!({ "files": [
+                { "id": "0", "filename": "SPOILER_passport.png", "file_size": 10, "is_clip": false },
+                { "id": "1", "filename": "notes.txt", "file_size": 3 }
+            ] }),
+        );
+
+        plugin.on_request(context(&session), &mut upload);
+
+        let upload = upload.body.unwrap();
+        let spoiler = upload["files"][0]["filename"].as_str().unwrap().to_owned();
+        let notes = upload["files"][1]["filename"].as_str().unwrap().to_owned();
+
+        assert!(spoiler.starts_with("SPOILER_") && spoiler.ends_with(".png"));
+        assert!(!spoiler.contains("passport"));
+        assert!(notes.ends_with(".txt") && notes != "notes.txt");
+
+        let mut send = request(
+            http::Method::POST,
+            "/api/v9/channels/1/messages",
+            json!({ "content": "", "attachments": [
+                { "id": "0", "filename": "SPOILER_passport.png", "uploaded_filename": format!("4f0c/{spoiler}") },
+                { "id": "1", "filename": "notes.txt", "uploaded_filename": format!("9a1e/{notes}") }
+            ] }),
+        );
+
+        plugin.on_request(context(&session), &mut send);
+
+        let send = send.body.unwrap();
+
+        assert_eq!(send["attachments"][0]["filename"], json!(spoiler));
+        assert_eq!(send["attachments"][1]["filename"], json!(notes));
+    }
+
+    #[test]
+    fn upload_requests_are_hooked_and_other_channel_routes_are_not() {
+        let plugin = AnonymiseFileNames::default();
+
+        assert!(plugin.wants_request(&head(http::Method::POST, "/api/v9/channels/1/attachments")));
+        assert!(plugin.wants_request(&head(http::Method::POST, "/api/v9/channels/1/messages")));
+        assert!(!plugin.wants_request(&head(
+            http::Method::DELETE,
+            "/api/v9/channels/1/attachments"
+        )));
+        assert!(!plugin.wants_request(&head(http::Method::POST, "/api/v9/channels/1/typing")));
     }
 }

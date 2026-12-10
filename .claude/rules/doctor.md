@@ -26,6 +26,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `mod-flag` | It still names the fields HideClientMods scrubs (taken from that plugin's configured `fields`) |
 | `gateway` | It mentions at least one of the surface's gateway compressions |
 | `app` | It mentions `/application-command-index`, `INTERACTION_SUCCESS` and `INTERACTION_MODAL_CREATE`, which the vibecord application relies on (`app.md`); warns otherwise |
+| `upload` | It mentions `upload_url` and `uploaded_filename`, so messages with files are sent as JSON after an upload-URL request; warns that multipart sends would skip plugins otherwise |
 | `ansi` | It carries the `ansi-red` theme colour that draws MessageLogger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |
 | `inject`, `hook` | With `[inject]` on: the last launch's status report, and one warning per hook that did not install |
 

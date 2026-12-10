@@ -14,6 +14,15 @@ UI checks happen in the user's test server only (never in their DMs).
   what Phoenix drew is recorded in `.claude/rules/builtin-plugins.md`; if `ansi` blocks do not
   colour, `deleted_style` defaults to `subtext` instead.
 
+- [S] **AnonymiseFileNames on a real upload.** Phoenix's binary points to the upload-URL flow
+  for files (`.claude/rules/surface.md`), and the plugin now renames them in
+  `POST channels/*/attachments` and the message send that follows, but no file has been sent
+  during a vibecord run. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, have the
+  user send a file in their test channel. **Done when** the log shows the `attachments` request
+  then a JSON message send, the file appears in the channel under the anonymised name, and the
+  surface note drops "not yet seen on the wire"; if Phoenix sent multipart instead, the multipart
+  parsing goes back into `BUGS.md`.
+
 ## vibecord application
 
 - [M] **`/vibecord` panel and Apps entries in the real client.** Phoenix fetched

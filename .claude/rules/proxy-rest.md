@@ -24,8 +24,8 @@ paths:
 - Header hooks run first on every request, upgrades included, and never buffer.
 - A request body is buffered only when a plugin `wants_request` it **and** it is
   `application/json` (limit 16 MiB). Non-JSON requests still run the hooks with `body: None`, so
-  plugins can answer them locally (Sentry envelopes). Multipart bodies are not parsed yet
-  (`docs/BUGS.md`).
+  plugins can answer them locally (Sentry envelopes). Multipart bodies are not parsed: Phoenix
+  builds them only for feedback reports, and sends files through upload URLs (`surface.md`).
 - A response body is buffered only when a plugin `wants_response`; the request then asks upstream
   for `accept-encoding: identity`. Unchanged bodies are forwarded byte for byte; rewritten ones
   get a fresh `content-length`.
