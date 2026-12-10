@@ -8,10 +8,12 @@ vibecord is a Vencord-style client mod for **Discord Phoenix**, Discord's native
 Discord launcher as `~/.config/discord/phoenix-<version>/`, distribution `phoenix`). Phoenix has no JavaScript layer
 to patch, so vibecord works at two layers. The **network layer** (always on) puts a local TLS-intercepting proxy
 between the client and Discord and runs plugins on REST and gateway traffic. The **injection layer** (`[inject]`, on by
-default) loads an inline-hook engine into the client process for integration the wire cannot reach, such as a
-top-level settings entry or theming. vibecord's own settings panel and its context-menu entries ride the network
-layer as a virtual Discord application the proxy answers itself (`/vibecord`, **Apps ▸** on messages). Neither layer
-depends on any address, offset or symbol inside the stripped binary. Linux only for now.
+default) loads an inline-hook engine into the client process for integration the wire cannot reach: a **vibecord**
+row in Phoenix's own settings sidebar today (its page body is the open work), theming later. Until that page has a
+body, vibecord's settings and its context-menu entries ride the network layer as a virtual Discord application the
+proxy answers itself (`/vibecord`, **Apps ▸** on messages). Neither layer depends on any address, offset or symbol
+inside the stripped binary; hooks find their targets by string anchors and byte patterns at startup. Linux only
+for now.
 
 ## How a launch works
 
@@ -38,6 +40,7 @@ depends on any address, offset or symbol inside the stripped binary. Linux only 
 | `vibecord-shim` | `cdylib` preloaded into Phoenix; the only `unsafe` FFI lives in `src/interpose.rs` |
 | `vibecord-plugin-api` | The `Plugin` trait, typed events, `Session` model, settings schema |
 | `vibecord-plugins` | Built-in plugins, registered in `builtin()` in `src/lib.rs` |
+| `vibecord-xref` | Dev tool: cross-references and disassembly for the stripped client binary when authoring hooks |
 
 ## Invariants
 
@@ -67,6 +70,7 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord doctor     # checks the installed Phoenix against every assumption
 ./target/debug/vibecord plugins    # lists plugins, state and settings
 ./target/debug/vibecord hooks      # in-client hooks and whether each installed at the last launch
+./target/debug/vibecord-xref --binary <client> string-refs <text>   # find the code behind a string
 ./target/debug/vibecord run -- <phoenix args>
 ```
 

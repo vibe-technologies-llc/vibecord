@@ -1,7 +1,10 @@
-mod mutex_probe;
+mod settings_page;
 
 use crate::registry::Hook;
 
 pub fn builtin() -> Vec<Box<dyn Hook>> {
-    vec![Box::new(mutex_probe::MutexProbe)]
+    vec![
+        Box::new(settings_page::SettingsTitle),
+        Box::new(settings_page::SettingsSidebarEntry),
+    ]
 }

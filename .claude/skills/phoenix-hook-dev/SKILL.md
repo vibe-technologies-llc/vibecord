@@ -11,16 +11,26 @@ attempt may crash Phoenix, so expect to relaunch.
 
 ## 1. Find the function from an anchor
 
-Phoenix's panic/log machinery bakes source-file paths into rodata, which name what nearby code does. List them:
+`vibecord-xref` indexes every RIP-relative operand and direct branch in the client and resolves
+relocated pointers, so it answers the questions `objdump` cannot on a 220 MB stripped `.text`:
 
 ```sh
-strings -n 8 -t x <client-binary> | grep -E 'discord-desktop[a-z-]*/src/.*\.rs' | sort -u
+export VIBECORD_XREF_BINARY=~/.config/discord/phoenix-<version>/bin/discord-phoenix
+./target/debug/vibecord-xref strings 'nav/settings/user/'
+./target/debug/vibecord-xref string-refs 'src/nav/settings/user/host/sidebar.rs' --back 0x80
+./target/debug/vibecord-xref string-refs DESKTOP_PHOENIX_DEV
+./target/debug/vibecord-xref function 0x11c95b88 --disassemble
+./target/debug/vibecord-xref callees 0xac9302a
+./target/debug/vibecord-xref refs 0x188fa690
+./target/debug/vibecord-xref words 0x17f3ee58 24
 ```
 
-Pick an anchor close to the feature (e.g. `.../chat/context_menu.rs`). Find a function that references it by
-disassembling and searching for a `lea reg, [rip+disp]` whose target is the string's virtual address, then walk back
-to the enclosing function's first instruction (usually `f3 0f 1e fa` endbr64, or `55 48 89 e5`). `objdump -d
---start-address=/--stop-address=` over a window around the reference keeps the output small on this ~220 MB .text.
+Panic locations name source files: `string-refs <path> --back 0x80` follows the file name into
+the `Location` structs that point at it and on to the functions that use them. Translation keys
+(`USER_SETTINGS_PROFILES`, `DESKTOP_PHOENIX_DEV`) sit next to their English default and name what
+a function draws. Phoenix calls its own functions through GOT slots, so `refs <slot>` lists a
+function's callers. Jump tables on an enum (`movzx eax, sil; lea rcx, [table]; movsxd ...`) map
+values to arms.
 
 ## 2. Author and prove the pattern
 
@@ -32,8 +42,8 @@ distinguishing byte or a nearby anchor reference at the located address.
 ## 3. Write the detour
 
 Implement `Hook` in a module under `crates/vibecord-inject/src/hooks/`, add it to `builtin()`. In `install`, call
-`InlineHook::install(target, your_detour as *const ())` and store the returned `original()` trampoline in a static the
-detour calls. The detour must match the target's real calling convention and must call the original through the
+`InlineHook::install_with(target, detour, |trampoline| ...)` and store the trampoline in a static the detour calls
+before the patch goes live. The detour must match the target's real calling convention and must call the original through the
 trampoline, not the patched entry. Keep GPUI element construction behind the detour; never assume a struct layout
 without confirming it.
 
@@ -42,6 +52,14 @@ without confirming it.
 With `[inject]` on (the default), build the workspace, close Discord, `vibecord run`, then `vibecord hooks` — the hook should
 read `on`. If Phoenix crashes on boot the detour's ABI or a relocated prologue is wrong; narrow by shrinking the
 detour to a pass-through that only calls the original. `VIBECORD_LOG=debug` surfaces the engine's install log.
+
+On a Plasma Wayland session neither synthetic X events nor XTEST reach the client on the user's
+desktop. Drive it on a private display instead: a headless KWin
+(`dbus-run-session kwin_wayland --virtual --socket <name>` with `XDG_RUNTIME_DIR` set to a short
+private directory, since a socket path over 108 bytes fails), a rootful
+`Xwayland :77 -geometry 1600x1000 -ac` on that socket, and `vibecord run` with `DISPLAY=:77` and
+no `WAYLAND_DISPLAY`. XTEST works there, so `xdotool mousemove/click` and
+`import -window root` drive and capture it. Relaunch Phoenix on the user's display afterwards.
 
 ## Guardrails
 

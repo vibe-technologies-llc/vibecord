@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 iced-x86.workspace = true
 libc.workspace = true
+memchr.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true

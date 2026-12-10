@@ -2,19 +2,25 @@
 
 ## In-client integration
 
-- [L] **First concrete in-client hooks.** `hooks::builtin()` in `vibecord-inject` holds only the
-  `mutex-probe` diagnostic. vibecord's settings panel and its message context-menu entries now
-  ride the network layer (`/vibecord` and **Apps ▸**, `.claude/rules/app.md`); what still needs
-  code inside Phoenix is placement Discord's own UI does not offer an application: a top-level
-  vibecord entry in the settings sidebar (anchor `discord-desktop/src/nav/settings/user/footer.rs`)
-  that opens the same panel, and entries at the top level of the message menu (anchor
-  `discord-desktop-chat/src/chat/context_menu.rs`). Author them with the `phoenix-hook-dev`
-  skill against Phoenix's own GPUI render and menu functions located by pattern, since FreeType
-  and libc pthread symbols are off the hot path (`.claude/rules/inject.md`); a hot hook uses
-  `InlineHook::install_with`. **Done when** both hooks resolve uniquely and install on the
-  current Phoenix (`vibecord hooks` shows them on), their detours run while the UI is used, and
-  `mutex-probe` is gone from `builtin()`.
-- [L: blocked First concrete in-client hooks] **GPUI theming and message decorations.** Once a
+- [L] **vibecord's own settings page.** The sidebar row is live (`settings-title`,
+  `settings-sidebar-entry`, `.claude/rules/inject.md`) and opens the borrowed Phoenix Dev page,
+  whose body is still empty. Fill it from the provider the content dispatcher in `host/section.rs`
+  looks up for that page: hook the provider getter so it returns vibecord's builder, and have the
+  builder produce a view listing every plugin with its on/off switch and its settings as native
+  rows (switches, selects, text fields), built from Phoenix's own GPUI functions found with
+  `vibecord-xref` (the Developer arm of the same dispatcher builds a native switch row to copy).
+  Changes go to the proxy over a local channel and through `PluginHost::set_enabled` /
+  `update_setting`, the same path the `/vibecord` panel uses, so `config.toml` stays the single
+  store. **Done when** clicking vibecord in Phoenix's settings shows every plugin and its
+  settings, a change there lands in `config.toml` and takes effect in the running session, and
+  the page survives a relaunch.
+- [M] **Top-level entries in the message context menu.** Plugins' message commands reach Phoenix
+  only under **Apps ▸** today. Put them at the top level of the message menu (anchor
+  `discord-desktop-chat/src/chat/context_menu.rs`) the way the settings row was added: borrow an
+  existing item or provider rather than extend an enum, and prefer string anchors over byte
+  patterns. **Done when** each running plugin's message commands appear at the top level of the
+  menu and run, and `vibecord hooks` shows the hook on.
+- [L: blocked vibecord's own settings page] **GPUI theming and message decorations.** Once a
   hook runs inside a render path, draw decorations the wire cannot express (MessageLogger's red
   is an `ansi` code block today, so deleted text loses its formatting) and read Discord's design
   tokens, confirming each struct layout live before relying on it and keeping layouts out of

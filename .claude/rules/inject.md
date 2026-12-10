@@ -41,14 +41,48 @@ The shim's `boot.rs` registers an `.init_array` constructor that calls `vibecord
 which inherit `LD_PRELOAD`, never inject. `init()` is a no-op unless `VIBECORD_INJECT_STATUS` is set. The launcher
 sets both only when `[inject]` is enabled and a client binary was found.
 
+## Locating by string, not only by bytes
+
+Code bytes shift between builds; translation keys do not. `MainImage::find_data` finds a byte
+string in the executable's read-only segments, `lea_references` finds every
+`lea r64, [rip+disp32]` in its code that points at a set of addresses, `code_before` returns the
+code leading up to a site so a known prologue can be found backwards, and `readable` reads data
+or GOT slots. A hook that can reach its target from a stable string (a translation key such as
+`DESKTOP_PHOENIX_DEV`) does that first, and keeps byte patterns for code with no anchor. A short,
+generic prologue is never enough on its own: the settings title prologue matches 79 functions.
+`vibecord-inject` is built at `opt-level = 3` even in dev, because these scans run over the
+whole 220 MB `.text` before Phoenix's `main`.
+
+## The settings sidebar entry (`hooks/settings_page.rs`)
+
+Phoenix 2.0.101321's user settings pages are a `u8` enum (32 values). The sidebar reads a static
+table of six sections (General, Billing, Experience, Games & Apps, Staff Only, Other), each a
+translation message plus a slice of page ids, and filters each slice through a visibility
+closure before drawing a row per page with the page's title and icon. Several pages never show
+for a normal user: Party Mode and Phoenix (Experience), the three Staff Only pages, and Phoenix
+Dev (Other). vibecord **borrows Phoenix Dev** rather than adding a value to the enum: every
+`match` on the enum stays valid, and its row sits in Other between Developer and Log Out.
+
+- `settings-title` finds the page title function from the one `lea` of the
+  `DESKTOP_PHOENIX_DEV` key, walks back to its prologue, reads its jump table to learn the
+  borrowed page's id, and reads the translation function's address from the shared tail. The
+  detour answers the borrowed page with the translation function called on vibecord's own key,
+  hash and default text (`vibecord`), so the sidebar row and the page header both say vibecord.
+- `settings-sidebar-entry` patches the visibility closure (byte pattern, unique) to report the
+  borrowed page as visible. It refuses to install when the title hook could not resolve the
+  page, so the row never appears under Phoenix's own name.
+
+Both were seen live: the row shows with the Phoenix flame icon, clicking it selects the page and
+the header reads vibecord. The body is empty, because the content dispatcher
+(`host/section.rs`, a jump table on the same page id) asks a TypeId-keyed registry for a Phoenix
+Dev page provider and release builds register none. That provider is the plug-in point for
+vibecord's page (`docs/FEATURES.md`): the registry value is a pair whose second word is a
+function returning a builder; the builder is called as `(out: *mut [u8; 32], window, data, cx)`
+and writes the page view.
+
 ## What a real hook attaches to
 
-The engine has inline-hooked functions inside the running client (Phoenix 2.0.101321) with the
-client healthy and the hooks restored on exit, so the mechanism is not in question; what is open
-is the targets (`docs/FEATURES.md`). `hooks::builtin()` holds only `mutex-probe`, a diagnostic
-that counts `pthread_mutex_lock` calls to prove a hot hook runs; it is not a feature.
-
-Two facts from the live runs steer the targets:
+Two facts from the earlier live runs steer the targets:
 
 - **FreeType is cold.** The client exports and links FreeType (`FT_Get_Char_Index`,
   `FT_Load_Glyph`, `FT_Get_Advance`, `FT_Get_First_Char`) but calls none of them while rendering.
@@ -58,6 +92,9 @@ Two facts from the live runs steer the targets:
   `parking_lot` and `std` locks use futex syscalls directly. Hot Rust paths are not reachable
   through libc pthread symbols.
 
-So UI hooks attach to Phoenix's own GPUI render, paint and menu functions, located by pattern with
-the `phoenix-hook-dev` skill; exported-symbol and libc routes serve only diagnostics. A hook on a
-hot path uses `InlineHook::install_with`, which sets the trampoline before the patch goes live.
+So UI hooks attach to Phoenix's own GPUI render, paint and menu functions, found with the
+`phoenix-hook-dev` skill and `vibecord-xref`. Phoenix calls most of its own functions through GOT
+slots (`call qword ptr [rip+slot]`), so a function's callers are found through its slot, and
+labels go through one translation function taking `(out, key, key_len, hash, &default)` where the
+default is `{ text, len, 1, 0 }`. A hook on a hot path uses `InlineHook::install_with`, which sets
+the trampoline before the patch goes live.

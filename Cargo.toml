@@ -68,3 +68,12 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[profile.dev.package.vibecord-inject]
+opt-level = 3
+
+[profile.dev.package.vibecord-xref]
+opt-level = 3
+
+[profile.dev.package.iced-x86]
+opt-level = 3

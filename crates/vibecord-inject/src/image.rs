@@ -62,6 +62,41 @@ pub fn parse_maps(contents: &str, want_path: &str) -> Vec<Segment> {
 pub struct MainImage {
     path: PathBuf,
     executable: Vec<Range<usize>>,
+    data: Vec<Range<usize>>,
+}
+
+const LEA_LEN: usize = 7;
+const LEA_OPCODE: u8 = 0x8d;
+const RIP_RELATIVE_MODRM_MASK: u8 = 0xc7;
+const RIP_RELATIVE_MODRM: u8 = 0x05;
+
+fn is_wide_rex(byte: u8) -> bool {
+    byte & 0xf8 == 0x48 && byte & 0x02 == 0
+}
+
+pub fn rip_lea_targets(code: &[u8], base: usize, mut found: impl FnMut(usize, usize)) {
+    if code.len() < LEA_LEN {
+        return;
+    }
+
+    for at in 0..=code.len() - LEA_LEN {
+        let [rex, opcode, modrm, ..] = code[at..at + 3] else {
+            continue;
+        };
+
+        if opcode != LEA_OPCODE
+            || !is_wide_rex(rex)
+            || modrm & RIP_RELATIVE_MODRM_MASK != RIP_RELATIVE_MODRM
+        {
+            continue;
+        }
+
+        let displacement =
+            i32::from_le_bytes([code[at + 3], code[at + 4], code[at + 5], code[at + 6]]);
+        let next = base + at + LEA_LEN;
+
+        found(base + at, next.wrapping_add_signed(displacement as isize));
+    }
 }
 
 impl MainImage {
@@ -79,17 +114,85 @@ impl MainImage {
     pub(crate) fn from_maps(path: PathBuf, maps: &str) -> Result<Self, ImageError> {
         let want = path.to_string_lossy();
 
-        let executable: Vec<Range<usize>> = parse_maps(maps, &want)
-            .into_iter()
+        let segments = parse_maps(maps, &want);
+
+        let executable: Vec<Range<usize>> = segments
+            .iter()
             .filter(|segment| segment.executable)
-            .map(|segment| segment.range)
+            .map(|segment| segment.range.clone())
+            .collect();
+        let data: Vec<Range<usize>> = segments
+            .iter()
+            .filter(|segment| !segment.executable && !segment.writable)
+            .map(|segment| segment.range.clone())
             .collect();
 
         if executable.is_empty() {
             return Err(ImageError::NoExecutableMapping { path });
         }
 
-        Ok(Self { path, executable })
+        Ok(Self {
+            path,
+            executable,
+            data,
+        })
+    }
+
+    pub fn find_data(&self, needle: &[u8]) -> Vec<usize> {
+        self.data
+            .iter()
+            .flat_map(|range| {
+                memchr::memmem::find_iter(Self::region(range), needle)
+                    .map(move |offset| range.start + offset)
+            })
+            .collect()
+    }
+
+    pub fn lea_references(&self, targets: &[usize]) -> Vec<usize> {
+        let mut sites = Vec::new();
+
+        for range in &self.executable {
+            rip_lea_targets(Self::region(range), range.start, |site, target| {
+                if targets.contains(&target) {
+                    sites.push(site);
+                }
+            });
+        }
+
+        sites
+    }
+
+    pub fn code(&self, address: usize, len: usize) -> Option<&'static [u8]> {
+        Self::within(&self.executable, address, len)
+    }
+
+    pub fn code_before(&self, address: usize, at_most: usize) -> Option<(usize, &'static [u8])> {
+        let range = self
+            .executable
+            .iter()
+            .find(|range| range.contains(&address))?;
+        let from = address.saturating_sub(at_most).max(range.start);
+
+        Some((
+            from,
+            &Self::region(range)[from - range.start..address - range.start],
+        ))
+    }
+
+    pub fn is_code(&self, address: usize) -> bool {
+        self.code(address, 1).is_some()
+    }
+
+    pub fn readable(&self, address: usize, len: usize) -> Option<&'static [u8]> {
+        Self::within(&self.data, address, len).or_else(|| self.code(address, len))
+    }
+
+    fn within(ranges: &[Range<usize>], address: usize, len: usize) -> Option<&'static [u8]> {
+        let range = ranges
+            .iter()
+            .find(|range| range.contains(&address) && address + len <= range.end)?;
+
+        Some(&Self::region(range)[address - range.start..address - range.start + len])
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -179,5 +282,28 @@ mod tests {
         let maps = "55589eaa6000-5558abfcf000 r-xp 00000000 00:25 1  /opt/phoenix (deleted)/bin/discord-phoenix\n";
 
         assert!(parse_maps(maps, "/opt/phoenix/bin/discord-phoenix").is_empty());
+    }
+
+    #[test]
+    fn finds_rip_relative_lea_targets() {
+        let code = [
+            0x90, 0x48, 0x8d, 0x35, 0x10, 0x00, 0x00, 0x00, 0x4c, 0x8d, 0x05, 0xf0, 0xff, 0xff,
+            0xff, 0x48, 0x8d, 0x44, 0x24, 0x08,
+        ];
+        let mut found = Vec::new();
+
+        rip_lea_targets(&code, 0x1000, |site, target| found.push((site, target)));
+
+        assert_eq!(found, vec![(0x1001, 0x1018), (0x1008, 0x1000 + 15 - 0x10)]);
+    }
+
+    #[test]
+    fn keeps_read_only_data_apart_from_code() {
+        let image =
+            MainImage::from_maps(PathBuf::from("/opt/phoenix/bin/discord-phoenix"), MAPS).unwrap();
+
+        assert_eq!(image.data, vec![0x5558ac000000..0x5558ac100000]);
+        assert!(!image.is_code(0x5558ac000000));
+        assert!(image.is_code(0x55589eaa6000));
     }
 }
