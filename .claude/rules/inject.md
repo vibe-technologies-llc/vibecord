@@ -30,7 +30,9 @@ skips it with a warning.
   RIP-relative operands and branches stay correct) and appends a **direct** jump back to the resumption point; the
   direct back-edge and a trampoline allocated within ±2 GB (`patch::reserve_near`) are what keep CET's indirect-branch
   tracking from faulting. `InlineHook::install` patches the target (5-byte rel jump when the detour is near, 14-byte
-  indirect when far) and restores it on drop.
+  indirect when far) and restores it on drop. `InlineHook::redirect_call` instead repoints one
+  `call qword ptr [rip+disp32]` at a pointer slot allocated within ±2 GB, for hooking a single
+  call site without touching the shared callee.
 - `registry.rs`: runs every `Hook` with panic isolation and records a `HookReport`.
 - `status.rs`: the JSON report the launcher clears before launch and the client writes; `doctor`/`hooks` read it.
 
@@ -58,27 +60,39 @@ whole 220 MB `.text` before Phoenix's `main`.
 Phoenix 2.0.101321's user settings pages are a `u8` enum (32 values). The sidebar reads a static
 table of six sections (General, Billing, Experience, Games & Apps, Staff Only, Other), each a
 translation message plus a slice of page ids, and filters each slice through a visibility
-closure before drawing a row per page with the page's title and icon. Several pages never show
-for a normal user: Party Mode and Phoenix (Experience), the three Staff Only pages, and Phoenix
-Dev (Other). vibecord **borrows Phoenix Dev** rather than adding a value to the enum: every
-`match` on the enum stays valid, and its row sits in Other between Developer and Log Out.
+closure before drawing a row per page with the page's title and icon. vibecord **borrows a page
+Phoenix hides** rather than adding a value to the enum, so every `match` on the enum stays valid.
+Which pages are hidden depends on the account: a normal account never sees Phoenix Dev, but a
+staff account (or one with staff experiments, as the user's laptop has) sees Phoenix Dev with
+Phoenix's own body. So the borrowed page is chosen at runtime from `CANDIDATE_KEYS`, in order:
+Phoenix Dev (`DESKTOP_PHOENIX_DEV`, in Other), then Party Mode (`POGGERMODE`, in Experience),
+taking the first one Phoenix's own visibility check hides. If both are shown, no row appears.
 
-- `settings-title` finds the page title function from the one `lea` of the
-  `DESKTOP_PHOENIX_DEV` key, walks back to its prologue, reads its jump table to learn the
-  borrowed page's id, and reads the translation function's address from the shared tail. The
-  detour answers the borrowed page with the translation function called on vibecord's own key,
-  hash and default text (`vibecord`), so the sidebar row and the page header both say vibecord.
-- `settings-sidebar-entry` patches the visibility closure (byte pattern, unique) to report the
-  borrowed page as visible. It refuses to install when the title hook could not resolve the
-  page, so the row never appears under Phoenix's own name.
+- `settings-title` finds the page title function from the one `lea` of `DESKTOP_PHOENIX_DEV`,
+  walks back to its prologue and reads the translation function's address from the shared tail.
+  Each candidate's page id comes from its key's `lea` inside the title function (Party Mode's key
+  also occurs inside other strings, so only references inside the title function count) and the
+  title's jump table. The detour answers the borrowed page with vibecord's own key, hash and
+  default text, so the sidebar row and the page header say vibecord.
+- `settings-body-phoenix-dev` / `settings-body-party-mode` redirect the provider call in that
+  page's arm of the content dispatcher (`host/section.rs`; found from the one `lea` of
+  `phoenix-switch-loading` and the `movzx`/jump-table pattern before it) through a pointer slot
+  of vibecord's (`InlineHook::redirect_call`, which rewrites only the `call [rip+slot]`
+  displacement). Every feature page draws its body through such a provider: the getter returns a
+  `(data, build)` pair, `data == 0` means "draw nothing", and `build()` returns a builder called
+  as `(out: *mut [u8; 32], window, data, cx)` that writes the page view. While the page is
+  borrowed the detour returns `(0, 0)`; otherwise it calls Phoenix's getter, so Phoenix Dev
+  stays intact for staff. Returning vibecord's own builder here is how the page body will land
+  (`docs/FEATURES.md`).
+- `settings-sidebar-entry` patches the visibility closure (byte pattern, unique). For a
+  candidate page it asks the original closure about every candidate whose body hook installed,
+  records the borrowed page, and reports it visible. It refuses to install when no body hook
+  installed, so a borrowed page can never show Phoenix's body under vibecord's name.
 
-Both were seen live: the row shows with the Phoenix flame icon, clicking it selects the page and
-the header reads vibecord. The body is empty, because the content dispatcher
-(`host/section.rs`, a jump table on the same page id) asks a TypeId-keyed registry for a Phoenix
-Dev page provider and release builds register none. That provider is the plug-in point for
-vibecord's page (`docs/FEATURES.md`): the registry value is a pair whose second word is a
-function returning a builder; the builder is called as `(out: *mut [u8; 32], window, data, cx)`
-and writes the page view.
+Seen live on a normal account: the row sits in Other between Developer and Log Out with the
+Phoenix flame icon, and the page reads vibecord over an empty body. The staff path (Party Mode
+borrowed, Phoenix Dev left alone) is covered by `borrows_the_first_candidate_phoenix_hides` and
+waits on a live check (`docs/VERIFICATION.md`).
 
 ## What a real hook attaches to
 

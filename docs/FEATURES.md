@@ -3,9 +3,9 @@
 ## In-client integration
 
 - [L] **vibecord's own settings page.** The sidebar row is live (`settings-title`,
-  `settings-sidebar-entry`, `.claude/rules/inject.md`) and opens the borrowed Phoenix Dev page,
-  whose body is still empty. Fill it from the provider the content dispatcher in `host/section.rs`
-  looks up for that page: hook the provider getter so it returns vibecord's builder, and have the
+  `settings-sidebar-entry`, `.claude/rules/inject.md`) and opens the borrowed page (Phoenix Dev, or
+  Party Mode on staff accounts), whose body is still empty. Fill it through the provider call the
+  `settings-body-*` hooks already redirect: return vibecord's builder there instead of `(0, 0)`, and have the
   builder produce a view listing every plugin with its on/off switch and its settings as native
   rows (switches, selects, text fields), built from Phoenix's own GPUI functions found with
   `vibecord-xref` (the Developer arm of the same dispatcher builds a native switch row to copy).

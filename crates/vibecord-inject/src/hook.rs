@@ -24,7 +24,16 @@ pub enum HookError {
     Allocate { errno: i32 },
     #[error("changing memory protection at {address:#x} failed (errno {errno})")]
     Protect { address: usize, errno: i32 },
+    #[error("the instruction at {ip:#x} is not a `call qword ptr [rip+disp32]`")]
+    NotIndirectCall { ip: u64 },
+    #[error("the hook was asked to install at {ip:#x} before its target was resolved")]
+    Unresolved { ip: u64 },
+    #[error("a pointer slot for the call at {ip:#x} could not be placed within 2 GB of it")]
+    SlotOutOfReach { ip: u64 },
 }
+
+const INDIRECT_CALL: [u8; 2] = [0xff, 0x15];
+const INDIRECT_CALL_LEN: usize = 6;
 
 pub fn abs_jmp(target: u64) -> [u8; ABS_JMP_LEN] {
     let mut bytes = [0; ABS_JMP_LEN];
@@ -151,6 +160,31 @@ impl InlineHook {
             target,
             original,
             trampoline,
+        })
+    }
+
+    pub unsafe fn redirect_call(site: *mut u8, detour: *const u8) -> Result<Self, HookError> {
+        let ip = site as u64;
+        let original = unsafe { patch::read_prologue(site, INDIRECT_CALL_LEN) }.to_vec();
+
+        if original[..2] != INDIRECT_CALL {
+            return Err(HookError::NotIndirectCall { ip });
+        }
+
+        let mut slot = ExecBuffer::reserve_near(site as usize, 8)?;
+
+        slot.seal(&(detour as u64).to_le_bytes())?;
+
+        let next = site as i64 + INDIRECT_CALL_LEN as i64;
+        let displacement = i32::try_from(slot.as_ptr() as i64 - next)
+            .map_err(|_| HookError::SlotOutOfReach { ip })?;
+
+        unsafe { patch::overwrite(site.add(2), &displacement.to_le_bytes())? };
+
+        Ok(Self {
+            target: site,
+            original,
+            trampoline: slot,
         })
     }
 
