@@ -10,6 +10,12 @@ paths:
 
 - The proxy reads the SNI, issues a leaf for it and terminates TLS with ALPN `http/1.1` only, so
   every request is visible as HTTP/1.1.
+- Header name case is preserved both ways (`preserve_header_case` on the hyper server and
+  client builders). Cloudflare in front of the gateway answers a WebSocket upgrade carrying a
+  lowercase `origin` with `403`, while Phoenix sends `Origin`; lowercasing headers, as hyper does
+  by default, kept the real client off the gateway. `header_case_is_preserved_both_ways` covers it.
+- `VIBECORD_LOG=vibecord_proxy=debug` logs every request (method, host, path, content type),
+  every upgrade with its gateway plan, and an upgrade upstream refused with its status.
 - Each client connection owns one upstream TLS connection (webpki roots). HTTP/1.1 is sequential,
   so its `Mutex<Option<SendRequest>>` is never contended; a closed upstream is reconnected before
   the next request.

@@ -54,6 +54,7 @@ pub async fn serve(stream: TcpStream, shared: Arc<Shared>) -> Result<(), ProxyEr
     });
 
     server_http1::Builder::new()
+        .preserve_header_case(true)
         .serve_connection(TokioIo::new(tls), service)
         .with_upgrades()
         .await?;
@@ -95,7 +96,10 @@ impl Connection {
 
     async fn connect(&self) -> Result<SendRequest<ProxyBody>, ProxyError> {
         let tls = self.shared.upstream.connect(&self.host).await?;
-        let (sender, connection) = client_http1::handshake(TokioIo::new(tls)).await?;
+        let (sender, connection) = client_http1::Builder::new()
+            .preserve_header_case(true)
+            .handshake(TokioIo::new(tls))
+            .await?;
         let host = self.host.clone();
 
         tokio::spawn(async move {
@@ -142,6 +146,13 @@ impl Connection {
         let wants_response = plugins.wants_response(&head);
         let (mut parts, body) = request.into_parts();
 
+        debug!(
+            method = %head.method,
+            host = %head.host,
+            path = %head.path,
+            content_type = ?parts.headers.get(header::CONTENT_TYPE),
+            "request"
+        );
         plugins.request_headers(&head, &mut parts.headers);
 
         let body = if plugins.wants_request(&head) {
@@ -256,6 +267,8 @@ impl Connection {
         let plan =
             GatewayPlan::for_request(&self.shared.surface, &self.host, head.query.as_deref());
 
+        debug!(host = %head.host, query = ?head.query, ?plan, "websocket upgrade");
+
         match &plan {
             GatewayPlan::Bridge { upstream_query, .. } => {
                 let target = if upstream_query.is_empty() {
@@ -287,6 +300,7 @@ impl Connection {
             .await?;
 
         if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+            debug!(host = %self.host, status = %response.status(), "websocket upgrade refused upstream");
             return Ok(response.map(BodyExt::boxed));
         }
 

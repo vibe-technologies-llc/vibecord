@@ -14,6 +14,7 @@ use rustls::{
 };
 use serde_json::{Value, json};
 use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Mutex,
 };
@@ -37,7 +38,7 @@ struct FakeDiscord {
     gateway_queries: Arc<Mutex<Vec<String>>>,
 }
 
-async fn fake_discord() -> FakeDiscord {
+fn fake_tls() -> (ServerConfig, RootCertStore) {
     let authority_key = KeyPair::generate().unwrap();
     let mut authority_params = CertificateParams::default();
 
@@ -66,6 +67,11 @@ async fn fake_discord() -> FakeDiscord {
 
     roots.add(authority_certificate.der().clone()).unwrap();
 
+    (config, roots)
+}
+
+async fn fake_discord() -> FakeDiscord {
+    let (config, roots) = fake_tls();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let acceptor = TlsAcceptor::from(Arc::new(config));
@@ -185,6 +191,13 @@ fn enabled(plugin: Box<dyn Plugin>, overrides: Value) -> EnabledPlugin {
 }
 
 async fn start_proxy(upstream: &FakeDiscord) -> (SocketAddr, CertificateDer<'static>) {
+    start_proxy_to(upstream.roots.clone(), upstream.address).await
+}
+
+async fn start_proxy_to(
+    roots: RootCertStore,
+    upstream: SocketAddr,
+) -> (SocketAddr, CertificateDer<'static>) {
     let surface = Surface::default();
     let authority = CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap();
     let authority_certificate = authority.certificate_der().clone();
@@ -209,7 +222,7 @@ async fn start_proxy(upstream: &FakeDiscord) -> (SocketAddr, CertificateDer<'sta
     let proxy = Proxy::bind(
         "127.0.0.1:0".parse().unwrap(),
         authority,
-        Upstream::new(upstream.roots.clone(), Resolver::Fixed(upstream.address)),
+        Upstream::new(roots, Resolver::Fixed(upstream)),
         plugins,
         surface,
     )
@@ -403,4 +416,57 @@ async fn gateway_is_bridged_with_plugins_and_zstd_framing() {
         *upstream.gateway_queries.lock().await,
         vec!["encoding=json&v=9".to_owned()]
     );
+}
+
+async fn read_head(stream: &mut (impl AsyncReadExt + Unpin)) -> String {
+    let mut head = Vec::new();
+    let mut byte = [0];
+
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).await.unwrap();
+        head.push(byte[0]);
+    }
+
+    String::from_utf8(head).unwrap()
+}
+
+#[tokio::test]
+async fn header_case_is_preserved_both_ways() {
+    let (config, roots) = fake_tls();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = listener.local_addr().unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+
+    let received = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut tls = acceptor.accept(stream).await.unwrap();
+
+        let head = read_head(&mut tls).await;
+
+        tls.write_all(b"HTTP/1.1 200 OK\r\nX-Mixed-Case: 1\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        tls.flush().await.unwrap();
+
+        head
+    });
+
+    let (proxy, authority) = start_proxy_to(roots, upstream).await;
+
+    let mut client = connect_through(proxy, &authority, "discord.com").await;
+
+    client
+        .write_all(b"GET /api/v9/gateway HTTP/1.1\r\nHost: discord.com\r\nOrigin: https://discord.com\r\nuser-agent: test\r\n\r\n")
+        .await
+        .unwrap();
+
+    let response = read_head(&mut client).await;
+    let request = received.await.unwrap();
+
+    assert!(
+        request.contains("\r\nOrigin: https://discord.com\r\n"),
+        "{request}"
+    );
+    assert!(request.contains("\r\nuser-agent: test\r\n"), "{request}");
+    assert!(response.contains("\r\nX-Mixed-Case: 1\r\n"), "{response}");
 }

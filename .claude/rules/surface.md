@@ -28,6 +28,11 @@ name constraints.
   works. HTTP goes through reqwest/hyper with rustls and `rustls-platform-verifier`, which honours `SSL_CERT_FILE`.
 - The gateway URL is `wss://gateway.discord.gg/?encoding=json&v=<n>&compress=zstd-stream`. The client decodes zstd
   with ruzstd and falls back to `zlib-stream` if zstd fails. Resume URLs use `gateway-<region>.discord.gg`.
+- Through vibecord the client logs in, takes READY through the bridge and decodes the raw-block `zstd-stream` it
+  writes (first live run, December 2026). Its gateway upgrade sends `Origin: https://discord.com` and a Chrome/Electron
+  `User-Agent`; Cloudflare refuses the same request with a lowercase `origin` (`proxy-rest.md`).
+- REST at startup is all `GET` plus `POST /api/v9/science` (JSON), which NoTrack answers locally. The
+  `clips/autoclips/game-capabilities` calls return `401` with or without vibecord.
 - API host `discord.com`, gateway `gateway.discord.gg`, QR login `remote-auth-gateway.discord.gg` (deliberately not
   bridged), crash reports to `*.ingest.us.sentry.io`.
 - The startup log (`~/.config/discord/phoenix/logs/libdiscord.log`, `"message":"endpoints"`) prints the hosts it uses.
