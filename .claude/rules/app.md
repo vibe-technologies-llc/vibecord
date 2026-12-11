@@ -86,6 +86,12 @@ loading message. A plugin turned off meanwhile answers that it stopped.
   fetches never follow one.
 - A body is JSON (`Fetch::json`) or raw bytes with their content type (`Fetch::bytes`, for an
   image upload or a multipart form the plugin builds); setting one clears the other.
+- `FetchTarget::Stored { key }` and `Fetch::stored_as` use the plugin's own directory under the
+  root the CLI hands `PluginHost::set_file_store` (the plugins' saved-state directory), one
+  directory per plugin id, so a plugin reaches only its own files. A stored body is written
+  through a `.part` file and a rename, off the async threads; `Fetcher` knows which plugin
+  asked. Without a root, or with a key that is not a plain file name, the fetch fails with
+  `NoFileStore` or `InvalidStoreKey`.
 - Each fetch opens its own connection through `Upstream` (webpki roots; the fixed resolver in
   tests sends it to the fake upstream), times out after 20 s and refuses bodies over 16 MiB. A
   failure reaches the plugin as a `FetchError` variant; the underlying error is logged at debug.

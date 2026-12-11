@@ -2,12 +2,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, HookContext,
-    MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, RequestHead,
-    RestResponse, SettingKind, SettingSpec, Snowflake, Timestamp, TimestampStyle,
+    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetched,
+    HookContext, MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings,
+    RequestFlow, RequestHead, RestRequest, RestResponse, SettingKind, SettingSpec, Snowflake,
+    Timestamp, TimestampStyle,
 };
+use vibecord_surface::Surface;
 
-use crate::{markdown, routes};
+use crate::{background, logged_images::LoggedImages, markdown, routes};
 
 const EDIT_HISTORY: &str = "Edit History";
 const REMOVE_FROM_LOG: &str = "Remove From Log";
@@ -21,14 +23,15 @@ const SEPARATOR: &str = " · ";
 const NO_TEXT: &str = "(no text)";
 const DELETED_NOTE: &str = "(deleted)";
 const MESSAGE_LOG: &str = "message-log";
-const LOG_VERSION: u64 = 2;
+const LOG_VERSION: u64 = 3;
 const FIRST_LOG_VERSION: u64 = 1;
+const SECOND_LOG_VERSION: u64 = 2;
 const DEFAULT_PAGE_LIMIT: u64 = 50;
 
 static META: PluginMeta = PluginMeta {
     id: "message-logger",
     name: "Message Logger",
-    description: "Keeps deleted messages in view, faint and marked (deleted), and shows the earlier text of edited ones above them, faint, also after Discord restarts.",
+    description: "Keeps deleted messages in view, faint and marked (deleted), and shows the earlier text of edited ones above them, faint, also after Discord restarts. Can save images as they arrive so deleted ones still show.",
     authors: &["vibecord"],
     enabled_by_default: true,
     message_commands: &[
@@ -88,6 +91,20 @@ static META: PluginMeta = PluginMeta {
                 default: 500,
                 min: 0,
                 max: 10_000,
+            },
+        },
+        SettingSpec {
+            key: "save_images",
+            description: "Save each image as it arrives, so a deleted message still shows its images, also after a restart. Downloads every image the client receives once more and has the client's image hosts pass through vibecord from the next launch.",
+            kind: SettingKind::Bool { default: false },
+        },
+        SettingSpec {
+            key: "image_storage_mb",
+            description: "How much disk saved images may take, in megabytes; the oldest go first, those of logged deletions last.",
+            kind: SettingKind::Integer {
+                default: 256,
+                min: 16,
+                max: 8192,
             },
         },
         SettingSpec {
@@ -223,11 +240,18 @@ pub struct MessageLogger {
     arrival: VecDeque<Snowflake>,
     log_size: usize,
     log: VecDeque<Logged>,
+    images: LoggedImages,
     pending: Vec<Effect>,
 }
 
 impl Default for MessageLogger {
     fn default() -> Self {
+        Self::new(&Surface::default())
+    }
+}
+
+impl MessageLogger {
+    pub fn new(surface: &Surface) -> Self {
         let mut logger = Self {
             log_deletes: true,
             log_edits: true,
@@ -243,11 +267,22 @@ impl Default for MessageLogger {
             arrival: VecDeque::new(),
             log_size: 0,
             log: VecDeque::new(),
+            images: LoggedImages::new(surface),
             pending: Vec::new(),
         };
 
         logger.configure(&PluginSettings::defaults(META.settings));
         logger
+    }
+
+    fn is_deleted(&self, message: Snowflake) -> bool {
+        self.messages
+            .get(&message)
+            .is_some_and(|remembered| remembered.deleted_at.is_some())
+            || self
+                .log
+                .iter()
+                .any(|logged| logged.id == message && logged.deleted_at.is_some())
     }
 }
 
@@ -270,6 +305,7 @@ impl MessageLogger {
         self.pending.push(Effect::Save(json!({
             "version": LOG_VERSION,
             "log": self.log.iter().map(Logged::to_json).collect::<Vec<_>>(),
+            "images": self.images.to_json(),
         })));
     }
 
@@ -524,6 +560,10 @@ impl MessageLogger {
             && !self.is_ignored(context, &event.data)
         {
             self.remember(id, event.data.clone());
+
+            let saves = self.images.save(&event.data, context.now);
+
+            background::queue(&mut self.pending, saves);
         }
 
         DispatchFlow::Forward
@@ -757,6 +797,13 @@ impl MessageLogger {
             self.messages.remove(&id);
             self.arrival.retain(|kept| *kept != id);
 
+            let removals = self.images.forget_message(id);
+
+            if !removals.is_empty() {
+                background::queue(&mut self.pending, removals);
+                self.save_log();
+            }
+
             return CommandReply::text("Removed the deleted message from view and from the log.")
                 .with_dispatch(Dispatch::new("MESSAGE_DELETE", None, location));
         }
@@ -979,6 +1026,10 @@ impl Plugin for MessageLogger {
         self.edited_prefix = without_subtext_mark(settings.text("edited_prefix"));
         self.edited_suffix = without_subtext_mark(settings.text("edited_suffix"));
         self.log_size = usize::try_from(settings.integer("log_size")).unwrap_or(usize::MAX);
+        self.images.configure(
+            settings.bool("save_images"),
+            settings.integer("image_storage_mb"),
+        );
 
         if self.trim_log() {
             self.save_log();
@@ -988,9 +1039,14 @@ impl Plugin for MessageLogger {
     fn restore(&mut self, saved: &Value) {
         let version = saved.get("version").and_then(Value::as_u64);
 
-        if !matches!(version, Some(FIRST_LOG_VERSION | LOG_VERSION)) {
+        if !matches!(
+            version,
+            Some(FIRST_LOG_VERSION | SECOND_LOG_VERSION | LOG_VERSION)
+        ) {
             return;
         }
+
+        self.images.restore(saved.get("images"));
 
         self.log = saved
             .get("log")
@@ -1004,6 +1060,62 @@ impl Plugin for MessageLogger {
 
     fn take_effects(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.pending)
+    }
+
+    fn intercept_hosts(&self) -> Vec<String> {
+        self.images.intercept_hosts()
+    }
+
+    fn wants_request(&self, head: &RequestHead) -> bool {
+        self.images
+            .wants_request(head, |message| self.is_deleted(message))
+    }
+
+    fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
+        match self.images.serve(&request.head) {
+            Some(read) => RequestFlow::Fetch(vec![read]),
+            None => RequestFlow::Forward,
+        }
+    }
+
+    fn on_request_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        request: &mut RestRequest,
+        fetched: &[Fetched],
+    ) -> RequestFlow {
+        self.images
+            .answer(&request.head, fetched)
+            .map_or(RequestFlow::Forward, RequestFlow::Respond)
+    }
+
+    fn on_background_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        fetched: &[Fetched],
+    ) -> Vec<Dispatch> {
+        let deleted: HashSet<Snowflake> = self
+            .log
+            .iter()
+            .filter(|logged| logged.deleted_at.is_some())
+            .map(|logged| logged.id)
+            .chain(
+                self.messages
+                    .iter()
+                    .filter(|(_, remembered)| remembered.deleted_at.is_some())
+                    .map(|(id, _)| *id),
+            )
+            .collect();
+
+        if let Some(removals) = self
+            .images
+            .on_saved(fetched, |message| deleted.contains(&message))
+        {
+            background::queue(&mut self.pending, removals);
+            self.save_log();
+        }
+
+        Vec::new()
     }
 
     fn on_chat_command(
@@ -1575,7 +1687,7 @@ mod tests {
 
         let document = saved(&mut plugin).unwrap();
 
-        assert_eq!(document["version"], json!(2));
+        assert_eq!(document["version"], json!(3));
         assert_eq!(document["log"].as_array().unwrap().len(), 2);
         assert_eq!(document["log"][1]["deleted_at"], json!(NOW.unix_millis));
 
@@ -1863,5 +1975,96 @@ mod tests {
             })
         );
         assert_eq!(PageWindow::of(Some("around=20"), &[]), None);
+    }
+
+    #[test]
+    fn saved_images_keep_showing_for_deleted_messages_after_a_relaunch() {
+        let session = Session::default();
+        let mut plugin = configured(
+            MessageLogger::default(),
+            json!({ "save_images": true, "image_storage_mb": 16 }),
+        );
+        let mut photo = created("1", "9", "look");
+
+        photo.data["attachments"] = json!([{
+            "id": "77",
+            "filename": "cat.png",
+            "size": 1000,
+            "content_type": "image/png",
+            "url": "https://cdn.discordapp.com/attachments/50/77/cat.png?ex=1",
+        }]);
+
+        plugin.on_dispatch(context(&session), &mut photo);
+
+        let downloads: Vec<vibecord_plugin_api::Fetch> = plugin
+            .take_effects()
+            .into_iter()
+            .flat_map(|effect| match effect {
+                Effect::Fetch(fetches) => fetches,
+                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) => Vec::new(),
+            })
+            .collect();
+
+        assert_eq!(plugin.intercept_hosts().len(), 2);
+        assert_eq!(downloads[0].store.as_deref(), Some("77"));
+
+        plugin.on_background_fetched(
+            context(&session),
+            &[Fetched {
+                fetch: downloads[0].clone(),
+                result: Ok(vibecord_plugin_api::FetchResponse {
+                    status: 200,
+                    content_type: Some("image/png".into()),
+                    body: Vec::new(),
+                }),
+            }],
+        );
+
+        let image = RequestHead {
+            method: Method::GET,
+            host: "media.discordapp.net".into(),
+            path: "/attachments/50/77/cat.png".into(),
+            query: Some("format=webp".into()),
+        };
+
+        assert!(!plugin.wants_request(&image));
+
+        plugin.on_dispatch(context(&session), &mut delete("1"));
+
+        assert!(plugin.wants_request(&image));
+
+        let document = saved(&mut plugin).unwrap();
+        let mut relaunched = configured(MessageLogger::default(), json!({ "save_images": true }));
+
+        relaunched.restore(&document);
+
+        assert!(relaunched.wants_request(&image));
+        assert!(matches!(
+            relaunched.on_request(
+                context(&session),
+                &mut RestRequest {
+                    head: image.clone(),
+                    body: None,
+                },
+            ),
+            RequestFlow::Fetch(_)
+        ));
+
+        invoke(&mut relaunched, REMOVE_FROM_LOG, 1);
+
+        let removals: Vec<vibecord_plugin_api::Fetch> = relaunched
+            .take_effects()
+            .into_iter()
+            .flat_map(|effect| match effect {
+                Effect::Fetch(fetches) => fetches,
+                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) => Vec::new(),
+            })
+            .collect();
+
+        assert_eq!(
+            removals,
+            vec![vibecord_plugin_api::Fetch::stored(Method::DELETE, "77")]
+        );
+        assert!(!relaunched.wants_request(&image));
     }
 }

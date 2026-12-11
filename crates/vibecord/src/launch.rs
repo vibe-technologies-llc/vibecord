@@ -282,6 +282,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
 
     let plugins = PluginHost::with_effects(hosted, effects::start(paths.plugin_state.clone()));
 
+    plugins.set_file_store(paths.plugin_state.clone());
     effects::restore_all(&plugins, &paths.plugin_state);
 
     let enabled: Vec<&str> = plugins.enabled().map(|meta| meta.id).collect();

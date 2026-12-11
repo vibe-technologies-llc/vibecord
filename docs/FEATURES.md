@@ -107,15 +107,6 @@
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.
 
-- [M] **Images in Message Logger's log.** Deleted and edited messages now survive a relaunch
-  as text and attachment names (`/message-log`, `.claude/rules/builtin-plugins.md`), but not
-  their images. Find out first whether the CDN still serves an attachment just after its message
-  is deleted. If it does, a `/message-log` entry can link it and Media Links-style fetches show
-  it; if not, images are saved when they arrive, behind a size cap, which can use background
-  fetches from `on_dispatch` (`Effect::Fetch`, `.claude/rules/app.md`) but needs a file
-  per image beside the plugin's saved document rather than inside it. **Done when** a message
-  with an image deleted before a relaunch is listed after it with its image.
-
 - [L: blocked GPUI theming and message decorations] **Vencord's UI-only plugins.** Every
   Vencord plugin that the wire can reach has a built-in (`.claude/rules/builtin-plugins.md`)
   or an entry above. What is left changes only how Phoenix draws or behaves, so each needs a

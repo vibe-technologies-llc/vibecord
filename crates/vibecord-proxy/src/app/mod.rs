@@ -587,6 +587,10 @@ pub struct Pending {
 }
 
 impl Pending {
+    pub fn plugin(&self) -> &'static str {
+        self.plugin.id
+    }
+
     pub fn take_fetches(&mut self) -> Vec<Fetch> {
         std::mem::take(&mut self.fetches)
     }

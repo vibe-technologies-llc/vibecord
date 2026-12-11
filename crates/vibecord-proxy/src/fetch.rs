@@ -1,4 +1,9 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use bytes::Bytes;
 use futures_util::future::join_all;
@@ -22,6 +27,37 @@ const HTTPS_SCHEME: &str = "https://";
 const MAX_REDIRECTS: usize = 5;
 const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const SEE_OTHER: u16 = 303;
+const MAX_KEY_LENGTH: usize = 128;
+const PARTIAL_SUFFIX: &str = ".part";
+const OK: u16 = 200;
+const NO_CONTENT: u16 = 204;
+const NOT_FOUND: u16 = 404;
+
+fn is_store_key(key: &str) -> bool {
+    (1..=MAX_KEY_LENGTH).contains(&key.len())
+        && !key.starts_with('.')
+        && !key.ends_with(PARTIAL_SUFFIX)
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn write_file(directory: &Path, key: &str, body: &[u8]) -> io::Result<()> {
+    let destination = directory.join(key);
+    let staging = directory.join(format!("{key}{PARTIAL_SUFFIX}"));
+
+    fs::create_dir_all(directory)?;
+    fs::write(&staging, body)?;
+    fs::rename(&staging, &destination)
+}
+
+fn missing_is_not_found<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct DiscordSession {
@@ -166,12 +202,97 @@ fn discord_destination(session: &DiscordSession, route: &str) -> Result<Destinat
 
 pub(crate) struct Fetcher {
     shared: Arc<Shared>,
+    plugin: &'static str,
     discord: Option<DiscordSession>,
 }
 
 impl Fetcher {
-    pub fn new(shared: Arc<Shared>, discord: Option<DiscordSession>) -> Self {
-        Self { shared, discord }
+    pub fn new(shared: Arc<Shared>, plugin: &'static str, discord: Option<DiscordSession>) -> Self {
+        Self {
+            shared,
+            plugin,
+            discord,
+        }
+    }
+
+    fn plugin_files(&self, key: &str) -> Result<PathBuf, FetchError> {
+        if !is_store_key(key) {
+            return Err(FetchError::InvalidStoreKey {
+                key: key.to_owned(),
+            });
+        }
+
+        self.shared
+            .plugins
+            .file_store()
+            .map(|root| root.join(self.plugin))
+            .ok_or(FetchError::NoFileStore)
+    }
+
+    async fn on_disk<T: Send + 'static>(
+        key: &str,
+        work: impl FnOnce() -> io::Result<T> + Send + 'static,
+    ) -> Result<T, FetchError> {
+        let failed = || FetchError::FileStore {
+            key: key.to_owned(),
+        };
+
+        tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|_| failed())?
+            .map_err(|error| {
+                debug!(%key, %error, "a plugin's file could not be used");
+                failed()
+            })
+    }
+
+    async fn stored(&self, method: &http::Method, key: &str) -> Result<FetchResponse, FetchError> {
+        let path = self.plugin_files(key)?.join(key);
+        let answer = |status, body| FetchResponse {
+            status,
+            content_type: None,
+            body,
+        };
+
+        if *method == http::Method::GET {
+            let body = Self::on_disk(key, move || missing_is_not_found(fs::read(path))).await?;
+
+            return Ok(body.map_or_else(|| answer(NOT_FOUND, Vec::new()), |body| answer(OK, body)));
+        }
+
+        if *method == http::Method::DELETE {
+            let removed =
+                Self::on_disk(key, move || missing_is_not_found(fs::remove_file(path))).await?;
+
+            return Ok(answer(
+                if removed.is_some() {
+                    NO_CONTENT
+                } else {
+                    NOT_FOUND
+                },
+                Vec::new(),
+            ));
+        }
+
+        Err(FetchError::UnsupportedStore)
+    }
+
+    async fn store(
+        &self,
+        key: &str,
+        mut response: FetchResponse,
+    ) -> Result<FetchResponse, FetchError> {
+        if !response.is_success() {
+            return Ok(response);
+        }
+
+        let directory = self.plugin_files(key)?;
+        let body = std::mem::take(&mut response.body);
+        let owned = key.to_owned();
+
+        Self::on_disk(key, move || write_file(&directory, &owned, &body)).await?;
+
+        Ok(response)
     }
 
     pub async fn run_all(&self, fetches: Vec<Fetch>) -> Vec<Fetched> {
@@ -185,6 +306,23 @@ impl Fetcher {
     }
 
     async fn run(&self, fetch: &Fetch) -> Result<FetchResponse, FetchError> {
+        let response = match &fetch.target {
+            FetchTarget::Stored { key } if fetch.store.is_none() => {
+                return self.stored(&fetch.method, key).await;
+            }
+            FetchTarget::Discord { .. } | FetchTarget::Stored { .. } if fetch.store.is_some() => {
+                return Err(FetchError::UnsupportedStore);
+            }
+            _ => self.request(fetch).await?,
+        };
+
+        match &fetch.store {
+            Some(key) => self.store(key, response).await,
+            None => Ok(response),
+        }
+    }
+
+    async fn request(&self, fetch: &Fetch) -> Result<FetchResponse, FetchError> {
         let (destination, headers) = match &fetch.target {
             FetchTarget::Discord { route } => {
                 let session = self.discord.as_ref().ok_or(FetchError::NoDiscordSession)?;
@@ -213,6 +351,7 @@ impl Fetcher {
 
                 (parse_web_url(url)?, headers)
             }
+            FetchTarget::Stored { .. } => return Err(FetchError::UnsupportedStore),
         };
 
         let host = destination.host.clone();
@@ -384,6 +523,52 @@ mod tests {
             host: host.into(),
             path_and_query: path_and_query.into(),
         }
+    }
+
+    #[test]
+    fn store_keys_are_plain_file_names() {
+        for key in ["123456789", "a.png", "x_y-z.9"] {
+            assert!(is_store_key(key), "{key}");
+        }
+
+        for key in [
+            "",
+            ".hidden",
+            "../up",
+            "a/b",
+            "a b",
+            "x.part",
+            &"k".repeat(129),
+        ] {
+            assert!(!is_store_key(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn files_are_written_whole_and_missing_ones_are_not_errors() {
+        let directory = std::env::temp_dir().join(format!(
+            "vibecord-store-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+
+        write_file(&directory, "one", b"abc").unwrap();
+
+        assert_eq!(fs::read(directory.join("one")).unwrap(), b"abc");
+        assert!(!directory.join("one.part").exists());
+        assert_eq!(
+            missing_is_not_found(fs::read(directory.join("two"))).unwrap(),
+            None
+        );
+
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    fn unique_suffix() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     }
 
     #[test]

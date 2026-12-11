@@ -406,7 +406,10 @@ static ANSWERING: PluginMeta = PluginMeta {
     chat_commands: &[],
 };
 
-struct Answering;
+#[derive(Default)]
+struct Answering {
+    stored: Vec<Value>,
+}
 
 impl Plugin for Answering {
     fn meta(&self) -> &'static PluginMeta {
@@ -420,6 +423,13 @@ impl Plugin for Answering {
     fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
         match request.head.query_value("q").as_deref() {
             Some("pass") => return RequestFlow::Forward,
+            Some("store") => {
+                return RequestFlow::Fetch(vec![
+                    Fetch::web(http::Method::GET, "https://fetch.example/greeting")
+                        .stored_as("greeting.json")
+                        .tagged("saved"),
+                ]);
+            }
             Some("bytes") => {
                 return RequestFlow::Respond(SyntheticResponse::bytes(
                     200,
@@ -442,6 +452,37 @@ impl Plugin for Answering {
         request: &mut RestRequest,
         fetched: &[Fetched],
     ) -> RequestFlow {
+        let step = |tag| {
+            Fetched::tagged(fetched, tag).map(|item| match &item.result {
+                Ok(response) => json!({ "status": response.status, "bytes": response.body.len(), "json": response.json() }),
+                Err(error) => json!({ "error": error.to_string() }),
+            })
+        };
+
+        if let Some(saved) = step("saved") {
+            self.stored.push(saved);
+            return RequestFlow::Fetch(vec![
+                Fetch::stored(http::Method::GET, "greeting.json").tagged("read"),
+                Fetch::stored(http::Method::GET, "../escape").tagged("refused"),
+            ]);
+        }
+
+        if let Some(read) = step("read") {
+            self.stored.push(read);
+            self.stored.extend(step("refused"));
+            return RequestFlow::Fetch(vec![
+                Fetch::stored(http::Method::DELETE, "greeting.json").tagged("removed"),
+            ]);
+        }
+
+        if let Some(removed) = step("removed") {
+            self.stored.push(removed);
+            return RequestFlow::Respond(SyntheticResponse::json(
+                200,
+                Value::Array(std::mem::take(&mut self.stored)),
+            ));
+        }
+
         let json = |tag| {
             Fetched::tagged(fetched, tag)
                 .and_then(Fetched::response)
@@ -507,12 +548,18 @@ async fn start_proxy_to(
         ),
         enabled(Box::new(Fetching), json!({})),
         enabled(Box::new(BackgroundFetching::default()), json!({})),
-        enabled(Box::new(Answering), json!({})),
+        enabled(Box::new(Answering::default()), json!({})),
         enabled(
             Box::new(vibecord_plugins::OriginalImages::new(&Surface::default())),
             json!({}),
         ),
     ]);
+
+    plugins.set_file_store(std::env::temp_dir().join(format!(
+        "vibecord-e2e-files-{}-{}",
+        std::process::id(),
+        upstream.port()
+    )));
 
     let proxy = Proxy::bind(
         "127.0.0.1:0".parse().unwrap(),
@@ -1173,4 +1220,23 @@ async fn request_hooks_answer_from_their_own_requests() {
         json!({ "q": "cute cats", "greeting": "hello", "username": "tester" })
     );
     assert_eq!(passed, json!({ "unexpected": "/api/v9/gifs/search" }));
+
+    let (_, _, steps) = call(
+        &mut sender,
+        http::Method::GET,
+        "/api/v9/gifs/search?q=store",
+        None,
+    )
+    .await;
+    let steps: Value = serde_json::from_slice(&steps).unwrap();
+
+    assert_eq!(
+        steps,
+        json!([
+            { "status": 200, "bytes": 0, "json": null },
+            { "status": 200, "bytes": steps[1]["bytes"], "json": { "greeting": "hello", "super_properties": null } },
+            { "error": "`../escape` is not a name a plugin's file can have" },
+            { "status": 204, "bytes": 0, "json": null },
+        ])
+    );
 }

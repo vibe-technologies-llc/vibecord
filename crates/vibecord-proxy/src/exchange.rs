@@ -316,10 +316,10 @@ impl Connection {
             sleep(REPLY_DELAY).await;
             shared.app.publish(answer.events);
 
-            let fetcher = Fetcher::new(Arc::clone(&shared), session);
             let mut pending = answer.pending;
 
             while let Some(mut waiting) = pending {
+                let fetcher = Fetcher::new(Arc::clone(&shared), waiting.plugin(), session.clone());
                 let fetched = fetcher.run_all(waiting.take_fetches()).await;
                 let next = shared.app.resume(waiting, fetched, &shared.plugins);
 
@@ -425,7 +425,7 @@ impl Connection {
                 fetches.truncate(MAX_FETCHES_PER_ROUND);
             }
 
-            let fetcher = Fetcher::new(Arc::clone(&self.shared), session.clone());
+            let fetcher = Fetcher::new(Arc::clone(&self.shared), plugin, session.clone());
 
             step = match timeout_at(deadline, fetcher.run_all(fetches)).await {
                 Ok(fetched) => plugins.request_fetched(plugin, request, &fetched),

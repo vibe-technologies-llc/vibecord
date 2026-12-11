@@ -28,6 +28,7 @@ mod hide_client_mods;
 mod hide_quests;
 mod i_love_spam;
 mod ignore_activities;
+mod logged_images;
 mod markdown;
 mod media_links;
 mod message_link_embeds;
@@ -122,7 +123,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(HideQuests),
         Box::new(HideClientMods::default()),
         Box::new(SilentTyping),
-        Box::new(MessageLogger::default()),
+        Box::new(MessageLogger::new(surface)),
         Box::new(NoBlockedMessages),
         Box::new(NoReplyMention),
         Box::new(ClearUrls),

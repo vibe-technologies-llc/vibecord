@@ -24,7 +24,7 @@ async fn fetch(shared: Arc<Shared>, plugin: &'static str, mut fetches: Vec<Fetch
     }
 
     let session = shared.latest_session.lock().clone();
-    let fetched = Fetcher::new(Arc::clone(&shared), session)
+    let fetched = Fetcher::new(Arc::clone(&shared), plugin, session)
         .run_all(fetches)
         .await;
     let dispatches = shared.plugins.background_fetched(plugin, &fetched);

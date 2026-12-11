@@ -443,6 +443,7 @@ mod tests {
         match &fetch.target {
             FetchTarget::Web { url } => url,
             FetchTarget::Discord { route } => route,
+            FetchTarget::Stored { key } => key,
         }
     }
 

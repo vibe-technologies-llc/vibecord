@@ -5,6 +5,7 @@ use serde_json::Value;
 pub enum FetchTarget {
     Discord { route: String },
     Web { url: String },
+    Stored { key: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +21,7 @@ pub struct Fetch {
     pub target: FetchTarget,
     pub body: Option<Value>,
     pub raw: Option<RawBody>,
+    pub store: Option<String>,
 }
 
 impl Fetch {
@@ -32,6 +34,7 @@ impl Fetch {
             },
             body: None,
             raw: None,
+            store: None,
         }
     }
 
@@ -42,7 +45,24 @@ impl Fetch {
             target: FetchTarget::Web { url: url.into() },
             body: None,
             raw: None,
+            store: None,
         }
+    }
+
+    pub fn stored(method: Method, key: impl Into<String>) -> Self {
+        Self {
+            tag: String::new(),
+            method,
+            target: FetchTarget::Stored { key: key.into() },
+            body: None,
+            raw: None,
+            store: None,
+        }
+    }
+
+    pub fn stored_as(mut self, key: impl Into<String>) -> Self {
+        self.store = Some(key.into());
+        self
     }
 
     pub fn tagged(mut self, tag: impl Into<String>) -> Self {
@@ -105,6 +125,14 @@ pub enum FetchError {
     TooLarge { host: String, limit: usize },
     #[error("{host} redirected more than {limit} times")]
     TooManyRedirects { host: String, limit: usize },
+    #[error("`{key}` is not a name a plugin's file can have")]
+    InvalidStoreKey { key: String },
+    #[error("no directory for plugins' files is set")]
+    NoFileStore,
+    #[error("only web fetches can be stored, and only stored files read or removed")]
+    UnsupportedStore,
+    #[error("storing or reading the plugin's file `{key}` failed")]
+    FileStore { key: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]

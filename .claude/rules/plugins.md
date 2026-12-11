@@ -73,6 +73,12 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   is passed on as if the plugin had forwarded it. Fail open: when the fetches fail, forward rather
   than answer with an error. GIF Provider Switcher answers the GIF picker this way, and USRBG
   answers image requests with `SyntheticResponse::bytes(status, content_type, data)`.
+- **Files of its own:** a web fetch marked `.stored_as(key)` writes its body to the plugin's own
+  directory (`~/.local/share/vibecord/plugins/<id>/<key>`) instead of handing it over (the plugin
+  gets the status and type with an empty body); `Fetch::stored(GET, key)` reads one back (404
+  when absent) and `Fetch::stored(DELETE, key)` removes it. Keys are plain file names (letters,
+  digits, `.`, `_`, `-`, at most 128, no leading dot). A plugin keeps the list of its files in
+  its saved document and bounds their size itself. Message Logger saves images this way.
 - **Effects:** hooks cannot do I/O, so a plugin queues `Effect`s instead and hands them over in
   `take_effects`, which the host calls after every hook: `Effect::Notify(Notice)` shows a desktop
   notification, `Effect::Save(Value)` replaces the plugin's saved document, and

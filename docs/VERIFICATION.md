@@ -99,6 +99,14 @@ UI checks happen in the user's test server only (never in their DMs).
   waving answers with the chosen sticker, and with an id Discord refuses the wave fails
   visibly rather than silently.
 
+- [M] **Message Logger's saved images in the real client.** Tested on the wire shape only:
+  whether the CDN still serves a deleted message's attachment for a while is unknown, and so
+  is whether Phoenix draws an image answered in its original format where it asked the media
+  proxy for webp. Needs `save_images` on before a launch and an image the alt sends and then
+  deletes (account actions). **Done when** the deleted message keeps showing its image, also
+  after a relaunch, the proxy log shows the image answered from disk, and other images still
+  load.
+
 - [M] **USRBG in the real client.** The banner route is read from the binary and the made-up
   hash's acceptance by Phoenix is unseen. Needs the plugin on before a launch (the CDN is
   intercepted from then) and a user with a USRBG banner (the alt can request one, an account

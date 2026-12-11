@@ -1,6 +1,7 @@
 use std::{
     borrow::Cow,
     panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -202,6 +203,7 @@ const NO_SEQUENCE: u64 = 0;
 pub struct PluginHost {
     slots: Vec<Slot>,
     background: BackgroundRoute,
+    files: std::sync::OnceLock<PathBuf>,
     session: RwLock<Session>,
     last_sequence: AtomicU64,
 }
@@ -240,6 +242,7 @@ impl PluginHost {
         Self {
             slots,
             background,
+            files: std::sync::OnceLock::new(),
             session: RwLock::new(Session::default()),
             last_sequence: AtomicU64::new(NO_SEQUENCE),
         }
@@ -360,6 +363,14 @@ impl PluginHost {
         });
 
         self.passed_on(plugin, reply)
+    }
+
+    pub fn set_file_store(&self, root: PathBuf) -> bool {
+        self.files.set(root).is_ok()
+    }
+
+    pub fn file_store(&self) -> Option<&Path> {
+        self.files.get().map(PathBuf::as_path)
     }
 
     pub fn route_background_work(&self, route: mpsc::Sender<BackgroundWork>) -> bool {
