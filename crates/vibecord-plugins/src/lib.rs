@@ -12,6 +12,7 @@ mod no_track;
 mod platform_spoof;
 mod routes;
 mod silent_typing;
+mod translate;
 mod unit_converter;
 mod view_raw;
 
@@ -26,7 +27,8 @@ pub use self::{
     fake_nitro::FakeNitro, hide_client_mods::HideClientMods, hide_quests::HideQuests,
     message_logger::MessageLogger, no_blocked_messages::NoBlockedMessages,
     no_reply_mention::NoReplyMention, no_track::NoTrack, platform_spoof::PlatformSpoof,
-    silent_typing::SilentTyping, unit_converter::UnitConverter, view_raw::ViewRaw,
+    silent_typing::SilentTyping, translate::Translate, unit_converter::UnitConverter,
+    view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -45,6 +47,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(Experiments),
         Box::new(ViewRaw),
         Box::new(UnitConverter::default()),
+        Box::new(Translate::default()),
     ]
 }
 

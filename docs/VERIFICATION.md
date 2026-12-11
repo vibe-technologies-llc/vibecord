@@ -51,6 +51,14 @@ UI checks happen in the user's test server only (never in their DMs).
   **Done when** each reply lists the conversions in the client, and a message without
   convertible units says so.
 
+- [S] **Translate in the real client.** Translate answers **Apps ▸ Translate** from a web fetch
+  to Google Translate (`.claude/rules/builtin-plugins.md`), tested with canned answers only; the
+  endpoint's shape is the one Equicord's Translate reads. With the plugin on, run it on a
+  message in another language in the test channel. **Done when** the reply first shows as
+  thinking and then holds the translation with the detected language, and the log shows the
+  request to `translate.googleapis.com` and none for the vibecord application to Discord. This
+  is also the first live run of a deferred answer (the next entry covers slash commands).
+
 - [S: blocked Mark everything read] **Plugin slash commands and deferred answers in the real
   client.** Plugins can declare slash commands and answer from requests of their own
   (`.claude/rules/app.md`, `fetch.rs`); the end-to-end test drives both against the fake

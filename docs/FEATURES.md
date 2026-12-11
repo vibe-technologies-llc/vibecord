@@ -114,10 +114,6 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   builds `POST read-states/ack-bulk` (Phoenix uses the route) from the read states in READY and
   each channel's last message id. **Done when** running it clears every unread badge and the
   badges stay clear after a relaunch.
-- [M] **Translate.** After Equicord's Translate. An **Apps ▸ Translate** command answers with
-  the message translated into the chosen language. The text goes to a third-party service, so
-  the plugin is off by default and its description names the service. **Done when** a message in
-  another language comes back translated in the client.
 - [M] **Media links and file contents.** After Equicord's CopyStickerLinks, VoiceDownload and
   CopyFileContents. An **Apps ▸ Media** command answers with the direct CDN links of a message's
   attachments, stickers and voice message, and the contents of small text attachments in code
