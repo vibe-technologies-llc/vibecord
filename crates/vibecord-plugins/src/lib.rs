@@ -24,6 +24,7 @@ mod reverse_image_search;
 mod routes;
 mod silent_messages;
 mod silent_typing;
+mod text_replace;
 mod translate;
 mod unindent;
 mod unit_converter;
@@ -45,8 +46,9 @@ pub use self::{
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
     original_images::OriginalImages, platform_spoof::PlatformSpoof, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
-    silent_messages::SilentMessages, silent_typing::SilentTyping, translate::Translate,
-    unindent::Unindent, unit_converter::UnitConverter, view_icons::ViewIcons, view_raw::ViewRaw,
+    silent_messages::SilentMessages, silent_typing::SilentTyping, text_replace::TextReplace,
+    translate::Translate, unindent::Unindent, unit_converter::UnitConverter, view_icons::ViewIcons,
+    view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -79,6 +81,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ReverseImageSearch::default()),
         Box::new(ViewIcons::new(surface)),
         Box::new(FriendInvites::new(surface)),
+        Box::new(TextReplace::default()),
     ]
 }
 
