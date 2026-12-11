@@ -1,6 +1,7 @@
 mod anonymise_file_names;
 mod avatar;
 mod background;
+mod blur_nsfw;
 mod bounded;
 mod clear_urls;
 mod copy_emoji_markdown;
@@ -66,7 +67,7 @@ use vibecord_plugin_api::Plugin;
 use vibecord_surface::Surface;
 
 pub use self::{
-    anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls,
+    anonymise_file_names::AnonymiseFileNames, blur_nsfw::BlurNsfw, clear_urls::ClearUrls,
     copy_emoji_markdown::CopyEmojiMarkdown, custom_idle::CustomIdle, custom_rpc::CustomRpc,
     dearrow::Dearrow, experiments::Experiments, expression_cloner::ExpressionCloner,
     fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
@@ -145,6 +146,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(NewGuildSettings::default()),
         Box::new(OnePingPerDm::default()),
         Box::new(PermissionsViewer),
+        Box::new(BlurNsfw::default()),
     ]
 }
 

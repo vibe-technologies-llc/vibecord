@@ -78,6 +78,12 @@ UI checks happen in the user's test server only (never in their DMs).
   user's DM with it is not open. **Done when** only the first plays a sound and shows a notice,
   all three are unread, and after opening the DM the next one notifies again.
 
+- [S] **Blur NSFW in the real client.** Tested on events shaped like the web client's; which
+  of the `SPOILER_` prefix and the `IS_SPOILER` flag Phoenix reads is inferred from its
+  strings. Needs an age-restricted channel in the test server with an image in it. **Done
+  when** the image shows behind the spoiler cover, live and after scrolling back, and opens on
+  a click.
+
 - [S] **iLoveSpam in the real client.** Tested on events and pages shaped like the web
   client's; which flag Phoenix reads is inferred from its flag names (`.claude/rules/surface.md`).
   Needs a channel with a message from an account Discord flags as a likely spammer, which the

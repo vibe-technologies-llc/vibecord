@@ -32,6 +32,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields Hide Quests answers; warns that quests may show otherwise |
 | `profiles` | It mentions `with_mutual_guilds`, `theme_colors` and `profile_effect`, the profile route's query and the fields No Profile Themes clears and Fake Profile Themes fills; warns that both may stop working otherwise |
 | `spammers` | It mentions `JUMP_REJECTED_SPAM_TITLE`, its likely-spammer warning, so it hides messages by the user flag iLoveSpam clears; warns otherwise |
+| `spoilers` | It mentions the `SPOILER_` file name prefix and the `IS_SPOILER` attachment flag, which Blur NSFW sets on received files; warns otherwise |
 | `silent` | It mentions `SUPPRESS_NOTIFICATIONS`, the message flag (`1 << 12`) Silent Messages sets on sends and One Ping Per DM on received DMs; warns that both may stop silencing otherwise |
 | `hand-off` | It mentions `app.port` and `bad token`, the single-instance listener a later `vibecord run` hands its `discord://` link to (`launch.md`); warns that such links may be dropped otherwise |
 | `ansi` | It carries the `ansi-red` theme colour that draws Message Logger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |

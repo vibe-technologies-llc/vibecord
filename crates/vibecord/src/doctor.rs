@@ -102,6 +102,7 @@ const IMAGE_NEEDLES: &[&[u8]] = &[b"&height=", b"format=webp"];
 const PROFILE_NEEDLES: &[&[u8]] = &[b"with_mutual_guilds", b"theme_colors", b"profile_effect"];
 const SPAMMER_NEEDLE: &[u8] = b"JUMP_REJECTED_SPAM_TITLE";
 const SILENT_NEEDLE: &[u8] = b"SUPPRESS_NOTIFICATIONS";
+const SPOILER_NEEDLES: &[&[u8]] = &[b"SPOILER_", b"IS_SPOILER"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
@@ -162,6 +163,7 @@ fn probe_binary(
     needles.extend(PROFILE_NEEDLES);
     needles.push(SPAMMER_NEEDLE);
     needles.push(SILENT_NEEDLE);
+    needles.extend(SPOILER_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -336,6 +338,20 @@ fn probe_binary(
             "silent",
             Verdict::Warn,
             "client no longer mentions SUPPRESS_NOTIFICATIONS; Silent Messages and One Ping Per DM may stop silencing messages",
+        )
+    });
+
+    findings.push(if SPOILER_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "spoilers",
+            Verdict::Pass,
+            "client knows the SPOILER_ file name prefix and the IS_SPOILER attachment flag, which Blur NSFW sets",
+        )
+    } else {
+        Finding::new(
+            "spoilers",
+            Verdict::Warn,
+            "client no longer mentions SPOILER_ or IS_SPOILER; Blur NSFW may stop hiding files",
         )
     });
 
@@ -727,6 +743,7 @@ mod tests {
             IMAGE_NEEDLES,
             HAND_OFF_NEEDLES,
             PROFILE_NEEDLES,
+            SPOILER_NEEDLES,
             &fixed,
             &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE],
         ];
@@ -757,5 +774,6 @@ mod tests {
         assert!(failing.is_empty(), "{failing:?}");
         assert!(findings.iter().any(|finding| finding.probe == "spammers"));
         assert!(findings.iter().any(|finding| finding.probe == "silent"));
+        assert!(findings.iter().any(|finding| finding.probe == "spoilers"));
     }
 }
