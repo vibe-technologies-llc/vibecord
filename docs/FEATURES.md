@@ -2,55 +2,44 @@
 
 ## In-client integration
 
-- [M] **Redraw the vibecord page after a change.** The page (`hooks/settings_view.rs`,
-  `.claude/rules/inject.md`) saves a toggle at once, but GPUI redraws only notified views and
-  vibecord has no way to notify one yet, so the switch shows its new state only on the next
-  repaint (moving the pointer off it usually triggers one). Find a callable redraw: an
-  out-of-line `Window::refresh` or `App::refresh_windows`, or a Phoenix function that only
-  notifies the `UserSettings` view, found from a string anchor; failing that, read the
-  `UserSettings` entity id from the builder's `Context` and copy the inlined notify path. Prefer
-  a route that can notify any view, since every later in-client control (settings rows, the
-  composer's file-name toggle) needs the same. **Done when** clicking a switch on the vibecord
-  page flips it at once, with the pointer left where it is.
-- [L: blocked Redraw the vibecord page after a change] **Plugin settings on the vibecord
-  page.** The page lists every plugin with a native switch row; its settings are still edited
-  on the `/vibecord` panel. Add a native row per setting from `PluginView::settings` (`kind`
-  gives `bool`, `integer { min, max }`, `text`, `choice { options }`): a switch row for `bool`
-  the way plugins get one today, and a select and a text field built from Phoenix's own GPUI
-  functions, found with `vibecord-xref` from a settings page that draws each one, with their
-  change handlers swapped for vibecord's the way `on_click`'s slot is. A change goes through
-  `Request::SetValue`. A faulted plugin should say so on its row. **Done when** every setting
-  of every plugin can be changed on the vibecord page, the change lands in `config.toml`, takes
-  effect in the running session, and shows after a relaunch.
-- [L: blocked Redraw the vibecord page after a change] **Keep a file's own name from the
-  composer.** AnonymiseFileNames renames every upload while it is on. Add a toggle next to the
-  remove (X) button on each attachment tile in the composer, as Equicord's AnonymiseFileNames
-  does, drawn with Phoenix's own icon-button functions found from the tile's remove handler
-  (`REMOVE_ATTACHMENT` and the attachment-utilities strings are the first anchors to try).
-  The click goes over the control socket as a plugin-addressed request (a new
-  `Request` variant routed to a new `Plugin` hook, so later in-client controls reuse it) naming
-  the file by `filename` and `file_size`, which is what `POST channels/*/attachments` carries
-  in `files[]`; the plugin leaves a marked file's name alone in that request and the send that
-  follows, and forgets the mark once used or after a few minutes. Add an
+- [L] **Plugin settings on the vibecord page.** The page lists every plugin with a native switch
+  row; its settings are still edited on the `/vibecord` panel. Add a native row per setting from
+  `PluginView::settings` (`kind` gives `bool`, `integer { min, max }`, `text`,
+  `choice { options }`): a switch row for `bool` the way plugins get one today, and a select and a text field built
+  from Phoenix's own GPUI functions, found with `vibecord-xref` from a settings page that draws
+  each one, with their change handlers swapped for vibecord's the way `on_click`'s slot is. A
+  change goes through `Request::SetValue`. A faulted plugin should say so on its row. **Done
+  when** every setting of every plugin can be changed on the vibecord page, the change lands in
+  `config.toml`, takes effect in the running session, and shows after a relaunch.
+- [L] **Keep a file's own name from the composer.** AnonymiseFileNames renames every upload while
+  it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
+  Equicord's AnonymiseFileNames does, drawn with Phoenix's own icon-button functions found from
+  the tile's remove handler (`REMOVE_ATTACHMENT` and the attachment-utilities strings are the
+  first anchors to try). The click goes over the control socket as a plugin-addressed request (a
+  new `Request` variant routed to a new `Plugin` hook, so later in-client controls reuse it)
+  naming the file by `filename` and `file_size`, which is what `POST channels/*/attachments`
+  carries in `files[]`; the plugin leaves a marked file's name alone in that request and the send
+  that follows, and forgets the mark once used or after a few minutes. Add an
   `anonymise_by_default` setting (default on) so the toggle can opt files in instead. **Done
-  when** a file toggled off in the composer arrives in the test channel under its own name
-  while the other files of the same message are anonymised, and `vibecord hooks` shows the hook
-  on.
+  when** a file toggled off in the composer arrives in the test channel under its own name while
+  the other files of the same message are anonymised, and `vibecord hooks` shows the hook on.
 - [M] **Open the GIF picker on favourites.** After Equicord's BetterGifPicker. Phoenix's
   picker (`gif-picker-page`) opens on its trending and category view; open it on the
   favourites category instead, found from the picker's category keys
   (`GIF_PICKER_RESULT_TYPE_TRENDING_GIFS`, `FAVORITE_GIF_CATEGORIES_*`) and the state the picker
   starts with. A `keep_open` setting keeps the picker open after a GIF is sent. **Done when** the
   GIF picker opens straight on the favourites and `vibecord hooks` shows the hook on.
-- [M: blocked Redraw the vibecord page after a change] **Call timer.** After Equicord's
-  CallTimer. Show how long the current call has lasted in the voice panel's status line, the
-  way the settings row renames a page: answer the translation of
-  `CONNECTION_STATUS_VOICE_CONNECTED` with the label plus the elapsed time (`stopwatch` format,
-  seconds behind a setting). The proxy knows when the call started from the user's own voice
-  state (the op 4 command and `VOICE_STATE_UPDATE`), restarts it on a channel change, and
-  serves it over the control socket. The panel must redraw once a second or minute, hence the
-  block. **Done when** the voice panel shows the elapsed time while connected, it ticks without
-  the pointer moving, and it restarts after moving to another channel.
+- [M] **Call timer.** After Equicord's CallTimer. Show how long the current call has lasted in
+  the voice panel's status line, the way the settings row renames a page: answer the
+  translation of `CONNECTION_STATUS_VOICE_CONNECTED` with the label plus the elapsed time
+  (`stopwatch` format, seconds behind a setting). The proxy knows when the call started from
+  the user's own voice state (the op 4 command and `VOICE_STATE_UPDATE`), restarts it on a
+  channel change, and serves it over the control socket. The panel must redraw once a second or
+  minute with no input behind it: try the out-of-line `Window::refresh` recorded in
+  `.claude/rules/inject.md` first, timed with log markers rather than screenshots, and fall back
+  to notifying the panel's view if a refresh does not re-render a cached view. **Done when** the
+  voice panel shows the elapsed time while connected, it ticks without the pointer moving, and
+  it restarts after moving to another channel.
 - [M] **Top-level entries in the message context menu.** Plugins' message commands reach Phoenix
   only under **Apps ▸** today. Put them at the top level of the message menu (anchor
   `discord-desktop-chat/src/chat/context_menu.rs`) the way the settings row was added: borrow an

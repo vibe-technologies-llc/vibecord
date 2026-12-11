@@ -125,10 +125,17 @@ assumed.
   `set_enabled` over the control socket.
 - The plugin list comes from the control socket (`Client::plugins`, 250 ms timeout), cached
   for two seconds so a change made on the `/vibecord` panel shows on the next render.
-- GPUI redraws only notified views. `App::notify` is inlined into Phoenix's code (the entity
-  hash-set insert it starts with has over 2,000 call sites) and no out-of-line
-  `Window::refresh` has been found, so a toggle saves at once but the switch shows its new
-  state only on the next repaint (`docs/FEATURES.md`).
+- A click redraws the page by itself: Phoenix re-renders the `UserSettings` view within a few
+  milliseconds of `toggle` returning, and `draw` then reads the state `set_enabled` cached, so
+  vibecord needs no redraw call of its own after a change made on the page. A redraw without
+  input (a ticking value) still needs one. Phoenix's GPUI is Discord's fork `gpui-pre`, which
+  caches views (`view/discord_cached.rs`); `App::notify` is inlined everywhere, but
+  `Window::refresh(&mut Window)` is out of line in 2.0.101321: the 70-byte function matching
+  `48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 73 ? 0f b6 4f ? 80 c1 fd
+  80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9` (unique), whose borrow-panic `Location`
+  names `gpui-pre/src/window/discord_invalidation.rs`. It sets the window's refresh flag and
+  calls the invalidator's `set_dirty(true)`, which requests a frame. Whether that frame
+  re-renders a cached view without a notify is unproven.
 
 Seen live on a normal account: the row sits in Other between Developer and Log Out with the
 Phoenix flame icon, and the page lists every plugin as a native switch row with its name and

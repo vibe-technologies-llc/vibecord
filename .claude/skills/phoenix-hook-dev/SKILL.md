@@ -69,8 +69,11 @@ Driving it there:
   settings with the gear in the user panel, click the settings search box and type `vibecord`:
   the vibecord row stays listed under "No search results" (xdotool may type `v'becord`; the row
   shows either way).
-- Frames lag on this display; wait a second or two before `import`, and capture again when the
-  modal looks half-faded.
+- Frames lag on this display, by several seconds after a click; wait before `import`, and
+  capture again when the modal looks half-faded. Never judge when something redrew from
+  screenshots here: a page that re-rendered within milliseconds still shows its old state for
+  seconds. Time it with temporary `eprintln!` markers carrying `SystemTime::now()` in the
+  detour and the handler, read from the run log, and compare against a control build.
 - Phoenix's stderr goes to the `vibecord run` log, but `vibecord-inject`'s `tracing` has no
   subscriber inside Phoenix. To bisect a detour that crashes, add temporary `eprintln!` markers
   and read them from the run log; `RUST_BACKTRACE=1` prints no frames for the stripped binary.
