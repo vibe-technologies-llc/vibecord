@@ -370,6 +370,13 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
 
     match phoenix::running_processes(&install.root) {
         Ok(pids) if pids.is_empty() => {}
+        Ok(pids) if launch::vibecord_is_serving(&paths.control_socket) => {
+            findings.push(Finding::new(
+                "running",
+                Verdict::Pass,
+                format!("Phoenix runs through vibecord (pid {pids:?})"),
+            ))
+        }
         Ok(pids) => findings.push(Finding::new(
             "running",
             Verdict::Warn,

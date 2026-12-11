@@ -19,7 +19,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `config`, `plugins`, `surface` | The config parses, every plugin accepts its settings, the `[surface]` overrides are valid |
 | `cpu` | The CPU has the features graviola, the rustls provider, needs (`missing_cpu_features`; `vibecord run` refuses with `UnsupportedCpu` too) |
 | `system-roots`, `shim` | A system CA bundle exists to build the trust bundle on; the shim is where `paths.rs` expects it and carries this CLI's in-client fingerprint |
-| `install`, `running` | A Phoenix install is found; it is not already running (warn) |
+| `install`, `running` | A Phoenix install is found; it is not already running outside vibecord (warn; a client whose control socket answers passes) |
 | `binary` | An ELF client binary exists under the install's `bin/` and can be read |
 | `preload` | The client is not setuid/setgid, so the loader honours `LD_PRELOAD` |
 | `dns` | It imports `getaddrinfo` and `connect` from libc; warns if it also carries `hickory-proto` |

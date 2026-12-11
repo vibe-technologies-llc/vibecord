@@ -184,7 +184,7 @@ fn preload_with(shim: &Path) -> OsString {
     preload
 }
 
-fn vibecord_is_serving(control_socket: &Path) -> bool {
+pub fn vibecord_is_serving(control_socket: &Path) -> bool {
     vibecord_control::Client::connect(control_socket, SERVING_TIMEOUT)
         .and_then(|mut client| client.plugins())
         .is_ok()
