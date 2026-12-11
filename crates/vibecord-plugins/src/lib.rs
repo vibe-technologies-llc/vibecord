@@ -1,4 +1,5 @@
 mod anonymise_file_names;
+mod auto_dnd_while_playing;
 mod automod_context;
 mod avatar;
 mod background;
@@ -74,10 +75,10 @@ use vibecord_plugin_api::Plugin;
 use vibecord_surface::Surface;
 
 pub use self::{
-    anonymise_file_names::AnonymiseFileNames, automod_context::AutomodContext,
-    better_sessions::BetterSessions, blur_nsfw::BlurNsfw, clear_urls::ClearUrls,
-    copy_emoji_markdown::CopyEmojiMarkdown, copy_user_urls::CopyUserUrls, custom_idle::CustomIdle,
-    custom_rpc::CustomRpc, dearrow::Dearrow, experiments::Experiments,
+    anonymise_file_names::AnonymiseFileNames, auto_dnd_while_playing::AutoDndWhilePlaying,
+    automod_context::AutomodContext, better_sessions::BetterSessions, blur_nsfw::BlurNsfw,
+    clear_urls::ClearUrls, copy_emoji_markdown::CopyEmojiMarkdown, copy_user_urls::CopyUserUrls,
+    custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow, experiments::Experiments,
     expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
     fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
     friends_since::FriendsSince, greet_sticker_picker::GreetStickerPicker,
@@ -164,6 +165,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(CopyUserUrls::new(surface)),
         Box::new(AutomodContext::new(surface)),
         Box::new(GreetStickerPicker::default()),
+        Box::new(AutoDndWhilePlaying::default()),
     ]
 }
 
