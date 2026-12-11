@@ -1,7 +1,12 @@
 mod elf;
 mod index;
 
-use std::{num::ParseIntError, path::PathBuf, process::ExitCode};
+use std::{
+    io::{self, Write},
+    num::ParseIntError,
+    path::PathBuf,
+    process::ExitCode,
+};
 
 use clap::{Parser, Subcommand};
 use iced_x86::{Decoder, DecoderOptions, Formatter, IntelFormatter, Mnemonic, OpKind};
@@ -14,6 +19,20 @@ use crate::{
 const DATA_REFERENCE_LIMIT: usize = 40;
 const STRING_MATCH_LIMIT: usize = 20;
 const MAX_INSTRUCTION_LEN: usize = 15;
+
+#[derive(Debug, thiserror::Error)]
+enum XrefError {
+    #[error(transparent)]
+    Elf(#[from] ElfError),
+    #[error("writing the output failed")]
+    Output(#[from] io::Error),
+}
+
+impl XrefError {
+    fn is_closed_output(&self) -> bool {
+        matches!(self, Self::Output(error) if error.kind() == io::ErrorKind::BrokenPipe)
+    }
+}
 
 #[derive(Parser)]
 #[command(about = "Cross-references for a stripped Phoenix client binary")]
@@ -87,21 +106,33 @@ fn describe(elf: &Elf, address: u64) -> String {
     }
 }
 
-fn print_reference(elf: &Elf, reference: &Reference, indent: &str) {
+fn print_reference(
+    out: &mut impl Write,
+    elf: &Elf,
+    reference: &Reference,
+    indent: &str,
+) -> io::Result<()> {
     let (start, end) = elf.function_of(reference.site).unwrap_or_default();
 
-    println!(
+    writeln!(
+        out,
         "{indent}{:#x} -> {:#x} {:?} in fn {start:#x} ({} bytes)",
         reference.site,
         reference.target,
         reference.kind,
         end - start
-    );
+    )
 }
 
-fn print_references(elf: &Elf, index: &Index, start: u64, end: u64) {
+fn print_references(
+    out: &mut impl Write,
+    elf: &Elf,
+    index: &Index,
+    start: u64,
+    end: u64,
+) -> io::Result<()> {
     for reference in index.to(start, end) {
-        print_reference(elf, reference, "  code ");
+        print_reference(out, elf, reference, "  code ")?;
     }
 
     let from = elf.relative.partition_point(|entry| entry.0 < start);
@@ -111,24 +142,33 @@ fn print_references(elf: &Elf, index: &Index, start: u64, end: u64) {
         .take_while(|entry| entry.0 < end)
         .take(DATA_REFERENCE_LIMIT)
     {
-        println!(
+        writeln!(
+            out,
             "  data {slot:#x} holds {pointee:#x} ({})",
             elf.section_of(*slot).unwrap_or("?")
-        );
+        )?;
 
         for reference in index.to(slot.saturating_sub(16), slot + 8) {
-            print_reference(elf, reference, "    code ");
+            print_reference(out, elf, reference, "    code ")?;
         }
     }
+
+    Ok(())
 }
 
-fn disassemble(elf: &Elf, start: u64, count: usize, end: Option<u64>) {
+fn disassemble(
+    out: &mut impl Write,
+    elf: &Elf,
+    start: u64,
+    count: usize,
+    end: Option<u64>,
+) -> io::Result<()> {
     let len = end.map_or(count.saturating_mul(MAX_INSTRUCTION_LEN), |end| {
         (end - start) as usize
     });
 
     let Some(code) = elf.bytes(start, len) else {
-        return;
+        return Ok(());
     };
 
     let mut decoder = Decoder::with_ip(64, code, start, DecoderOptions::NONE);
@@ -149,27 +189,34 @@ fn disassemble(elf: &Elf, start: u64, count: usize, end: Option<u64>) {
             String::new()
         };
 
-        println!("{:#x}: {text:<56} {note}", instruction.ip());
+        writeln!(out, "{:#x}: {text:<56} {note}", instruction.ip())?;
     }
+
+    Ok(())
 }
 
-fn run(cli: Cli) -> Result<(), ElfError> {
+fn run(cli: Cli) -> Result<(), XrefError> {
     let elf = Elf::load(cli.binary)?;
+    let mut stdout = io::stdout().lock();
+
+    let out = &mut stdout;
 
     match cli.command {
         Command::Sections => {
             for section in &elf.sections {
-                println!(
+                writeln!(
+                    out,
                     "{:<24} {:#x} {:#x} {:#x}",
                     section.name, section.address, section.offset, section.size
-                );
+                )?;
             }
 
-            println!(
+            writeln!(
+                out,
                 "{} functions, {} relative relocations",
                 elf.functions.len(),
                 elf.relative.len()
-            );
+            )?;
         }
         Command::Strings { text } => {
             let rodata = elf.section(".rodata")?;
@@ -180,7 +227,7 @@ fn run(cli: Cli) -> Result<(), ElfError> {
             for offset in memchr::memmem::find_iter(haystack, text.as_bytes()).take(50) {
                 let address = rodata.address + offset as u64;
 
-                println!("{address:#x} {:?}", elf.text_preview(address));
+                writeln!(out, "{address:#x} {:?}", elf.text_preview(address))?;
             }
         }
         Command::StringRefs { text, back } => {
@@ -195,40 +242,47 @@ fn run(cli: Cli) -> Result<(), ElfError> {
             {
                 let address = rodata.address + offset as u64;
 
-                println!("== {address:#x} {:?}", elf.text_preview(address));
-                print_references(&elf, &index, address - back, address + text.len() as u64);
+                writeln!(out, "== {address:#x} {:?}", elf.text_preview(address))?;
+                print_references(
+                    out,
+                    &elf,
+                    &index,
+                    address - back,
+                    address + text.len() as u64,
+                )?;
             }
         }
         Command::Refs { address, len } => {
             let index = Index::build(&elf)?;
 
-            print_references(&elf, &index, address, address + len);
+            print_references(out, &elf, &index, address, address + len)?;
         }
         Command::Function {
             address,
             disassemble: listing,
         } => {
             if let Some((start, end)) = elf.function_of(address) {
-                println!("fn {start:#x}..{end:#x} ({} bytes)", end - start);
+                writeln!(out, "fn {start:#x}..{end:#x} ({} bytes)", end - start)?;
 
                 if listing {
-                    disassemble(&elf, start, usize::MAX, Some(end));
+                    disassemble(out, &elf, start, usize::MAX, Some(end))?;
                 }
             }
         }
-        Command::Disassemble { address, count } => disassemble(&elf, address, count, None),
+        Command::Disassemble { address, count } => disassemble(out, &elf, address, count, None)?,
         Command::Callees { address } => {
             let index = Index::build(&elf)?;
 
             if let Some((start, end)) = elf.function_of(address) {
                 for reference in index.within(start, end) {
-                    println!(
+                    writeln!(
+                        out,
                         "  {:#x} {:?} -> {:#x} {}",
                         reference.site,
                         reference.kind,
                         reference.target,
                         describe(&elf, reference.target)
-                    );
+                    )?;
                 }
             }
         }
@@ -240,7 +294,7 @@ fn run(cli: Cli) -> Result<(), ElfError> {
                     .and_then(|bytes| u64_at(bytes, 0).ok())
                     .unwrap_or_default();
 
-                println!("{at:#x}: {raw:#018x} {}", describe(&elf, at));
+                writeln!(out, "{at:#x}: {raw:#018x} {}", describe(&elf, at))?;
             }
         }
     }
@@ -251,6 +305,7 @@ fn run(cli: Cli) -> Result<(), ElfError> {
 fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.is_closed_output() => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("vibecord-xref: {error}");
 
