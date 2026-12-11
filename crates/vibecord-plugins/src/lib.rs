@@ -8,6 +8,7 @@ mod markdown;
 mod media_links;
 mod message_logger;
 mod no_blocked_messages;
+mod no_profile_themes;
 mod no_reply_mention;
 mod no_track;
 mod open_in_app;
@@ -31,10 +32,10 @@ pub use self::{
     anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, experiments::Experiments,
     fake_nitro::FakeNitro, hide_client_mods::HideClientMods, hide_quests::HideQuests,
     media_links::MediaLinks, message_logger::MessageLogger, no_blocked_messages::NoBlockedMessages,
-    no_reply_mention::NoReplyMention, no_track::NoTrack, open_in_app::OpenInApp,
-    original_images::OriginalImages, platform_spoof::PlatformSpoof, read_all::ReadAll,
-    relationship_notifier::RelationshipNotifier, silent_typing::SilentTyping, translate::Translate,
-    unit_converter::UnitConverter, view_raw::ViewRaw,
+    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
+    open_in_app::OpenInApp, original_images::OriginalImages, platform_spoof::PlatformSpoof,
+    read_all::ReadAll, relationship_notifier::RelationshipNotifier, silent_typing::SilentTyping,
+    translate::Translate, unit_converter::UnitConverter, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -59,6 +60,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(RelationshipNotifier::default()),
         Box::new(ReadAll::default()),
         Box::new(OpenInApp::default()),
+        Box::new(NoProfileThemes::default()),
     ]
 }
 

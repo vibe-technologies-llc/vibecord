@@ -99,6 +99,7 @@ const APP_NEEDLES: &[&[u8]] = &[
 const ANSI_NEEDLE: &[u8] = b"ansi-red";
 const UPLOAD_NEEDLES: &[&[u8]] = &[b"upload_url", b"uploaded_filename"];
 const IMAGE_NEEDLES: &[&[u8]] = &[b"&height=", b"format=webp"];
+const PROFILE_NEEDLES: &[&[u8]] = &[b"with_mutual_guilds", b"theme_colors", b"profile_effect"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
@@ -288,6 +289,20 @@ fn probe_binary(
             "images",
             Verdict::Warn,
             "client no longer mentions `&height=` and `format=webp`; it may size images another way, and Original Images may leave them resized",
+        )
+    });
+
+    findings.push(if PROFILE_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "profiles",
+            Verdict::Pass,
+            "client fetches profiles from `users/<id>/profile` and reads their theme colours and effects, which No Profile Themes rewrites",
+        )
+    } else {
+        Finding::new(
+            "profiles",
+            Verdict::Warn,
+            "client no longer mentions with_mutual_guilds, theme_colors and profile_effect; profiles may load another way, and No Profile Themes may leave themes in place",
         )
     });
 

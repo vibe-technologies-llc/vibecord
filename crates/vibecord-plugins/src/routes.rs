@@ -26,6 +26,14 @@ pub fn is_message_edit(head: &RequestHead) -> bool {
     head.matches(&Method::PATCH, &["channels", "*", "messages", "*"])
 }
 
+pub fn is_profile(head: &RequestHead) -> bool {
+    head.matches(&Method::GET, &["users", "*", "profile"])
+}
+
+pub fn profile_user(head: &RequestHead) -> Option<Snowflake> {
+    head.route_segments()?.get(1)?.parse().ok()
+}
+
 pub fn channel_of(head: &RequestHead) -> Option<Snowflake> {
     head.route_segments()?.get(1)?.parse().ok()
 }

@@ -32,6 +32,14 @@ UI checks happen in the user's test server only (never in their DMs).
   error over the empty answers, and any quest route or event the log shows that `surface.md`
   lacks is added there and to the plugin.
 
+- [S] **No Profile Themes in the real client.** The profile route and fields come from the
+  binary's strings (`.claude/rules/surface.md`), tested on a profile shaped like the web
+  client's only. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, open the
+  profile of someone in the test server who has a Nitro theme, then the user's own. **Done
+  when** the log shows `GET users/<id>/profile`, the other profile draws in the default colours,
+  the user's own keeps its theme in the profile editor, and the surface note drops "not yet seen
+  on the wire".
+
 ## vibecord application
 
 - [M] **`/vibecord` panel and Apps entries in the real client.** Phoenix fetched

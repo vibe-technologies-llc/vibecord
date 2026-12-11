@@ -30,6 +30,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `upload` | It mentions `upload_url` and `uploaded_filename`, so messages with files are sent as JSON after an upload-URL request; warns that multipart sends would skip plugins otherwise |
 | `images` | It mentions `&height=` and `format=webp`, the resize parameters Original Images removes from media-proxy requests; warns that images may stay resized otherwise |
 | `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields Hide Quests answers; warns that quests may show otherwise |
+| `profiles` | It mentions `with_mutual_guilds`, `theme_colors` and `profile_effect`, the profile route's query and the fields No Profile Themes clears; warns that themes may stay otherwise |
 | `hand-off` | It mentions `app.port` and `bad token`, the single-instance listener a later `vibecord run` hands its `discord://` link to (`launch.md`); warns that such links may be dropped otherwise |
 | `ansi` | It carries the `ansi-red` theme colour that draws Message Logger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |
 | `menu-entry` | The `discord.desktop` that `vibecord install` writes: passes when absent or when it points at an installed copy that exists, fails when that copy is gone, warns when a file vibecord did not write holds the name |

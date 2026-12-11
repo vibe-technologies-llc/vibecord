@@ -75,6 +75,10 @@ name constraints.
   answers both methods), `GET /quests/decision`, and `GET /quests/@me` with
   `users/@me/achievements/unread-state` and `users/@me/virtual-currency/balance` when the Quests
   home opens.
+- Profiles come from `GET users/{id}/profile` (`with_mutual_guilds`, `with_mutual_friends`), whose
+  `user_profile` and `guild_member_profile` carry `theme_colors` and `profile_effect` (read from
+  the binary's profile customisation strings, not yet seen on the wire). No Profile Themes
+  relies on it (the `profiles` doctor probe).
 - Single instance: a running Phoenix writes `~/.config/discord/phoenix/app.port` (`<port> <32 hex
   token>\n`, mode 0600; the `phoenix/` directory sits beside the `phoenix-<version>` installs) and
   listens on `127.0.0.1:<port>`. A later launch sends `<token>\n<JSON array of its arguments>\n`
