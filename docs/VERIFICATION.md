@@ -98,6 +98,11 @@ UI checks happen in the user's test server only (never in their DMs).
   waving answers with the chosen sticker, and with an id Discord refuses the wave fails
   visibly rather than silently.
 
+- [S] **NSFW Gate Bypass in the real client.** The fields are read from the binary, not seen
+  on the wire. Needs an account whose READY says `nsfw_allowed: false` (or none) and an
+  age-restricted channel in the test server. **Done when** the channel opens without the age
+  gate and its messages load, or, where Discord withholds them, the entry says so.
+
 - [S] **No Screenshare Preview in the real client.** The route is read from the binary
   (`/streams/<key>/preview`), not seen on the wire. Needs a screen share in the test server and
   the alt watching the channel (an account action). **Done when** the proxy log shows the

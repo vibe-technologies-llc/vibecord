@@ -86,6 +86,9 @@ name constraints.
 - Phoenix has its own Spotify integration (`api.spotify.com`) and names the activity fields
   `sync_id`, `album_id` and `artist_ids`, which Spotify Share Commands reads from the presence it
   sends; not yet seen on the wire.
+- Age gate: the user object's field list carries `nsfw_allowed` and `age_verification_status`
+  beside the `AGE_GATE_NSFW_*` screens, as on the web, where 3 means a verified adult; not yet
+  seen on the wire. NSFW Gate Bypass sets both (the `age-gate` doctor probe).
 - Screen shares: the binary builds `/streams/<stream key>/preview` beside
   `voice/stream_preview_image.rs` (and `/preview?version=` to fetch others'), the web client's
   thumbnail upload route; not yet seen on the wire. No Screenshare Preview answers the `POST`

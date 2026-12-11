@@ -43,6 +43,7 @@ mod no_reply_mention;
 mod no_screenshare_preview;
 mod no_track;
 mod normalize_message_links;
+mod nsfw_gate_bypass;
 mod one_ping_per_dm;
 mod open_in_app;
 mod original_images;
@@ -95,8 +96,8 @@ pub use self::{
     new_guild_settings::NewGuildSettings, no_blocked_messages::NoBlockedMessages,
     no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention,
     no_screenshare_preview::NoScreensharePreview, no_track::NoTrack,
-    normalize_message_links::NormalizeMessageLinks, one_ping_per_dm::OnePingPerDm,
-    open_in_app::OpenInApp, original_images::OriginalImages,
+    normalize_message_links::NormalizeMessageLinks, nsfw_gate_bypass::NsfwGateBypass,
+    one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp, original_images::OriginalImages,
     override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
     permissions_viewer::PermissionsViewer, petpet::Petpet, platform_spoof::PlatformSpoof,
     read_all::ReadAll, relationship_notifier::RelationshipNotifier,
@@ -175,6 +176,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(EditUsers::default()),
         Box::new(Petpet::new(surface)),
         Box::new(NoScreensharePreview),
+        Box::new(NsfwGateBypass),
     ]
 }
 
