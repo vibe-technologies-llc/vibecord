@@ -52,6 +52,7 @@ depends on in Discord's wire format:
 | Unsuppress Embeds (`unsuppress-embeds`) | off | Apps ▸ Unsuppress Embeds, a Discord fetch | When the message's `flags` carry `SUPPRESS_EMBEDS` (`1 << 2`), `PATCH`es `/channels/<c>/messages/<m>` with the flags less that bit; Discord allows it for the author or with Manage Messages, and a 403 says so |
 | Copy Emoji Markdown (`copy-emoji-markdown`) | off | Apps ▸ Emoji Markdown | Lists, once each and at most 25, the custom emojis written in the content (`<:name:id>`, `<a:name:id>`) and those reacted with, as their markdown in inline code with a link to `https://<cdn>/emojis/<id>.{png,gif}` |
 | Hide Attachments (`hide-attachments`) | off | Apps ▸ Hide Attachments, `MESSAGE_CREATE`/`MESSAGE_UPDATE`, `GET channels/*/messages` responses, saved state | Toggles a message id in a hidden set (at most 2000, oldest dropped, saved as `version` 1 `hidden`) and pushes a `MESSAGE_UPDATE` of Discord's copy with `attachments` and `embeds` emptied, or whole again; afterwards strips both from that message in events and loaded pages. Gates on having something hidden |
+| Friends Since (`friends-since`) | off | Apps ▸ Friends Since, a Discord fetch | Fetches `/users/@me/relationships` and finds the author by `id` (or `user.id`); a type 1 relationship's `since` is shown as a date and relative time. Vencord puts it on the profile; the profile is drawn natively, hence the menu entry |
 
 ## Conventions
 
