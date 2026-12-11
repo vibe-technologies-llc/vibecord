@@ -19,6 +19,9 @@ const FETCH_BODY_LIMIT: usize = 8 * 1024 * 1024;
 const USER_AGENT: &str = concat!("vibecord/", env!("CARGO_PKG_VERSION"));
 const JSON: &str = "application/json";
 const HTTPS_SCHEME: &str = "https://";
+const MAX_REDIRECTS: usize = 5;
+const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
+const SEE_OTHER: u16 = 303;
 
 #[derive(Clone, Debug)]
 pub(crate) struct DiscordSession {
@@ -65,7 +68,7 @@ pub(crate) fn session_headers(headers: &HeaderMap) -> HeaderMap {
     kept
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Destination {
     host: String,
     path_and_query: String,
@@ -108,6 +111,35 @@ fn parse_web_url(url: &str) -> Result<Destination, FetchError> {
         host,
         path_and_query,
     })
+}
+
+fn redirect_target(location: &str, from: &Destination) -> String {
+    let has_scheme = location
+        .get(..HTTPS_SCHEME.len())
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(HTTPS_SCHEME))
+        || location.contains("://");
+
+    if has_scheme {
+        return location.to_owned();
+    }
+
+    if let Some(rest) = location.strip_prefix("//") {
+        return format!("{HTTPS_SCHEME}{rest}");
+    }
+
+    if location.starts_with('/') {
+        return format!("{HTTPS_SCHEME}{}{location}", from.host);
+    }
+
+    let path = from.path_and_query.split('?').next().unwrap_or("/");
+    let directory = &path[..=path.rfind('/').unwrap_or(0)];
+
+    format!("{HTTPS_SCHEME}{}{directory}{location}", from.host)
+}
+
+struct Answer {
+    response: FetchResponse,
+    location: Option<String>,
 }
 
 fn discord_destination(session: &DiscordSession, route: &str) -> Result<Destination, FetchError> {
@@ -179,10 +211,53 @@ impl Fetcher {
         };
 
         let host = destination.host.clone();
+        let follows = matches!(fetch.target, FetchTarget::Web { .. });
 
-        timeout(FETCH_TIMEOUT, self.exchange(fetch, destination, headers))
-            .await
-            .unwrap_or(Err(FetchError::TimedOut { host }))
+        timeout(
+            FETCH_TIMEOUT,
+            self.follow(fetch, destination, headers, follows),
+        )
+        .await
+        .unwrap_or(Err(FetchError::TimedOut { host }))
+    }
+
+    async fn follow(
+        &self,
+        fetch: &Fetch,
+        mut destination: Destination,
+        headers: HeaderMap,
+        follows: bool,
+    ) -> Result<FetchResponse, FetchError> {
+        let mut current = fetch.clone();
+
+        for _ in 0..=MAX_REDIRECTS {
+            let host = destination.host.clone();
+            let answer = self
+                .exchange(&current, destination.clone(), headers.clone())
+                .await?;
+
+            let location = answer
+                .location
+                .filter(|_| follows && REDIRECTS.contains(&answer.response.status));
+
+            let Some(location) = location else {
+                return Ok(answer.response);
+            };
+
+            if answer.response.status == SEE_OTHER {
+                current.method = http::Method::GET;
+                current.body = None;
+                current.raw = None;
+            }
+
+            debug!(%host, %location, "following a redirect for a plugin request");
+            destination = parse_web_url(&redirect_target(&location, &destination))?;
+        }
+
+        Err(FetchError::TooManyRedirects {
+            host: destination.host,
+            limit: MAX_REDIRECTS,
+        })
     }
 
     async fn exchange(
@@ -190,7 +265,7 @@ impl Fetcher {
         fetch: &Fetch,
         destination: Destination,
         mut headers: HeaderMap,
-    ) -> Result<FetchResponse, FetchError> {
+    ) -> Result<Answer, FetchError> {
         let host = destination.host;
         let connect = || FetchError::Connect { host: host.clone() };
         let exchange = || FetchError::Exchange { host: host.clone() };
@@ -254,11 +329,15 @@ impl Fetcher {
             exchange()
         })?;
         let status = response.status().as_u16();
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
+        let header_text = |name| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value: &HeaderValue| value.to_str().ok())
+                .map(str::to_owned)
+        };
+        let content_type = header_text(header::CONTENT_TYPE);
+        let location = header_text(header::LOCATION);
 
         let body = Limited::new(response.into_body(), FETCH_BODY_LIMIT)
             .collect()
@@ -278,10 +357,13 @@ impl Fetcher {
 
         debug!(%host, status, bytes = body.len(), "plugin request answered");
 
-        Ok(FetchResponse {
-            status,
-            content_type,
-            body: body.to_vec(),
+        Ok(Answer {
+            response: FetchResponse {
+                status,
+                content_type,
+                body: body.to_vec(),
+            },
+            location,
         })
     }
 }
@@ -297,6 +379,33 @@ mod tests {
             host: host.into(),
             path_and_query: path_and_query.into(),
         }
+    }
+
+    #[test]
+    fn redirects_resolve_against_the_page_they_came_from() {
+        let from = destination("coverartarchive.org", "/release/abc/sub?x=1");
+
+        assert_eq!(
+            redirect_target("https://archive.org/download/x/index.json", &from),
+            "https://archive.org/download/x/index.json"
+        );
+        assert_eq!(
+            redirect_target("//ia800.us.archive.org/a.json", &from),
+            "https://ia800.us.archive.org/a.json"
+        );
+        assert_eq!(
+            redirect_target("/other", &from),
+            "https://coverartarchive.org/other"
+        );
+        assert_eq!(
+            redirect_target("next.json", &from),
+            "https://coverartarchive.org/release/abc/next.json"
+        );
+        assert_eq!(
+            redirect_target("http://plain.example/", &from),
+            "http://plain.example/"
+        );
+        assert!(parse_web_url(&redirect_target("http://plain.example/", &from)).is_err());
     }
 
     #[test]

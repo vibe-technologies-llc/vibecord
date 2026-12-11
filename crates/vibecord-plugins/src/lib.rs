@@ -28,7 +28,6 @@ mod hide_client_mods;
 mod hide_quests;
 mod i_love_spam;
 mod ignore_activities;
-mod last_fm_rich_presence;
 mod markdown;
 mod media_links;
 mod message_link_embeds;
@@ -36,6 +35,7 @@ mod message_logger;
 mod message_tags;
 mod more_kaomoji;
 mod multipart;
+mod music_rich_presence;
 mod mutual_group_dms;
 mod new_guild_settings;
 mod no_blocked_messages;
@@ -74,6 +74,7 @@ mod unsuppress_embeds;
 mod view_icons;
 mod view_raw;
 mod who_reacted;
+mod youtube;
 
 #[cfg(test)]
 mod testing;
@@ -91,19 +92,20 @@ pub use self::{
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
     greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
     hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
-    ignore_activities::IgnoreActivities, last_fm_rich_presence::LastFmRichPresence,
-    media_links::MediaLinks, message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
-    message_tags::MessageTags, more_kaomoji::MoreKaomoji, mutual_group_dms::MutualGroupDms,
-    new_guild_settings::NewGuildSettings, no_blocked_messages::NoBlockedMessages,
-    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention,
-    no_screenshare_preview::NoScreensharePreview, no_track::NoTrack,
-    normalize_message_links::NormalizeMessageLinks, nsfw_gate_bypass::NsfwGateBypass,
-    one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp, original_images::OriginalImages,
-    override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
-    permissions_viewer::PermissionsViewer, petpet::Petpet, platform_spoof::PlatformSpoof,
-    read_all::ReadAll, relationship_notifier::RelationshipNotifier,
-    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, send_timestamps::SendTimestamps,
-    server_info::ServerInfo, show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
+    ignore_activities::IgnoreActivities, media_links::MediaLinks,
+    message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
+    message_tags::MessageTags, more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
+    mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
+    no_blocked_messages::NoBlockedMessages, no_profile_themes::NoProfileThemes,
+    no_reply_mention::NoReplyMention, no_screenshare_preview::NoScreensharePreview,
+    no_track::NoTrack, normalize_message_links::NormalizeMessageLinks,
+    nsfw_gate_bypass::NsfwGateBypass, one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp,
+    original_images::OriginalImages, override_forum_defaults::OverrideForumDefaults,
+    pause_invites_forever::PauseInvitesForever, permissions_viewer::PermissionsViewer,
+    petpet::Petpet, platform_spoof::PlatformSpoof, read_all::ReadAll,
+    relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
+    review_db::ReviewDb, send_timestamps::SendTimestamps, server_info::ServerInfo,
+    show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
     silent_messages::SilentMessages, silent_typing::SilentTyping,
     spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace, translate::Translate,
     unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
@@ -168,7 +170,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(BlurNsfw::default()),
         Box::new(BetterSessions::default()),
         Box::new(MutualGroupDms::new(surface)),
-        Box::new(LastFmRichPresence::default()),
+        Box::new(MusicRichPresence::default()),
         Box::new(ShowConnections),
         Box::new(CopyUserUrls::new(surface)),
         Box::new(AutomodContext::new(surface)),

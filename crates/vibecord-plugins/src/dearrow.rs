@@ -7,14 +7,11 @@ use vibecord_plugin_api::{
     PluginSettings, RequestHead, RestResponse, SettingKind, SettingSpec, Snowflake, Timestamp,
 };
 
-use crate::{background, bounded::Bounded, encoding::percent_encode, routes};
+use crate::{background, bounded::Bounded, encoding::percent_encode, routes, youtube};
 
 const DEFAULT_BRANDING_URL: &str = "https://sponsor.ajay.app/api/branding";
 const DEFAULT_THUMBNAIL_URL: &str = "https://dearrow-thumb.ajay.app/api/v1/getThumbnail";
 const EMBED_PLAYER_PREFIX: &str = "https://www.youtube.com/embed/";
-const WATCH_HOSTS: &[&str] = &["youtube.com", "www.youtube.com", "m.youtube.com"];
-const SHORT_HOST: &str = "youtu.be";
-const VIDEO_ID_LENGTH: usize = 11;
 const NO_FORMATTING_MARKER: char = '>';
 const MAX_FETCHES_PER_MESSAGE: usize = 5;
 const MAX_FETCHES_PER_PAGE: usize = 10;
@@ -94,59 +91,19 @@ impl Default for Dearrow {
     }
 }
 
-fn valid_id(candidate: &str) -> Option<String> {
-    let id = candidate.get(..VIDEO_ID_LENGTH)?;
-    let ends = candidate[VIDEO_ID_LENGTH..]
-        .chars()
-        .next()
-        .is_none_or(|next| !next.is_ascii_alphanumeric() && next != '_' && next != '-');
-    let well_formed = id
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
-
-    (ends && well_formed).then(|| id.to_owned())
-}
-
-fn id_from_page(url: &str) -> Option<String> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
-    let (host, path) = rest.split_once('/')?;
-    let host = host.to_ascii_lowercase();
-
-    if host == SHORT_HOST {
-        return valid_id(path);
-    }
-
-    if !WATCH_HOSTS.contains(&host.as_str()) {
-        return None;
-    }
-
-    if let Some(short) = path.strip_prefix("shorts/") {
-        return valid_id(short);
-    }
-
-    let query = path.strip_prefix("watch?")?;
-
-    query
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("v="))
-        .and_then(valid_id)
-}
-
 fn video_id(embed: &Value) -> Option<String> {
     let player = embed
         .get("video")
         .and_then(|video| video.get("url"))
         .and_then(Value::as_str)
         .and_then(|url| url.strip_prefix(EMBED_PLAYER_PREFIX))
-        .and_then(valid_id);
+        .and_then(youtube::valid_id);
 
     player.or_else(|| {
         embed
             .get("url")
             .and_then(Value::as_str)
-            .and_then(id_from_page)
+            .and_then(youtube::id_from_page)
     })
 }
 

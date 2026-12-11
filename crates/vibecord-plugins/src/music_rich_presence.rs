@@ -1,13 +1,20 @@
 use http::Method;
 use serde_json::{Map, Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, Effect, Fetch, Fetched, GatewayCommand, HookContext, Opcode, Plugin,
-    PluginMeta, PluginSettings, SendFlow, SettingKind, SettingSpec, Timestamp,
+    Dispatch, DispatchFlow, Effect, Fetch, FetchTarget, Fetched, GatewayCommand, HookContext,
+    Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingKind, SettingSpec, Timestamp,
 };
 
-use crate::{background, encoding::percent_encode};
+use crate::{background, encoding::percent_encode, youtube};
 
 const DEFAULT_SERVICE: &str = "https://ws.audioscrobbler.com/2.0/";
+const DEFAULT_LISTENBRAINZ_API: &str = "https://api.listenbrainz.org";
+const DEFAULT_LISTENBRAINZ_SITE: &str = "https://listenbrainz.org";
+const DEFAULT_COVER_ART: &str = "https://coverartarchive.org";
+const LAST_FM: &str = "last-fm";
+const LISTENBRAINZ: &str = "listenbrainz";
+const COVER_TAG: &str = "cover";
+const MBID_LENGTH: usize = 36;
 const DEFAULT_APPLICATION: &str = "1108588077900898414";
 const TRACKS_TAG: &str = "tracks";
 const ART_TAG: &str = "art";
@@ -26,22 +33,30 @@ const NAME_FORMATS: &[&str] = &[
 ];
 
 static META: PluginMeta = PluginMeta {
-    id: "last-fm-rich-presence",
-    name: "Last.fm Rich Presence",
-    description: "Shows what you scrobble to Last.fm as your activity. Needs your Last.fm user name and an API key of your own (last.fm/api/account/create); your user name and key are sent to Last.fm (ws.audioscrobbler.com) about every 30 seconds.",
+    id: "music-rich-presence",
+    name: "Music Rich Presence",
+    description: "Shows what you scrobble to Last.fm or ListenBrainz as your activity. Needs your user name, and for Last.fm an API key of your own (last.fm/api/account/create); they are sent to the service (ws.audioscrobbler.com or api.listenbrainz.org) about every 30 seconds, and ListenBrainz album ids to coverartarchive.org.",
     authors: &["vibecord"],
     enabled_by_default: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[
         SettingSpec {
+            key: "service",
+            description: "Where your listening is read from.",
+            kind: SettingKind::Choice {
+                default: LAST_FM,
+                options: &[LAST_FM, LISTENBRAINZ],
+            },
+        },
+        SettingSpec {
             key: "username",
-            description: "Your Last.fm user name.",
+            description: "Your Last.fm or ListenBrainz user name.",
             kind: SettingKind::Text { default: "" },
         },
         SettingSpec {
             key: "api_key",
-            description: "Your Last.fm API key.",
+            description: "Your Last.fm API key (ListenBrainz needs none).",
             kind: SettingKind::Text { default: "" },
         },
         SettingSpec {
@@ -66,12 +81,12 @@ static META: PluginMeta = PluginMeta {
         },
         SettingSpec {
             key: "share_song",
-            description: "Add a button to the song's Last.fm page.",
+            description: "Add a button to the song's page on the service.",
             kind: SettingKind::Bool { default: true },
         },
         SettingSpec {
             key: "share_username",
-            description: "Add a button to your Last.fm profile.",
+            description: "Add a button to your profile on the service.",
             kind: SettingKind::Bool { default: false },
         },
         SettingSpec {
@@ -86,7 +101,7 @@ static META: PluginMeta = PluginMeta {
         },
         SettingSpec {
             key: "application_id",
-            description: "The Discord application the activity belongs to (Vencord's Last.fm application by default).",
+            description: "The Discord application the activity belongs to (Vencord's music application by default).",
             kind: SettingKind::Text {
                 default: DEFAULT_APPLICATION,
             },
@@ -98,8 +113,36 @@ static META: PluginMeta = PluginMeta {
                 default: DEFAULT_SERVICE,
             },
         },
+        SettingSpec {
+            key: "listenbrainz_url",
+            description: "The ListenBrainz API, or a compatible instance's.",
+            kind: SettingKind::Text {
+                default: DEFAULT_LISTENBRAINZ_API,
+            },
+        },
+        SettingSpec {
+            key: "listenbrainz_site",
+            description: "The ListenBrainz site that song and profile links point to.",
+            kind: SettingKind::Text {
+                default: DEFAULT_LISTENBRAINZ_SITE,
+            },
+        },
+        SettingSpec {
+            key: "cover_art_url",
+            description: "The Cover Art Archive, asked for ListenBrainz album covers.",
+            kind: SettingKind::Text {
+                default: DEFAULT_COVER_ART,
+            },
+        },
     ],
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Service {
+    #[default]
+    LastFm,
+    ListenBrainz,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Track {
@@ -108,10 +151,12 @@ struct Track {
     album: String,
     url: String,
     image: Option<String>,
+    covers: Vec<String>,
 }
 
 #[derive(Default)]
 struct Choices {
+    service: Service,
     username: String,
     api_key: String,
     status_name: String,
@@ -123,10 +168,13 @@ struct Choices {
     hide_with_game: bool,
     application_id: String,
     service_url: String,
+    listenbrainz_url: String,
+    listenbrainz_site: String,
+    cover_art_url: String,
 }
 
 #[derive(Default)]
-pub struct LastFmRichPresence {
+pub struct MusicRichPresence {
     choices: Choices,
     base: Option<Map<String, Value>>,
     track: Option<Track>,
@@ -185,8 +233,85 @@ fn now_playing(answer: &Value) -> Option<Track> {
         album: named(track, "album"),
         url: named(track, "url"),
         image,
+        covers: Vec::new(),
     })
     .filter(|track| !track.name.is_empty())
+}
+
+fn is_mbid(candidate: &str) -> bool {
+    candidate.len() == MBID_LENGTH
+        && candidate
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+}
+
+fn listening_now(answer: &Value, site: &str) -> Option<Track> {
+    let listen = answer.get("payload")?.get("listens")?.as_array()?.first()?;
+
+    if listen.get("playing_now").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+
+    let metadata = listen.get("track_metadata")?;
+    let info = metadata.get("additional_info").unwrap_or(&Value::Null);
+    let field = |object: &Value, key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mbid = |key: &str| {
+        info.get(key)
+            .and_then(Value::as_str)
+            .filter(|id| is_mbid(id))
+    };
+
+    let covers = [
+        ("release", "release_mbid"),
+        ("release-group", "release_group_mbid"),
+    ]
+    .into_iter()
+    .filter_map(|(kind, key)| Some(format!("/{kind}/{}", mbid(key)?)))
+    .collect();
+    let url = mbid("recording_mbid")
+        .map(|id| format!("{site}/track/{id}"))
+        .unwrap_or_default();
+    let image = info
+        .get("origin_url")
+        .and_then(Value::as_str)
+        .and_then(youtube::id_from_page)
+        .map(|id| youtube::thumbnail(&id));
+
+    Some(Track {
+        name: field(metadata, "track_name"),
+        artist: field(metadata, "artist_name"),
+        album: field(metadata, "release_name"),
+        url,
+        image,
+        covers,
+    })
+    .filter(|track| !track.name.is_empty())
+}
+
+fn front_cover(answer: &Value) -> Option<String> {
+    let images = answer.get("images")?.as_array()?;
+    let front = images
+        .iter()
+        .find(|image| image.get("front").and_then(Value::as_bool) == Some(true))
+        .or_else(|| images.first())?;
+    let url = front
+        .get("thumbnails")
+        .and_then(|thumbnails| thumbnails.get("large").or_else(|| thumbnails.get("500")))
+        .or_else(|| front.get("image"))
+        .and_then(Value::as_str)?;
+
+    let secure = match url.strip_prefix("http://") {
+        Some(rest) => format!("https://{rest}"),
+        None => url.to_owned(),
+    };
+
+    secure.starts_with("https://").then_some(secure)
 }
 
 fn is_spotify(activity: &Value) -> bool {
@@ -201,7 +326,7 @@ fn is_spotify(activity: &Value) -> bool {
     party || named
 }
 
-impl LastFmRichPresence {
+impl MusicRichPresence {
     fn is_own(&self, activity: &Value) -> bool {
         activity.get("application_id").and_then(Value::as_str)
             == Some(self.choices.application_id.as_str())
@@ -278,13 +403,18 @@ impl LastFmRichPresence {
         }
 
         if self.choices.share_username {
-            buttons.push((
-                "Last.fm Profile",
-                format!(
-                    "https://www.last.fm/user/{}",
-                    percent_encode(&self.choices.username)
+            let user = percent_encode(&self.choices.username);
+
+            buttons.push(match self.choices.service {
+                Service::LastFm => (
+                    "Last.fm Profile",
+                    format!("https://www.last.fm/user/{user}"),
                 ),
-            ));
+                Service::ListenBrainz => (
+                    "ListenBrainz Profile",
+                    format!("{}/user/{user}", self.choices.listenbrainz_site),
+                ),
+            });
         }
 
         if !buttons.is_empty() {
@@ -340,9 +470,10 @@ impl LastFmRichPresence {
     }
 
     fn configured(&self) -> bool {
-        !self.choices.username.is_empty()
-            && !self.choices.api_key.is_empty()
-            && !self.choices.application_id.is_empty()
+        let keyed =
+            self.choices.service == Service::ListenBrainz || !self.choices.api_key.is_empty();
+
+        keyed && !self.choices.username.is_empty() && !self.choices.application_id.is_empty()
     }
 
     fn poll(&mut self, now: Timestamp) {
@@ -361,12 +492,18 @@ impl LastFmRichPresence {
         self.polling_since = Some(now);
         self.last_poll = Some(now);
 
-        let url = format!(
-            "{}?method=user.getrecenttracks&user={}&api_key={}&limit=1&format=json",
-            self.choices.service_url,
-            percent_encode(&self.choices.username),
-            percent_encode(&self.choices.api_key)
-        );
+        let user = percent_encode(&self.choices.username);
+        let url = match self.choices.service {
+            Service::LastFm => format!(
+                "{}?method=user.getrecenttracks&user={user}&api_key={}&limit=1&format=json",
+                self.choices.service_url,
+                percent_encode(&self.choices.api_key)
+            ),
+            Service::ListenBrainz => format!(
+                "{}/1/user/{user}/playing-now",
+                self.choices.listenbrainz_url
+            ),
+        };
 
         background::queue(
             &mut self.effects,
@@ -413,7 +550,10 @@ impl LastFmRichPresence {
             return;
         };
 
-        let track = now_playing(&answer);
+        let track = match self.choices.service {
+            Service::LastFm => now_playing(&answer),
+            Service::ListenBrainz => listening_now(&answer, &self.choices.listenbrainz_site),
+        };
 
         if track == self.track {
             return;
@@ -421,6 +561,57 @@ impl LastFmRichPresence {
 
         self.track = track;
 
+        let covers: Vec<Fetch> = self
+            .track
+            .iter()
+            .flat_map(|track| &track.covers)
+            .map(|path| {
+                Fetch::web(Method::GET, format!("{}{path}", self.choices.cover_art_url))
+                    .tagged(COVER_TAG)
+            })
+            .collect();
+
+        if covers.is_empty() {
+            self.show_with_art();
+        } else {
+            background::queue(&mut self.effects, covers);
+        }
+    }
+
+    fn on_covers(&mut self, fetched: &[&Fetched]) {
+        let base = &self.choices.cover_art_url;
+        let wanted: Vec<String> = self
+            .track
+            .iter()
+            .flat_map(|track| &track.covers)
+            .map(|path| format!("{base}{path}"))
+            .collect();
+        let answered = |url: &String| {
+            fetched.iter().find(|item| {
+                matches!(&item.fetch.target, FetchTarget::Web { url: asked } if asked == url)
+            })
+        };
+
+        if !wanted.iter().any(|url| answered(url).is_some()) {
+            return;
+        }
+
+        let found = wanted.iter().filter_map(answered).find_map(|item| {
+            item.response()
+                .filter(|response| response.is_success())
+                .and_then(|response| response.json())
+                .and_then(|answer| front_cover(&answer))
+        });
+
+        if let Some(track) = self.track.as_mut() {
+            track.covers.clear();
+            track.image = found.or(track.image.take());
+        }
+
+        self.show_with_art();
+    }
+
+    fn show_with_art(&mut self) {
         let needs_art = self
             .track
             .as_ref()
@@ -468,7 +659,7 @@ impl LastFmRichPresence {
     }
 }
 
-impl Plugin for LastFmRichPresence {
+impl Plugin for MusicRichPresence {
     fn meta(&self) -> &'static PluginMeta {
         &META
     }
@@ -477,6 +668,10 @@ impl Plugin for LastFmRichPresence {
         let text = |key| settings.text(key).trim().to_owned();
 
         self.choices = Choices {
+            service: match settings.text("service") {
+                LISTENBRAINZ => Service::ListenBrainz,
+                _ => Service::LastFm,
+            },
             username: text("username"),
             api_key: text("api_key"),
             status_name: text("status_name"),
@@ -488,6 +683,9 @@ impl Plugin for LastFmRichPresence {
             hide_with_game: settings.bool("hide_with_game"),
             application_id: text("application_id"),
             service_url: text("service_url"),
+            listenbrainz_url: text("listenbrainz_url").trim_end_matches('/').to_owned(),
+            listenbrainz_site: text("listenbrainz_site").trim_end_matches('/').to_owned(),
+            cover_art_url: text("cover_art_url").trim_end_matches('/').to_owned(),
         };
         self.track = None;
         self.last_poll = None;
@@ -542,6 +740,11 @@ impl Plugin for LastFmRichPresence {
         _context: HookContext<'_>,
         fetched: &[Fetched],
     ) -> Vec<Dispatch> {
+        let covers: Vec<&Fetched> = fetched
+            .iter()
+            .filter(|item| item.fetch.tag == COVER_TAG)
+            .collect();
+
         for item in fetched {
             match item.fetch.tag.as_str() {
                 TRACKS_TAG => self.on_tracks(item),
@@ -550,25 +753,29 @@ impl Plugin for LastFmRichPresence {
             }
         }
 
+        if !covers.is_empty() {
+            self.on_covers(&covers);
+        }
+
         Vec::new()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
+    use vibecord_plugin_api::{FetchResponse, Session};
 
     use super::*;
     use crate::testing::{NOW, configured, context};
 
-    fn plugin() -> LastFmRichPresence {
+    fn plugin() -> MusicRichPresence {
         configured(
-            LastFmRichPresence::default(),
+            MusicRichPresence::default(),
             json!({ "username": "listener", "api_key": "k3y" }),
         )
     }
 
-    fn command(plugin: &mut LastFmRichPresence, op: Opcode, data: Value, now: Timestamp) -> Value {
+    fn command(plugin: &mut MusicRichPresence, op: Opcode, data: Value, now: Timestamp) -> Value {
         let session = Session::default();
         let mut command = GatewayCommand { op, data };
         let mut hook = context(&session);
@@ -579,7 +786,7 @@ mod tests {
         command.data
     }
 
-    fn effects(plugin: &mut LastFmRichPresence) -> (Vec<Fetch>, Vec<Value>) {
+    fn effects(plugin: &mut MusicRichPresence) -> (Vec<Fetch>, Vec<Value>) {
         let mut fetches = Vec::new();
         let mut presences = Vec::new();
 
@@ -605,7 +812,7 @@ mod tests {
         }
     }
 
-    fn background(plugin: &mut LastFmRichPresence, fetched: &[Fetched]) {
+    fn background(plugin: &mut MusicRichPresence, fetched: &[Fetched]) {
         let session = Session::default();
 
         plugin.on_background_fetched(context(&session), fetched);
@@ -635,7 +842,7 @@ mod tests {
         let mut plugin = plugin();
 
         assert!(
-            !configured(LastFmRichPresence::default(), json!({ "username": "x" }))
+            !configured(MusicRichPresence::default(), json!({ "username": "x" }))
                 .wants_command(Opcode::HEARTBEAT)
         );
 
@@ -736,7 +943,7 @@ mod tests {
     #[test]
     fn stopping_clears_the_activity_once_and_spotify_hides_it() {
         let mut plugin = configured(
-            LastFmRichPresence::default(),
+            MusicRichPresence::default(),
             json!({ "username": "listener", "api_key": "k3y", "share_song": false, "name_format": "artist-first" }),
         );
         let session = Session::default();
@@ -792,5 +999,189 @@ mod tests {
         background(&mut plugin, &[answered(&fetches[0], playing(""))]);
 
         assert!(effects(&mut plugin).1.is_empty());
+    }
+
+    const RELEASE: &str = "11111111-2222-3333-4444-555555555555";
+    const GROUP: &str = "66666666-7777-8888-9999-000000000000";
+    const RECORDING: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+    fn listenbrainz() -> MusicRichPresence {
+        configured(
+            MusicRichPresence::default(),
+            json!({ "service": "listenbrainz", "username": "listener", "share_username": true }),
+        )
+    }
+
+    fn listening(name: &str, info: Value) -> Value {
+        json!({
+            "payload": {
+                "listens": [{
+                    "playing_now": true,
+                    "track_metadata": {
+                        "track_name": name,
+                        "artist_name": "Band",
+                        "release_name": "Record",
+                        "additional_info": info,
+                    },
+                }],
+            },
+        })
+    }
+
+    fn missing(fetch: &Fetch) -> Fetched {
+        Fetched {
+            fetch: fetch.clone(),
+            result: Ok(FetchResponse {
+                status: 404,
+                content_type: None,
+                body: Vec::new(),
+            }),
+        }
+    }
+
+    #[test]
+    fn listenbrainz_needs_no_key_and_finds_covers_by_album_id() {
+        let mut plugin = listenbrainz();
+
+        command(
+            &mut plugin,
+            Opcode::PRESENCE_UPDATE,
+            json!({ "status": "online", "since": 0, "afk": false, "activities": [] }),
+            NOW,
+        );
+        command(&mut plugin, Opcode::HEARTBEAT, json!(1), NOW);
+
+        let (polls, _) = effects(&mut plugin);
+
+        assert_eq!(
+            polls[0].target,
+            FetchTarget::Web {
+                url: "https://api.listenbrainz.org/1/user/listener/playing-now".into()
+            }
+        );
+
+        background(
+            &mut plugin,
+            &[answered(
+                &polls[0],
+                listening(
+                    "Song",
+                    json!({ "release_mbid": RELEASE, "release_group_mbid": GROUP, "recording_mbid": RECORDING }),
+                ),
+            )],
+        );
+
+        let (covers, presences) = effects(&mut plugin);
+
+        assert!(presences.is_empty());
+        assert_eq!(
+            covers
+                .iter()
+                .map(|fetch| fetch.target.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                FetchTarget::Web {
+                    url: format!("https://coverartarchive.org/release/{RELEASE}")
+                },
+                FetchTarget::Web {
+                    url: format!("https://coverartarchive.org/release-group/{GROUP}")
+                },
+            ]
+        );
+
+        let cover = "http://coverartarchive.org/release/x/1-500.jpg";
+
+        background(
+            &mut plugin,
+            &[
+                missing(&covers[0]),
+                answered(
+                    &covers[1],
+                    json!({ "images": [{ "front": false, "image": "http://other" }, { "front": true, "thumbnails": { "large": cover } }] }),
+                ),
+            ],
+        );
+
+        let (art, _) = effects(&mut plugin);
+
+        assert_eq!(
+            art[0].body,
+            Some(json!({ "urls": ["https://coverartarchive.org/release/x/1-500.jpg"] }))
+        );
+
+        background(
+            &mut plugin,
+            &[answered(
+                &art[0],
+                json!([{ "url": "https://coverartarchive.org/release/x/1-500.jpg", "external_asset_path": "external/c" }]),
+            )],
+        );
+
+        let (_, presences) = effects(&mut plugin);
+        let activity = &presences[0]["activities"][0];
+
+        assert_eq!(activity["assets"]["large_image"], json!("mp:external/c"));
+        assert_eq!(
+            activity["buttons"],
+            json!(["View Song", "ListenBrainz Profile"])
+        );
+        assert_eq!(
+            activity["metadata"]["button_urls"],
+            json!([
+                format!("https://listenbrainz.org/track/{RECORDING}"),
+                "https://listenbrainz.org/user/listener",
+            ])
+        );
+    }
+
+    #[test]
+    fn listenbrainz_falls_back_to_youtube_art_and_ignores_stale_covers() {
+        let mut plugin = listenbrainz();
+
+        command(&mut plugin, Opcode::HEARTBEAT, json!(1), NOW);
+
+        let (polls, _) = effects(&mut plugin);
+
+        background(
+            &mut plugin,
+            &[answered(
+                &polls[0],
+                listening("First", json!({ "release_mbid": RELEASE })),
+            )],
+        );
+
+        let (first_covers, _) = effects(&mut plugin);
+
+        command(&mut plugin, Opcode::HEARTBEAT, json!(2), later(31));
+
+        let (polls, _) = effects(&mut plugin);
+
+        background(
+            &mut plugin,
+            &[answered(
+                &polls[0],
+                listening(
+                    "Second",
+                    json!({ "origin_url": "https://music.youtube.com/watch?v=dQw4w9WgXcQ", "release_mbid": "not-an-id" }),
+                ),
+            )],
+        );
+
+        let (art, _) = effects(&mut plugin);
+
+        assert_eq!(
+            art[0].body,
+            Some(json!({ "urls": ["https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"] }))
+        );
+
+        background(
+            &mut plugin,
+            &[answered(
+                &first_covers[0],
+                json!({ "images": [{ "front": true, "image": "https://stale" }] }),
+            )],
+        );
+
+        assert_eq!(effects(&mut plugin), (Vec::new(), Vec::new()));
     }
 }

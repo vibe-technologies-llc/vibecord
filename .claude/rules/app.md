@@ -79,7 +79,10 @@ loading message. A plugin turned off meanwhile answers that it stopped.
   and then the header hooks, as Phoenix itself would send it.
 - `FetchTarget::Web { url }` takes only `https://host/path` with no port or user info, and
   carries nothing of the session: its only headers are `Host`, `User-Agent: vibecord/<version>`,
-  `Accept-Encoding: identity` and the body's type and length.
+  `Accept-Encoding: identity` and the body's type and length. It follows up to five redirects
+  (`301`, `302`, `303`, `307`, `308`), each target checked the same way (so never to `http`),
+  `303` turning it into a bodiless `GET`; more end in `FetchError::TooManyRedirects`. Discord
+  fetches never follow one.
 - A body is JSON (`Fetch::json`) or raw bytes with their content type (`Fetch::bytes`, for an
   image upload or a multipart form the plugin builds); setting one clears the other.
 - Each fetch opens its own connection through `Upstream` (webpki roots; the fixed resolver in

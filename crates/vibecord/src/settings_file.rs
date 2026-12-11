@@ -195,13 +195,13 @@ mod tests {
     #[test]
     fn the_inject_switch_lands_in_its_own_section_and_keeps_comments() {
         let written = update(
-            "version = 2\n\n# mine\n[inject]\nenabled = true\n\n[plugins.silent-typing]\nenabled = true\n",
+            "version = 3\n\n# mine\n[inject]\nenabled = true\n\n[plugins.silent-typing]\nenabled = true\n",
             SettingsChange::Inject { enabled: false },
         );
 
         assert_eq!(
             written,
-            "version = 2\n\n# mine\n[inject]\nenabled = false\n\n[plugins.silent-typing]\nenabled = true\n"
+            "version = 3\n\n# mine\n[inject]\nenabled = false\n\n[plugins.silent-typing]\nenabled = true\n"
         );
         assert!(
             !Config::parse(Path::new("config.toml"), &written)
@@ -212,7 +212,7 @@ mod tests {
 
         let fresh = update("", SettingsChange::Inject { enabled: false });
 
-        assert_eq!(fresh, "version = 2\n\n[inject]\nenabled = false\n");
+        assert_eq!(fresh, "version = 3\n\n[inject]\nenabled = false\n");
     }
 
     #[test]
@@ -227,7 +227,7 @@ mod tests {
 
         assert_eq!(
             written,
-            "version = 2\n\n[plugins.silent-typing]\nenabled = true\n"
+            "version = 3\n\n[plugins.silent-typing]\nenabled = true\n"
         );
 
         let config = Config::parse(Path::new("config.toml"), &written).unwrap();
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn keeps_comments_and_other_sections() {
-        let original = "# my setup\nversion = 2\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\n";
+        let original = "# my setup\nversion = 3\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\n";
 
         let written = update(
             original,
@@ -253,7 +253,7 @@ mod tests {
 
         assert_eq!(
             written,
-            "# my setup\nversion = 2\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\ndeleted_style = \"subtext\"\n"
+            "# my setup\nversion = 3\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\ndeleted_style = \"subtext\"\n"
         );
 
         let rewritten = update(
@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn an_older_file_is_upgraded_in_place_before_the_change() {
         let written = update(
-            "# mine\nversion = 1\n\n[plugins.message-logger]\nignore_self = false # log me\n",
+            "# mine\nversion = 1\n\n[plugins.message-logger]\nignore_self = false # log me\n\n# music\n[plugins.last-fm-rich-presence]\nusername = \"listener\"\n",
             SettingsChange::Value {
                 plugin: "message-logger",
                 key: "cache_size",
@@ -280,7 +280,11 @@ mod tests {
             },
         );
 
-        assert!(written.starts_with("# mine\nversion = 2\n"));
+        assert!(written.starts_with("# mine\nversion = 3\n"));
+        assert!(
+            written.contains("# music\n[plugins.music-rich-presence]\nusername = \"listener\"\n")
+        );
+        assert!(!written.contains("last-fm"));
         assert!(!written.contains("ignore_self"));
         assert!(written.contains("ignore_own_edits = false"));
         assert!(written.contains("ignore_own_deletes = false"));
@@ -296,8 +300,8 @@ mod tests {
         };
 
         assert!(matches!(
-            updated_document(Path::new("c.toml"), "version = 3\n", change),
-            Err(SaveError::OtherVersion { found: 3, .. })
+            updated_document(Path::new("c.toml"), "version = 4\n", change),
+            Err(SaveError::OtherVersion { found: 4, .. })
         ));
         assert!(matches!(
             updated_document(Path::new("c.toml"), "version = 0\n", change),

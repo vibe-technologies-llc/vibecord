@@ -103,6 +103,8 @@ pub enum FetchError {
     TimedOut { host: String },
     #[error("the answer from {host} is larger than {limit} bytes")]
     TooLarge { host: String, limit: usize },
+    #[error("{host} redirected more than {limit} times")]
+    TooManyRedirects { host: String, limit: usize },
 }
 
 #[derive(Clone, Debug, PartialEq)]

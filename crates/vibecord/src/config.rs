@@ -10,13 +10,16 @@ use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError};
 use vibecord_proxy::HostedPlugin;
 use vibecord_surface::SurfaceOverrides;
 
-pub const CURRENT_VERSION: i64 = 2;
+pub const CURRENT_VERSION: i64 = 3;
 
-const MIGRATIONS: &[fn(&mut toml_edit::Table)] = &[split_own_message_logging];
+const MIGRATIONS: &[fn(&mut toml_edit::Table)] =
+    &[split_own_message_logging, rename_last_fm_rich_presence];
 
 const MESSAGE_LOGGER: &str = "message-logger";
 const RETIRED_IGNORE_SELF: &str = "ignore_self";
 const OWN_LOGGING_KEYS: [&str; 2] = ["ignore_own_edits", "ignore_own_deletes"];
+const RETIRED_LAST_FM: &str = "last-fm-rich-presence";
+const MUSIC_RICH_PRESENCE: &str = "music-rich-presence";
 
 pub const VERSION_KEY: &str = "version";
 pub const PLUGINS_KEY: &str = "plugins";
@@ -52,6 +55,23 @@ fn split_own_message_logging(table: &mut toml_edit::Table) {
         if !logger.contains_key(key) {
             logger.insert(key, ignore_self.clone());
         }
+    }
+}
+
+fn rename_last_fm_rich_presence(table: &mut toml_edit::Table) {
+    let Some(plugins) = table
+        .get_mut(PLUGINS_KEY)
+        .and_then(toml_edit::Item::as_table_like_mut)
+    else {
+        return;
+    };
+
+    if plugins.contains_key(MUSIC_RICH_PRESENCE) {
+        return;
+    }
+
+    if let Some(retired) = plugins.remove(RETIRED_LAST_FM) {
+        plugins.insert(MUSIC_RICH_PRESENCE, retired);
     }
 }
 
@@ -330,6 +350,38 @@ mod tests {
             toml::Value::Boolean(true)
         );
         assert!(enabled(&config).is_ok());
+    }
+
+    #[test]
+    fn version_two_moves_last_fm_rich_presence_to_music_rich_presence() {
+        let config = parse(
+            r#"
+            version = 2
+
+            [plugins.last-fm-rich-presence]
+            enabled = true
+            username = "listener"
+            api_key = "k3y"
+            "#,
+        )
+        .unwrap();
+        let music = &config.plugins["music-rich-presence"];
+
+        assert_eq!(config.version, CURRENT_VERSION);
+        assert!(!config.plugins.contains_key("last-fm-rich-presence"));
+        assert_eq!(music["username"], toml::Value::String("listener".into()));
+        assert_eq!(music["enabled"], toml::Value::Boolean(true));
+        assert!(enabled(&config).is_ok());
+
+        let both = parse(
+            "version = 2\n[plugins.last-fm-rich-presence]\nusername = \"old\"\n[plugins.music-rich-presence]\nusername = \"new\"\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            both.plugins["music-rich-presence"]["username"],
+            toml::Value::String("new".into())
+        );
     }
 
     #[test]

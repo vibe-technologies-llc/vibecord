@@ -12,7 +12,8 @@ paths:
   `n + 1`), stamps the current version and only then deserialises. A file without `version` counts as the current
   version. Migrations work on `toml_edit::Table` so the settings writer can run the same ones in place.
 - Version 2 (Message Logger's `ignore_self` became `ignore_own_edits` and `ignore_own_deletes`, both taking its
-  value unless already set) is the first migration.
+  value unless already set) is the first migration. Version 3 moves `[plugins.last-fm-rich-presence]` to
+  `[plugins.music-rich-presence]` (the plugin gained ListenBrainz), unless the new table already exists.
 - A change to the stored shape (renamed section, renamed or removed plugin id or setting, changed meaning) bumps
   `CURRENT_VERSION` and adds a migration tested against the older shape. Existing files must keep loading.
 - vibecord writes the file only when the user changes something on the `/vibecord` panel or

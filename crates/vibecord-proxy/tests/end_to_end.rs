@@ -192,6 +192,15 @@ async fn upstream_service(
 
     let path = request.uri().path().to_owned();
     let query = request.uri().query().map(str::to_owned);
+
+    if path == "/moved" {
+        return Ok(Response::builder()
+            .status(StatusCode::TEMPORARY_REDIRECT)
+            .header(header::LOCATION, "https://fetch.example/greeting")
+            .body(Full::default())
+            .unwrap());
+    }
+
     let super_properties = request
         .headers()
         .get("x-super-properties")
@@ -414,7 +423,7 @@ impl Plugin for Answering {
         }
 
         RequestFlow::Fetch(vec![
-            Fetch::web(http::Method::GET, "https://fetch.example/greeting").tagged("web"),
+            Fetch::web(http::Method::GET, "https://fetch.example/moved").tagged("web"),
             Fetch::discord(http::Method::GET, "/users/@me").tagged("discord"),
         ])
     }
