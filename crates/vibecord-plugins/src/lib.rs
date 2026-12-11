@@ -7,6 +7,7 @@ mod fake_profile_themes;
 mod friend_invites;
 mod hide_client_mods;
 mod hide_quests;
+mod i_love_spam;
 mod markdown;
 mod media_links;
 mod message_logger;
@@ -42,8 +43,8 @@ use vibecord_surface::Surface;
 pub use self::{
     anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, experiments::Experiments,
     fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
-    hide_client_mods::HideClientMods, hide_quests::HideQuests, media_links::MediaLinks,
-    message_logger::MessageLogger, message_tags::MessageTags,
+    hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
+    media_links::MediaLinks, message_logger::MessageLogger, message_tags::MessageTags,
     no_blocked_messages::NoBlockedMessages, no_profile_themes::NoProfileThemes,
     no_reply_mention::NoReplyMention, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
@@ -87,6 +88,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(TextReplace::default()),
         Box::new(SendTimestamps::new()),
         Box::new(MessageTags::default()),
+        Box::new(ILoveSpam),
     ]
 }
 

@@ -54,6 +54,12 @@ UI checks happen in the user's test server only (never in their DMs).
   message arrives rewritten as its row in `.claude/rules/builtin-plugins.md` says, and editing
   it afterwards starts from the rewritten text.
 
+- [S] **iLoveSpam in the real client.** Tested on events and pages shaped like the web
+  client's; which flag Phoenix reads is inferred from its flag names (`.claude/rules/surface.md`).
+  Needs a channel with a message from an account Discord flags as a likely spammer, which the
+  user may not have. **Done when** such a message shows in full with the plugin on and behind
+  the notice with it off.
+
 ## vibecord application
 
 - [M] **`/vibecord` panel and Apps entries in the real client.** Phoenix fetched

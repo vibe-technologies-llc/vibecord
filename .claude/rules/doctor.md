@@ -31,6 +31,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `images` | It mentions `&height=` and `format=webp`, the resize parameters Original Images removes from media-proxy requests; warns that images may stay resized otherwise |
 | `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields Hide Quests answers; warns that quests may show otherwise |
 | `profiles` | It mentions `with_mutual_guilds`, `theme_colors` and `profile_effect`, the profile route's query and the fields No Profile Themes clears and Fake Profile Themes fills; warns that both may stop working otherwise |
+| `spammers` | It mentions `JUMP_REJECTED_SPAM_TITLE`, its likely-spammer warning, so it hides messages by the user flag iLoveSpam clears; warns otherwise |
 | `hand-off` | It mentions `app.port` and `bad token`, the single-instance listener a later `vibecord run` hands its `discord://` link to (`launch.md`); warns that such links may be dropped otherwise |
 | `ansi` | It carries the `ansi-red` theme colour that draws Message Logger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |
 | `menu-entry` | The `discord.desktop` that `vibecord install` writes: passes when absent or when it points at an installed copy that exists, fails when that copy is gone, warns when a file vibecord did not write holds the name |
@@ -38,7 +39,9 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `inject`, `hook` | With `[inject]` on: the last launch's status report, and one warning per hook that did not install |
 
 Binary probes stream the file in chunks and look for byte needles, carrying the overlap so a needle
-split across a chunk boundary is still found (`scan_finds_needles_across_chunk_boundaries`).
+split across a chunk boundary is still found (`scan_finds_needles_across_chunk_boundaries`). A needle
+is looked up only among the ones handed to `scan`, so each new constant joins that list;
+`a_client_with_every_needle_passes_every_binary_probe` fails when one does not.
 
 A new assumption gets a new probe in the same change. Its detail line says what broke and, where
 the user can fix it without a rebuild, which config key does it.

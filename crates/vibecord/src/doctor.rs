@@ -100,6 +100,7 @@ const ANSI_NEEDLE: &[u8] = b"ansi-red";
 const UPLOAD_NEEDLES: &[&[u8]] = &[b"upload_url", b"uploaded_filename"];
 const IMAGE_NEEDLES: &[&[u8]] = &[b"&height=", b"format=webp"];
 const PROFILE_NEEDLES: &[&[u8]] = &[b"with_mutual_guilds", b"theme_colors", b"profile_effect"];
+const SPAMMER_NEEDLE: &[u8] = b"JUMP_REJECTED_SPAM_TITLE";
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
@@ -157,6 +158,8 @@ fn probe_binary(
     needles.extend(QUEST_NEEDLES);
     needles.extend(IMAGE_NEEDLES);
     needles.extend(HAND_OFF_NEEDLES);
+    needles.extend(PROFILE_NEEDLES);
+    needles.push(SPAMMER_NEEDLE);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -303,6 +306,20 @@ fn probe_binary(
             "profiles",
             Verdict::Warn,
             "client no longer mentions with_mutual_guilds, theme_colors and profile_effect; profiles may load another way, and No Profile Themes and Fake Profile Themes may stop working",
+        )
+    });
+
+    findings.push(if has(SPAMMER_NEEDLE) {
+        Finding::new(
+            "spammers",
+            Verdict::Pass,
+            "client hides likely spammers' messages, which iLoveSpam shows by clearing the spammer flag",
+        )
+    } else {
+        Finding::new(
+            "spammers",
+            Verdict::Warn,
+            "client no longer mentions JUMP_REJECTED_SPAM_TITLE; it may hide likely spammers another way, and iLoveSpam may stop working",
         )
     });
 
@@ -677,5 +694,51 @@ mod tests {
         assert_eq!(found, vec![true, false]);
 
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_client_with_every_needle_passes_every_binary_probe() {
+        let path = std::env::temp_dir().join(format!("vibecord-needles-{}", std::process::id()));
+        let surface = Surface::default();
+        let mod_fields = vec!["has_client_mods".to_owned()];
+
+        let mut contents: Vec<u8> = Vec::new();
+        let fixed: [&[u8]; 3] = [b"getaddrinfo", b"\0connect\0", b"SSL_CERT_FILE"];
+        let groups = [
+            APP_NEEDLES,
+            UPLOAD_NEEDLES,
+            QUEST_NEEDLES,
+            IMAGE_NEEDLES,
+            HAND_OFF_NEEDLES,
+            PROFILE_NEEDLES,
+            &fixed,
+            &[ANSI_NEEDLE, SPAMMER_NEEDLE],
+        ];
+
+        for needle in groups.iter().flat_map(|group| group.iter()) {
+            contents.extend_from_slice(needle);
+            contents.push(b' ');
+        }
+
+        for name in surface.compressions.keys().chain(&mod_fields) {
+            contents.extend_from_slice(name.as_bytes());
+            contents.push(b' ');
+        }
+
+        std::fs::write(&path, &contents).unwrap();
+
+        let mut findings = Vec::new();
+
+        probe_binary(&path, &surface, &mod_fields, &mut findings);
+        std::fs::remove_file(&path).unwrap();
+
+        let failing: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.verdict != Verdict::Pass)
+            .map(|finding| (finding.probe, &finding.detail))
+            .collect();
+
+        assert!(failing.is_empty(), "{failing:?}");
+        assert!(findings.iter().any(|finding| finding.probe == "spammers"));
     }
 }
