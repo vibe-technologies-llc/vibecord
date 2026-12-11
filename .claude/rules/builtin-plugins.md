@@ -110,3 +110,14 @@ depends on in Discord's wire format:
 
 - ShowHiddenChannels: Discord fixed it server-side, so hidden channels cannot be shown any more.
 - SpotifyCrack: the user ruled it out.
+- InvisibleChat: Vencord dropped it.
+- Plugins for the web or Electron client that Phoenix has no counterpart of: ArRPC (Phoenix
+  serves the `discord-ipc-` socket and `SET_ACTIVITY` itself), ConsoleJanitor, ConsoleShortcuts, CrashHandler,
+  DevCompanion, F8Break, NoDevtoolsWarning, NoF1, ReactErrorDecoder, StartupTimings,
+  ThemeAttributes, VencordToolbox, WebContextMenus, WebKeybinds, WebPWA, WebScreenShare,
+  WebScreenShareFixes, NoDeepLinks, FixSpotifyEmbeds, BetterYoutubeEmbeds, VolumeBooster,
+  XSOverlay and StreamerModeOnStream.
+- Under other names: Vencord's FixImagesQuality is Original Images, CopyFileContents and
+  VoiceDownload are Media Links, EmoteCloner is Expression Cloner, CustomCommands is Message
+  Tags, GameActivityToggle is Ignore Activities' switches, SilentMessageToggle is Silent
+  Messages, ReadAllNotificationsButton is Read All.

@@ -126,8 +126,20 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   BetterFolders, SortFriendRequests, ImplicitRelationships (Phoenix has implicit-relationship
   strings of its own, so check its UI first), FavoriteEmojiFirst, NoServerEmojis,
   ServerListIndicators, MutedServersActivityBadge, UserVoiceShow, VcNarrator, VoiceMessages
-  (sending a file as a voice message), DisableCallIdle, NoOnboardingDelay and
-  PermissionFreeWill. Split one out into its own entry when it is started. **Done when** each
+  (sending a file as a voice message), DisableCallIdle, NoOnboardingDelay,
+  PermissionFreeWill, AccountPanelServerProfile, AddAttachments (adding files while editing),
+  AlwaysAnimate, AlwaysExpandRoles, BetterGifAltText, BetterRoleContext, BetterRoleDot,
+  BetterSearch, BetterSettings, BetterUploadButton, BiggerStreamPreview, ClientTheme,
+  ColorSighted, DirectFileDownload, DontRoundMyTimestamps, ExpressionManager (editing and
+  deleting expressions and pruning frequently used ones; cloning is Expression Cloner),
+  FixCodeblockGap, ForceOwnerCrown, FullSearchContext, GifPaste, ImageFilename, JumpToTop,
+  KeepCurrentChannel, LoadingQuotes, MoreQuickReactions, NoMaskedUrlPaste,
+  NoMiddleClickPaste, NoSystemBadge, NoUnblockToJump, NotificationVolume, Oneko,
+  PictureInPicture, PlainFolderIcon, ReplaceGoogleSearch, SecretRingTone, ShikiCodeblocks,
+  ShowAllMessageButtons, ShowHiddenThings (timeout icons, the invites-paused tooltip, mod view
+  and discovery's client-side filters), SpotifyControls, StickerPaste, SuperReactionTweaks,
+  UnlockedAvatarZoom, UserMessagesPronouns and VcDoubleClick. Split one out into its own
+  entry when it is started. **Done when** each
   is built or ruled out here with its reason.
 
 ## Platforms
