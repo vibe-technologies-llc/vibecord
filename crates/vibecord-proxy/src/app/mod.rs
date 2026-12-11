@@ -22,7 +22,7 @@ pub use self::{
     interaction::{Interaction, Origin},
     store::{SessionOnlySettings, SettingsChange, SettingsStore, StoreError},
 };
-use crate::{PluginHost, PluginState};
+use crate::{ControlError, PluginHost, PluginState};
 
 pub const APPLICATION_ID: Snowflake = Snowflake(1_448_464_298_803_200_000);
 pub const APPLICATION_NAME: &str = "vibecord";
@@ -243,12 +243,9 @@ impl App {
             }
             Action::Open { plugin } => (plugin, None),
             Action::SetEnabled { plugin, enabled } => {
-                let notice = match host.set_enabled(&plugin, enabled) {
-                    Ok(state) => Some(self.persist(
-                        SettingsChange::Enabled {
-                            plugin: state.meta.id,
-                            enabled,
-                        },
+                let notice = match self.set_enabled(host, &plugin, enabled) {
+                    Ok((_, saved)) => Some(notice(
+                        saved,
                         if enabled {
                             "Turned on. It acts on traffic from now; what the client only receives at login needs a Discord restart."
                         } else {
@@ -289,15 +286,8 @@ impl App {
     }
 
     fn change(&self, host: &PluginHost, plugin: &str, key: &str, value: &Value) -> String {
-        match host.update_setting(plugin, key, value) {
-            Ok((state, stored)) => self.persist(
-                SettingsChange::Value {
-                    plugin: state.meta.id,
-                    key,
-                    value: &stored,
-                },
-                "Saved.",
-            ),
+        match self.set_value(host, plugin, key, value) {
+            Ok((_, saved)) => notice(saved, "Saved."),
             Err(error) => describe(&error),
         }
     }
@@ -351,17 +341,43 @@ impl App {
         }
     }
 
-    fn persist(&self, change: SettingsChange<'_>, success: &str) -> String {
-        match self.store.save(change) {
-            Ok(()) => success.to_owned(),
-            Err(error) => {
-                warn!(error = %describe(error.as_ref()), "saving a setting from the vibecord panel failed");
-                format!(
-                    "Applied for this session, but saving it failed: {}",
-                    describe(error.as_ref())
-                )
-            }
-        }
+    pub(crate) fn set_enabled(
+        &self,
+        host: &PluginHost,
+        plugin: &str,
+        enabled: bool,
+    ) -> Result<(PluginState, Result<(), StoreError>), ControlError> {
+        let state = host.set_enabled(plugin, enabled)?;
+        let saved = self.persist(SettingsChange::Enabled {
+            plugin: state.meta.id,
+            enabled,
+        });
+
+        Ok((state, saved))
+    }
+
+    pub(crate) fn set_value(
+        &self,
+        host: &PluginHost,
+        plugin: &str,
+        key: &str,
+        value: &Value,
+    ) -> Result<(PluginState, Result<(), StoreError>), ControlError> {
+        let (state, stored) = host.update_setting(plugin, key, value)?;
+
+        let saved = self.persist(SettingsChange::Value {
+            plugin: state.meta.id,
+            key,
+            value: &stored,
+        });
+
+        Ok((state, saved))
+    }
+
+    fn persist(&self, change: SettingsChange<'_>) -> Result<(), StoreError> {
+        self.store.save(change).inspect_err(|error| {
+            warn!(error = %describe(error.as_ref()), "saving a vibecord setting failed");
+        })
     }
 
     fn mint(&self, now: Timestamp) -> Snowflake {
@@ -369,7 +385,17 @@ impl App {
     }
 }
 
-fn describe(error: &(dyn Error + 'static)) -> String {
+fn notice(saved: Result<(), StoreError>, success: &str) -> String {
+    match saved {
+        Ok(()) => success.to_owned(),
+        Err(error) => format!(
+            "Applied for this session, but saving it failed: {}",
+            describe(error.as_ref())
+        ),
+    }
+}
+
+pub(crate) fn describe(error: &(dyn Error + 'static)) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
 

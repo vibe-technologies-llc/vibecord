@@ -170,6 +170,7 @@ async fn main() -> ExitCode {
             println!("trust bundle  {}", paths.trust_bundle.display());
             println!("shim          {}", paths.shim.display());
             println!("hook status   {}", paths.inject_status.display());
+            println!("control       {}", paths.control_socket.display());
             ExitCode::SUCCESS
         }
         Command::Hooks => print_hooks(&paths),

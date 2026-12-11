@@ -1,6 +1,7 @@
 mod app;
 mod authority;
 mod codec;
+mod control;
 mod crypto;
 mod error;
 mod exchange;
@@ -11,6 +12,7 @@ mod upstream;
 
 use std::{
     net::SocketAddr,
+    path::Path,
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -25,6 +27,7 @@ pub use self::{
     },
     authority::{AuthorityError, CertificateAuthority},
     codec::{GatewayEncoder, ZlibInflater},
+    control::{ControlServer, ControlSocketError},
     crypto::missing_cpu_features,
     error::ProxyError,
     gateway::{GatewayPlan, PassthroughReason},
@@ -74,6 +77,10 @@ impl Proxy {
 
     pub fn local_addr(&self) -> Result<SocketAddr, ProxyError> {
         self.listener.local_addr().map_err(ProxyError::LocalAddress)
+    }
+
+    pub fn bind_control(&self, path: &Path) -> Result<ControlServer, ControlSocketError> {
+        ControlServer::bind(path, Arc::clone(&self.shared))
     }
 
     pub async fn run(self) -> Result<(), ProxyError> {

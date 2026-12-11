@@ -9,10 +9,12 @@ use std::{
 };
 
 use tokio::{
-    process::Command,
+    process::{Child, Command},
     signal::unix::{SignalKind, signal},
+    task::JoinHandle,
 };
 use tracing::{info, warn};
+use vibecord_control::SOCKET_ENV as CONTROL_SOCKET_ENV;
 use vibecord_inject::{FINGERPRINT_TAG, InjectReport, STATUS_PATH_ENV as INJECT_STATUS_ENV};
 use vibecord_proxy::{
     AuthorityError, CertificateAuthority, PluginHost, Proxy, ProxyError, Resolver, Upstream,
@@ -156,6 +158,19 @@ async fn report_hooks(status: PathBuf) {
     }
 }
 
+fn report_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+
+    text
+}
+
 fn preload_with(shim: &Path) -> OsString {
     let mut preload = shim.as_os_str().to_owned();
 
@@ -231,6 +246,26 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
     )
     .await?;
     let port = proxy.local_addr()?.port();
+    let control = match proxy.bind_control(&paths.control_socket) {
+        Ok(control) => Some(control),
+        Err(error) => {
+            warn!(
+                error = %report_chain(&error),
+                "the control socket is unavailable, so vibecord's in-client settings page cannot reach plugins"
+            );
+            None
+        }
+    };
+    let control_path = control.as_ref().map(|control| control.path().to_owned());
+
+    if let Some(control) = control {
+        tokio::spawn(async move {
+            if let Err(error) = control.run().await {
+                warn!(error = %report_chain(&error), "the control socket stopped");
+            }
+        });
+    }
+
     let mut proxy_task = tokio::spawn(proxy.run());
 
     info!(
@@ -253,6 +288,10 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         .env(CERT_FILE_ENV, &paths.trust_bundle)
         .kill_on_drop(true);
 
+    if let Some(control) = &control_path {
+        command.env(CONTROL_SOCKET_ENV, control);
+    }
+
     if let Some(client) = &inject_client {
         command
             .env(SHIM_INJECT_CLIENT_ENV, client)
@@ -268,13 +307,26 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         tokio::spawn(report_hooks(paths.inject_status.clone()));
     }
 
+    let outcome = supervise(&mut child, &mut proxy_task).await;
+
+    if let Some(control) = &control_path {
+        let _ = std::fs::remove_file(control);
+    }
+
+    outcome
+}
+
+async fn supervise(
+    child: &mut Child,
+    proxy_task: &mut JoinHandle<Result<(), ProxyError>>,
+) -> Result<ExitStatus, LaunchError> {
     let mut terminate = signal(SignalKind::terminate()).map_err(LaunchError::Signals)?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(LaunchError::Signals)?;
 
     loop {
         tokio::select! {
             status = child.wait() => return status.map_err(LaunchError::Wait),
-            outcome = &mut proxy_task => {
+            outcome = &mut *proxy_task => {
                 warn!(?outcome, "proxy stopped; closing Phoenix");
                 let _ = child.kill().await;
                 return Err(LaunchError::ProxyStopped);

@@ -1,0 +1,123 @@
+use std::{
+    io::{self, BufRead, BufReader, Read, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use crate::protocol::{MAX_LINE, PluginView, Request, Response, SOCKET_ENV};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    #[error("{SOCKET_ENV} is not set, so this process was not launched by vibecord")]
+    NoSocket,
+    #[error("connecting to the vibecord control socket {path} failed")]
+    Connect {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("setting the control socket timeout failed")]
+    Timeout(#[source] io::Error),
+    #[error("encoding a control request failed")]
+    Encode(#[source] serde_json::Error),
+    #[error("sending a control request failed")]
+    Write(#[source] io::Error),
+    #[error("reading a control response failed")]
+    Read(#[source] io::Error),
+    #[error("the control socket closed before answering")]
+    Closed,
+    #[error("a control response is longer than {limit} bytes")]
+    ResponseTooLong { limit: usize },
+    #[error("a control response is not valid")]
+    Decode(#[source] serde_json::Error),
+    #[error("the control socket answered a {request} request with {response}")]
+    UnexpectedResponse {
+        request: &'static str,
+        response: &'static str,
+    },
+}
+
+pub struct Client {
+    reader: BufReader<UnixStream>,
+    writer: UnixStream,
+    line: String,
+}
+
+impl Client {
+    pub fn from_env(timeout: Duration) -> Result<Self, ClientError> {
+        let path = std::env::var_os(SOCKET_ENV).ok_or(ClientError::NoSocket)?;
+
+        Self::connect(Path::new(&path), timeout)
+    }
+
+    pub fn connect(path: &Path, timeout: Duration) -> Result<Self, ClientError> {
+        let stream = UnixStream::connect(path).map_err(|source| ClientError::Connect {
+            path: path.to_owned(),
+            source,
+        })?;
+
+        stream
+            .set_read_timeout(Some(timeout))
+            .and_then(|()| stream.set_write_timeout(Some(timeout)))
+            .map_err(ClientError::Timeout)?;
+
+        let writer = stream.try_clone().map_err(ClientError::Timeout)?;
+
+        Ok(Self {
+            reader: BufReader::new(stream),
+            writer,
+            line: String::new(),
+        })
+    }
+
+    pub fn send(&mut self, request: &Request) -> Result<Response, ClientError> {
+        let mut encoded = serde_json::to_vec(request).map_err(ClientError::Encode)?;
+
+        encoded.push(b'\n');
+        self.writer
+            .write_all(&encoded)
+            .map_err(ClientError::Write)?;
+
+        self.line.clear();
+
+        let read = (&mut self.reader)
+            .take(MAX_LINE as u64 + 1)
+            .read_line(&mut self.line)
+            .map_err(ClientError::Read)?;
+
+        if read == 0 {
+            return Err(ClientError::Closed);
+        }
+
+        if !self.line.ends_with('\n') {
+            return Err(if read > MAX_LINE {
+                ClientError::ResponseTooLong { limit: MAX_LINE }
+            } else {
+                ClientError::Closed
+            });
+        }
+
+        serde_json::from_str(&self.line).map_err(ClientError::Decode)
+    }
+
+    pub fn plugins(&mut self) -> Result<Vec<PluginView>, ClientError> {
+        match self.send(&Request::List)? {
+            Response::Plugins { plugins } => Ok(plugins),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "list",
+                response: other.name(),
+            }),
+        }
+    }
+}
+
+impl Response {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Plugins { .. } => "plugins",
+            Self::Changed { .. } => "changed",
+            Self::Refused { .. } => "refused",
+        }
+    }
+}

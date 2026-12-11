@@ -1,0 +1,265 @@
+use std::{
+    fs, io,
+    os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use serde_json::Value;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+};
+use tracing::{debug, info};
+use vibecord_control::{
+    MAX_LINE, PluginView, Refusal, Request, Response, Saved, SettingKindView, SettingView,
+};
+use vibecord_plugin_api::SettingKind;
+
+use crate::{ControlError, PluginState, Shared, StoreError, app::describe};
+
+const DIRECTORY_MODE: u32 = 0o700;
+const SOCKET_MODE: u32 = 0o600;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ControlSocketError {
+    #[error("creating the control socket directory {path} failed")]
+    Directory {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{path} exists and is not a socket, so it was left alone")]
+    NotASocket { path: PathBuf },
+    #[error("removing the stale control socket {path} failed")]
+    RemoveStale {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("binding the control socket {path} failed")]
+    Bind {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("restricting the control socket {path} to its owner failed")]
+    Permissions {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("accepting a control connection failed")]
+    Accept(#[source] io::Error),
+}
+
+pub struct ControlServer {
+    listener: UnixListener,
+    path: PathBuf,
+    shared: Arc<Shared>,
+}
+
+impl ControlServer {
+    pub(crate) fn bind(path: &Path, shared: Arc<Shared>) -> Result<Self, ControlSocketError> {
+        if let Some(directory) = path.parent() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(DIRECTORY_MODE)
+                .create(directory)
+                .map_err(|source| ControlSocketError::Directory {
+                    path: directory.to_owned(),
+                    source,
+                })?;
+        }
+
+        remove_stale(path)?;
+
+        let listener = UnixListener::bind(path).map_err(|source| ControlSocketError::Bind {
+            path: path.to_owned(),
+            source,
+        })?;
+
+        fs::set_permissions(path, fs::Permissions::from_mode(SOCKET_MODE)).map_err(|source| {
+            ControlSocketError::Permissions {
+                path: path.to_owned(),
+                source,
+            }
+        })?;
+
+        Ok(Self {
+            listener,
+            path: path.to_owned(),
+            shared,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub async fn run(self) -> Result<(), ControlSocketError> {
+        info!(path = %self.path.display(), "control socket listening");
+
+        loop {
+            let (stream, _) = self
+                .listener
+                .accept()
+                .await
+                .map_err(ControlSocketError::Accept)?;
+            let shared = Arc::clone(&self.shared);
+
+            tokio::spawn(async move {
+                if let Err(error) = serve(stream, &shared).await {
+                    debug!(%error, "control connection ended with an error");
+                }
+            });
+        }
+    }
+}
+
+fn remove_stale(path: &Path) -> Result<(), ControlSocketError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_socket() => {
+            fs::remove_file(path).map_err(|source| ControlSocketError::RemoveStale {
+                path: path.to_owned(),
+                source,
+            })
+        }
+        Ok(_) => Err(ControlSocketError::NotASocket {
+            path: path.to_owned(),
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(ControlSocketError::RemoveStale {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+async fn serve(stream: UnixStream, shared: &Shared) -> io::Result<()> {
+    let (reader, mut writer) = stream.into_split();
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
+
+    loop {
+        line.clear();
+
+        let read = (&mut reader)
+            .take(MAX_LINE as u64 + 1)
+            .read_line(&mut line)
+            .await?;
+
+        if read == 0 {
+            return Ok(());
+        }
+
+        let too_long = !line.ends_with('\n') && read > MAX_LINE;
+
+        let response = if too_long {
+            Response::Refused {
+                refusal: Refusal::RequestTooLong { limit: MAX_LINE },
+            }
+        } else {
+            match serde_json::from_str::<Request>(&line) {
+                Ok(request) => answer(shared, request),
+                Err(error) => Response::Refused {
+                    refusal: Refusal::MalformedRequest {
+                        detail: error.to_string(),
+                    },
+                },
+            }
+        };
+
+        let mut encoded = serde_json::to_vec(&response).map_err(io::Error::other)?;
+
+        encoded.push(b'\n');
+        writer.write_all(&encoded).await?;
+
+        if too_long {
+            return Ok(());
+        }
+    }
+}
+
+pub(crate) fn answer(shared: &Shared, request: Request) -> Response {
+    let host = &shared.plugins;
+
+    let changed = match request {
+        Request::List => {
+            return Response::Plugins {
+                plugins: host.plugins().iter().map(view).collect(),
+            };
+        }
+        Request::SetEnabled { plugin, enabled } => shared.app.set_enabled(host, &plugin, enabled),
+        Request::SetValue { plugin, key, value } => {
+            shared.app.set_value(host, &plugin, &key, &value)
+        }
+    };
+
+    match changed {
+        Ok((state, saved)) => Response::Changed {
+            plugin: view(&state),
+            saved: saved_view(saved),
+        },
+        Err(error) => Response::Refused {
+            refusal: refusal(error),
+        },
+    }
+}
+
+fn saved_view(saved: Result<(), StoreError>) -> Saved {
+    match saved {
+        Ok(()) => Saved::ToConfig,
+        Err(error) => Saved::SessionOnly {
+            detail: describe(error.as_ref()),
+        },
+    }
+}
+
+fn refusal(error: ControlError) -> Refusal {
+    let detail = describe(&error);
+
+    match error {
+        ControlError::UnknownPlugin { id } => Refusal::UnknownPlugin { plugin: id },
+        ControlError::Setting { plugin, source } => Refusal::InvalidValue {
+            plugin: plugin.to_owned(),
+            key: source.key().to_owned(),
+            detail,
+        },
+    }
+}
+
+fn view(state: &PluginState) -> PluginView {
+    PluginView {
+        id: state.meta.id.to_owned(),
+        name: state.meta.name.to_owned(),
+        description: state.meta.description.to_owned(),
+        enabled: state.enabled,
+        faulted: state.faulted,
+        settings: state
+            .meta
+            .settings
+            .iter()
+            .map(|spec| SettingView {
+                key: spec.key.to_owned(),
+                description: spec.description.to_owned(),
+                kind: kind_view(&spec.kind),
+                value: state
+                    .settings
+                    .get(spec.key)
+                    .map_or(Value::Null, |value| value.to_json()),
+            })
+            .collect(),
+    }
+}
+
+fn kind_view(kind: &SettingKind) -> SettingKindView {
+    match *kind {
+        SettingKind::Bool { .. } => SettingKindView::Bool,
+        SettingKind::Integer { min, max, .. } => SettingKindView::Integer { min, max },
+        SettingKind::Text { .. } => SettingKindView::Text,
+        SettingKind::Choice { options, .. } => SettingKindView::Choice {
+            options: options.iter().map(|option| (*option).to_owned()).collect(),
+        },
+    }
+}

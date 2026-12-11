@@ -1,0 +1,337 @@
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use parking_lot::Mutex;
+use serde_json::json;
+use vibecord_control::{Client, Refusal, Request, Response, Saved, SettingKindView};
+use vibecord_plugin_api::{Plugin, PluginSettings, SettingValue};
+use vibecord_proxy::{
+    CertificateAuthority, HostedPlugin, PluginHost, Proxy, Resolver, SettingsChange, SettingsStore,
+    StoreError, Upstream,
+};
+use vibecord_surface::Surface;
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, PartialEq)]
+enum Recorded {
+    Enabled(String, bool),
+    Value(String, String, SettingValue),
+}
+
+#[derive(Clone, Default)]
+struct RecordingStore {
+    saved: Arc<Mutex<Vec<Recorded>>>,
+    failing: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the config file is read-only")]
+struct ReadOnly;
+
+impl SettingsStore for RecordingStore {
+    fn save(&self, change: SettingsChange<'_>) -> Result<(), StoreError> {
+        if self.failing {
+            return Err(Box::new(ReadOnly));
+        }
+
+        self.saved.lock().push(match change {
+            SettingsChange::Enabled { plugin, enabled } => {
+                Recorded::Enabled(plugin.to_owned(), enabled)
+            }
+            SettingsChange::Value { plugin, key, value } => {
+                Recorded::Value(plugin.to_owned(), key.to_owned(), value.clone())
+            }
+        });
+
+        Ok(())
+    }
+}
+
+struct Socket {
+    path: PathBuf,
+}
+
+impl Socket {
+    fn new(name: &str) -> Self {
+        Self {
+            path: std::env::temp_dir()
+                .join(format!("vibecord-control-{name}-{}", std::process::id()))
+                .join("control.sock"),
+        }
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        if let Some(directory) = self.path.parent() {
+            let _ = std::fs::remove_dir_all(directory);
+        }
+    }
+}
+
+fn hosted(plugin: Box<dyn Plugin>, enabled: bool) -> HostedPlugin {
+    let settings = PluginSettings::defaults(plugin.meta().settings);
+
+    HostedPlugin {
+        plugin,
+        settings,
+        enabled,
+    }
+}
+
+async fn start(path: &Path, store: RecordingStore) {
+    let surface = Surface::default();
+    let authority = CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap();
+
+    let plugins = PluginHost::new(vec![
+        hosted(Box::new(vibecord_plugins::SilentTyping), true),
+        hosted(Box::new(vibecord_plugins::MessageLogger::default()), false),
+        hosted(Box::new(vibecord_plugins::PlatformSpoof::default()), false),
+    ]);
+
+    let proxy = Proxy::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        authority,
+        Upstream::public(Resolver::System),
+        plugins,
+        Box::new(store),
+        surface,
+    )
+    .await
+    .unwrap();
+
+    let control = proxy.bind_control(path).unwrap();
+
+    tokio::spawn(control.run());
+}
+
+async fn client(path: &Path) -> Client {
+    let path = path.to_owned();
+
+    tokio::task::spawn_blocking(move || Client::connect(&path, TIMEOUT).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn send(mut client: Client, request: Request) -> (Client, Response) {
+    tokio::task::spawn_blocking(move || {
+        let response = client.send(&request).unwrap();
+
+        (client, response)
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn lists_every_plugin_with_its_settings() {
+    let socket = Socket::new("list");
+
+    start(&socket.path, RecordingStore::default()).await;
+
+    let client = client(&socket.path).await;
+    let (_, response) = send(client, Request::List).await;
+
+    let Response::Plugins { plugins } = response else {
+        panic!("expected plugins, got {response:?}");
+    };
+    let ids: Vec<&str> = plugins.iter().map(|plugin| plugin.id.as_str()).collect();
+    let spoof = &plugins[2];
+    let platform = spoof
+        .settings
+        .iter()
+        .find(|setting| setting.key == "platform")
+        .unwrap();
+
+    assert_eq!(ids, ["silent-typing", "message-logger", "platform-spoof"]);
+    assert!(plugins[0].enabled);
+    assert!(!plugins[1].enabled);
+    assert!(matches!(
+        &platform.kind,
+        SettingKindView::Choice { options } if options.iter().any(|option| option == "android")
+    ));
+    assert!(platform.value.is_string());
+}
+
+#[tokio::test]
+async fn changes_apply_to_the_session_and_are_saved() {
+    let socket = Socket::new("change");
+    let store = RecordingStore::default();
+
+    start(&socket.path, store.clone()).await;
+
+    let client = client(&socket.path).await;
+    let (client, enabled) = send(
+        client,
+        Request::SetEnabled {
+            plugin: "message-logger".to_owned(),
+            enabled: true,
+        },
+    )
+    .await;
+    let (client, valued) = send(
+        client,
+        Request::SetValue {
+            plugin: "platform-spoof".to_owned(),
+            key: "platform".to_owned(),
+            value: json!("ios"),
+        },
+    )
+    .await;
+    let (_, listed) = send(client, Request::List).await;
+
+    assert!(matches!(
+        enabled,
+        Response::Changed { ref plugin, saved: Saved::ToConfig } if plugin.enabled
+    ));
+    assert!(matches!(
+        valued,
+        Response::Changed {
+            saved: Saved::ToConfig,
+            ..
+        }
+    ));
+    assert!(matches!(
+        listed,
+        Response::Plugins { ref plugins } if plugins[1].enabled
+    ));
+    assert_eq!(
+        *store.saved.lock(),
+        [
+            Recorded::Enabled("message-logger".to_owned(), true),
+            Recorded::Value(
+                "platform-spoof".to_owned(),
+                "platform".to_owned(),
+                SettingValue::Text("ios".to_owned())
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn refuses_bad_changes_and_reports_a_failed_save() {
+    let socket = Socket::new("refuse");
+    let store = RecordingStore {
+        failing: true,
+        ..RecordingStore::default()
+    };
+
+    start(&socket.path, store).await;
+
+    let client = client(&socket.path).await;
+    let (client, unknown) = send(
+        client,
+        Request::SetEnabled {
+            plugin: "nope".to_owned(),
+            enabled: true,
+        },
+    )
+    .await;
+    let (client, invalid) = send(
+        client,
+        Request::SetValue {
+            plugin: "platform-spoof".to_owned(),
+            key: "platform".to_owned(),
+            value: json!("toaster"),
+        },
+    )
+    .await;
+    let (_, unsaved) = send(
+        client,
+        Request::SetEnabled {
+            plugin: "silent-typing".to_owned(),
+            enabled: false,
+        },
+    )
+    .await;
+
+    assert_eq!(
+        unknown,
+        Response::Refused {
+            refusal: Refusal::UnknownPlugin {
+                plugin: "nope".to_owned()
+            }
+        }
+    );
+    assert!(matches!(
+        invalid,
+        Response::Refused { refusal: Refusal::InvalidValue { ref key, .. } } if key == "platform"
+    ));
+    assert!(matches!(
+        unsaved,
+        Response::Changed { ref plugin, saved: Saved::SessionOnly { ref detail } }
+            if !plugin.enabled && detail.contains("read-only")
+    ));
+}
+
+#[tokio::test]
+async fn answers_malformed_lines_and_keeps_the_socket_private() {
+    let socket = Socket::new("malformed");
+
+    start(&socket.path, RecordingStore::default()).await;
+
+    let path = socket.path.clone();
+    let reply = tokio::task::spawn_blocking(move || {
+        let mut stream = UnixStream::connect(&path).unwrap();
+
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+
+        stream.write_all(b"{\"op\":\"explode\"}\n").unwrap();
+        reader.read_line(&mut line).unwrap();
+
+        line
+    })
+    .await
+    .unwrap();
+    let mode = std::fs::metadata(&socket.path)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+
+    assert!(matches!(
+        serde_json::from_str::<Response>(&reply).unwrap(),
+        Response::Refused {
+            refusal: Refusal::MalformedRequest { .. }
+        }
+    ));
+    assert_eq!(mode, 0o600);
+}
+
+#[tokio::test]
+async fn replaces_a_stale_socket_but_not_a_file() {
+    let socket = Socket::new("stale");
+
+    start(&socket.path, RecordingStore::default()).await;
+    start(&socket.path, RecordingStore::default()).await;
+
+    let client = client(&socket.path).await;
+    let (_, response) = send(client, Request::List).await;
+
+    let file = socket.path.with_file_name("not-a-socket");
+
+    std::fs::write(&file, b"keep me").unwrap();
+
+    let surface = Surface::default();
+    let proxy = Proxy::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap(),
+        Upstream::public(Resolver::System),
+        PluginHost::new(Vec::new()),
+        Box::new(RecordingStore::default()),
+        surface,
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(response, Response::Plugins { .. }));
+    assert!(proxy.bind_control(&file).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep me");
+}

@@ -21,8 +21,10 @@ for now.
    `phoenix-*` install and refuses if Phoenix is already running.
 2. It loads or creates the authority key (`~/.local/share/vibecord/authority.key.pem`, 0600), builds a CA certificate
    **name-constrained to the intercepted domains**, and writes `trust-bundle.pem` = system roots + that CA.
-3. It starts the proxy on `127.0.0.1:<ephemeral>` and spawns Phoenix's launcher with `LD_PRELOAD=libvibecord_shim.so`,
-   `SSL_CERT_FILE=<trust bundle>` and the `VIBECORD_*` variables (`vibecord-surface/src/lib.rs`).
+3. It starts the proxy on `127.0.0.1:<ephemeral>` and the control socket at `$XDG_RUNTIME_DIR/vibecord/control.sock`
+   (owner-only), and spawns Phoenix's launcher with `LD_PRELOAD=libvibecord_shim.so`,
+   `SSL_CERT_FILE=<trust bundle>` and the `VIBECORD_*` variables (`vibecord-surface/src/lib.rs`, plus
+   `VIBECORD_CONTROL_SOCKET` from `vibecord-control`).
 4. Inside Phoenix the shim maps intercepted host names to the sentinel `127.86.67.1` in `getaddrinfo`, and rewrites
    `connect` to `sentinel:443` into `127.0.0.1:<proxy port>`. It stays inert in any process outside the install root.
 5. The proxy reads the SNI, issues a leaf, terminates TLS (ALPN `http/1.1` only), opens one upstream TLS connection per
@@ -36,7 +38,8 @@ for now.
 | `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`, `hooks`): config and its panel writer, install discovery, trust bundle, launch loop |
 | `vibecord-surface` | Every Phoenix-specific fact (hosts, gateway query names, compressions) as overridable data |
 | `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (on by default) |
-| `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost`, the vibecord application (`app/`) |
+| `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost`, the vibecord application (`app/`), the control socket server (`control.rs`) |
+| `vibecord-control` | The control socket's line protocol and the blocking client in-client code uses to list and change plugins |
 | `vibecord-shim` | `cdylib` preloaded into Phoenix; the only `unsafe` FFI lives in `src/interpose.rs` |
 | `vibecord-plugin-api` | The `Plugin` trait, typed events, `Session` model, settings schema |
 | `vibecord-plugins` | Built-in plugins, registered in `builtin()` in `src/lib.rs` |
@@ -54,8 +57,8 @@ for now.
 - **Every compatibility assumption has a `vibecord doctor` probe.** A new assumption about Phoenix gets a new probe.
 - **Plugins only see typed events** (`Dispatch`, `GatewayCommand`, `RestRequest`, `RestResponse`, `Session`,
   `MessageInvocation`), so transport changes are absorbed in the proxy.
-- **The config file is the user's.** vibecord writes it only for a change made on the `/vibecord` panel, one key at a
-  time with comments kept.
+- **The config file is the user's.** vibecord writes it only for a change the user makes on the `/vibecord` panel or
+  through the control socket, one key at a time with comments kept.
 
 ## Commands
 
@@ -94,6 +97,7 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 | `.claude/rules/proxy-gateway.md` | Gateway bridging decisions and the zstd/zlib re-framing |
 | `.claude/rules/plugin-host.md` | Plugin order, panic isolation, gating, session updates, runtime on/off and settings |
 | `.claude/rules/app.md` | The virtual vibecord application: `/vibecord` panel, Apps menu commands, interactions, saving |
+| `.claude/rules/control.md` | The local control socket between in-client code and the plugin host: protocol, binding, saving |
 | `.claude/rules/plugins.md` | Writing a plugin: hooks, gating, settings, session, tests |
 | `.claude/rules/builtin-plugins.md` | What each built-in plugin does and the conventions they share |
 | `.claude/rules/inject.md` | The in-client hook engine, its loading gate and what real hooks attach to |

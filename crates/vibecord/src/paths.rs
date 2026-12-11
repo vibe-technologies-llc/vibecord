@@ -2,6 +2,7 @@ use std::{env, path::PathBuf};
 
 const APP_DIRECTORY: &str = "vibecord";
 const SHIM_FILE: &str = "libvibecord_shim.so";
+const CONTROL_SOCKET_FILE: &str = "control.sock";
 const SHIM_OVERRIDE_ENV: &str = "VIBECORD_SHIM";
 
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +24,7 @@ pub struct Paths {
     pub trust_bundle: PathBuf,
     pub shim: PathBuf,
     pub inject_status: PathBuf,
+    pub control_socket: PathBuf,
 }
 
 impl Paths {
@@ -41,7 +43,15 @@ impl Paths {
                 .with_file_name(SHIM_FILE),
         };
 
+        let control_socket = dirs::runtime_dir()
+            .map_or_else(
+                || data_directory.clone(),
+                |runtime| runtime.join(APP_DIRECTORY),
+            )
+            .join(CONTROL_SOCKET_FILE);
+
         Ok(Self {
+            control_socket,
             config_file: config_directory.join("config.toml"),
             authority_key: data_directory.join("authority.key.pem"),
             authority_certificate: data_directory.join("authority.pem"),

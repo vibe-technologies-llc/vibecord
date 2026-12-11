@@ -65,7 +65,8 @@ through the **Edit values** modal. What does not fit in five rows is named as co
 
 ## Saving
 
-Changes go through `PluginHost::set_enabled` / `update_setting` (validated, then the plugin is
+Changes go through `App::set_enabled` / `App::set_value`, which the control socket shares
+(`control.md`): `PluginHost::set_enabled` / `update_setting` (validated, then the plugin is
 `configure`d again) and then the `SettingsStore` the CLI passes to `Proxy::bind`:
 `ConfigFileSettings` edits `config.toml` with `toml_edit`, so comments and layout survive, writes
 through a sibling file and a rename, adds `version` to a new file and refuses a file at another

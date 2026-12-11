@@ -87,6 +87,17 @@ pub enum SettingsError {
     },
 }
 
+impl SettingsError {
+    pub fn key(&self) -> &str {
+        match self {
+            Self::UnknownSetting { key }
+            | Self::WrongType { key, .. }
+            | Self::OutOfRange { key, .. }
+            | Self::InvalidChoice { key, .. } => key,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PluginSettings {
     values: BTreeMap<&'static str, SettingValue>,

@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+vibecord-control.path = "crates/vibecord-control"
 vibecord-inject.path = "crates/vibecord-inject"
 vibecord-plugin-api.path = "crates/vibecord-plugin-api"
 vibecord-plugins.path = "crates/vibecord-plugins"

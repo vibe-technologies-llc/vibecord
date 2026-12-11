@@ -18,8 +18,9 @@ exits with Phoenix's own exit code.
 ## Paths (`paths.rs`)
 
 Config at `<config dir>/vibecord/config.toml`; data under `<local data dir>/vibecord/`:
-`authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`. The shim is
-`libvibecord_shim.so` next to the running `vibecord` binary unless `VIBECORD_SHIM` names it, which
+`authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`. The control
+socket is `$XDG_RUNTIME_DIR/vibecord/control.sock`, or `control.sock` in the data directory when
+the platform has no runtime directory. The shim is `libvibecord_shim.so` next to the running `vibecord` binary unless `VIBECORD_SHIM` names it, which
 is why `cargo build --workspace`, not `-p vibecord`, is the build.
 
 ## `launch::run`, in order
@@ -37,16 +38,19 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    distribution paths in `SYSTEM_BUNDLES`. Both files are written to a `.tmp` sibling and renamed.
 4. Build the `PluginHost` from every plugin, each marked on or off. When `[inject]` is on and a client binary is
    found, delete the old `inject-status.json` so a stale report is never read as this launch's.
-5. Bind the proxy on `127.0.0.1:0` with a `ConfigFileSettings` store for panel changes, and
-   spawn it.
+5. Bind the proxy on `127.0.0.1:0` with a `ConfigFileSettings` store for panel changes, bind
+   the control socket (`control.md`), and spawn both. A control socket that fails to bind only
+   warns: Phoenix still launches, and only the in-client settings page loses its plugins.
 6. Spawn the launcher with `[phoenix] args` then the CLI's extra args, `LD_PRELOAD` = shim
    prepended to any existing value, the `VIBECORD_*` shim variables, `SSL_CERT_FILE` = the bundle,
-   and `VIBECORD_INJECT_CLIENT` / `VIBECORD_INJECT_STATUS` only when injecting. `kill_on_drop`.
+   `VIBECORD_CONTROL_SOCKET` when the control socket bound, and `VIBECORD_INJECT_CLIENT` /
+   `VIBECORD_INJECT_STATUS` only when injecting. `kill_on_drop`.
    When injecting, a task waits up to 90 s for the client's status report and logs how many
    hooks installed, a warning per hook that did not, or a warning that no report came.
 7. Wait: Phoenix exiting ends the run; the proxy task ending kills Phoenix (`ProxyStopped`), since
    a client without its proxy would fail every request; `SIGTERM` is forwarded to Phoenix;
    `SIGINT` only logs, because the terminal already delivered it to Phoenix's process group.
+   Once Phoenix has exited the control socket file is removed.
 
 The authority and trust bundle are per user and rebuilt every launch; nothing is installed into
 the system trust store.

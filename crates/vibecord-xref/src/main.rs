@@ -123,7 +123,9 @@ fn print_references(elf: &Elf, index: &Index, start: u64, end: u64) {
 }
 
 fn disassemble(elf: &Elf, start: u64, count: usize, end: Option<u64>) {
-    let len = end.map_or(count * MAX_INSTRUCTION_LEN, |end| (end - start) as usize);
+    let len = end.map_or(count.saturating_mul(MAX_INSTRUCTION_LEN), |end| {
+        (end - start) as usize
+    });
 
     let Some(code) = elf.bytes(start, len) else {
         return;

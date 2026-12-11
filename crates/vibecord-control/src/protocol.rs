@@ -1,0 +1,142 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const SOCKET_ENV: &str = "VIBECORD_CONTROL_SOCKET";
+pub const MAX_LINE: usize = 64 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Request {
+    List,
+    SetEnabled {
+        plugin: String,
+        enabled: bool,
+    },
+    SetValue {
+        plugin: String,
+        key: String,
+        value: Value,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum Response {
+    Plugins { plugins: Vec<PluginView> },
+    Changed { plugin: PluginView, saved: Saved },
+    Refused { refusal: Refusal },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Saved {
+    ToConfig,
+    SessionOnly { detail: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum Refusal {
+    UnknownPlugin {
+        plugin: String,
+    },
+    InvalidValue {
+        plugin: String,
+        key: String,
+        detail: String,
+    },
+    MalformedRequest {
+        detail: String,
+    },
+    RequestTooLong {
+        limit: usize,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct PluginView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub enabled: bool,
+    pub faulted: bool,
+    pub settings: Vec<SettingView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct SettingView {
+    pub key: String,
+    pub description: String,
+    pub kind: SettingKindView,
+    pub value: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SettingKindView {
+    Bool,
+    Integer { min: i64, max: i64 },
+    Text,
+    Choice { options: Vec<String> },
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn requests_are_tagged_by_operation() {
+        let request = Request::SetValue {
+            plugin: "clear-urls".to_owned(),
+            key: "extra".to_owned(),
+            value: json!("utm_x"),
+        };
+
+        let encoded = serde_json::to_value(&request).unwrap();
+
+        assert_eq!(
+            encoded,
+            json!({ "op": "set_value", "plugin": "clear-urls", "key": "extra", "value": "utm_x" })
+        );
+        assert_eq!(serde_json::from_value::<Request>(encoded).unwrap(), request);
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"op":"list"}"#).unwrap(),
+            Request::List
+        );
+    }
+
+    #[test]
+    fn responses_round_trip() {
+        let response = Response::Changed {
+            plugin: PluginView {
+                id: "silent-typing".to_owned(),
+                name: "SilentTyping".to_owned(),
+                description: "Hides typing".to_owned(),
+                enabled: true,
+                faulted: false,
+                settings: vec![SettingView {
+                    key: "mode".to_owned(),
+                    description: "How".to_owned(),
+                    kind: SettingKindView::Choice {
+                        options: vec!["a".to_owned(), "b".to_owned()],
+                    },
+                    value: json!("a"),
+                }],
+            },
+            saved: Saved::SessionOnly {
+                detail: "read-only".to_owned(),
+            },
+        };
+
+        let encoded = serde_json::to_string(&response).unwrap();
+
+        assert_eq!(
+            serde_json::from_str::<Response>(&encoded).unwrap(),
+            response
+        );
+        assert!(encoded.contains(r#""result":"changed""#));
+        assert!(encoded.contains(r#""state":"session_only""#));
+    }
+}

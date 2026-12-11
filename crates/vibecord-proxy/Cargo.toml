@@ -26,6 +26,7 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 tracing.workspace = true
+vibecord-control.workspace = true
 vibecord-plugin-api.workspace = true
 vibecord-surface.workspace = true
 webpki-roots.workspace = true

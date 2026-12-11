@@ -1228,11 +1228,21 @@ dependencies = [
  "toml_edit",
  "tracing",
  "tracing-subscriber",
+ "vibecord-control",
  "vibecord-inject",
  "vibecord-plugin-api",
  "vibecord-plugins",
  "vibecord-proxy",
  "vibecord-surface",
+]
+
+[[package]]
+name = "vibecord-control"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -1296,6 +1306,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
+ "vibecord-control",
  "vibecord-plugin-api",
  "vibecord-plugins",
  "vibecord-surface",
