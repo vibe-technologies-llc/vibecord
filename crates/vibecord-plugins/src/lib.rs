@@ -1,6 +1,7 @@
 mod anonymise_file_names;
 mod avatar;
 mod background;
+mod better_sessions;
 mod blur_nsfw;
 mod bounded;
 mod clear_urls;
@@ -67,10 +68,11 @@ use vibecord_plugin_api::Plugin;
 use vibecord_surface::Surface;
 
 pub use self::{
-    anonymise_file_names::AnonymiseFileNames, blur_nsfw::BlurNsfw, clear_urls::ClearUrls,
-    copy_emoji_markdown::CopyEmojiMarkdown, custom_idle::CustomIdle, custom_rpc::CustomRpc,
-    dearrow::Dearrow, experiments::Experiments, expression_cloner::ExpressionCloner,
-    fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
+    anonymise_file_names::AnonymiseFileNames, better_sessions::BetterSessions, blur_nsfw::BlurNsfw,
+    clear_urls::ClearUrls, copy_emoji_markdown::CopyEmojiMarkdown, custom_idle::CustomIdle,
+    custom_rpc::CustomRpc, dearrow::Dearrow, experiments::Experiments,
+    expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
+    fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
     friends_since::FriendsSince, hide_attachments::HideAttachments,
     hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
     ignore_activities::IgnoreActivities, media_links::MediaLinks,
@@ -147,6 +149,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(OnePingPerDm::default()),
         Box::new(PermissionsViewer),
         Box::new(BlurNsfw::default()),
+        Box::new(BetterSessions::default()),
     ]
 }
 
