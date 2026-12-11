@@ -127,7 +127,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   deleting expressions and pruning frequently used ones; cloning is Expression Cloner),
   FixCodeblockGap, ForceOwnerCrown, FullSearchContext, GifPaste, ImageFilename,
   KeepCurrentChannel, MoreQuickReactions, NoMaskedUrlPaste,
-  NoMiddleClickPaste, NoUnblockToJump, NotificationVolume, Oneko,
+  NoUnblockToJump, NotificationVolume, Oneko,
   PictureInPicture, PlainFolderIcon, SecretRingTone, ShikiCodeblocks,
   ShowAllMessageButtons, ShowHiddenThings (timeout icons, the invites-paused tooltip, mod view
   and discovery's client-side filters), SpotifyControls, StickerPaste, SuperReactionTweaks,

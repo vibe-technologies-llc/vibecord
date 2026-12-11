@@ -11,6 +11,7 @@ use vibecord_control::{Client, PluginView};
 
 const FRESH_FOR: Duration = Duration::from_secs(2);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
+const ASK_TIMEOUT: Duration = Duration::from_millis(100);
 const REFRESH_THREAD: &str = "vibecord-switches";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -61,17 +62,24 @@ fn running_plugins(plugins: &[PluginView]) -> Vec<Running> {
         .collect()
 }
 
-fn ask<T: Default>(question: impl FnOnce(&[Running]) -> T) -> T {
-    let (answer, stale) = match KNOWN.lock().as_ref() {
-        Some(known) => (question(&known.on), known.fetched.elapsed() >= FRESH_FOR),
-        None => (T::default(), true),
-    };
+fn is_stale() -> bool {
+    KNOWN
+        .lock()
+        .as_ref()
+        .is_none_or(|known| known.fetched.elapsed() >= FRESH_FOR)
+}
 
-    if stale {
-        refresh_in_background();
+fn ask<T: Default>(question: impl FnOnce(&[Running]) -> T) -> T {
+    if is_stale() && !REFRESHING.swap(true, Ordering::AcqRel) {
+        refresh(ASK_TIMEOUT);
+        REFRESHING.store(false, Ordering::Release);
     }
 
-    answer
+    KNOWN
+        .lock()
+        .as_ref()
+        .map(|known| question(&known.on))
+        .unwrap_or_default()
 }
 
 pub fn is_on(plugin: &str) -> bool {
@@ -124,7 +132,7 @@ pub fn refresh_in_background() {
     let spawned = thread::Builder::new()
         .name(REFRESH_THREAD.into())
         .spawn(|| {
-            refresh();
+            refresh(CONTROL_TIMEOUT);
             REFRESHING.store(false, Ordering::Release);
         });
 
@@ -134,8 +142,8 @@ pub fn refresh_in_background() {
     }
 }
 
-fn refresh() {
-    match Client::from_env(CONTROL_TIMEOUT).and_then(|mut client| client.plugins()) {
+fn refresh(timeout: Duration) {
+    match Client::from_env(timeout).and_then(|mut client| client.plugins()) {
         Ok(plugins) => learn(&plugins),
         Err(error) => {
             warn!(%error, "reading which plugins are on failed, so the last answer stands");

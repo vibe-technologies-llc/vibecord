@@ -268,13 +268,16 @@ until the original returns, which is enough because the opener copies what it sp
 
 ## Plugin switches in hooks (`hooks/plugin_switches.rs`)
 
-A hook that acts only while a plugin and one of its `bool` settings are on (a plugin with no
-wire hooks, such as Always Trust) asks `plugin_switches::is_switched_on(id, key)`, which never
-blocks: it answers from the last list of running plugins (on and not faulted) with the `bool`
-settings each has on (`text_setting(id, key)` reads a text setting the same way) and, when that
-is older than two seconds, refreshes it on a background thread through the control socket. The settings page feeds it too: every listing
-it fetches and every plugin its switches change, so a click on the page applies at once. Before
-the first answer arrives, every plugin counts as off, and a failed refresh keeps the last list.
+A hook that acts only while a plugin is on (a plugin with no wire hooks, such as Always Trust)
+asks `plugin_switches::is_on(id)`, `is_switched_on(id, key)` for a `bool` setting or
+`text_setting(id, key)`. They answer from the last list of running plugins (on and not faulted)
+with their setting values. When that list is older than two seconds, the question first
+refreshes it through the control socket with a 100 ms timeout, so the first click after a plugin
+is turned on elsewhere already sees it; a refresh already running elsewhere is not waited for.
+At install a hook starts a refresh on a background thread instead, since that runs before
+Phoenix's `main`. The settings page feeds the list too: every listing it fetches and every
+plugin its switches change. Before the first answer arrives every plugin counts as off, and a
+failed refresh keeps the last list for another two seconds.
 
 ## Trusting every link (`hooks/link_trust.rs`)
 
@@ -321,9 +324,8 @@ mov ebp, edi`, the settings read, `cmp ebp, 1`). The pair comes back in `rax:rdx
 detour returns a `#[repr(C)]` pair of `u64`. While No System Badge is on it returns `(0, 0)`
 without calling the decision; otherwise it calls the original. The caller compares the result
 with the badge it sent last and sends only a change. Seen live: with the plugin off Phoenix
-sent `count 76`; after turning it on, the first update still went out with the count (the
-switch cache answered from its previous list while refreshing) and the next with `count 0`,
-`count-visible false`.
+sent `count 76`; after turning it on, an update went out with `count 0`, `count-visible false`
+(the first one still carried the count, before the switch cache refreshed when it went stale).
 
 ## The loading screen's line (`hooks/loading_quotes.rs`)
 
@@ -342,6 +344,20 @@ lines)`, a quote below the quote count and Phoenix's own line above it. A quote 
 under `VIBECORD_LOADING_QUOTE_<hash>` with the quote as its default and written the way the tail
 writes. Phoenix draws this screen only while the gateway is still connecting, so a quick start
 never calls it.
+
+## Middle-click paste (`hooks/primary_paste.rs`)
+
+`mana-gpui`'s `rich_text` editor pastes the primary selection by dispatching its
+`rich_text::PastePrimary` action from the middle button's release (the action's own
+documentation string says so, after Blink's `HandlePasteGlobalSelection`). The release handler,
+`(editor, pressed, window, cx)` returning nothing, checks its state and calls the editor's action
+dispatch with `PastePrimary`'s `Action` vtable; it is the only code that boxes that action
+(`0x1329b390` in 2.0.101321). `primary-paste` finds it from the action's name: the 13-byte name
+function (`lea rax, [name]; mov edx, len; ret`), the vtable slot holding it, the `lea rdx,
+[vtable]` within 0x40 bytes before that slot followed by `mov esi, 1; mov rdi, r15; mov rcx,
+r14; mov r8, rbx; call`, and the prologue before it. While No Middle Click Paste is on the
+detour returns without calling it. Seen live in the settings search: with the plugin off a
+middle click pasted the selection, with it on nothing, and off again it pasted.
 
 ## What a real hook attaches to
 

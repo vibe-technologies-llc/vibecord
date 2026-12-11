@@ -6,6 +6,7 @@ mod open_link;
 mod page_links;
 mod page_model;
 mod plugin_switches;
+mod primary_paste;
 mod settings_icon;
 mod settings_page;
 mod settings_view;
@@ -27,5 +28,6 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(download_trust::DownloadTrust),
         Box::new(system_badge::SystemBadge),
         Box::new(loading_quotes::LoadingQuotes),
+        Box::new(primary_paste::PrimaryPaste),
     ]
 }

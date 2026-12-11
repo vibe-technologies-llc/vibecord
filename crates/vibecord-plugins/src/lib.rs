@@ -43,6 +43,7 @@ mod music_rich_presence;
 mod mutual_group_dms;
 mod new_guild_settings;
 mod no_blocked_messages;
+mod no_middle_click_paste;
 mod no_profile_themes;
 mod no_reply_mention;
 mod no_screenshare_preview;
@@ -107,17 +108,17 @@ pub use self::{
     media_links::MediaLinks, message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
     mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
-    no_blocked_messages::NoBlockedMessages, no_profile_themes::NoProfileThemes,
-    no_reply_mention::NoReplyMention, no_screenshare_preview::NoScreensharePreview,
-    no_system_badge::NoSystemBadge, no_track::NoTrack,
-    normalize_message_links::NormalizeMessageLinks, nsfw_gate_bypass::NsfwGateBypass,
-    one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp, original_images::OriginalImages,
-    override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
-    permissions_viewer::PermissionsViewer, petpet::Petpet, platform_spoof::PlatformSpoof,
-    read_all::ReadAll, relationship_notifier::RelationshipNotifier,
-    replace_google_search::ReplaceGoogleSearch, reverse_image_search::ReverseImageSearch,
-    review_db::ReviewDb, send_timestamps::SendTimestamps, server_info::ServerInfo,
-    show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
+    no_blocked_messages::NoBlockedMessages, no_middle_click_paste::NoMiddleClickPaste,
+    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention,
+    no_screenshare_preview::NoScreensharePreview, no_system_badge::NoSystemBadge,
+    no_track::NoTrack, normalize_message_links::NormalizeMessageLinks,
+    nsfw_gate_bypass::NsfwGateBypass, one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp,
+    original_images::OriginalImages, override_forum_defaults::OverrideForumDefaults,
+    pause_invites_forever::PauseInvitesForever, permissions_viewer::PermissionsViewer,
+    petpet::Petpet, platform_spoof::PlatformSpoof, read_all::ReadAll,
+    relationship_notifier::RelationshipNotifier, replace_google_search::ReplaceGoogleSearch,
+    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, send_timestamps::SendTimestamps,
+    server_info::ServerInfo, show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
     silent_messages::SilentMessages, silent_typing::SilentTyping,
     spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace, translate::Translate,
     unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
@@ -203,6 +204,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(UserMessagesPronouns::default()),
         Box::new(NoSystemBadge),
         Box::new(LoadingQuotes),
+        Box::new(NoMiddleClickPaste),
     ]
 }
 
