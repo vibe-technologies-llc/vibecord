@@ -82,15 +82,19 @@ UI checks happen in the user's test server only (never in their DMs).
   request to `translate.googleapis.com` and none for the vibecord application to Discord. This
   is also the first live run of a deferred answer (the next entry covers slash commands).
 
-- [S: blocked Mark everything read] **Plugin slash commands and deferred answers in the real
-  client.** Plugins can declare slash commands and answer from requests of their own
-  (`.claude/rules/app.md`, `fetch.rs`); the end-to-end test drives both against the fake
-  upstream, but Phoenix has not yet drawn a plugin's slash command or a loading message
-  (`flags` 192) that a later `MESSAGE_UPDATE` fills in. Once the first built-in plugin with a
-  slash command that fetches lands, run it in the test channel. **Done when** the command shows
-  in the picker with its options, the reply shows as thinking and is then replaced by the
-  answer, and nothing for the vibecord application id reaches Discord; anything Phoenix needed
-  that the fake upstream did not is recorded in `app.md`.
+- [M] **ReadAll and plugin slash commands in the real client.** Plugins can declare slash
+  commands and answer from requests of their own (`.claude/rules/app.md`, `fetch.rs`), and
+  ReadAll's `/read-all` is the first built-in that does both, but Phoenix has not yet drawn a
+  plugin's slash command, a loading message (`flags` 192) that a later `MESSAGE_UPDATE` fills
+  in, or an `ack-bulk` sent this way (`.claude/rules/surface.md` on its partial READY). With
+  ReadAll on and `VIBECORD_LOG=info,vibecord_proxy=debug`, relaunch, leave some channels unread,
+  and run `/read-all` in the test channel. **Done when** the command shows in the picker, the
+  reply shows as thinking and then counts the channels, every unread badge clears and stays
+  clear after a relaunch, and nothing for the vibecord application id reaches Discord. If
+  badges clear only after a relaunch, push `MESSAGE_ACK` dispatches with the reply; if guild
+  channels stay unread, READY's read states are partial and the rule for channels without one
+  needs the live shape. Anything Phoenix needed that the fake upstream did not goes into
+  `app.md`.
 
 ## In-client injection
 

@@ -57,6 +57,11 @@ name constraints.
   `width=`, `&height=` and `format=webp` appended (read from the binary next to
   `crates/channels/src/new_message.rs`, not yet seen on the wire); avatars, emojis and stickers
   use `?size=` on the CDN instead. OriginalImages relies on it (the `images` doctor probe).
+- Read states: the binary has `/read-states/ack-bulk` (`libdiscord/crates/http/src/routes/read_states.rs`)
+  and handles `MESSAGE_ACK` and `CHANNEL_UNREAD_UPDATE`, but also keeps read states in its local
+  store (`read_state_version`, `read_state_resync_version`), so READY's `read_state` may be
+  partial. ReadAll's body is the web client's shape (`read_states[{channel_id, message_id,
+  read_state_type}]`), not yet seen on the wire.
 - Quests (read from the binary's `libdiscord/crates/http/src/routes/quests.rs` strings, not yet
   seen on the wire): `GET /quests/@me` (`quests`, `excluded_quests`,
   `quest_enrollment_blocked_until`, `quest_access_suspended_until`), `GET /quests/@me/claimed`,

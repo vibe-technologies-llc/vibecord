@@ -104,10 +104,6 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   `Effect::Save`/`restore` (`.claude/rules/plugins.md`), which keeps one JSON document per plugin
   and rewrites it whole, so a large log wants its own file format. **Done when** a message deleted before a relaunch
   is still listed after it, with its image.
-- [M] **Mark everything read.** After Equicord's ReadAllNotificationsButton. A slash command
-  builds `POST read-states/ack-bulk` (Phoenix uses the route) from the read states in READY and
-  each channel's last message id. **Done when** running it clears every unread badge and the
-  badges stay clear after a relaunch.
 
 ## Launching
 

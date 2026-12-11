@@ -12,6 +12,7 @@ mod no_reply_mention;
 mod no_track;
 mod original_images;
 mod platform_spoof;
+mod read_all;
 mod relationship_notifier;
 mod routes;
 mod silent_typing;
@@ -30,7 +31,7 @@ pub use self::{
     fake_nitro::FakeNitro, hide_client_mods::HideClientMods, hide_quests::HideQuests,
     media_links::MediaLinks, message_logger::MessageLogger, no_blocked_messages::NoBlockedMessages,
     no_reply_mention::NoReplyMention, no_track::NoTrack, original_images::OriginalImages,
-    platform_spoof::PlatformSpoof, relationship_notifier::RelationshipNotifier,
+    platform_spoof::PlatformSpoof, read_all::ReadAll, relationship_notifier::RelationshipNotifier,
     silent_typing::SilentTyping, translate::Translate, unit_converter::UnitConverter,
     view_raw::ViewRaw,
 };
@@ -55,6 +56,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(MediaLinks::new(surface)),
         Box::new(OriginalImages::new(surface)),
         Box::new(RelationshipNotifier::default()),
+        Box::new(ReadAll::default()),
     ]
 }
 
