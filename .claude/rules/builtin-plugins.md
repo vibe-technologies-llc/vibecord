@@ -37,3 +37,8 @@ depends on in Discord's wire format:
 - Body rewrites see only JSON requests. Phoenix sends messages with files as JSON after
   uploading them through upload URLs (`surface.md`); the `upload` doctor probe warns if it stops,
   since multipart sends would then skip every message plugin.
+
+## Not carried over from Equicord
+
+- ShowHiddenChannels: Discord fixed it server-side, so hidden channels cannot be shown any more.
+- SpotifyCrack: the user ruled it out.

@@ -36,6 +36,21 @@
   when** a file toggled off in the composer arrives in the test channel under its own name
   while the other files of the same message are anonymised, and `vibecord hooks` shows the hook
   on.
+- [M] **Open the GIF picker on favourites.** After Equicord's BetterGifPicker. Phoenix's
+  picker (`gif-picker-page`) opens on its trending and category view; open it on the
+  favourites category instead, found from the picker's category keys
+  (`GIF_PICKER_RESULT_TYPE_TRENDING_GIFS`, `FAVORITE_GIF_CATEGORIES_*`) and the state the picker
+  starts with. A `keep_open` setting keeps the picker open after a GIF is sent. **Done when** the
+  GIF picker opens straight on the favourites and `vibecord hooks` shows the hook on.
+- [M: blocked Redraw the vibecord page after a change] **Call timer.** After Equicord's
+  CallTimer. Show how long the current call has lasted in the voice panel's status line, the
+  way the settings row renames a page: answer the translation of
+  `CONNECTION_STATUS_VOICE_CONNECTED` with the label plus the elapsed time (`stopwatch` format,
+  seconds behind a setting). The proxy knows when the call started from the user's own voice
+  state (the op 4 command and `VOICE_STATE_UPDATE`), restarts it on a channel change, and
+  serves it over the control socket. The panel must redraw once a second or minute, hence the
+  block. **Done when** the voice panel shows the elapsed time while connected, it ticks without
+  the pointer moving, and it restarts after moving to another channel.
 - [M] **Top-level entries in the message context menu.** Plugins' message commands reach Phoenix
   only under **Apps ▸** today. Put them at the top level of the message menu (anchor
   `discord-desktop-chat/src/chat/context_menu.rs`) the way the settings row was added: borrow an
@@ -63,6 +78,13 @@
   relying on it and keeping layouts out of fixed offsets (`.claude/rules/inject.md`). **Done
   when** a deleted message keeps its markdown and is tinted with Discord's danger colour by an
   in-client hook.
+- [L: blocked GPUI theming and message decorations] **Who reacted.** After Equicord's
+  WhoReacted. Draw the avatars of the first few reactors beside each reaction, clickable to
+  their profile. Reactors come from `MESSAGE_REACTION_ADD`/`REMOVE` while vibecord runs, and for
+  older reactions from the reactions route (`/reactions/`) Phoenix's own reactor list uses,
+  fetched once per message on first draw and capped so it never floods Discord. **Done when**
+  reactions in the test channel show their reactors' avatars, including reactions added before
+  the launch, and a new reaction adds its avatar at once.
 - [L: blocked GPUI theming and message decorations] **Platform and latency badges.** After
   Equicord's PlatformIndicators and MessageLatency. The data is on the wire: `client_status`
   in `PRESENCE_UPDATE` and READY presences gives each user's desktop, mobile and web state, and
@@ -134,24 +156,6 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   intercept the media proxy host (a surface entry and a name constraint, only while the plugin
   is on, since every image then passes the proxy) and drop the resize parameters, with a
   `doctor` probe for the shape. **Done when** an image in chat loads at its original resolution.
-- [M: blocked decision] **Show hidden channels.** After Equicord's ShowHiddenChannels. Guild
-  channels the account cannot view still arrive in READY with their overwrites. Showing them
-  means rewriting `permission_overwrites` in what the client sees, and the client would then
-  request messages, acks and typing for those channels, which Discord can notice as a stream of
-  `403`s. Recommendation: rewrite only `VIEW_CHANNEL`, answer every request for a hidden channel
-  locally (its messages with one placeholder showing the topic and who can see it), and let
-  none of them reach Discord. The user rules on whether to build it. **Done when** the ruling is
-  recorded and, if accepted, hidden channels show with a lock and opening one sends nothing to
-  Discord.
-- [M: blocked decision] **Spotify without Premium.** After Equicord's SpotifyCrack. Phoenix
-  talks to `https://api.spotify.com/v1` and Spotify's dealer itself. Unlocking listen-along and
-  stopping the pause when you speak means intercepting `api.spotify.com`, which widens the
-  authority's name constraints beyond Discord for the first time. Recommendation: accept, with
-  the host and its constraint added only while the plugin is on. The user rules; the work then
-  starts by recording which Spotify calls Phoenix makes. **Done when** the ruling is recorded
-  and, if accepted, listen-along works on a free Spotify account and speaking in voice no
-  longer pauses Spotify.
-
 ## Platforms
 
 - [L] **Windows.** The shim is Linux-only. Windows needs DLL-proxy injection hooking `ws2_32`'s
