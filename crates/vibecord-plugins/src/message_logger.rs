@@ -2,8 +2,9 @@ use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    CommandReply, Dispatch, DispatchFlow, HookContext, MessageCommand, MessageInvocation, Plugin,
-    PluginMeta, PluginSettings, SettingKind, SettingSpec, Snowflake, Timestamp, TimestampStyle,
+    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, HookContext,
+    MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, SettingKind,
+    SettingSpec, Snowflake, Timestamp, TimestampStyle,
 };
 
 use crate::markdown;
@@ -16,6 +17,8 @@ const SUBTEXT_MARK: &str = "-# ";
 const ANSI_RED: &str = "\u{1b}[31m";
 const ANSI_RESET: &str = "\u{1b}[0m";
 const SEPARATOR: &str = " · ";
+const MESSAGE_LOG: &str = "message-log";
+const LOG_VERSION: u64 = 1;
 
 static META: PluginMeta = PluginMeta {
     id: "message-logger",
@@ -33,7 +36,11 @@ static META: PluginMeta = PluginMeta {
             description: "Removes a deleted message that MessageLogger kept in view.",
         },
     ],
-    chat_commands: &[],
+    chat_commands: &[ChatCommand {
+        name: MESSAGE_LOG,
+        description: "List the deleted and edited messages MessageLogger saved for this channel",
+        options: &[],
+    }],
     settings: &[
         SettingSpec {
             key: "log_deletes",
@@ -65,6 +72,15 @@ static META: PluginMeta = PluginMeta {
             },
         },
         SettingSpec {
+            key: "log_size",
+            description: "How many deleted or edited messages to keep across launches for /message-log (0 keeps none).",
+            kind: SettingKind::Integer {
+                default: 500,
+                min: 0,
+                max: 10_000,
+            },
+        },
+        SettingSpec {
             key: "deleted_style",
             description: "How a deleted message is drawn: red text, or unchanged with a note under it.",
             kind: SettingKind::Choice {
@@ -93,9 +109,75 @@ enum DeletedStyle {
     Subtext,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 struct Version {
     content: String,
     replaced_at: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Logged {
+    id: Snowflake,
+    channel: Snowflake,
+    author: String,
+    content: String,
+    attachments: Vec<String>,
+    versions: Vec<Version>,
+    deleted_at: Option<Timestamp>,
+}
+
+impl Logged {
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id.json(),
+            "channel_id": self.channel.json(),
+            "author": self.author,
+            "content": self.content,
+            "attachments": self.attachments,
+            "versions": self.versions.iter().map(|version| json!({
+                "content": version.content,
+                "replaced_at": version.replaced_at.unix_millis,
+            })).collect::<Vec<_>>(),
+            "deleted_at": self.deleted_at.map(|moment| moment.unix_millis),
+        })
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+
+        Some(Self {
+            id: Snowflake::field(value, "id")?,
+            channel: Snowflake::field(value, "channel_id")?,
+            author: text("author").unwrap_or_default(),
+            content: text("content").unwrap_or_default(),
+            attachments: value
+                .get("attachments")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            versions: value
+                .get("versions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|version| {
+                    Some(Version {
+                        content: version.get("content")?.as_str()?.to_owned(),
+                        replaced_at: Timestamp::from_unix_millis(
+                            version.get("replaced_at")?.as_i64()?,
+                        ),
+                    })
+                })
+                .collect(),
+            deleted_at: value
+                .get("deleted_at")
+                .and_then(Value::as_i64)
+                .map(Timestamp::from_unix_millis),
+        })
+    }
 }
 
 struct Remembered {
@@ -115,6 +197,9 @@ pub struct MessageLogger {
     edited_prefix: String,
     messages: HashMap<Snowflake, Remembered>,
     arrival: VecDeque<Snowflake>,
+    log_size: usize,
+    log: VecDeque<Logged>,
+    pending: Vec<Effect>,
 }
 
 impl Default for MessageLogger {
@@ -130,6 +215,9 @@ impl Default for MessageLogger {
             edited_prefix: String::new(),
             messages: HashMap::new(),
             arrival: VecDeque::new(),
+            log_size: 0,
+            log: VecDeque::new(),
+            pending: Vec::new(),
         };
 
         logger.configure(&PluginSettings::defaults(META.settings));
@@ -137,7 +225,129 @@ impl Default for MessageLogger {
     }
 }
 
+fn author_name(message: &Value) -> String {
+    let author = message.get("author");
+
+    ["global_name", "username"]
+        .iter()
+        .find_map(|key| {
+            author
+                .and_then(|author| author.get(*key))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("someone")
+        .to_owned()
+}
+
 impl MessageLogger {
+    fn save_log(&mut self) {
+        self.pending.push(Effect::Save(json!({
+            "version": LOG_VERSION,
+            "log": self.log.iter().map(Logged::to_json).collect::<Vec<_>>(),
+        })));
+    }
+
+    fn trim_log(&mut self) -> bool {
+        let before = self.log.len();
+
+        while self.log.len() > self.log_size {
+            self.log.pop_front();
+        }
+
+        self.log.len() != before
+    }
+
+    fn record(&mut self, id: Snowflake) {
+        if self.log_size == 0 {
+            return;
+        }
+
+        let Some(remembered) = self.messages.get(&id) else {
+            return;
+        };
+        let Some(channel) = Snowflake::field(&remembered.message, "channel_id") else {
+            return;
+        };
+
+        let entry = Logged {
+            id,
+            channel,
+            author: author_name(&remembered.message),
+            content: Self::content(&remembered.message).to_owned(),
+            attachments: remembered
+                .message
+                .get("attachments")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|attachment| attachment.get("filename").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect(),
+            versions: remembered.history.clone(),
+            deleted_at: remembered.deleted_at,
+        };
+
+        self.log.retain(|logged| logged.id != id);
+        self.log.push_back(entry);
+        self.trim_log();
+        self.save_log();
+    }
+
+    fn channel_log(&self, channel: Snowflake) -> String {
+        let entries: Vec<String> = self
+            .log
+            .iter()
+            .filter(|logged| logged.channel == channel)
+            .map(|logged| {
+                let quote = |text: &str| {
+                    if text.trim().is_empty() {
+                        "> *(no text)*".to_owned()
+                    } else {
+                        text.lines()
+                            .map(|line| format!("> {line}"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    }
+                };
+                let mut lines = vec![match logged.deleted_at {
+                    Some(at) => format!(
+                        "🗑️ **{}** · deleted {}",
+                        logged.author,
+                        at.markdown(TimestampStyle::Relative)
+                    ),
+                    None => format!(
+                        "✏️ **{}** · sent {}",
+                        logged.author,
+                        logged.id.created_at().markdown(TimestampStyle::Relative)
+                    ),
+                }];
+
+                for version in &logged.versions {
+                    lines.push(quote(&version.content));
+                    lines.push(markdown::subtext(&format!(
+                        "replaced {}",
+                        version.replaced_at.markdown(TimestampStyle::Relative)
+                    )));
+                }
+
+                lines.push(quote(&logged.content));
+
+                if !logged.attachments.is_empty() {
+                    lines.push(format!("📎 {}", logged.attachments.join(", ")));
+                }
+
+                lines.join("\n")
+            })
+            .collect();
+
+        if entries.is_empty() {
+            return "MessageLogger has saved no deleted or edited messages for this channel."
+                .to_owned();
+        }
+
+        entries.join("\n\n")
+    }
+
     fn is_ignored(&self, context: HookContext<'_>, message: &Value) -> bool {
         let author = message.get("author");
         let is_bot = author
@@ -273,15 +483,27 @@ impl MessageLogger {
         }
 
         let old_content = Self::content(&remembered.message).to_owned();
+        let changed = old_content != new_content;
 
-        if log_edits && old_content != new_content {
+        if log_edits && changed {
             remembered.history.push(Version {
                 content: old_content,
                 replaced_at: context.now,
             });
         }
 
-        remembered.message = event.data.clone();
+        match (remembered.message.as_object_mut(), event.data.as_object()) {
+            (Some(kept), Some(update)) => {
+                for (key, value) in update {
+                    kept.insert(key.clone(), value.clone());
+                }
+            }
+            _ => remembered.message = event.data.clone(),
+        }
+
+        if log_edits && changed {
+            self.record(id);
+        }
 
         let Some(remembered) = self.messages.get(&id) else {
             return DispatchFlow::Forward;
@@ -321,6 +543,8 @@ impl MessageLogger {
         if let Some(remembered) = self.messages.get_mut(&id) {
             remembered.deleted_at = Some(now);
         }
+
+        self.record(id);
 
         Some(Dispatch::new("MESSAGE_UPDATE", seq, message))
     }
@@ -478,6 +702,38 @@ impl Plugin for MessageLogger {
         };
         self.deleted_marker = without_subtext_mark(settings.text("deleted_marker"));
         self.edited_prefix = without_subtext_mark(settings.text("edited_prefix"));
+        self.log_size = usize::try_from(settings.integer("log_size")).unwrap_or(usize::MAX);
+
+        if self.trim_log() {
+            self.save_log();
+        }
+    }
+
+    fn restore(&mut self, saved: &Value) {
+        if saved.get("version").and_then(Value::as_u64) != Some(LOG_VERSION) {
+            return;
+        }
+
+        self.log = saved
+            .get("log")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Logged::from_json)
+            .collect();
+        self.trim_log();
+    }
+
+    fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.pending)
+    }
+
+    fn on_chat_command(
+        &mut self,
+        _context: HookContext<'_>,
+        invocation: &ChatInvocation<'_>,
+    ) -> CommandReply {
+        CommandReply::text(self.channel_log(invocation.channel_id))
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
@@ -816,5 +1072,96 @@ mod tests {
             plugin.on_dispatch(context(&session), &mut edit("1", "y")),
             DispatchFlow::Drop
         );
+    }
+
+    fn saved(plugin: &mut MessageLogger) -> Option<Value> {
+        plugin
+            .take_effects()
+            .into_iter()
+            .rev()
+            .find_map(|effect| match effect {
+                Effect::Save(document) => Some(document),
+                Effect::Notify(_) => None,
+            })
+    }
+
+    fn message_log(plugin: &mut MessageLogger, channel: u64) -> String {
+        let session = Session::default();
+
+        plugin
+            .on_chat_command(
+                context(&session),
+                &ChatInvocation {
+                    command: MESSAGE_LOG,
+                    channel_id: Snowflake(channel),
+                    guild_id: None,
+                    options: &[],
+                },
+            )
+            .content
+    }
+
+    #[test]
+    fn deletions_and_edits_are_saved_and_listed_after_a_relaunch() {
+        let session = Session::default();
+        let mut plugin = logger();
+        let mut first = created("1", "7", "hello");
+        let mut second = created("2", "7", "draft");
+
+        first.data["author"]["username"] = json!("alice");
+        second.data["attachments"] = json!([{ "filename": "cat.png" }]);
+
+        plugin.on_dispatch(context(&session), &mut first);
+        plugin.on_dispatch(context(&session), &mut second);
+        plugin.on_dispatch(context(&session), &mut edit("2", "final"));
+        plugin.on_dispatch(context(&session), &mut delete("1"));
+
+        let document = saved(&mut plugin).unwrap();
+
+        assert_eq!(document["version"], json!(1));
+        assert_eq!(document["log"].as_array().unwrap().len(), 2);
+        assert_eq!(document["log"][1]["deleted_at"], json!(NOW.unix_millis));
+
+        let mut relaunched = logger();
+
+        relaunched.restore(&document);
+
+        assert_eq!(
+            message_log(&mut relaunched, 50),
+            format!(
+                "✏️ **someone** · sent <t:1420070400:R>\n> draft\n-# replaced {STAMP}\n> final\n📎 cat.png\n\n🗑️ **alice** · deleted {STAMP}\n> hello"
+            )
+        );
+        assert_eq!(
+            message_log(&mut relaunched, 51),
+            "MessageLogger has saved no deleted or edited messages for this channel."
+        );
+    }
+
+    #[test]
+    fn the_log_is_capped_and_can_be_turned_off() {
+        let session = Session::default();
+        let mut plugin = configured(MessageLogger::default(), json!({ "log_size": 1 }));
+
+        for id in ["1", "2"] {
+            plugin.on_dispatch(context(&session), &mut created(id, "7", "text"));
+            plugin.on_dispatch(context(&session), &mut delete(id));
+        }
+
+        let document = saved(&mut plugin).unwrap();
+
+        assert_eq!(document["log"].as_array().unwrap().len(), 1);
+        assert_eq!(document["log"][0]["id"], json!("2"));
+
+        let mut silent = configured(MessageLogger::default(), json!({ "log_size": 0 }));
+
+        silent.on_dispatch(context(&session), &mut created("3", "7", "text"));
+        silent.on_dispatch(context(&session), &mut delete("3"));
+
+        assert_eq!(saved(&mut silent), None);
+
+        silent.restore(&json!({ "version": 2, "log": [] }));
+
+        assert!(silent.log.is_empty());
     }
 }

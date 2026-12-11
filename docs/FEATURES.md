@@ -95,15 +95,14 @@
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.
 
-- [M] **Keep MessageLogger's log across launches.** After Equicord's MessageLoggerEnhanced. Save
-  deleted and edited messages to a versioned store in the data directory, with the images of
-  deleted messages, and list a channel's log from a slash command. Find out first whether the
-  CDN still serves an attachment just after its message is deleted; if it does not, images are
-  saved when they arrive, behind a size cap; that needs fetches from `on_dispatch`, which only
-  command hooks can ask for today (`.claude/rules/app.md`). The store itself is
-  `Effect::Save`/`restore` (`.claude/rules/plugins.md`), which keeps one JSON document per plugin
-  and rewrites it whole, so a large log wants its own file format. **Done when** a message deleted before a relaunch
-  is still listed after it, with its image.
+- [M] **Images in MessageLogger's log.** Deleted and edited messages now survive a relaunch
+  as text and attachment names (`/message-log`, `.claude/rules/builtin-plugins.md`), but not
+  their images. Find out first whether the CDN still serves an attachment just after its message
+  is deleted. If it does, a `/message-log` entry can link it and MediaLinks-style fetches show
+  it; if not, images are saved when they arrive, behind a size cap, which needs fetches from
+  `on_dispatch` (only command hooks can ask for them today, `.claude/rules/app.md`) and a file
+  per image beside the plugin's saved document rather than inside it. **Done when** a message
+  with an image deleted before a relaunch is listed after it with its image.
 
 ## Launching
 

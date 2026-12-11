@@ -756,7 +756,8 @@ async fn vibecord_app_is_listed_and_answers_over_the_gateway() {
             "Remove Deleted",
             "View Raw",
             "View JSON",
-            "Fetch It"
+            "Fetch It",
+            "message-log"
         ]
     );
 

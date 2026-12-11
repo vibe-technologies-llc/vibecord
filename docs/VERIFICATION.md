@@ -51,6 +51,13 @@ UI checks happen in the user's test server only (never in their DMs).
   **Done when** each reply lists the conversions in the client, and a message without
   convertible units says so.
 
+- [S] **MessageLogger's saved log in the real client.** The log is saved through the effect
+  queue and restored at launch (`.claude/rules/builtin-plugins.md`), tested in the plugin and on
+  the queue only. In the test channel, edit and delete a message during a vibecord run, relaunch,
+  and run `/message-log` there. **Done when** both show with their text, earlier versions and
+  times, `~/.local/share/vibecord/plugins/message-logger.json` holds them, and a busy channel
+  with many edits does not slow the client.
+
 - [M] **RelationshipNotifier in the real client.** Tested on READY and events shaped like
   Discord's and on the effect queue, but Phoenix's own READY (which may carry guilds or
   relationships differently, given its local cache) and a desktop notification have not been

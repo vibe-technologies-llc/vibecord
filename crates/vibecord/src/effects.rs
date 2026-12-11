@@ -129,26 +129,56 @@ impl Notifier {
     }
 }
 
+fn coalesce(batch: Vec<Queued>) -> Vec<Queued> {
+    let last_save = |plugin: &str| {
+        batch
+            .iter()
+            .rposition(|(owner, effect)| *owner == plugin && matches!(effect, Effect::Save(_)))
+    };
+    let keep: Vec<bool> = batch
+        .iter()
+        .enumerate()
+        .map(|(index, (plugin, effect))| {
+            !matches!(effect, Effect::Save(_)) || last_save(plugin) == Some(index)
+        })
+        .collect();
+
+    batch
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(queued, kept)| kept.then_some(queued))
+        .collect()
+}
+
 pub fn start(directory: PathBuf) -> Arc<EffectQueue> {
     let (sender, mut receiver) = mpsc::unbounded_channel::<Queued>();
 
     tokio::spawn(async move {
         let mut notifier = Notifier::default();
 
-        while let Some((plugin, effect)) = receiver.recv().await {
-            match effect {
-                Effect::Save(state) => {
-                    let directory = directory.clone();
-                    let saved =
-                        tokio::task::spawn_blocking(move || save(&directory, plugin, &state)).await;
+        while let Some(first) = receiver.recv().await {
+            let mut batch = vec![first];
 
-                    match saved {
-                        Ok(Ok(())) => debug!(plugin, "saved plugin state"),
-                        Ok(Err(error)) => warn!(plugin, %error, "saving plugin state failed"),
-                        Err(error) => warn!(plugin, %error, "saving plugin state stopped"),
+            while let Ok(next) = receiver.try_recv() {
+                batch.push(next);
+            }
+
+            for (plugin, effect) in coalesce(batch) {
+                match effect {
+                    Effect::Save(state) => {
+                        let directory = directory.clone();
+                        let saved =
+                            tokio::task::spawn_blocking(move || save(&directory, plugin, &state))
+                                .await;
+
+                        match saved {
+                            Ok(Ok(())) => debug!(plugin, "saved plugin state"),
+                            Ok(Err(error)) => warn!(plugin, %error, "saving plugin state failed"),
+                            Err(error) => warn!(plugin, %error, "saving plugin state stopped"),
+                        }
                     }
+                    Effect::Notify(notice) => notifier.show(plugin, &notice).await,
                 }
-                Effect::Notify(notice) => notifier.show(plugin, &notice).await,
             }
         }
     });
@@ -171,6 +201,26 @@ mod tests {
             .as_nanos();
 
         std::env::temp_dir().join(format!("vibecord-effects-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn only_the_newest_save_of_a_burst_is_written() {
+        let notice = Effect::Notify(Notice::new("t", "b"));
+        let batch = vec![
+            ("a", Effect::Save(json!(1))),
+            ("b", Effect::Save(json!(2))),
+            ("a", notice.clone()),
+            ("a", Effect::Save(json!(3))),
+        ];
+
+        assert_eq!(
+            coalesce(batch),
+            vec![
+                ("b", Effect::Save(json!(2))),
+                ("a", notice),
+                ("a", Effect::Save(json!(3))),
+            ]
+        );
     }
 
     #[test]

@@ -48,8 +48,10 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    distribution paths in `SYSTEM_BUNDLES`. Both files are written to a `.tmp` sibling and renamed.
 5. Build the `PluginHost` from those plugins with the effect queue (`effects.rs`): a task that
    writes `Effect::Save` documents through a `.json.tmp` sibling and a rename, and sends
-   `Effect::Notify` to `org.freedesktop.Notifications` over the session bus (zbus), warning
-   once and dropping notices when there is no bus. Then `restore_all` hands each plugin its saved
+   `Effect::Notify` to `org.freedesktop.Notifications` over the session bus (zbus). It takes
+   whatever is queued at once and writes only the newest `Save` of each plugin in it (`coalesce`),
+   so a burst of edits costs one write. Notices go out in order; with no session bus it warns
+   once and drops them. Then `restore_all` hands each plugin its saved
    document; one that is unreadable or not JSON only warns. When `[inject]` is on and a client binary is
    found, delete the old `inject-status.json` so a stale report is never read as this launch's.
 6. Bind the proxy on `127.0.0.1:0` with a `ConfigFileSettings` store for panel changes, bind
