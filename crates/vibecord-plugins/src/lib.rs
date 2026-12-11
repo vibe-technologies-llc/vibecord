@@ -37,6 +37,7 @@ mod open_in_app;
 mod original_images;
 mod override_forum_defaults;
 mod pause_invites_forever;
+mod permissions_viewer;
 mod platform_spoof;
 mod read_all;
 mod relationship_notifier;
@@ -79,9 +80,10 @@ pub use self::{
     normalize_message_links::NormalizeMessageLinks, one_ping_per_dm::OnePingPerDm,
     open_in_app::OpenInApp, original_images::OriginalImages,
     override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
-    platform_spoof::PlatformSpoof, read_all::ReadAll, relationship_notifier::RelationshipNotifier,
-    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, send_timestamps::SendTimestamps,
-    server_info::ServerInfo, show_me_your_name::ShowMeYourName, silent_messages::SilentMessages,
+    permissions_viewer::PermissionsViewer, platform_spoof::PlatformSpoof, read_all::ReadAll,
+    relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
+    review_db::ReviewDb, send_timestamps::SendTimestamps, server_info::ServerInfo,
+    show_me_your_name::ShowMeYourName, silent_messages::SilentMessages,
     silent_typing::SilentTyping, spotify_share_commands::SpotifyShareCommands,
     text_replace::TextReplace, translate::Translate, unindent::Unindent,
     unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds, view_icons::ViewIcons,
@@ -142,6 +144,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(Dearrow::default()),
         Box::new(NewGuildSettings::default()),
         Box::new(OnePingPerDm::default()),
+        Box::new(PermissionsViewer),
     ]
 }
 
