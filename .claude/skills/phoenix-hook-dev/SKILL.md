@@ -61,6 +61,22 @@ private directory, since a socket path over 108 bytes fails), a rootful
 no `WAYLAND_DISPLAY`. XTEST works there, so `xdotool mousemove/click` and
 `import -window root` drive and capture it. Relaunch Phoenix on the user's display afterwards.
 
+Driving it there:
+
+- A click lands only after pointer motion: move near the target, then onto it, then
+  `mousedown 1`/`mouseup 1` with short sleeps. A bare `xdotool click` is often dropped.
+- Wheel events close the settings modal, so never scroll it. To reach the vibecord page, open
+  settings with the gear in the user panel, click the settings search box and type `vibecord`:
+  the vibecord row stays listed under "No search results" (xdotool may type `v'becord`; the row
+  shows either way).
+- Frames lag on this display; wait a second or two before `import`, and capture again when the
+  modal looks half-faded.
+- Phoenix's stderr goes to the `vibecord run` log, but `vibecord-inject`'s `tracing` has no
+  subscriber inside Phoenix. To bisect a detour that crashes, add temporary `eprintln!` markers
+  and read them from the run log; `RUST_BACKTRACE=1` prints no frames for the stripped binary.
+- Record the PIDs of the KWin and Xwayland you start and stop those PIDs only: `pkill -x
+  Xwayland` also kills the desktop's own Xwayland.
+
 ## Guardrails
 
 - One pattern, one function, proven unique. Prefer a shorter wildcarded pattern anchored on a rare opcode sequence.

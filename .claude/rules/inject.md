@@ -80,17 +80,59 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   of vibecord's (`InlineHook::redirect_call`, which rewrites only the `call [rip+slot]`
   displacement). Every feature page draws its body through such a provider: the getter returns a
   `(data, build)` pair, `data == 0` means "draw nothing", and `build()` returns a builder called
-  as `(out: *mut [u8; 32], window, data, cx)` that writes the page view. While the page is
-  borrowed the detour returns `(0, 0)`; otherwise it calls Phoenix's getter, so Phoenix Dev
-  stays intact for staff. Returning vibecord's own builder here is how the page body will land
-  (`docs/FEATURES.md`).
+  as `(out: *mut AnyElement, view, window, cx: &Context)` (the first word of `cx` is
+  `&mut App`) inside Phoenix's `update_entity` of the `UserSettings` view. While the page is
+  borrowed the detour returns vibecord's provider (`settings_view::provider`); otherwise it
+  calls Phoenix's getter, so Phoenix Dev stays intact for staff. Both body hooks report
+  `NotFound` unless the page view below resolved, so a broken view takes the row away rather
+  than showing an empty page.
 - `settings-sidebar-entry` patches the visibility closure (byte pattern, unique). For a
   candidate page it asks the original closure about every candidate whose body hook installed,
   records the borrowed page, and reports it visible. It refuses to install when no body hook
   installed, so a borrowed page can never show Phoenix's body under vibecord's name.
 
+## The page body (`hooks/settings_view.rs`)
+
+The body is built from Phoenix's own GPUI functions, called in the order the Developer arm of
+the content dispatcher calls them to draw its native "Developer Mode" switch row. `resolve`
+finds that arm as the dispatcher arm holding the one `lea` of `set-devmode`, decodes it into
+`Step`s (calls, RIP-relative `lea`s, `mov rdi, [mem]`), and `pick_arm` takes the functions by
+position around the switch id, checked against two anchors: the plain translate must be the
+one `settings-title` resolved, and the `lea` before the keyed wrapper must point at
+`developer_mode`. Before the switch id: `div(out, &Location)` and two column styles. After it:
+`Switch::new(out, id: &'static str, checked)`, translate, `label(out, row, text)`, a URL
+conversion, the rich translate, `description(out, row, rich)`, a weak-handle getter,
+`on_click`, `row_element(out, row)`, `keyed(out, id: &'static str, element, app)` and
+`child(out, column, keyed)`. `into_any(out, column)` is the call that follows `div` with
+`rdi` loaded from memory in any dispatcher arm (the empty-page arm). Every value moves through
+out-pointers, so each step writes into a 4 KiB, 16-aligned scratch buffer; no struct size is
+assumed.
+
+- Labels are the 24-byte `{tag 0x18, ptr, len}` string the plain translate returns.
+  Descriptions must come from the rich translate `(out, key, len, hash, &default, args,
+  count)` called with no arguments: `description` reads its argument as a slice of 0x38-byte
+  rich-text spans, and a plain string there aborts Phoenix with a garbage allocation size.
+  Keys are `VIBECORD_PLUGIN_<ID>_NAME`/`_DESCRIPTION` with an FNV-1a hash, so Phoenix's catalog
+  misses and the default text (`tag 1`, `&'static str`) is drawn. Ids and texts are leaked once
+  per plugin, since every one of these takes `&'static str`.
+- The row's click handler is an `Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>` that
+  `on_click` stores at an offset read from its own code (the `mov [reg+D], rax` after the
+  `lea` of its vtable; `D - 8` is the slot, 0x240 in 2.0.101321). `Switch::new` leaves it
+  `None`, so vibecord writes a leaked `RcBox { strong: 1 << 40, weak, plugin index }` and a
+  static vtable (`drop` a no-op, size 8, align 8, `call_once`/`call_mut`/`call` all `toggle`)
+  there without dropping anything. The counts never reach zero, so Phoenix never frees memory
+  its allocator did not hand out. `toggle` gets the new state by value and sends
+  `set_enabled` over the control socket.
+- The plugin list comes from the control socket (`Client::plugins`, 250 ms timeout), cached
+  for two seconds so a change made on the `/vibecord` panel shows on the next render.
+- GPUI redraws only notified views. `App::notify` is inlined into Phoenix's code (the entity
+  hash-set insert it starts with has over 2,000 call sites) and no out-of-line
+  `Window::refresh` has been found, so a toggle saves at once but the switch shows its new
+  state only on the next repaint (`docs/FEATURES.md`).
+
 Seen live on a normal account: the row sits in Other between Developer and Log Out with the
-Phoenix flame icon, and the page reads vibecord over an empty body. The staff path (Party Mode
+Phoenix flame icon, and the page lists every plugin as a native switch row with its name and
+description; a toggle lands in `config.toml` and survives a relaunch. The staff path (Party Mode
 borrowed, Phoenix Dev left alone) is covered by `borrows_the_first_candidate_phoenix_hides` and
 waits on a live check (`docs/VERIFICATION.md`).
 

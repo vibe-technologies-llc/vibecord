@@ -1,4 +1,5 @@
 mod settings_page;
+mod settings_view;
 
 use crate::registry::Hook;
 

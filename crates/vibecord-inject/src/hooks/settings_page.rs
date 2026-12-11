@@ -8,6 +8,7 @@ use std::{
 
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
+use super::settings_view::{self, ViewKit};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -30,6 +31,7 @@ const DISPATCH_JUMP: &str = "41 0f b6 ? ? ? 00 00 48 8d 0d ? ? ? ? 48 63 04 81 4
 const DISPATCH_TABLE_DISPLACEMENT: usize = 11;
 const DISPATCH_TABLE_NEXT_IP: usize = 15;
 const DISPATCH_SEARCH_WINDOW: usize = 0x3000;
+const DISPATCH_ARM_SPREAD: usize = 0x8000;
 
 const VISIBILITY_FILTER: &str = "41 56 53 50 4c 8b 37 49 8b 3e 0f b6 1e 89 de e8 ? ? ? ? 84 c0 74 ? \
      49 8b 46 08 0f b7 48 04 0f b6 50 06 c1 e2 10 09 ca 48 c1 e2 20 8b 30 48 09 d6 89 df 48 83 c4 08 \
@@ -61,6 +63,7 @@ pub struct SettingsPages {
     pub title: usize,
     pub translate: usize,
     pub candidates: [Option<Candidate>; CANDIDATES],
+    pub view: Option<ViewKit>,
 }
 
 static RESOLVED: OnceLock<Option<SettingsPages>> = OnceLock::new();
@@ -92,12 +95,29 @@ fn resolve(image: &MainImage) -> Option<SettingsPages> {
 
         Some(Candidate { page, provider })
     });
+    let view = table
+        .and_then(|table| settings_view::resolve(image, &dispatch_arms(image, table), translate));
 
     Some(SettingsPages {
         title,
         translate,
         candidates,
+        view,
     })
+}
+
+fn dispatch_arms(image: &MainImage, table: usize) -> Vec<usize> {
+    let Some(first) = table_target(image, table, 0) else {
+        return Vec::new();
+    };
+
+    (0..MAX_PAGES)
+        .map_while(|index| {
+            let arm = table_target(image, table, index)?;
+
+            (image.is_code(arm) && arm.abs_diff(first) < DISPATCH_ARM_SPREAD).then_some(arm)
+        })
+        .collect()
 }
 
 fn resolve_title(image: &MainImage) -> Option<(usize, usize)> {
@@ -348,7 +368,9 @@ extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {
         .is_some_and(|candidate| borrowed_page() == Some(candidate.page));
 
     if ours {
-        return Provider { data: 0, build: 0 };
+        let (data, build) = settings_view::provider().unwrap_or((0, 0));
+
+        return Provider { data, build };
     }
 
     let original: ProviderFn = unsafe {
@@ -391,13 +413,14 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
 
     fn summary(&self) -> &'static str {
         [
-            "keeps Phoenix Dev's own body off the page when vibecord borrows it",
-            "keeps Party Mode's own body off the page when vibecord borrows it",
+            "draws vibecord's plugin list on Phoenix Dev's page when vibecord borrows it",
+            "draws vibecord's plugin list on Party Mode's page when vibecord borrows it",
         ][INDEX]
     }
 
     fn locate(&self, image: &MainImage) -> Located {
         settings_pages(image)
+            .filter(|pages| pages.view.is_some())
             .and_then(|pages| pages.candidates[INDEX])
             .map_or(Located::NotFound, |candidate| {
                 Located::At(candidate.provider.site)
@@ -405,9 +428,13 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        let Some(candidate) = resolved().and_then(|pages| pages.candidates[INDEX]) else {
+        let Some((candidate, view)) =
+            resolved().and_then(|pages| Some((pages.candidates[INDEX]?, pages.view?)))
+        else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
+
+        settings_view::install_kit(view);
 
         BODY_ORIGINAL[INDEX].store(candidate.provider.getter, Ordering::Release);
 
