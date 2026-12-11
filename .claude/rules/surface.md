@@ -83,6 +83,9 @@ name constraints.
 - Likely spammers: the binary's user-flag names run in bit order with `SPAMMER` right after
   `BOT_HTTP_INTERACTIONS` (bit 19), so bit 20 as on the web, and it carries the "likely a
   spammer" notices (`JUMP_REJECTED_SPAM_TITLE`). iLoveSpam relies on it (the `spammers` probe).
+- Phoenix has its own Spotify integration (`api.spotify.com`) and names the activity fields
+  `sync_id`, `album_id` and `artist_ids`, which Spotify Share Commands reads from the presence it
+  sends; not yet seen on the wire.
 - Single instance: a running Phoenix writes `~/.config/discord/phoenix/app.port` (`<port> <32 hex
   token>\n`, mode 0600; the `phoenix/` directory sits beside the `phoenix-<version>` installs) and
   listens on `127.0.0.1:<port>`. A later launch sends `<token>\n<JSON array of its arguments>\n`

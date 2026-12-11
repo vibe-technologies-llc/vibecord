@@ -29,6 +29,7 @@ mod routes;
 mod send_timestamps;
 mod silent_messages;
 mod silent_typing;
+mod spotify_share_commands;
 mod text_replace;
 mod translate;
 mod unindent;
@@ -54,8 +55,8 @@ pub use self::{
     original_images::OriginalImages, platform_spoof::PlatformSpoof, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
     send_timestamps::SendTimestamps, silent_messages::SilentMessages, silent_typing::SilentTyping,
-    text_replace::TextReplace, translate::Translate, unindent::Unindent,
-    unit_converter::UnitConverter, view_icons::ViewIcons, view_raw::ViewRaw,
+    spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace, translate::Translate,
+    unindent::Unindent, unit_converter::UnitConverter, view_icons::ViewIcons, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -94,6 +95,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ILoveSpam),
         Box::new(IgnoreActivities::default()),
         Box::new(CustomRpc::default()),
+        Box::new(SpotifyShareCommands::default()),
     ]
 }
 

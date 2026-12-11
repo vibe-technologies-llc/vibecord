@@ -88,7 +88,8 @@ UI checks happen in the user's test server only (never in their DMs).
   with an image and on one with an embed; **Apps ▸ View Icons** on a message of someone with a
   banner and a server avatar, and `/server-icons`; `/create-friend-invite`, `/view-friend-invites`
   and `/revoke-friend-invites` (opening the link from the alt); `/tag-add`, then `/tag` (the tag
-  arrives as the user's own message). **Done when** each answers in the client as its row in
+  arrives as the user's own message); `/track`, `/album` and `/artist` while Spotify plays on
+  the account. **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
 
 - [S] **Convert Units in the real client.** Unit Converter answers **Apps ▸ Convert Units**
