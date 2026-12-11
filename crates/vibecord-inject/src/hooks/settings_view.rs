@@ -43,6 +43,7 @@ const QUERY_MAX_LEN: usize = 256;
 const SECTION_SPACER: &str = " ";
 const PLUGINS_HEADING: &str = "Plugins";
 const GRID_COLUMNS: usize = 2;
+const LISTING_THREAD: &str = "vibecord-listing";
 const INJECT_CACHE_KEY: &str = "vibecord/inject";
 const OPENER: &str = "xdg-open";
 const ARM_DECODE_BYTES: usize = 0x400;
@@ -510,6 +511,7 @@ static OPEN: Mutex<Option<String>> = Mutex::new(None);
 static LINKS_READY: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static REFRESH: AtomicUsize = AtomicUsize::new(0);
+static LISTING_REQUESTED: AtomicBool = AtomicBool::new(false);
 static PROVIDER_DATA: u8 = 1;
 
 pub fn install_kit(kit: ViewKit) {
@@ -940,6 +942,46 @@ pub fn listed<'a>(plugins: &'a [PluginView], query: &str) -> Vec<Listed<'a>> {
     shown.sort_by_cached_key(|listed| listed.plugin.name.to_lowercase());
 
     shown
+}
+
+pub fn searching() -> bool {
+    !QUERY.lock().trim().is_empty()
+}
+
+pub fn search_lists_vibecord() -> bool {
+    let query = QUERY.lock().clone();
+
+    if query.trim().is_empty() {
+        return true;
+    }
+
+    let found = PLUGINS
+        .lock()
+        .as_ref()
+        .map(|listing| !listed(&listing.plugins, &query).is_empty());
+
+    found.unwrap_or_else(|| {
+        list_in_background();
+        true
+    })
+}
+
+fn list_in_background() {
+    if LISTING_REQUESTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    let spawned = std::thread::Builder::new()
+        .name(LISTING_THREAD.into())
+        .spawn(|| {
+            plugins();
+            LISTING_REQUESTED.store(false, Ordering::Release);
+        });
+
+    if let Err(error) = spawned {
+        warn!(%error, "starting the plugin listing for the settings search failed");
+        LISTING_REQUESTED.store(false, Ordering::Release);
+    }
 }
 
 pub fn plugins_heading(plugins: &[PluginView], shown: usize, query: &str) -> String {

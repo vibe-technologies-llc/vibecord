@@ -10,14 +10,6 @@
   `Request::SetValue`. **Done when** every setting of
   every plugin can be changed on the vibecord page, the change lands in `config.toml`, takes
   effect in the running session, and shows after a relaunch.
-- [M] **The vibecord row in every search that finds a plugin.** The settings search filters
-  the vibecord page (`settings-search`, `.claude/rules/inject.md`), but Phoenix lists the
-  vibecord row in its results only when nothing matches or the Other section has a match, so
-  "cord" lists Account and other pages without it although plugins match. Find where the
-  sidebar decides a page is a search result (inside the function `settings-search` hooks, from
-  its search index at `UserSettings + 0x140` and the matcher closure it passes) and answer the
-  borrowed page as a result whenever `listed` finds a plugin for the query. **Done when**
-  typing a plugin's name that also matches Phoenix pages lists the vibecord row with them.
 - [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
   Equicord's AnonymiseFileNames does, drawn with Phoenix's own icon-button functions found from

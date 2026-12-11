@@ -1,5 +1,6 @@
 use std::{
     ffi::c_void,
+    panic::catch_unwind,
     sync::{
         OnceLock,
         atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering},
@@ -355,11 +356,18 @@ extern "C" fn visible_detour(filter: *const c_void, page: *const u8) -> bool {
         return original_visible(filter, page);
     }
 
-    let borrowed = choose_borrowed(&candidates, |candidate| original_visible(filter, candidate));
+    let searching = catch_unwind(settings_view::searching).unwrap_or(false);
+    let kept = borrowed_page().filter(|current| searching && candidates.contains(&Some(*current)));
+    let borrowed = kept
+        .or_else(|| choose_borrowed(&candidates, |candidate| original_visible(filter, candidate)));
 
     BORROWED.store(borrowed.map_or(NO_PAGE, u16::from), Ordering::Release);
 
-    borrowed == Some(page) || original_visible(filter, page)
+    if borrowed == Some(page) {
+        return catch_unwind(settings_view::search_lists_vibecord).unwrap_or(true);
+    }
+
+    original_visible(filter, page)
 }
 
 extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {

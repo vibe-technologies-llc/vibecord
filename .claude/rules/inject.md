@@ -203,9 +203,19 @@ assumed.
   A plugin matches when its name, id or description contains the query (case-insensitive) and
   then shows all its settings; a plugin matching only by settings (of any kind, so a plugin
   that is off can be found by them) shows just those. The first heading then reads `N plugins
-  match “q”` or `No plugins match “q”`. Phoenix lists the vibecord row in search results when
-  nothing else matches or when the Other section has a match (Log Out for "log"), but not when
-  other sections match and Other does not ("cord" lists Account and others without it).
+  match “q”` or `No plugins match “q”`.
+- **The row in search results.** Phoenix decides a page's row with the visibility closure
+  `settings-sidebar-entry` patches: `page_matches(&{results, query}, page) && shown(page)`,
+  where `page_matches` is true with no query, when one of the page's search terms is in the
+  engine's results, or, for a page without terms, when its title contains the query. A section
+  is drawn when one of its rows is. The detour answers the borrowed page with
+  `settings_view::search_lists_vibecord`: always with no query, and with one only when `listed`
+  finds a plugin in the cached list (fetched in the background the first time, the row showing
+  meanwhile). So "message" lists the row with Phoenix's pages and "billing" does not. While a
+  query is typed the borrowed page is kept as it was chosen without one, since the search hides
+  every candidate and choosing again would move a staff account's row to Phoenix Dev. The
+  closure that filters a selected page's own entries (Account Info and the like, `0xacfdc02` in
+  2.0.101321) looks up category keys such as `account_info_category` and is not involved.
 - The plugin list comes from the control socket (`Client::plugins`, 250 ms timeout), cached
   for two seconds so a change made on the `/vibecord` panel shows on the next render.
 - A click on a switch redraws the page by itself: Phoenix re-renders the `UserSettings` view
