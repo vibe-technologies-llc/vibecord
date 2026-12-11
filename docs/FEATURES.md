@@ -2,14 +2,18 @@
 
 ## In-client integration
 
-- [M] **Text settings on the vibecord page.** A plugin's view draws `bool`, `choice` and
+- [L] **Text settings on the vibecord page.** A plugin's view draws `bool`, `choice` and
   `integer` settings (`.claude/rules/inject.md`), but `text` settings (Message Logger's
   `deleted_marker`, ReviewDB's `service_url`, Music Rich Presence's `username`) are still edited
-  on the `/vibecord` panel. Add a text field built from Phoenix's own GPUI input, found with
-  `vibecord-xref` from a settings page that edits text (a profile's display name), with its
-  change handler sending `Request::SetValue` when editing ends. **Done when** every text setting
-  can be changed on the vibecord page, the change lands in `config.toml`, takes effect in the
-  running session and shows after a relaunch.
+  on the `/vibecord` panel. Phoenix's text input is `mana-gpui`'s `rich_text` editor
+  (`components/rich_text/state.rs` and `element.rs`) inside a `components/field.rs` field, and
+  unlike the switch row it is an entity: it must be created once per setting in the window's
+  context, kept across renders (the page today rebuilds everything from scratch buffers each
+  draw), focused, and read back. Find the editor's constructor and its change or blur event
+  from a settings field that edits text (a profile's display name, `profile_view::editor::fields`),
+  keep one entity per setting for the page's lifetime, and send `Request::SetValue` when editing
+  ends. **Done when** every text setting can be changed on the vibecord page, the change lands
+  in `config.toml`, takes effect in the running session and shows after a relaunch.
 - [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
   Equicord's AnonymiseFileNames does, drawn with Phoenix's own icon-button functions found from
