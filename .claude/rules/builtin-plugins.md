@@ -35,6 +35,7 @@ depends on in Discord's wire format:
 | Unindent (`unindent`) | off | `on_request` | In sent and edited message content, takes every fenced code block that has a newline after its opening fence, turns its tabs into four spaces and removes the spaces all its non-blank lines share. Received messages stay as written |
 | Normalize Message Links (`normalize-message-links`) | off | `on_request` | In sent and edited content, an `http(s)://` link whose host is one of the surface's `link_hosts.aliases` (PTB, Canary, `discordapp.com`) and whose path starts with `/channels/` gets `https://<link_hosts.canonical>` instead |
 | Silent Messages (`silent-messages`) | off | `on_request` | After Vencord's SilentMessageToggle, whose chat-bar button becomes the plugin's own switch: sets `SUPPRESS_NOTIFICATIONS` (`1 << 12`) in `flags` of every message send, keeping the other flags; with `in_direct_messages` off, only in channels `Session` knows to belong to a guild |
+| Reverse Image Search (`reverse-image-search`) | off | Apps ▸ Reverse Image Search | Lists every image of the message once (attachments typed `image/*` or named with an image extension, then embed `image` and `thumbnail` URLs) with a masked link per engine that is on (Google Lens, Yandex, SauceNAO and TinEye by default; Bing, IQDB and ImgOps behind their settings), the image URL percent-encoded into the engine's search URL. Stops before 3800 characters and counts the images left out; the engines' URLs are the plugin's own data |
 
 ## Conventions
 
@@ -46,7 +47,8 @@ depends on in Discord's wire format:
   `routes::is_telemetry`. A new shared route goes in
   `routes.rs`, not into a second plugin's constants.
 - Markdown helpers shared by plugins (code blocks with broken fences, subtext lines, readable
-  mentions) live in `markdown.rs`.
+  mentions) live in `markdown.rs`; `encoding::percent_encode` builds query values for links and
+  web fetches.
 - Body rewrites see only JSON requests. Phoenix sends messages with files as JSON after
   uploading them through upload URLs (`surface.md`); the `upload` doctor probe warns if it stops,
   since multipart sends would then skip every message plugin.

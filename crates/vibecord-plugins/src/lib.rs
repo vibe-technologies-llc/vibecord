@@ -1,5 +1,6 @@
 mod anonymise_file_names;
 mod clear_urls;
+mod encoding;
 mod experiments;
 mod fake_nitro;
 mod fake_profile_themes;
@@ -18,6 +19,7 @@ mod original_images;
 mod platform_spoof;
 mod read_all;
 mod relationship_notifier;
+mod reverse_image_search;
 mod routes;
 mod silent_messages;
 mod silent_typing;
@@ -40,9 +42,9 @@ pub use self::{
     no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
     original_images::OriginalImages, platform_spoof::PlatformSpoof, read_all::ReadAll,
-    relationship_notifier::RelationshipNotifier, silent_messages::SilentMessages,
-    silent_typing::SilentTyping, translate::Translate, unindent::Unindent,
-    unit_converter::UnitConverter, view_raw::ViewRaw,
+    relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
+    silent_messages::SilentMessages, silent_typing::SilentTyping, translate::Translate,
+    unindent::Unindent, unit_converter::UnitConverter, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -72,6 +74,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(Unindent),
         Box::new(NormalizeMessageLinks::new(surface)),
         Box::new(SilentMessages::default()),
+        Box::new(ReverseImageSearch::default()),
     ]
 }
 

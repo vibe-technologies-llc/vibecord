@@ -65,6 +65,11 @@ UI checks happen in the user's test server only (never in their DMs).
   application did not respond", a panel change lands in `config.toml`, and nothing for the
   vibecord application id reaches Discord.
 
+- [S] **Vencord parity commands in the real client.** Each is tested through its plugin hook
+  only. In the test channel, with each plugin on: **Apps ▸ Reverse Image Search** on a message
+  with an image and on one with an embed. **Done when** each answers in the client as its row in
+  `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
+
 - [S] **Convert Units in the real client.** Unit Converter answers **Apps ▸ Convert Units**
   (`.claude/rules/builtin-plugins.md`), tested on its parser and through the plugin hook only.
   In the test channel, post a message with imperial units (`5'11", 3 miles, 72°F, 16 fl oz`)

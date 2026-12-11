@@ -5,7 +5,7 @@ use vibecord_plugin_api::{
     Plugin, PluginMeta, PluginSettings, SettingKind, SettingSpec,
 };
 
-use crate::markdown;
+use crate::{encoding::percent_encode, markdown};
 
 const TRANSLATE: &str = "Translate";
 const TARGET: &str = "target_language";
@@ -61,20 +61,6 @@ fn is_language_code(code: &str) -> bool {
         && code
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-}
-
-fn percent_encode(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len() * 3);
-
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-
-    encoded
 }
 
 fn request_url(service: &str, target: &str, text: &str) -> String {
