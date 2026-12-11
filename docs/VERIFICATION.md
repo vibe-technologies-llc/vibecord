@@ -310,6 +310,14 @@ UI checks happen in the user's test server only (never in their DMs).
   the other link opens in the browser, and a message link click is confirmed to reach the
   opener (if it does not, find the path it takes and record it in `inject.md`).
 
+- [S] **Always Trust on a real masked link.** The `link-trust` hook installs on 2.0.101321
+  (`vibecord hooks` shows it on at the trust check, and Phoenix boots with it), but no masked
+  link has been clicked with it in place. In the test channel, post `[docs](https://example.org)`
+  and click it with Always Trust off, then on (the switch on the vibecord page takes effect
+  within two seconds). **Done when** the warning shows with the plugin off and the link opens
+  straight away with it on; if the warning still shows, find what else `getOnClick`
+  (`ops-chat/src/masked_links.rs`) consults and record it in `inject.md`.
+
 - [S] **The vibecord settings row on a staff account.** With staff experiments on, Phoenix shows
   Phoenix Dev with its own body, so vibecord must borrow Party Mode instead
   (`.claude/rules/inject.md`). On the user's laptop, launch through vibecord and open settings.

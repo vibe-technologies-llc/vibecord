@@ -63,12 +63,23 @@
   existing item or provider rather than extend an enum, and prefer string anchors over byte
   patterns. **Done when** each running plugin's message commands appear at the top level of the
   menu and run, and `vibecord hooks` shows the hook on.
-- [M] **Skip the link and pin confirmations.** After Equicord's AlwaysTrust and
-  BypassPinPrompt. Phoenix asks before following a masked link
-  (`MASKED_LINK_ALERT_V2_WARNING_WEBSITE`) and before pinning (`PIN_MESSAGE_BODY`). Hook the
-  decision to show each prompt, found from those keys, and take the confirm path directly,
-  each behind its own setting. **Done when** a masked link opens and a message pins without a
-  prompt, and turning the setting off brings the prompt back.
+- [M] **Skip the pin confirmation.** After Vencord's BypassPinPrompt, as a plugin of its own
+  like Always Trust (`link-trust`). Phoenix's **Pin Message** opens `PinMessageDialog`
+  (`discord-desktop-chat/src/chat/dialogs/pin_message.rs`): the action handler at `0xf8f87fd`
+  in 2.0.101321 builds the texts (`PIN_MESSAGE_BODY`) and opens the modal, and
+  `pin_message_shared.rs` (`0xf8fa7fc`, called by the dialog's confirm closure with a `bool`
+  from its state) either goes straight to `0xf8fac15` or takes a longer path. Which branch pins,
+  and whether that `bool` is "pin rather than unpin" or "already confirmed", has to be read in
+  a live trace (temporary `eprintln!` markers in a pass-through detour on both), since pinning
+  needs a channel where the user may pin. Then hook the handler that opens the dialog and
+  take the confirm path directly while the plugin is on. **Done when** a message pins without
+  a prompt with the plugin on, the prompt is back with it off, and `vibecord hooks` shows the
+  hook on.
+- [S] **Always Trust's download warning.** Vencord's AlwaysTrust also skips the suspicious
+  file warning, which Phoenix has as `link_warnings::SuspiciousDownloadDialog`. Find the
+  decision to show it and give Always Trust `links` and `files` settings (both on by default,
+  so configs without them keep today's behaviour). **Done when** a download Phoenix flags
+  opens without the dialog while `files` is on.
 - [L] **GPUI theming and message decorations.** The vibecord page shows a hook can run inside
   a render path and build native elements (`hooks/settings_view.rs`). Draw decorations the wire
   cannot express and read Discord's design tokens, confirming each struct layout live before

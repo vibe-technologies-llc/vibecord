@@ -1,3 +1,4 @@
+mod always_trust;
 mod anonymise_file_names;
 mod auto_dnd_while_playing;
 mod automod_context;
@@ -87,11 +88,12 @@ use vibecord_plugin_api::Plugin;
 use vibecord_surface::Surface;
 
 pub use self::{
-    anonymise_file_names::AnonymiseFileNames, auto_dnd_while_playing::AutoDndWhilePlaying,
-    automod_context::AutomodContext, better_sessions::BetterSessions, blur_nsfw::BlurNsfw,
-    clear_urls::ClearUrls, copy_emoji_markdown::CopyEmojiMarkdown, copy_user_urls::CopyUserUrls,
-    custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow, edit_users::EditUsers,
-    experiments::Experiments, expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
+    always_trust::AlwaysTrust, anonymise_file_names::AnonymiseFileNames,
+    auto_dnd_while_playing::AutoDndWhilePlaying, automod_context::AutomodContext,
+    better_sessions::BetterSessions, blur_nsfw::BlurNsfw, clear_urls::ClearUrls,
+    copy_emoji_markdown::CopyEmojiMarkdown, copy_user_urls::CopyUserUrls, custom_idle::CustomIdle,
+    custom_rpc::CustomRpc, dearrow::Dearrow, edit_users::EditUsers, experiments::Experiments,
+    expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
     fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
     greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
@@ -189,6 +191,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ValidReply::default()),
         Box::new(ValidUser::default()),
         Box::new(Usrbg::new(surface)),
+        Box::new(AlwaysTrust),
     ]
 }
 

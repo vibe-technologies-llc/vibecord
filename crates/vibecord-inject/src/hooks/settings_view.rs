@@ -24,6 +24,7 @@ use super::{
     page_model::{
         self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, PageLink, SETTINGS_ARGUMENT,
     },
+    plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -970,6 +971,9 @@ fn fetch_listing() -> Option<Listing> {
         .plugins()
         .inspect_err(|error| warn!(%error, "listing plugins for the vibecord page failed"))
         .ok()?;
+
+    plugin_switches::learn(&plugins);
+
     let about = client
         .about()
         .inspect_err(|error| warn!(%error, "asking the control socket about vibecord failed"))
@@ -1041,6 +1045,8 @@ fn set_enabled(index: usize, enabled: bool) {
 }
 
 fn replace_plugin(view: PluginView) {
+    plugin_switches::learn_one(&view);
+
     if let Some(slot) = PLUGINS.lock().as_mut().and_then(|listing| {
         listing
             .plugins

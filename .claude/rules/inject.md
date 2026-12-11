@@ -244,6 +244,29 @@ reads, so a detour always returns what the original returned; returning without 
 crashed Phoenix. The replacement lives
 until the original returns, which is enough because the opener copies what it spawns.
 
+## Plugin switches in hooks (`hooks/plugin_switches.rs`)
+
+A hook that acts only while a plugin is on (a plugin with no wire hooks, such as Always Trust)
+asks `plugin_switches::is_on(id)`, which never blocks: it answers from the last list of
+running plugins (on and not faulted) and, when that is older than two seconds, refreshes it on
+a background thread through the control socket. The settings page feeds it too: every listing
+it fetches and every plugin its switches change, so a click on the page applies at once. Before
+the first answer arrives, every plugin counts as off, and a failed refresh keeps the last list.
+
+## Trusting every link (`hooks/link_trust.rs`)
+
+Phoenix's masked-link handling (`ops-chat/src/masked_links.rs`, web's `getOnClick`) opens a
+link directly when `is_trusted_domain(store, url, len) -> bool` says its host is in the user's
+trusted list (the `libdiscord.masked_link.trusted` setting), and otherwise returns the variant
+that shows the warning. `link-trust` finds that check from the key: the key string, the
+setting descriptor word pointing at it, the list getter whose `lea rsi, [descriptor]` sits
+within its first 0x20 bytes, then the one function near it with the prologue
+`41 56 53 48 83 ec ? 48 89 d3 49 89 f6 48 89 fe 48 8d 7c 24 ? e8` whose call goes to that
+getter (one match in the whole 2.0.101321 binary, `0x14b8ce7e`). The sibling `0x14b8cc68` checks
+non-web schemes against another list and is left alone. The check is pure (it reads the list,
+looks the host up and drops both), so while Always Trust is on the detour returns `true`
+without calling it; otherwise it calls the original. The RPC link handler asks the same check.
+
 ## What a real hook attaches to
 
 Two facts from the earlier live runs steer the targets:
