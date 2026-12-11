@@ -18,6 +18,7 @@ mod markdown;
 mod media_links;
 mod message_logger;
 mod message_tags;
+mod more_kaomoji;
 mod no_blocked_messages;
 mod no_profile_themes;
 mod no_reply_mention;
@@ -60,7 +61,7 @@ pub use self::{
     friend_invites::FriendInvites, friends_since::FriendsSince, hide_attachments::HideAttachments,
     hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
     ignore_activities::IgnoreActivities, media_links::MediaLinks, message_logger::MessageLogger,
-    message_tags::MessageTags, no_blocked_messages::NoBlockedMessages,
+    message_tags::MessageTags, more_kaomoji::MoreKaomoji, no_blocked_messages::NoBlockedMessages,
     no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
     original_images::OriginalImages, pause_invites_forever::PauseInvitesForever,
@@ -120,6 +121,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(FriendsSince),
         Box::new(ReviewDb::default()),
         Box::new(WhoReacted),
+        Box::new(MoreKaomoji),
     ]
 }
 
