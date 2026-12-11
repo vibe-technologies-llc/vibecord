@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::{
+    autostart::{self, AutostartError},
     launch::{self, LaunchError},
     paths::{Paths, SHIM_FILE},
 };
@@ -51,6 +52,8 @@ pub enum InstallError {
         #[source]
         source: io::Error,
     },
+    #[error(transparent)]
+    Autostart(#[from] AutostartError),
     #[error("removing {path} failed")]
     Remove {
         path: PathBuf,
@@ -64,6 +67,19 @@ pub struct Installed {
     pub binary: PathBuf,
     pub shim: PathBuf,
     pub entry: PathBuf,
+    pub autostart: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Uninstalled {
+    pub removed: Vec<PathBuf>,
+    pub restored: Option<PathBuf>,
+}
+
+impl Uninstalled {
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.restored.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,10 +187,23 @@ fn write_replacing(path: &Path, contents: &str) -> Result<(), InstallError> {
     fs::rename(&staging, path).map_err(failed)
 }
 
+pub fn installed_binary(paths: &Paths) -> Option<PathBuf> {
+    let binary = paths.install_directory.join(BINARY_FILE);
+
+    matches!(
+        entry_state(&paths.desktop_entry, &binary),
+        Ok(EntryState::Managed {
+            binary_present: true
+        })
+    )
+    .then_some(binary)
+}
+
 pub fn install_from(
     source_binary: &Path,
     install_directory: &Path,
     entry: &Path,
+    autostart_entry: &Path,
 ) -> Result<Installed, InstallError> {
     let source_shim = source_binary.with_file_name(SHIM_FILE);
 
@@ -206,17 +235,26 @@ pub fn install_from(
 
     write_replacing(entry, &desktop_entry(&binary))?;
 
+    let autostart =
+        autostart::take_over(autostart_entry, &binary)?.then(|| autostart_entry.to_owned());
+
     Ok(Installed {
         binary,
         shim,
         entry: entry.to_owned(),
+        autostart,
     })
 }
 
 pub fn install(paths: &Paths) -> Result<Installed, InstallError> {
     let source = std::env::current_exe().map_err(InstallError::CurrentExecutable)?;
 
-    install_from(&source, &paths.install_directory, &paths.desktop_entry)
+    install_from(
+        &source,
+        &paths.install_directory,
+        &paths.desktop_entry,
+        &paths.autostart_entry,
+    )
 }
 
 fn remove_if_present(path: &Path) -> Result<bool, InstallError> {
@@ -233,9 +271,12 @@ fn remove_if_present(path: &Path) -> Result<bool, InstallError> {
 pub fn uninstall_from(
     install_directory: &Path,
     entry: &Path,
-) -> Result<Vec<PathBuf>, InstallError> {
+    autostart_entry: &Path,
+) -> Result<Uninstalled, InstallError> {
     let binary = install_directory.join(BINARY_FILE);
     let mut removed = Vec::new();
+
+    let restored = autostart::give_back(autostart_entry)?.then(|| autostart_entry.to_owned());
 
     if matches!(entry_state(entry, &binary)?, EntryState::Managed { .. })
         && remove_if_present(entry)?
@@ -251,11 +292,15 @@ pub fn uninstall_from(
 
     let _ = fs::remove_dir(install_directory);
 
-    Ok(removed)
+    Ok(Uninstalled { removed, restored })
 }
 
-pub fn uninstall(paths: &Paths) -> Result<Vec<PathBuf>, InstallError> {
-    uninstall_from(&paths.install_directory, &paths.desktop_entry)
+pub fn uninstall(paths: &Paths) -> Result<Uninstalled, InstallError> {
+    uninstall_from(
+        &paths.install_directory,
+        &paths.desktop_entry,
+        &paths.autostart_entry,
+    )
 }
 
 #[cfg(test)]
@@ -325,11 +370,22 @@ mod tests {
         let source = scratch.build(FINGERPRINT_TAG);
         let install_directory = scratch.0.join("data/vibecord/bin");
         let entry = scratch.0.join("share/applications/discord.desktop");
+        let autostart = scratch.0.join("config/autostart/discord.desktop");
+        let phoenix_entry = "[Desktop Entry]\nExec=/usr/share/discord/discord\n";
 
-        let installed = install_from(&source, &install_directory, &entry).unwrap();
+        fs::create_dir_all(autostart.parent().unwrap()).unwrap();
+        fs::write(&autostart, phoenix_entry).unwrap();
+
+        let installed = install_from(&source, &install_directory, &entry, &autostart).unwrap();
 
         assert_eq!(fs::read(&installed.binary).unwrap(), b"\x7fELF vibecord");
         assert!(installed.shim.is_file());
+        assert_eq!(installed.autostart.as_deref(), Some(autostart.as_path()));
+        assert!(
+            fs::read_to_string(&autostart)
+                .unwrap()
+                .contains("vibecord/bin/vibecord\" run\n")
+        );
         assert_eq!(
             entry_state(&entry, &installed.binary).unwrap(),
             EntryState::Managed {
@@ -337,13 +393,16 @@ mod tests {
             }
         );
 
-        let again = install_from(&source, &install_directory, &entry).unwrap();
+        let again = install_from(&source, &install_directory, &entry, &autostart).unwrap();
 
-        assert_eq!(again, installed);
+        assert_eq!(again.autostart, None);
+        assert_eq!(again.binary, installed.binary);
 
-        let removed = uninstall_from(&install_directory, &entry).unwrap();
+        let uninstalled = uninstall_from(&install_directory, &entry, &autostart).unwrap();
 
-        assert_eq!(removed.len(), 3);
+        assert_eq!(uninstalled.removed.len(), 3);
+        assert_eq!(uninstalled.restored.as_deref(), Some(autostart.as_path()));
+        assert_eq!(fs::read_to_string(&autostart).unwrap(), phoenix_entry);
         assert!(!entry.exists());
         assert!(!install_directory.exists());
     }
@@ -359,12 +418,17 @@ mod tests {
         fs::write(&entry, "[Desktop Entry]\nExec=/usr/bin/discord\n").unwrap();
 
         assert!(matches!(
-            install_from(&source, &install_directory, &entry),
+            install_from(
+                &source,
+                &install_directory,
+                &entry,
+                &scratch.0.join("a.desktop")
+            ),
             Err(InstallError::ForeignEntry { .. })
         ));
         assert!(!install_directory.exists());
 
-        uninstall_from(&install_directory, &entry).unwrap();
+        uninstall_from(&install_directory, &entry, &scratch.0.join("a.desktop")).unwrap();
 
         assert!(entry.is_file());
     }
@@ -379,7 +443,8 @@ mod tests {
             install_from(
                 &source,
                 &scratch.0.join("bin"),
-                &scratch.0.join("e.desktop")
+                &scratch.0.join("e.desktop"),
+                &scratch.0.join("a.desktop")
             ),
             Err(InstallError::Shim(LaunchError::StaleShim { .. }))
         ));

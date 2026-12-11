@@ -20,7 +20,8 @@ exits with Phoenix's own exit code.
 
 Config at `<config dir>/vibecord/config.toml`; data under `<local data dir>/vibecord/`:
 `authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`, `plugins/<id>.json`
-for each plugin's saved document, and `bin/` for the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`. The control
+for each plugin's saved document, and `bin/` for the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`;
+Phoenix's own start-at-login entry is `<config dir>/autostart/discord.desktop`. The control
 socket is `$XDG_RUNTIME_DIR/vibecord/control.sock`, or `control.sock` in the data directory when
 the platform has no runtime directory. The shim is `libvibecord_shim.so` next to the running `vibecord` binary unless `VIBECORD_SHIM` names it, which
 is why `cargo build --workspace`, not `-p vibecord`, is the build.
@@ -63,6 +64,9 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    `VIBECORD_INJECT_STATUS` only when injecting. `kill_on_drop`.
    When injecting, a task waits up to 90 s for the client's status report and logs how many
    hooks installed, a warning per hook that did not, or a warning that no report came.
+   When vibecord is installed (`install::installed_binary`), a task points Phoenix's
+   start-at-login entry at the installed copy every 2 s while Phoenix runs, and once more after
+   it exits (see below); at the first failure it warns and stops trying.
 8. Wait: Phoenix exiting ends the run; the proxy task ending kills Phoenix (`ProxyStopped`), since
    a client without its proxy would fail every request; `SIGTERM` is forwarded to Phoenix;
    `SIGINT` only logs, because the terminal already delivered it to Phoenix's process group.
@@ -84,3 +88,19 @@ is quoted and escaped per the Desktop Entry spec (`exec_argument`). It carries
 without it, and `uninstall` removes the entry only when it has it, plus the two installed files.
 Running `install` again after a rebuild updates the copy; the `menu-entry` doctor probe fails
 when the entry points at a copy that is gone.
+
+## Start at login (`autostart.rs`)
+
+Phoenix 2.0.101321's System page switch "Automatically open Discord when your computer starts
+up" writes `~/.config/autostart/discord.desktop` with `Exec=/usr/share/discord/discord` (the
+distribution's launcher, worked out at runtime, not a string in the binary) and no arguments,
+deletes it when turned off, and **writes it again about six seconds into every launch** while
+the switch is on. So editing it once at `install` would be undone at the next start. Instead
+`install` and every launch through an installed vibecord replace its `Exec` with
+`"<bin>/vibecord" run` (plus `-- <args>` when Phoenix's line had any) and keep Phoenix's line in
+`X-Vibecord-Original-Exec`; an entry that already has that key is left alone, so the 2 s poll
+writes only after Phoenix has rewritten the file. Phoenix's switch still reads on with the
+entry redirected, and turning it off still deletes it. `uninstall` puts the original `Exec`
+back and drops the key, leaving the file as Phoenix wrote it. The `autostart` doctor probe
+reports which state the entry is in and warns when another `.desktop` in that directory starts
+a `discord` program, which would mean Phoenix changed the file name.

@@ -36,7 +36,7 @@ for now.
 
 | Crate | Role |
 | --- | --- |
-| `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`, `hooks`, `install`, `uninstall`): config and its panel writer, install discovery, trust bundle, launch loop, the menu entry that starts Discord through vibecord |
+| `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`, `hooks`, `install`, `uninstall`): config and its panel writer, install discovery, trust bundle, launch loop, the menu and start-at-login entries that start Discord through vibecord |
 | `vibecord-surface` | Every Phoenix-specific fact (hosts, gateway query names, compressions) as overridable data |
 | `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (on by default) |
 | `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost`, the vibecord application (`app/`), the control socket server (`control.rs`) |

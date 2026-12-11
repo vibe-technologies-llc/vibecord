@@ -1,3 +1,4 @@
+mod autostart;
 mod config;
 mod doctor;
 mod effects;
@@ -185,6 +186,7 @@ async fn main() -> ExitCode {
             println!("control       {}", paths.control_socket.display());
             println!("installed     {}", paths.install_directory.display());
             println!("menu entry    {}", paths.desktop_entry.display());
+            println!("autostart     {}", paths.autostart_entry.display());
             ExitCode::SUCCESS
         }
         Command::Hooks => print_hooks(&paths),
@@ -193,21 +195,27 @@ async fn main() -> ExitCode {
                 println!("installed     {}", installed.binary.display());
                 println!("              {}", installed.shim.display());
                 println!("menu entry    {}", installed.entry.display());
+                if let Some(autostart) = &installed.autostart {
+                    println!("autostart     {}", autostart.display());
+                }
                 println!(
-                    "\nDiscord's menu entry and discord:// links now start Discord through vibecord. Run `vibecord install` again after rebuilding to update the installed copy."
+                    "\nDiscord's menu entry, discord:// links and Discord's own start-at-login entry now start Discord through vibecord. Run `vibecord install` again after rebuilding to update the installed copy."
                 );
                 ExitCode::SUCCESS
             }
             Err(error) => report(&error),
         },
         Command::Uninstall => match install::uninstall(&paths) {
-            Ok(removed) if removed.is_empty() => {
+            Ok(uninstalled) if uninstalled.is_empty() => {
                 println!("Nothing to remove; vibecord is not installed.");
                 ExitCode::SUCCESS
             }
-            Ok(removed) => {
-                for path in removed {
+            Ok(uninstalled) => {
+                for path in uninstalled.removed {
                     println!("removed       {}", path.display());
+                }
+                if let Some(path) = uninstalled.restored {
+                    println!("restored      {}", path.display());
                 }
                 ExitCode::SUCCESS
             }

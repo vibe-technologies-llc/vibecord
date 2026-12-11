@@ -26,8 +26,9 @@ use vibecord_surface::{
 };
 
 use crate::{
+    autostart,
     config::{Config, ConfigError},
-    effects,
+    effects, install,
     paths::Paths,
     phoenix::{self, LocateError},
     settings_file::ConfigFileSettings,
@@ -41,6 +42,7 @@ const FINGERPRINT_END: u8 = b';';
 const STATUS_POLL: Duration = Duration::from_millis(500);
 const STATUS_WAIT: Duration = Duration::from_secs(90);
 const SERVING_TIMEOUT: Duration = Duration::from_millis(250);
+const AUTOSTART_POLL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -158,6 +160,26 @@ async fn report_hooks(status: PathBuf) {
             detail = %hook.detail,
             "an in-client hook did not install; `vibecord hooks` lists them all"
         );
+    }
+}
+
+fn point_autostart_at(entry: &Path, binary: &Path) -> bool {
+    match autostart::take_over(entry, binary) {
+        Ok(true) => {
+            info!(entry = %entry.display(), "Discord's start-at-login entry now starts it through vibecord");
+            true
+        }
+        Ok(false) => true,
+        Err(error) => {
+            warn!(error = %report_chain(&error), "Discord's start-at-login entry could not be pointed at vibecord");
+            false
+        }
+    }
+}
+
+async fn keep_autostart(entry: PathBuf, binary: PathBuf) {
+    while point_autostart_at(&entry, &binary) {
+        tokio::time::sleep(AUTOSTART_POLL).await;
     }
 }
 
@@ -337,7 +359,20 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         tokio::spawn(report_hooks(paths.inject_status.clone()));
     }
 
+    let installed = install::installed_binary(paths);
+    let autostart_task = installed
+        .clone()
+        .map(|binary| tokio::spawn(keep_autostart(paths.autostart_entry.clone(), binary)));
+
     let outcome = supervise(&mut child, &mut proxy_task).await;
+
+    if let Some(task) = autostart_task {
+        task.abort();
+    }
+
+    if let Some(binary) = &installed {
+        point_autostart_at(&paths.autostart_entry, binary);
+    }
 
     if let Some(control) = &control_path {
         let _ = std::fs::remove_file(control);

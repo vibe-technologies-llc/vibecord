@@ -106,6 +106,15 @@ UI checks happen in the user's test server only (never in their DMs).
   needs the live shape. Anything Phoenix needed that the fake upstream did not goes into
   `app.md`.
 
+## Launching
+
+- [S] **Starting at login through vibecord.** With the installed copy, Phoenix's start-at-login
+  entry was seen pointed at vibecord within a second of Phoenix rewriting it, the switch still
+  read on, and turning it off deleted the file (`.claude/rules/launch.md`). Logging in with it on
+  has not been tried. Turn the switch on in a run through the installed vibecord, log out and in.
+  **Done when** Discord comes up with `vibecord hooks` reporting that launch, and `vibecord
+  uninstall` (then `vibecord install` again) leaves Phoenix's line back in the file.
+
 ## In-client injection
 
 - [S] **OpenInApp on a real link.** The `open-link` hook installs on 2.0.101321 (`vibecord

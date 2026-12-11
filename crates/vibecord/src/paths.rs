@@ -4,6 +4,7 @@ const APP_DIRECTORY: &str = "vibecord";
 pub const SHIM_FILE: &str = "libvibecord_shim.so";
 const INSTALL_DIRECTORY: &str = "bin";
 const APPLICATIONS_DIRECTORY: &str = "applications";
+const AUTOSTART_DIRECTORY: &str = "autostart";
 const DESKTOP_ENTRY_FILE: &str = "discord.desktop";
 const CONTROL_SOCKET_FILE: &str = "control.sock";
 const PLUGIN_STATE_DIRECTORY: &str = "plugins";
@@ -34,13 +35,16 @@ pub struct Paths {
     pub plugin_state: PathBuf,
     pub install_directory: PathBuf,
     pub desktop_entry: PathBuf,
+    pub autostart_entry: PathBuf,
 }
 
 impl Paths {
     pub fn discover() -> Result<Self, PathsError> {
-        let config_directory = dirs::config_dir()
-            .ok_or(PathsError::NoConfigDirectory)?
-            .join(APP_DIRECTORY);
+        let config_home = dirs::config_dir().ok_or(PathsError::NoConfigDirectory)?;
+        let config_directory = config_home.join(APP_DIRECTORY);
+        let autostart_entry = config_home
+            .join(AUTOSTART_DIRECTORY)
+            .join(DESKTOP_ENTRY_FILE);
         let data_directory = dirs::data_local_dir()
             .ok_or(PathsError::NoDataDirectory)?
             .join(APP_DIRECTORY);
@@ -73,6 +77,7 @@ impl Paths {
             plugin_state: data_directory.join(PLUGIN_STATE_DIRECTORY),
             install_directory: data_directory.join(INSTALL_DIRECTORY),
             desktop_entry,
+            autostart_entry,
             data_directory,
             shim,
         })

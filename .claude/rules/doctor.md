@@ -7,8 +7,8 @@ paths:
 
 Every compatibility assumption vibecord makes about Phoenix has a probe here, so an update that
 breaks one is named instead of surfacing as a silent failure. `doctor` never launches or touches
-the running client; it reads the config, the install, the client binary and vibecord's own
-menu entry on disk.
+the running client; it reads the config, the install, the client binary, vibecord's own
+menu entry and Discord's start-at-login entry on disk.
 
 Each probe yields a `Finding` with a `Verdict`: `Pass`, `Warn` (vibecord still runs but something
 degrades, such as a gateway relayed without plugins) or `Fail` (a launch cannot work). Any `Fail`
@@ -32,6 +32,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields HideQuests answers; warns that quests may show otherwise |
 | `ansi` | It carries the `ansi-red` theme colour that draws MessageLogger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |
 | `menu-entry` | The `discord.desktop` that `vibecord install` writes: passes when absent or when it points at an installed copy that exists, fails when that copy is gone, warns when a file vibecord did not write holds the name |
+| `autostart` | Phoenix's start-at-login entry (`launch.md`): passes when absent, when it starts the installed vibecord, or when vibecord is not installed; warns when it starts Discord without an installed vibecord (until the next launch), when it points at a vibecord copy that is gone, or when another `.desktop` in the autostart directory starts a `discord` program |
 | `inject`, `hook` | With `[inject]` on: the last launch's status report, and one warning per hook that did not install |
 
 Binary probes stream the file in chunks and look for byte needles, carrying the overlap so a needle

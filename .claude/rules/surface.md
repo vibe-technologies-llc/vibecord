@@ -70,6 +70,9 @@ name constraints.
   `/quests/preview`, and per-quest `/quests/{id}/enroll`, `/video-progress`, `/console/stop`,
   `/claim-reward`; gateway `QUESTS_USER_STATUS_UPDATE`, `QUESTS_USER_COMPLETION_UPDATE`,
   `QUEST_PREVIEW_UPDATE`. HideQuests answers all of them; the `quests` doctor probe watches them.
+- The start-at-login switch writes `~/.config/autostart/discord.desktop` pointing at the
+  distribution's launcher and rewrites it at every launch while on (`launch.md`); the
+  `autostart` doctor probe watches the file name.
 - Install layout: `phoenix-<version>/{Discord, discord-packaging.json, bin/discord-phoenix, lib/discord-phoenix/}`.
   `discord-packaging.json` names the launcher in `runtime_executable`; `phoenix.rs` prefers it and falls back to
   `Discord` then `bin/discord-phoenix`. The newest version directory wins, compared numerically.

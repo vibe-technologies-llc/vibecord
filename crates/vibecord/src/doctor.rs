@@ -1,5 +1,5 @@
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{self, Read},
     path::Path,
 };
@@ -9,6 +9,7 @@ use vibecord_inject::{FINGERPRINT_TAG, InjectReport};
 use vibecord_surface::Surface;
 
 use crate::{
+    autostart::{self, AutostartState},
     config::Config,
     install::{self, EntryState},
     launch,
@@ -450,8 +451,83 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
 
     probe_inject(&config, paths, &mut findings);
     findings.push(menu_entry_finding(paths));
+    findings.push(autostart_finding(paths));
 
     findings
+}
+
+fn other_discord_entries(entry: &Path) -> Vec<String> {
+    let Some(directory) = entry.parent() else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+
+    entries
+        .filter_map(Result::ok)
+        .map(|found| found.path())
+        .filter(|path| path != entry && path.extension().is_some_and(|ext| ext == "desktop"))
+        .filter(|path| {
+            fs::read_to_string(path).is_ok_and(|contents| autostart::starts_discord(&contents))
+        })
+        .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+        .collect()
+}
+
+fn autostart_finding(paths: &Paths) -> Finding {
+    let entry = &paths.autostart_entry;
+    let shown = entry.display();
+    let others = other_discord_entries(entry);
+
+    if !others.is_empty() {
+        return Finding::new(
+            "autostart",
+            Verdict::Warn,
+            format!(
+                "{} in {} start Discord at login, but vibecord only takes over {shown}, the name Phoenix 2.0.101321 writes",
+                others.join(", "),
+                entry.parent().unwrap_or(entry).display()
+            ),
+        );
+    }
+
+    let installed = install::installed_binary(paths).is_some();
+
+    match (autostart::state(entry), installed) {
+        (Ok(AutostartState::Missing), _) => Finding::new(
+            "autostart",
+            Verdict::Pass,
+            "Discord is not set to start at login",
+        ),
+        (Ok(AutostartState::ThroughVibecord { .. }), true) => Finding::new(
+            "autostart",
+            Verdict::Pass,
+            format!("{shown} starts Discord through vibecord at login"),
+        ),
+        (Ok(AutostartState::ThroughVibecord { .. }), false) => Finding::new(
+            "autostart",
+            Verdict::Warn,
+            format!(
+                "{shown} starts Discord through a vibecord copy that is gone; run `vibecord install` again"
+            ),
+        ),
+        (Ok(AutostartState::Direct { .. }), true) => Finding::new(
+            "autostart",
+            Verdict::Warn,
+            format!(
+                "{shown} starts Discord without vibecord; the next launch through vibecord points it at vibecord"
+            ),
+        ),
+        (Ok(AutostartState::Direct { .. }), false) => Finding::new(
+            "autostart",
+            Verdict::Pass,
+            format!(
+                "{shown} starts Discord without vibecord; `vibecord install` makes it start through vibecord"
+            ),
+        ),
+        (Err(error), _) => Finding::new("autostart", Verdict::Warn, format!("{error}")),
+    }
 }
 
 fn menu_entry_finding(paths: &Paths) -> Finding {

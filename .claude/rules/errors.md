@@ -1,7 +1,7 @@
 # Errors
 
 - Errors are enums derived with `thiserror`, one per module that can fail: `PathsError`,
-  `ConfigError`, `LocateError`, `TrustError`, `LaunchError`, `InstallError` in the CLI; `AuthorityError` and
+  `ConfigError`, `LocateError`, `TrustError`, `LaunchError`, `InstallError`, `AutostartError` in the CLI; `AuthorityError` and
   `ProxyError` in the proxy; `HookError`, `PatternError`, `ImageError` in the hook engine;
   `SurfaceError`, `HostPatternError`, `SettingsError` in the data crates.
 - One variant per failure, named for what went wrong and carrying typed data:
