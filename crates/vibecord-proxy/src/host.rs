@@ -329,9 +329,12 @@ impl PluginHost {
         let session = self.session.read();
         let context = HookContext::new(&session);
 
-        slot.call("on_message_command", None, |plugin| {
+        let reply = slot.call("on_message_command", None, |plugin| {
             Some(plugin.on_message_command(context, invocation))
-        })
+        });
+
+        drop(session);
+        self.passed_on(plugin, reply)
     }
 
     pub fn run_chat_command(
@@ -343,9 +346,12 @@ impl PluginHost {
         let session = self.session.read();
         let context = HookContext::new(&session);
 
-        slot.call("on_chat_command", None, |plugin| {
+        let reply = slot.call("on_chat_command", None, |plugin| {
             Some(plugin.on_chat_command(context, invocation))
-        })
+        });
+
+        drop(session);
+        self.passed_on(plugin, reply)
     }
 
     pub fn route_background_work(&self, route: mpsc::Sender<BackgroundWork>) -> bool {
@@ -359,9 +365,12 @@ impl PluginHost {
         let session = self.session.read();
         let context = HookContext::new(&session);
 
-        slot.call("on_background_fetched", Vec::new(), |plugin| {
+        let dispatches = slot.call("on_background_fetched", Vec::new(), |plugin| {
             plugin.on_background_fetched(context, fetched)
-        })
+        });
+
+        drop(session);
+        self.pass_after(plugin, dispatches)
     }
 
     pub fn run_fetched(
@@ -374,9 +383,12 @@ impl PluginHost {
         let session = self.session.read();
         let context = HookContext::new(&session);
 
-        slot.call("on_fetched", None, |plugin| {
+        let reply = slot.call("on_fetched", None, |plugin| {
             Some(plugin.on_fetched(context, invocation, fetched))
-        })
+        });
+
+        drop(session);
+        self.passed_on(plugin, reply)
     }
 
     fn wanting<'a>(
@@ -387,6 +399,74 @@ impl PluginHost {
         self.slots
             .iter()
             .filter(move |slot| slot.is_active() && slot.call(hook, false, |plugin| wants(plugin)))
+    }
+
+    fn chain<'a>(
+        slots: impl Iterator<Item = &'a Slot>,
+        mut events: Vec<Dispatch>,
+        context: HookContext<'_>,
+    ) -> Vec<Dispatch> {
+        for slot in slots {
+            let mut next = Vec::with_capacity(events.len());
+
+            for mut event in events {
+                if !slot.call("wants_dispatch", false, |plugin| {
+                    plugin.wants_dispatch(&event.name)
+                }) {
+                    next.push(event);
+                    continue;
+                }
+
+                match slot.call("on_dispatch", DispatchFlow::Forward, |plugin| {
+                    plugin.on_dispatch(context, &mut event)
+                }) {
+                    DispatchFlow::Forward => next.push(event),
+                    DispatchFlow::Drop => {}
+                    DispatchFlow::Replace(replacements) => next.extend(replacements),
+                }
+            }
+
+            events = next;
+        }
+
+        events
+    }
+
+    pub fn pass_on(&self, producer: &str, events: Vec<Dispatch>) -> Vec<Dispatch> {
+        if events.is_empty() {
+            return events;
+        }
+
+        let session = self.session.read();
+        let others = self
+            .slots
+            .iter()
+            .filter(|slot| slot.meta.id != producer && slot.is_active());
+
+        Self::chain(others, events, HookContext::new(&session))
+    }
+
+    pub fn pass_after(&self, producer: &str, events: Vec<Dispatch>) -> Vec<Dispatch> {
+        if events.is_empty() {
+            return events;
+        }
+
+        let session = self.session.read();
+        let later = self
+            .slots
+            .iter()
+            .skip_while(|slot| slot.meta.id != producer)
+            .skip(1)
+            .filter(|slot| slot.is_active());
+
+        Self::chain(later, events, HookContext::new(&session))
+    }
+
+    fn passed_on(&self, producer: &str, reply: Option<CommandReply>) -> Option<CommandReply> {
+        reply.map(|mut reply| {
+            reply.dispatches = self.pass_on(producer, std::mem::take(&mut reply.dispatches));
+            reply
+        })
     }
 
     pub fn inbound(&self, text: &str) -> Inbound {
@@ -441,31 +521,11 @@ impl PluginHost {
         }
 
         let session = self.session.read();
-        let context = HookContext::new(&session);
-        let mut events = vec![event];
-
-        for slot in interested {
-            let mut next = Vec::with_capacity(events.len());
-
-            for mut event in events {
-                if !slot.call("wants_dispatch", false, |plugin| {
-                    plugin.wants_dispatch(&event.name)
-                }) {
-                    next.push(event);
-                    continue;
-                }
-
-                match slot.call("on_dispatch", DispatchFlow::Forward, |plugin| {
-                    plugin.on_dispatch(context, &mut event)
-                }) {
-                    DispatchFlow::Forward => next.push(event),
-                    DispatchFlow::Drop => {}
-                    DispatchFlow::Replace(replacements) => next.extend(replacements),
-                }
-            }
-
-            events = next;
-        }
+        let events = Self::chain(
+            interested.into_iter(),
+            vec![event],
+            HookContext::new(&session),
+        );
 
         Inbound::Rewritten(
             events
@@ -895,5 +955,95 @@ mod tests {
             ]
         );
         assert!(host.restore("missing", &json!({})).is_err());
+    }
+
+    static PRODUCING: PluginMeta = PluginMeta {
+        id: "producing",
+        ..PANICKY
+    };
+
+    static STAMPING: PluginMeta = PluginMeta {
+        id: "stamping",
+        ..PANICKY
+    };
+
+    struct Stamping(&'static PluginMeta);
+
+    impl Plugin for Stamping {
+        fn meta(&self) -> &'static PluginMeta {
+            self.0
+        }
+
+        fn wants_dispatch(&self, name: &str) -> bool {
+            name == "MESSAGE_UPDATE"
+        }
+
+        fn on_dispatch(&mut self, _context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
+            if let Some(stamps) = event.data["stamps"].as_array_mut() {
+                stamps.push(json!(self.0.id));
+            }
+
+            DispatchFlow::Forward
+        }
+
+        fn on_chat_command(
+            &mut self,
+            _context: HookContext<'_>,
+            _invocation: &ChatInvocation<'_>,
+        ) -> CommandReply {
+            CommandReply::text("pushed").with_dispatch(Dispatch::new(
+                "MESSAGE_UPDATE",
+                None,
+                json!({ "stamps": [] }),
+            ))
+        }
+
+        fn on_background_fetched(
+            &mut self,
+            _context: HookContext<'_>,
+            _fetched: &[Fetched],
+        ) -> Vec<Dispatch> {
+            vec![Dispatch::new(
+                "MESSAGE_UPDATE",
+                None,
+                json!({ "stamps": [] }),
+            )]
+        }
+    }
+
+    static EARLIER: PluginMeta = PluginMeta {
+        id: "earlier",
+        ..PANICKY
+    };
+
+    #[test]
+    fn replies_pass_every_other_plugin_and_background_dispatches_the_later_ones() {
+        let host = host(vec![
+            Box::new(Stamping(&EARLIER)),
+            Box::new(Stamping(&PRODUCING)),
+            Box::new(Stamping(&STAMPING)),
+        ]);
+        let invocation = ChatInvocation {
+            command: "any",
+            channel_id: vibecord_plugin_api::Snowflake(1),
+            guild_id: None,
+            options: &[],
+        };
+
+        let reply = host.run_chat_command("producing", &invocation).unwrap();
+        let pushed = host.background_fetched("producing", &[]);
+
+        assert_eq!(
+            reply.dispatches[0].data["stamps"],
+            json!(["earlier", "stamping"])
+        );
+        assert_eq!(pushed[0].data["stamps"], json!(["stamping"]));
+
+        host.set_enabled("stamping", false).unwrap();
+
+        assert_eq!(
+            host.background_fetched("producing", &[])[0].data["stamps"],
+            json!([])
+        );
     }
 }

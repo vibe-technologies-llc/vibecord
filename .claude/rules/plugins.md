@@ -15,7 +15,11 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   wants, so a `wants_*` that returns `true` too broadly costs every user bandwidth and latency.
 - **Hooks are synchronous and must not block or do I/O.** The host holds the plugin's mutex while calling it.
 - **Dispatch results:** `DispatchFlow::Forward`, `Drop`, or `Replace(events)`. Replacements flow through the remaining
-  plugins. `SendFlow::Drop` swallows a client command. `RequestFlow::Respond` answers a request locally without
+  plugins. Dispatches a command reply pushes flow through every other plugin; those from
+  `on_background_fetched` through the plugins after it in `builtin()` order
+  (`plugin-host.md`), since it builds them from events that already carry the earlier
+  plugins' rewrites. A plugin's `on_dispatch` must therefore be idempotent when a plugin before
+  it pushes such an update: setting a value is, appending one again is not. `SendFlow::Drop` swallows a client command. `RequestFlow::Respond` answers a request locally without
   reaching Discord.
 - **Request targets:** `on_request_target` may rewrite a request's `path` and `query` (never its
   host) before anything else sees it; the exchange sends the rewritten URI upstream.

@@ -17,7 +17,14 @@ active slots are asked `wants_*` or run hooks.
 - **Commands.** `message_commands()` lists the `MessageCommand`s of active plugins;
   `run_message_command`, `run_chat_command` and `run_fetched` call `on_message_command`,
   `on_chat_command` and `on_fetched` under the same panic isolation, and return `None` when the
-  plugin is off or faulted. The host never fetches anything itself: the app and the exchange run
+  plugin is off or faulted. The dispatches a reply carries go through `pass_on`: every other
+  active plugin's `on_dispatch`, in order, as if they had come from Discord (the session
+  observes nothing), since a reply builds them from Discord's own copy of the message. Those
+  `background_fetched` returns go through `pass_after`, only the plugins after the producer:
+  such a plugin builds its update from the event as it reached it, which the earlier plugins
+  had already rewritten, and running them again would double their work (Message Logger would
+  read its own history lines as an edit). So a pushed `MESSAGE_UPDATE` keeps what the other
+  plugins do to messages (Blur NSFW's spoilers, Edit Users' names). The host never fetches anything itself: the app and the exchange run
   a plugin's requests between those calls (`app.md`), so no plugin mutex is held while one is in
   flight.
 - **Sequence.** `inbound` records the highest gateway `s` it has seen (`last_sequence`), which
