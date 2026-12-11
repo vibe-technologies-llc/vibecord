@@ -51,6 +51,29 @@ impl Default for MediaHosts {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LinkHosts {
+    pub canonical: String,
+    pub aliases: Vec<String>,
+}
+
+impl Default for LinkHosts {
+    fn default() -> Self {
+        Self {
+            canonical: "discord.com".into(),
+            aliases: vec![
+                "ptb.discord.com".into(),
+                "canary.discord.com".into(),
+                "discordapp.com".into(),
+                "ptb.discordapp.com".into(),
+                "canary.discordapp.com".into(),
+                "www.discord.com".into(),
+            ],
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SurfaceOverrides {
@@ -61,6 +84,7 @@ pub struct SurfaceOverrides {
     pub gateway_query: Option<GatewayQuery>,
     pub gateway_compressions: Option<BTreeMap<String, TransportCompression>>,
     pub media_hosts: Option<MediaHosts>,
+    pub link_hosts: Option<LinkHosts>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -89,6 +113,7 @@ pub struct Surface {
     pub gateway_query: GatewayQuery,
     pub compressions: BTreeMap<String, TransportCompression>,
     pub media: MediaHosts,
+    pub links: LinkHosts,
 }
 
 impl Default for Surface {
@@ -140,6 +165,7 @@ impl Surface {
             gateway_query: overrides.gateway_query.clone().unwrap_or_default(),
             compressions,
             media: overrides.media_hosts.clone().unwrap_or_default(),
+            links: overrides.link_hosts.clone().unwrap_or_default(),
         })
     }
 
@@ -250,6 +276,13 @@ mod tests {
         assert!(surface.is_crash_report("o64374.ingest.us.sentry.io"));
         assert!(!surface.is_crash_report("discord.com"));
         assert_eq!(surface.media.cdn, "cdn.discordapp.com");
+        assert_eq!(surface.links.canonical, "discord.com");
+        assert!(
+            surface
+                .links
+                .aliases
+                .contains(&"canary.discord.com".to_owned())
+        );
         assert_eq!(
             surface.compression("zstd-stream"),
             Some(TransportCompression::ZstdStream)

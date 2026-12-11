@@ -12,6 +12,7 @@ mod no_blocked_messages;
 mod no_profile_themes;
 mod no_reply_mention;
 mod no_track;
+mod normalize_message_links;
 mod open_in_app;
 mod original_images;
 mod platform_spoof;
@@ -36,9 +37,10 @@ pub use self::{
     hide_client_mods::HideClientMods, hide_quests::HideQuests, media_links::MediaLinks,
     message_logger::MessageLogger, no_blocked_messages::NoBlockedMessages,
     no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
-    open_in_app::OpenInApp, original_images::OriginalImages, platform_spoof::PlatformSpoof,
-    read_all::ReadAll, relationship_notifier::RelationshipNotifier, silent_typing::SilentTyping,
-    translate::Translate, unindent::Unindent, unit_converter::UnitConverter, view_raw::ViewRaw,
+    normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
+    original_images::OriginalImages, platform_spoof::PlatformSpoof, read_all::ReadAll,
+    relationship_notifier::RelationshipNotifier, silent_typing::SilentTyping, translate::Translate,
+    unindent::Unindent, unit_converter::UnitConverter, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -66,6 +68,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(NoProfileThemes::default()),
         Box::new(FakeProfileThemes),
         Box::new(Unindent),
+        Box::new(NormalizeMessageLinks::new(surface)),
     ]
 }
 
