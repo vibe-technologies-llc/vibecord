@@ -9,8 +9,9 @@ Discord launcher as `~/.config/discord/phoenix-<version>/`, distribution `phoeni
 to patch, so vibecord works at two layers. The **network layer** (always on) puts a local TLS-intercepting proxy
 between the client and Discord and runs plugins on REST and gateway traffic. The **injection layer** (`[inject]`, on by
 default) loads an inline-hook engine into the client process for integration the wire cannot reach: a **vibecord**
-row in Phoenix's own settings sidebar whose page lists every plugin as a native switch row (drawn with Phoenix's own
-GPUI functions, changes sent over the control socket), theming later. Plugin settings and the context-menu entries
+row in Phoenix's own settings sidebar whose page shows vibecord's status and in-client switch, then every plugin as a
+native switch row in a two-column grid, each opening a view of its own settings (drawn with Phoenix's own GPUI
+functions, changes sent over the control socket), theming later. Plugin settings and the context-menu entries
 still ride the network layer as a virtual Discord application the proxy answers itself (`/vibecord`, **Apps ▸** on
 messages). Neither layer depends on any address, offset or symbol
 inside the stripped binary; hooks find their targets by string anchors and byte patterns at startup. Linux only

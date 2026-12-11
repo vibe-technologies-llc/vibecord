@@ -13,7 +13,8 @@ paths:
 - A change to the stored shape (renamed section, renamed or removed plugin id or setting, changed meaning) bumps
   `CURRENT_VERSION` and adds a migration tested against the older shape. Existing files must keep loading.
 - vibecord writes the file only when the user changes something on the `/vibecord` panel or
-  through the control socket (`settings_file.rs`, `app.md`, `control.md`): one key under `[plugins.<id>]`, comments and layout kept, and
+  through the control socket (`settings_file.rs`, `app.md`, `control.md`): one key under `[plugins.<id>]`, or `enabled` under `[inject]` for the page's in-client
+  switch, comments and layout kept, and
   never into a file at another version.
 - Every plugin is hosted, on or off; a turned-off plugin whose settings are invalid only warns and
   starts from its defaults if turned on, so a typo in an unused table never stops a launch.

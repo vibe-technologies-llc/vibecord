@@ -138,10 +138,10 @@ UI checks happen in the user's test server only (never in their DMs).
   Phoenix Dev with its own body, so vibecord must borrow Party Mode instead
   (`.claude/rules/inject.md`). On the user's laptop, launch through vibecord and open settings.
   **Done when** a Phoenix Dev row still shows Phoenix's own page, a vibecord row shows in
-  Experience with the plugin list, and `vibecord hooks` shows all six settings hooks on.
-- [S] **The vibecord page's switches on the user's own display.** On the private nested display,
-  Phoenix re-renders the page within milliseconds of a click with the new state
-  (`.claude/rules/inject.md`), while screenshots there lag by seconds, which is what first read
-  as a missing redraw. On the user's own display, click a switch on the vibecord page and leave
-  the pointer on it. **Done when** the switch flips at once; if it does not, file the redraw
-  again in `FEATURES.md` with the `Window::refresh` lead from `inject.md`.
+  Experience with the plugin list, and `vibecord hooks` shows the settings hooks and `page-links` on.
+- [S] **The vibecord page on the user's own display.** On the private nested display the
+  overview, the two-column grid, the **Settings** and **Back to all plugins** links and every
+  switch redraw at once (`.claude/rules/inject.md`). On the user's own display and window size,
+  open the page, click a switch and a **Settings** link, and leave the pointer still. **Done
+  when** the grid's columns are even, the switch flips and the plugin's view opens at once; if
+  a redraw lags, file it in `FEATURES.md` with what `Window::refresh` did.

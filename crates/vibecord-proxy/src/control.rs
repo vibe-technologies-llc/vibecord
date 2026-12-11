@@ -5,6 +5,7 @@ use std::{
     sync::Arc,
 };
 
+use parking_lot::Mutex;
 use serde_json::Value;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -12,7 +13,8 @@ use tokio::{
 };
 use tracing::{debug, info};
 use vibecord_control::{
-    MAX_LINE, PluginView, Refusal, Request, Response, Saved, SettingKindView, SettingView,
+    AboutView, MAX_LINE, PluginView, Refusal, Request, Response, Saved, SettingKindView,
+    SettingView,
 };
 use vibecord_plugin_api::SettingKind;
 
@@ -53,14 +55,42 @@ pub enum ControlSocketError {
     Accept(#[source] io::Error),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct About {
+    pub version: String,
+    pub inject: bool,
+    pub config_file: PathBuf,
+    pub data_dir: PathBuf,
+}
+
+impl About {
+    fn view(&self) -> AboutView {
+        AboutView {
+            version: self.version.clone(),
+            inject: self.inject,
+            config_file: self.config_file.clone(),
+            data_dir: self.data_dir.clone(),
+        }
+    }
+}
+
 pub struct ControlServer {
     listener: UnixListener,
     path: PathBuf,
-    shared: Arc<Shared>,
+    state: Arc<ControlState>,
+}
+
+pub(crate) struct ControlState {
+    pub shared: Arc<Shared>,
+    pub about: Mutex<About>,
 }
 
 impl ControlServer {
-    pub(crate) fn bind(path: &Path, shared: Arc<Shared>) -> Result<Self, ControlSocketError> {
+    pub(crate) fn bind(
+        path: &Path,
+        shared: Arc<Shared>,
+        about: About,
+    ) -> Result<Self, ControlSocketError> {
         if let Some(directory) = path.parent() {
             fs::DirBuilder::new()
                 .recursive(true)
@@ -89,7 +119,10 @@ impl ControlServer {
         Ok(Self {
             listener,
             path: path.to_owned(),
-            shared,
+            state: Arc::new(ControlState {
+                shared,
+                about: Mutex::new(about),
+            }),
         })
     }
 
@@ -106,10 +139,10 @@ impl ControlServer {
                 .accept()
                 .await
                 .map_err(ControlSocketError::Accept)?;
-            let shared = Arc::clone(&self.shared);
+            let state = Arc::clone(&self.state);
 
             tokio::spawn(async move {
-                if let Err(error) = serve(stream, &shared).await {
+                if let Err(error) = serve(stream, &state).await {
                     debug!(%error, "control connection ended with an error");
                 }
             });
@@ -136,7 +169,7 @@ fn remove_stale(path: &Path) -> Result<(), ControlSocketError> {
     }
 }
 
-async fn serve(stream: UnixStream, shared: &Shared) -> io::Result<()> {
+async fn serve(stream: UnixStream, state: &ControlState) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
     let mut line = String::new();
@@ -161,7 +194,7 @@ async fn serve(stream: UnixStream, shared: &Shared) -> io::Result<()> {
             }
         } else {
             match serde_json::from_str::<Request>(&line) {
-                Ok(request) => answer(shared, request),
+                Ok(request) => answer(state, request),
                 Err(error) => Response::Refused {
                     refusal: Refusal::MalformedRequest {
                         detail: error.to_string(),
@@ -181,7 +214,8 @@ async fn serve(stream: UnixStream, shared: &Shared) -> io::Result<()> {
     }
 }
 
-pub(crate) fn answer(shared: &Shared, request: Request) -> Response {
+pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
+    let shared = &state.shared;
     let host = &shared.plugins;
 
     let changed = match request {
@@ -197,6 +231,24 @@ pub(crate) fn answer(shared: &Shared, request: Request) -> Response {
         Request::OpenLink { url } => {
             return Response::Link {
                 url: host.open_link(&url),
+            };
+        }
+        Request::About => {
+            return Response::About {
+                about: state.about.lock().view(),
+            };
+        }
+        Request::SetInject { enabled } => {
+            let saved = shared.app.set_inject(enabled);
+            let mut about = state.about.lock();
+
+            if saved.is_ok() {
+                about.inject = enabled;
+            }
+
+            return Response::Injected {
+                about: about.view(),
+                saved: saved_view(saved),
             };
         }
     };

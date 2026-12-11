@@ -17,6 +17,7 @@ const MIGRATIONS: &[fn(&mut toml::Table)] = &[];
 pub const VERSION_KEY: &str = "version";
 pub const PLUGINS_KEY: &str = "plugins";
 pub const ENABLED_KEY: &str = "enabled";
+pub const INJECT_KEY: &str = "inject";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {

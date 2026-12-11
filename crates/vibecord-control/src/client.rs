@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use crate::protocol::{MAX_LINE, PluginView, Request, Response, SOCKET_ENV};
+use crate::protocol::{AboutView, MAX_LINE, PluginView, Request, Response, SOCKET_ENV, Saved};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -126,12 +126,36 @@ impl Client {
     }
 }
 
+impl Client {
+    pub fn about(&mut self) -> Result<AboutView, ClientError> {
+        match self.send(&Request::About)? {
+            Response::About { about } => Ok(about),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "about",
+                response: other.name(),
+            }),
+        }
+    }
+
+    pub fn set_inject(&mut self, enabled: bool) -> Result<(AboutView, Saved), ClientError> {
+        match self.send(&Request::SetInject { enabled })? {
+            Response::Injected { about, saved } => Ok((about, saved)),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "set_inject",
+                response: other.name(),
+            }),
+        }
+    }
+}
+
 impl Response {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Plugins { .. } => "plugins",
             Self::Changed { .. } => "changed",
             Self::Link { .. } => "link",
+            Self::About { .. } => "about",
+            Self::Injected { .. } => "injected",
             Self::Refused { .. } => "refused",
         }
     }

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -20,6 +22,10 @@ pub enum Request {
     OpenLink {
         url: String,
     },
+    About,
+    SetInject {
+        enabled: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -28,7 +34,17 @@ pub enum Response {
     Plugins { plugins: Vec<PluginView> },
     Changed { plugin: PluginView, saved: Saved },
     Link { url: String },
+    About { about: AboutView },
+    Injected { about: AboutView, saved: Saved },
     Refused { refusal: Refusal },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AboutView {
+    pub version: String,
+    pub inject: bool,
+    pub config_file: PathBuf,
+    pub data_dir: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

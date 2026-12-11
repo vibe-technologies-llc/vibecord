@@ -2,13 +2,12 @@
 
 ## In-client integration
 
-- [L] **Plugin settings on the vibecord page.** The page lists every plugin with a native switch
-  row, and a running plugin's `bool` settings as switch rows under it
-  (`.claude/rules/inject.md`); its `integer { min, max }`, `text` and `choice { options }`
-  settings are still edited on the `/vibecord` panel. Add a select and a text field built from
+- [L] **Plugin settings on the vibecord page.** A plugin's **Settings** link opens a view with
+  its `bool` settings as switch rows (`.claude/rules/inject.md`); its `integer { min, max }`,
+  `text` and `choice { options }` settings are still edited on the `/vibecord` panel. Add a select and a text field built from
   Phoenix's own GPUI functions, found with `vibecord-xref` from a settings page that draws each
   one, with their change handlers swapped for vibecord's the way `on_click`'s slot is, sending
-  `Request::SetValue`. A faulted plugin should say so on its row. **Done when** every setting of
+  `Request::SetValue`. **Done when** every setting of
   every plugin can be changed on the vibecord page, the change lands in `config.toml`, takes
   effect in the running session, and shows after a relaunch.
 - [M] **The vibecord row in every search that finds a plugin.** The settings search filters

@@ -29,7 +29,7 @@ pub use self::{
     },
     authority::{AuthorityError, CertificateAuthority},
     codec::{GatewayEncoder, ZlibInflater},
-    control::{ControlServer, ControlSocketError},
+    control::{About, ControlServer, ControlSocketError},
     crypto::missing_cpu_features,
     error::ProxyError,
     etf::{EtfError, EtfKeys, decode_etf, encode_etf},
@@ -85,8 +85,12 @@ impl Proxy {
         self.listener.local_addr().map_err(ProxyError::LocalAddress)
     }
 
-    pub fn bind_control(&self, path: &Path) -> Result<ControlServer, ControlSocketError> {
-        ControlServer::bind(path, Arc::clone(&self.shared))
+    pub fn bind_control(
+        &self,
+        path: &Path,
+        about: About,
+    ) -> Result<ControlServer, ControlSocketError> {
+        ControlServer::bind(path, Arc::clone(&self.shared), about)
     }
 
     pub async fn run(self) -> Result<(), ProxyError> {

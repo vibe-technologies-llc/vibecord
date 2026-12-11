@@ -2,9 +2,10 @@ use std::{
     collections::HashMap,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
+    process::{Command, Stdio},
     sync::{
         OnceLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -14,9 +15,16 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
 use vibecord_control::{
-    Client, PluginView, Request, Response, SettingKindView, SettingView, setting_label,
+    AboutView, Client, PluginView, Request, Response, Saved, SettingKindView, SettingView,
+    setting_label,
 };
 
+use super::{
+    flex_style::{self, CellSetters},
+    page_model::{
+        self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, PageLink, SETTINGS_ARGUMENT,
+    },
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::MainImage,
@@ -32,7 +40,13 @@ const SEARCH_CALLEE_BYTES: usize = 0x400;
 const SEARCH_OFFSET_WITHIN: usize = 16;
 const QUERY_MAX_LEN: usize = 256;
 const SECTION_SPACER: &str = " ";
+const PLUGINS_HEADING: &str = "Plugins";
+const GRID_COLUMNS: usize = 2;
+const INJECT_CACHE_KEY: &str = "vibecord/inject";
+const OPENER: &str = "xdg-open";
 const ARM_DECODE_BYTES: usize = 0x400;
+const KEYED_DECODE_BYTES: usize = 0x110;
+const FALLBACK_CONVERSIONS: usize = 2;
 const SHORT_ARM_DECODE_BYTES: usize = 0x80;
 const CLICK_DECODE_LIMIT: usize = 48;
 const MAX_VTABLE_ALIGN: usize = 16;
@@ -102,6 +116,8 @@ pub struct ViewKit {
     pub click_slot: usize,
     pub heading: Option<Heading>,
     pub search: Option<SearchFilter>,
+    pub flex: Option<CellSetters>,
+    pub into_element: Option<usize>,
 }
 
 fn calls(steps: &[Step]) -> impl Iterator<Item = Option<usize>> + '_ {
@@ -434,6 +450,44 @@ pub fn resolve(image: &MainImage, arms: &[usize], translate: usize) -> Option<Vi
         click_slot,
         heading: resolve_heading(image, translate),
         search: resolve_search(image),
+        flex: flex_style::resolve(image, picks.column[1]),
+        into_element: resolve_into_element(image, picks.keyed),
+    })
+}
+
+pub fn pick_into_element(keyed: &[Step], inner: impl Fn(usize) -> Vec<Step>) -> Option<usize> {
+    let wrapped = calls(keyed).flatten().last()?;
+
+    let mut counted: Vec<(usize, usize)> = Vec::new();
+
+    for target in calls(&inner(wrapped)).flatten() {
+        match counted.iter_mut().find(|(known, _)| *known == target) {
+            Some((_, count)) => *count += 1,
+            None => counted.push((target, 1)),
+        }
+    }
+
+    match counted
+        .iter()
+        .filter(|(_, count)| *count == FALLBACK_CONVERSIONS)
+        .collect::<Vec<_>>()[..]
+    {
+        [(target, _)] => Some(*target),
+        _ => None,
+    }
+}
+
+fn steps_until_return(image: &MainImage, at: usize) -> Vec<Step> {
+    decode(image, at, KEYED_DECODE_BYTES)
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
+        .filter_map(|instruction| step_of(image, instruction))
+        .collect()
+}
+
+fn resolve_into_element(image: &MainImage, keyed: usize) -> Option<usize> {
+    pick_into_element(&steps_until_return(image, keyed), |inner| {
+        steps_until_return(image, inner)
     })
 }
 
@@ -450,6 +504,11 @@ static TEXTS: Mutex<Option<HashMap<String, &'static RowText>>> = Mutex::new(None
 static QUERY: Mutex<String> = Mutex::new(String::new());
 static SEARCH_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static HEADINGS: Mutex<Option<HashMap<String, (&'static str, &'static str)>>> = Mutex::new(None);
+static IDS: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+static OPEN: Mutex<Option<String>> = Mutex::new(None);
+static LINKS_READY: AtomicBool = AtomicBool::new(false);
+static WINDOW: AtomicUsize = AtomicUsize::new(0);
+static REFRESH: AtomicUsize = AtomicUsize::new(0);
 static PROVIDER_DATA: u8 = 1;
 
 pub fn install_kit(kit: ViewKit) {
@@ -474,6 +533,13 @@ struct MessageDefault {
 }
 
 const STATIC_TEXT_TAG: u64 = 1;
+
+const BORROWED_TEXT: usize = usize::MAX;
+
+struct GridCell {
+    checked: bool,
+    text: &'static RowText,
+}
 
 #[repr(C)]
 struct MessageArgument {
@@ -512,6 +578,15 @@ static TOGGLE_VTABLE: ToggleVtable = ToggleVtable {
     call: toggle,
 };
 
+static INJECT_VTABLE: ToggleVtable = ToggleVtable {
+    drop_in_place: keep,
+    size: size_of::<usize>(),
+    align: align_of::<usize>(),
+    call_once: flip_inject,
+    call_mut: flip_inject,
+    call: flip_inject,
+};
+
 static SETTING_VTABLE: ToggleVtable = ToggleVtable {
     drop_in_place: keep,
     size: size_of::<usize>(),
@@ -533,11 +608,28 @@ struct RowText {
     name: &'static str,
     description_key: &'static str,
     description: &'static str,
+    links: &'static [(&'static str, &'static str)],
     handler: usize,
 }
 
 fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
+}
+
+fn static_id(text: String) -> &'static str {
+    let mut ids = IDS.lock();
+
+    let ids = ids.get_or_insert_with(HashMap::new);
+
+    if let Some(known) = ids.get(&text) {
+        return known;
+    }
+
+    let leaked = leak(text.clone());
+
+    ids.insert(text, leaked);
+
+    leaked
 }
 
 pub fn message_hash(key: &str) -> u64 {
@@ -569,18 +661,51 @@ struct RowSpec {
     name: String,
     description_key: String,
     description: String,
+    links: Vec<(&'static str, String)>,
 }
 
 impl RowSpec {
     fn plugin(plugin: &PluginView) -> Self {
+        let linked = links_ready();
+
         Self {
-            cache_key: plugin.id.clone(),
+            cache_key: format!("card/{}", plugin.id),
             switch_id: format!("vibecord-switch-{}", plugin.id),
             row_id: format!("vibecord-plugin-{}", plugin.id),
             name_key: message_key(&plugin.id, "NAME"),
             name: plugin.name.clone(),
-            description_key: message_key(&plugin.id, "DESCRIPTION"),
-            description: plugin.description.clone(),
+            description_key: message_key(&plugin.id, "CARD_DESCRIPTION"),
+            description: page_model::card_description(plugin, linked),
+            links: vec![(SETTINGS_ARGUMENT, PageLink::Plugin(plugin.id.clone()).url())],
+        }
+    }
+
+    fn opened(plugin: &PluginView) -> Self {
+        Self {
+            cache_key: format!("open/{}", plugin.id),
+            switch_id: format!("vibecord-switch-{}", plugin.id),
+            row_id: format!("vibecord-open-{}", plugin.id),
+            name_key: message_key(&plugin.id, "NAME"),
+            name: plugin.name.clone(),
+            description_key: message_key(&plugin.id, "OPEN_DESCRIPTION"),
+            description: page_model::open_description(plugin, links_ready()),
+            links: vec![(BACK_ARGUMENT, PageLink::Plugins.url())],
+        }
+    }
+
+    fn inject() -> Self {
+        Self {
+            cache_key: INJECT_CACHE_KEY.to_owned(),
+            switch_id: "vibecord-switch-inject".to_owned(),
+            row_id: "vibecord-inject".to_owned(),
+            name_key: "VIBECORD_INJECT_NAME".to_owned(),
+            name: "In-client integration".to_owned(),
+            description_key: "VIBECORD_INJECT_DESCRIPTION".to_owned(),
+            description: page_model::inject_description(links_ready()),
+            links: vec![
+                (CONFIG_ARGUMENT, PageLink::OpenConfig.url()),
+                (DATA_ARGUMENT, PageLink::OpenData.url()),
+            ],
         }
     }
 
@@ -594,7 +719,8 @@ impl RowSpec {
             name_key: message_key(&plugin.id, &format!("{part}_NAME")),
             name: setting_label(&setting.key),
             description_key: message_key(&plugin.id, &format!("{part}_DESCRIPTION")),
-            description: setting.description.clone(),
+            description: page_model::rich_escape(&setting.description),
+            links: Vec::new(),
         }
     }
 }
@@ -639,6 +765,12 @@ fn row_text(spec: RowSpec, handler_value: impl FnOnce() -> usize) -> &'static Ro
         name: leak(spec.name),
         description_key: leak(spec.description_key),
         description: leak(spec.description),
+        links: Box::leak(
+            spec.links
+                .into_iter()
+                .map(|(name, url)| (name, leak(url)))
+                .collect(),
+        ),
         handler: handler as *mut Shared<usize> as usize,
     }));
 
@@ -649,6 +781,78 @@ fn row_text(spec: RowSpec, handler_value: impl FnOnce() -> usize) -> &'static Ro
 
 fn plugin_row(index: usize, plugin: &PluginView) -> &'static RowText {
     row_text(RowSpec::plugin(plugin), || index)
+}
+
+fn opened_row(index: usize, plugin: &PluginView) -> &'static RowText {
+    row_text(RowSpec::opened(plugin), || index)
+}
+
+fn inject_row() -> &'static RowText {
+    row_text(RowSpec::inject(), || 0)
+}
+
+pub fn links_ready() -> bool {
+    LINKS_READY.load(Ordering::Acquire)
+}
+
+pub fn enable_links() {
+    LINKS_READY.store(true, Ordering::Release);
+}
+
+pub fn install_refresh(refresh: usize) {
+    REFRESH.store(refresh, Ordering::Release);
+}
+
+type Refresh = extern "C-unwind" fn(*mut c_void);
+
+pub fn redraw() {
+    let refresh = REFRESH.load(Ordering::Acquire);
+    let window = WINDOW.load(Ordering::Acquire);
+
+    if refresh != 0 && window != 0 {
+        function::<Refresh>(refresh)(window as *mut c_void);
+    }
+}
+
+fn open_path(path: &std::path::Path) {
+    let spawned = Command::new(OPENER)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+
+    match spawned {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(error) => {
+            warn!(%error, path = %path.display(), "opening a path from the vibecord page failed")
+        }
+    }
+}
+
+pub fn follow(url: &str) -> bool {
+    let Some(link) = PageLink::parse(url) else {
+        return false;
+    };
+
+    match link {
+        PageLink::Plugins => *OPEN.lock() = None,
+        PageLink::Plugin(id) => *OPEN.lock() = Some(id),
+        PageLink::OpenConfig => {
+            if let Some(about) = about() {
+                open_path(&about.config_file);
+            }
+        }
+        PageLink::OpenData => {
+            if let Some(about) = about() {
+                open_path(&about.data_dir);
+            }
+        }
+    }
+
+    true
 }
 
 fn setting_row(plugin: &PluginView, setting: &SettingView) -> &'static RowText {
@@ -667,6 +871,14 @@ pub fn switch_settings(plugin: &PluginView) -> impl Iterator<Item = (&SettingVie
         .settings
         .iter()
         .filter(|_| plugin.enabled)
+        .filter(|setting| setting.kind == SettingKindView::Bool)
+        .filter_map(|setting| Some((setting, setting.value.as_bool()?)))
+}
+
+pub fn bool_settings(plugin: &PluginView) -> impl Iterator<Item = (&SettingView, bool)> {
+    plugin
+        .settings
+        .iter()
         .filter(|setting| setting.kind == SettingKindView::Bool)
         .filter_map(|setting| Some((setting, setting.value.as_bool()?)))
 }
@@ -749,20 +961,38 @@ pub fn settings_heading(plugin: &PluginView) -> String {
     format!("{} settings", plugin.name)
 }
 
-fn fetch_plugins() -> Option<Vec<PluginView>> {
+fn fetch_listing() -> Option<Listing> {
     let mut client = Client::from_env(CONTROL_TIMEOUT)
         .inspect_err(|error| warn!(%error, "the vibecord page could not reach the control socket"))
         .ok()?;
 
-    client
+    let plugins = client
         .plugins()
         .inspect_err(|error| warn!(%error, "listing plugins for the vibecord page failed"))
-        .ok()
+        .ok()?;
+    let about = client
+        .about()
+        .inspect_err(|error| warn!(%error, "asking the control socket about vibecord failed"))
+        .ok();
+
+    Some(Listing {
+        plugins,
+        about,
+        fetched: Instant::now(),
+    })
 }
 
 struct Listing {
     plugins: Vec<PluginView>,
+    about: Option<AboutView>,
     fetched: Instant,
+}
+
+fn about() -> Option<AboutView> {
+    PLUGINS
+        .lock()
+        .as_ref()
+        .and_then(|listing| listing.about.clone())
 }
 
 fn plugins() -> Vec<PluginView> {
@@ -772,11 +1002,8 @@ fn plugins() -> Vec<PluginView> {
         .as_ref()
         .is_none_or(|listing| listing.fetched.elapsed() >= PLUGINS_FRESH_FOR);
 
-    if stale && let Some(plugins) = fetch_plugins() {
-        *cached = Some(Listing {
-            plugins,
-            fetched: Instant::now(),
-        });
+    if stale && let Some(listing) = fetch_listing() {
+        *cached = Some(listing);
     }
 
     cached
@@ -859,6 +1086,33 @@ extern "C-unwind" fn flip_setting(
     let target = unsafe { &*(*target as *const SettingTarget) };
 
     let _ = catch_unwind(AssertUnwindSafe(|| set_setting(target, checked != 0)));
+}
+
+fn set_inject(enabled: bool) {
+    let answer =
+        Client::from_env(CONTROL_TIMEOUT).and_then(|mut client| client.set_inject(enabled));
+
+    match answer {
+        Ok((about, saved)) => {
+            if let Saved::SessionOnly { detail } = saved {
+                warn!(detail, "the in-client switch could not be saved");
+            }
+
+            if let Some(listing) = PLUGINS.lock().as_mut() {
+                listing.about = Some(about);
+            }
+        }
+        Err(error) => warn!(%error, "changing the in-client switch from the vibecord page failed"),
+    }
+}
+
+extern "C-unwind" fn flip_inject(
+    _value: *const usize,
+    checked: u8,
+    _window: *mut c_void,
+    _cx: *mut c_void,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| set_inject(checked != 0)));
 }
 
 extern "C-unwind" fn toggle(
@@ -956,15 +1210,35 @@ impl Page {
         );
     }
 
-    fn translate_rich(&mut self, key: &'static str, text: &'static str) {
+    fn translate_rich(
+        &mut self,
+        key: &'static str,
+        text: &'static str,
+        links: &'static [(&'static str, &'static str)],
+    ) {
+        let arguments: Vec<MessageArgument> = links
+            .iter()
+            .map(|(name, url)| MessageArgument {
+                name: name.as_ptr(),
+                name_len: name.len(),
+                value: [BORROWED_TEXT, url.as_ptr() as usize, url.len()],
+            })
+            .collect();
+
+        let pointer = if arguments.is_empty() {
+            std::ptr::NonNull::<MessageArgument>::dangling().as_ptr()
+        } else {
+            arguments.as_ptr()
+        };
+
         function::<RichTranslate>(self.kit.picks.rich_translate)(
             self.text.at(),
             key.as_ptr(),
             key.len(),
             message_hash(key),
             &static_default(text),
-            std::ptr::NonNull::<MessageArgument>::dangling().as_ptr(),
-            0,
+            pointer,
+            arguments.len(),
         );
     }
 
@@ -977,7 +1251,12 @@ impl Page {
         std::mem::swap(&mut self.column, &mut self.next);
     }
 
-    fn add_row(&mut self, checked: bool, text: &'static RowText, vtable: &'static ToggleVtable) {
+    fn make_row(
+        &mut self,
+        checked: bool,
+        text: &'static RowText,
+        vtable: &'static ToggleVtable,
+    ) -> Box<Scratch> {
         let picks = self.kit.picks;
 
         function::<NewSwitch>(picks.switch)(
@@ -990,7 +1269,7 @@ impl Page {
         self.translate(text.name_key, text.name);
         function::<Combine>(picks.label)(self.labelled.at(), self.switch.at(), self.text.at());
 
-        self.translate_rich(text.description_key, text.description);
+        self.translate_rich(text.description_key, text.description, text.links);
         function::<Combine>(picks.description)(
             self.described.at(),
             self.labelled.at(),
@@ -1005,16 +1284,78 @@ impl Page {
                 .write_unaligned(vtable as *const ToggleVtable as usize);
         }
 
-        function::<Restyle>(picks.row_element)(self.element.at(), self.described.at());
-        function::<Keyed>(picks.keyed)(
+        let mut element = Scratch::new();
+
+        function::<Restyle>(picks.row_element)(element.at(), self.described.at());
+
+        element
+    }
+
+    fn keyed(&mut self, id: &'static str, element: &mut Scratch) {
+        function::<Keyed>(self.kit.picks.keyed)(
             self.keyed.at(),
-            text.row_id.as_ptr(),
-            text.row_id.len(),
-            self.element.at(),
+            id.as_ptr(),
+            id.len(),
+            element.at(),
             self.app,
         );
-        function::<Combine>(picks.child)(self.next.at(), self.column.at(), self.keyed.at());
+    }
+
+    fn append(&mut self, id: &'static str, element: &mut Scratch) {
+        self.keyed(id, element);
+        function::<Combine>(self.kit.picks.child)(
+            self.next.at(),
+            self.column.at(),
+            self.keyed.at(),
+        );
         std::mem::swap(&mut self.column, &mut self.next);
+    }
+
+    fn add_row(&mut self, checked: bool, text: &'static RowText, vtable: &'static ToggleVtable) {
+        let mut element = self.make_row(checked, text, vtable);
+
+        self.append(text.row_id, &mut element);
+    }
+
+    fn empty_div(&mut self) -> Box<Scratch> {
+        let picks = self.kit.picks;
+        let mut element = Scratch::new();
+
+        function::<Make>(picks.div)(element.at(), picks.location as *const c_void);
+
+        element
+    }
+
+    fn add_grid_row(
+        &mut self,
+        flex: CellSetters,
+        into_element: usize,
+        id: &'static str,
+        cells: &[GridCell],
+    ) {
+        let picks = self.kit.picks;
+
+        let mut spare = self.empty_div();
+        let mut row = Scratch::new();
+
+        function::<Restyle>(picks.column[0])(row.at(), spare.at());
+
+        for index in 0..GRID_COLUMNS {
+            let mut element = match cells.get(index) {
+                Some(cell) => self.make_row(cell.checked, cell.text, &TOGGLE_VTABLE),
+                None => self.empty_div(),
+            };
+
+            function::<Restyle>(flex.overflow_hidden)(spare.at(), element.at());
+            function::<Restyle>(flex.full_width)(element.at(), spare.at());
+            function::<Restyle>(flex.gutter)(spare.at(), element.at());
+            std::mem::swap(&mut element, &mut spare);
+            function::<Restyle>(into_element)(self.keyed.at(), element.at());
+            function::<Combine>(picks.child)(spare.at(), row.at(), self.keyed.at());
+            std::mem::swap(&mut row, &mut spare);
+        }
+
+        self.append(id, &mut row);
     }
 
     fn add_heading(&mut self, heading: Heading, text: &str) {
@@ -1024,6 +1365,15 @@ impl Page {
         function::<Restyle>(heading.make)(self.element.at(), self.text.at());
         function::<Combine>(heading.append)(self.next.at(), self.column.at(), self.element.at());
         std::mem::swap(&mut self.column, &mut self.next);
+    }
+
+    fn add_spaced_heading(&mut self, text: &str) {
+        let Some(heading) = self.kit.heading else {
+            return;
+        };
+
+        self.add_heading(heading, SECTION_SPACER);
+        self.add_heading(heading, text);
     }
 
     fn add_settings(&mut self, listed: &Listed) {
@@ -1096,6 +1446,7 @@ extern "C-unwind" fn search_detour(
 
         if *current != query {
             *current = query;
+            *OPEN.lock() = None;
         }
     }
 
@@ -1116,34 +1467,122 @@ extern "C-unwind" fn build() -> usize {
     draw as *const () as usize
 }
 
-extern "C-unwind" fn draw(out: *mut u8, _view: *mut c_void, _window: *mut c_void, cx: *mut c_void) {
+extern "C-unwind" fn draw(out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *mut c_void) {
     let Some(kit) = KIT.get().copied() else {
         return;
     };
 
+    WINDOW.store(window as usize, Ordering::Release);
+
     let app = unsafe { *cx.cast::<*mut c_void>() };
     let plugins = catch_unwind(plugins).unwrap_or_default();
     let query = QUERY.lock().clone();
+    let open = OPEN.lock().clone();
 
-    let shown = listed(&plugins, &query);
     let mut page = Page::new(kit, app);
 
     page.open_column();
 
-    let Some(heading) = kit.heading else {
+    let opened = page_model::shown_plugin(&plugins, open.as_deref()).and_then(|plugin| {
+        Some((
+            plugins.iter().position(|known| known.id == plugin.id)?,
+            plugin,
+        ))
+    });
+
+    match (kit.heading, opened) {
+        (None, _) => draw_plain(&mut page, &plugins, &query),
+        (Some(heading), Some((index, plugin))) => draw_opened(&mut page, heading, index, plugin),
+        (Some(heading), None) if query.trim().is_empty() => {
+            draw_overview(&mut page, heading, &plugins)
+        }
+        (Some(heading), None) => draw_search(&mut page, heading, &plugins, &query),
+    }
+
+    page.finish(out);
+}
+
+fn draw_plain(page: &mut Page, plugins: &[PluginView], query: &str) {
+    for listed in listed(plugins, query) {
+        page.add_row(
+            listed.plugin.enabled,
+            plugin_row(listed.index, listed.plugin),
+            &TOGGLE_VTABLE,
+        );
+        page.add_settings(&listed);
+    }
+}
+
+fn draw_opened(page: &mut Page, heading: Heading, index: usize, plugin: &PluginView) {
+    page.add_heading(heading, &settings_heading(plugin));
+    page.add_row(plugin.enabled, opened_row(index, plugin), &TOGGLE_VTABLE);
+
+    for (setting, checked) in bool_settings(plugin) {
+        page.add_row(checked, setting_row(plugin, setting), &SETTING_VTABLE);
+    }
+}
+
+fn draw_overview(page: &mut Page, heading: Heading, plugins: &[PluginView]) {
+    let about = about();
+
+    page.add_heading(
+        heading,
+        &page_model::status_heading(about.as_ref(), plugins),
+    );
+
+    if let Some(about) = &about {
+        page.add_row(about.inject, inject_row(), &INJECT_VTABLE);
+    }
+
+    page.add_spaced_heading(PLUGINS_HEADING);
+
+    let shown = listed(plugins, "");
+
+    let grid = page
+        .kit
+        .flex
+        .zip(page.kit.into_element)
+        .filter(|_| links_ready());
+
+    let Some((flex, into_element)) = grid else {
         for listed in &shown {
             page.add_row(
                 listed.plugin.enabled,
                 plugin_row(listed.index, listed.plugin),
                 &TOGGLE_VTABLE,
             );
+        }
+
+        for listed in shown.iter().filter(|listed| !listed.settings.is_empty()) {
+            page.add_spaced_heading(&settings_heading(listed.plugin));
             page.add_settings(listed);
         }
 
-        return page.finish(out);
+        return;
     };
 
-    page.add_heading(heading, &plugins_heading(&plugins, shown.len(), &query));
+    for (number, pair) in shown.chunks(GRID_COLUMNS).enumerate() {
+        let cells: Vec<GridCell> = pair
+            .iter()
+            .map(|listed| GridCell {
+                checked: listed.plugin.enabled,
+                text: plugin_row(listed.index, listed.plugin),
+            })
+            .collect();
+
+        page.add_grid_row(
+            flex,
+            into_element,
+            static_id(format!("vibecord-grid-{number}")),
+            &cells,
+        );
+    }
+}
+
+fn draw_search(page: &mut Page, heading: Heading, plugins: &[PluginView], query: &str) {
+    let shown = listed(plugins, query);
+
+    page.add_heading(heading, &plugins_heading(plugins, shown.len(), query));
 
     for listed in &shown {
         page.add_row(
@@ -1154,12 +1593,9 @@ extern "C-unwind" fn draw(out: *mut u8, _view: *mut c_void, _window: *mut c_void
     }
 
     for listed in shown.iter().filter(|listed| !listed.settings.is_empty()) {
-        page.add_heading(heading, SECTION_SPACER);
-        page.add_heading(heading, &settings_heading(listed.plugin));
+        page.add_spaced_heading(&settings_heading(listed.plugin));
         page.add_settings(listed);
     }
-
-    page.finish(out);
 }
 
 #[cfg(test)]
@@ -1275,6 +1711,29 @@ mod tests {
             Some(0x240)
         );
         assert_eq!(click_slot_in(&instructions, |_| false), None);
+    }
+
+    #[test]
+    fn into_element_is_the_conversion_both_paths_of_the_keyed_wrapper_call() {
+        let keyed = vec![call(0x400), call(0x500)];
+        let wrapper = vec![
+            call(0x600),
+            call(0x700),
+            Step::Call { target: None },
+            call(0x700),
+        ];
+
+        let inner = |at: usize| {
+            if at == 0x500 {
+                wrapper.clone()
+            } else {
+                Vec::new()
+            }
+        };
+
+        assert_eq!(pick_into_element(&keyed, inner), Some(0x700));
+        assert_eq!(pick_into_element(&keyed, |_| vec![call(0x700)]), None);
+        assert_eq!(pick_into_element(&[], inner), None);
     }
 
     #[test]

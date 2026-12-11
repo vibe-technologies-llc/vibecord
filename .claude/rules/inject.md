@@ -132,25 +132,66 @@ assumed.
   there without dropping anything. The counts never reach zero, so Phoenix never frees memory
   its allocator did not hand out. `toggle` gets the new state by value and sends
   `set_enabled` over the control socket.
-- Under each running plugin's row, each of its `bool` settings gets a switch row of its own
-  (`switch_settings`), labelled with `setting_label` (the key in sentence case, as on the
-  `/vibecord` panel) and described by the setting's description, under keys
-  `VIBECORD_PLUGIN_<ID>_SETTING_<KEY>_NAME`/`_DESCRIPTION`. Its handler is the same leaked
-  `RcBox` shape whose value points at a leaked `SettingTarget { plugin, key }`, with a second
-  static vtable whose calls are `flip_setting`, which sends `SetValue`; either answer's
-  `PluginView` replaces that plugin in the cached list by id. A plugin that is off shows no
-  setting rows. Seen live: the rows draw like Phoenix's own, and a click flips the switch and
-  lands in `config.toml`.
+- Each `bool` setting gets a switch row of its own (`setting_row`), labelled with
+  `setting_label` (the key in sentence case, as on the `/vibecord` panel) and described by the
+  setting's description, under keys `VIBECORD_PLUGIN_<ID>_SETTING_<KEY>_NAME`/`_DESCRIPTION`.
+  Its handler is the same leaked `RcBox` shape whose value points at a leaked
+  `SettingTarget { plugin, key }`, with a second static vtable whose calls are `flip_setting`,
+  which sends `SetValue`; either answer's `PluginView` replaces that plugin in the cached list
+  by id. Seen live: the rows draw like Phoenix's own, and a click flips the switch and lands in
+  `config.toml`.
 - The page is laid out in sections drawn with the heading Phoenix Dev's page uses for
   "Folders": the plain translate, then `heading(out, &text)` and `append(out, column,
   heading)`, the two calls after the translate that follows the one `lea` of
-  `DESKTOP_PHOENIX_FOLDERS`. The first section, headed `Plugins · <on> of <total> on`, lists
-  every plugin's switch row sorted by name; each running plugin with `bool` settings then gets
-  its own `<Name> settings` section. Phoenix's column styles are flex flags with no gap, and a
-  heading has no top margin, so a heading with a single space stands before each settings
-  section as its spacing. Heading texts are leaked once per distinct text under
-  `VIBECORD_PAGE_HEADING_<hash>` keys. Without the heading the page falls back to one column,
-  each plugin row followed by its setting rows.
+  `DESKTOP_PHOENIX_FOLDERS`. Phoenix's column styles are flex flags with no gap, and a heading
+  has no top margin, so a heading with a single space stands before a section as its spacing.
+  Heading texts are leaked once per distinct text under `VIBECORD_PAGE_HEADING_<hash>` keys.
+  Without the heading the page falls back to one column, each plugin row followed by its
+  setting rows. The overview (`page_model.rs` holds its texts and links, unit-tested) is:
+  1. A status heading, `vibecord <version> · <on> of <total> plugins on`, naming a plugin that
+     faulted this session (or counting several), from the control socket's `about`.
+  2. The **In-client integration** switch, `[inject] enabled` through `set_inject` (applies at
+     the next launch), whose description links **Open config.toml** and **Open the data
+     folder**.
+  3. A **Plugins** heading over a two-column grid of the plugins' switch rows, sorted by name.
+     A plugin with settings ends its description with a **Settings** link; a faulted one starts
+     with "Stopped after a fault this session."
+- Clicking **Settings** opens that plugin's own view: a `<Name> settings` heading, its switch
+  row (whose description names the settings still changed with `/vibecord` and links **Back to
+  all plugins**), then a switch row per `bool` setting, shown whether or not the plugin is on.
+  A changed search query closes the view.
+- **Grid rows.** A grid row is a `div` with only the first column style, which is
+  `display: flex` and leaves the default row direction. Each cell is a plugin's row element
+  styled `overflow_hidden` (so its automatic minimum width is zero, since GPUI text reports its
+  unwrapped width as its minimum), `w_full` (equal flex bases, so equal shares) and `p_3`
+  (0.75 rem padding, the gutter), then turned into an element with `into_element` rather than
+  `keyed`, because `keyed` hands the div to an optional wrapper hook (search highlighting)
+  whose own element would be the flex item and ignore the cell's styles. An odd last row gets
+  an empty filler cell. `into_element` is the one callee the call inside `keyed` makes twice
+  (once per path). The style setters (`flex_style.rs`) come from the second column style,
+  `flex_col`: its code gives the setter shape (prologue with branch displacements wildcarded,
+  `mov rax,[rbx+8]; mov rax,[rax+0x410]`, then `mov edx, 0x88` and the 0x88-byte copy of the
+  `Div`); within 4 MiB of it, `size_full` is the setter storing two adjacent 8-byte lengths of
+  `0x3f800000_00000002` (relative 1.0; a length's low word is its tag, 0 pixels, 1 rems, 2
+  relative), `w_full` the one storing that length only at `size_full`'s first field (0x1e8),
+  `p_3` the one copying 16 bytes of `{1, 0.75, 1, 0.75}` into two adjacent 16-byte fields, and
+  `overflow_hidden` the one writing 2 to two adjacent bytes (0x270, 0x271). Without all four the
+  overview lists plugins one per row with their settings sections under them.
+- **Page links** are `https://vibecord.invalid/…` URLs (`plugins`, `plugin/<id>`,
+  `open/config`, `open/data`) passed to the rich translate as arguments: a 0x28-byte
+  `{name ptr, name len, value}` where the value is `{usize::MAX, ptr, len}` (a borrowed static
+  string), with `[label]({argument})` in the default text. A click reaches Phoenix's
+  main-thread link function `open_url(out, &App, url, len)` (`page-links`,
+  `hooks/page_links.rs`), which spawns the opener task on a worker. It is found as the function
+  behind a `lea` of a `Location` in `mana-foundation/src/external_url.rs` followed by a GOT
+  call, whose prologue is `push rbp … push rbx; sub rsp, imm32`, choosing the one most code
+  calls through its GOT slot (nine sites in 2.0.101321). The detour follows a page link on the
+  main thread, calls `Window::refresh` on the window the page last drew into (the 70-byte
+  function below, now resolved by `page-links`), and hands Phoenix an empty link instead, which
+  its opener refuses with a warning, so nothing opens and the return value stays Phoenix's own.
+  The refresh re-renders the page within a frame with the pointer still. `open-link` follows
+  page links too (on the worker, with no redraw) in case `page-links` is missing. **Open
+  config.toml** and **Open the data folder** run `xdg-open` on the paths `about` gave.
 - The settings search filters the page. The sidebar keeps its query in the `UserSettings` view,
   but the page builder's `view` argument is a per-page entity, not that view, so the query is
   read where the sidebar reads it: `settings-search` hooks the function the sidebar calls
@@ -167,24 +208,24 @@ assumed.
   other sections match and Other does not ("cord" lists Account and others without it).
 - The plugin list comes from the control socket (`Client::plugins`, 250 ms timeout), cached
   for two seconds so a change made on the `/vibecord` panel shows on the next render.
-- A click redraws the page by itself: Phoenix re-renders the `UserSettings` view within a few
-  milliseconds of `toggle` returning, and `draw` then reads the state `set_enabled` cached, so
-  vibecord needs no redraw call of its own after a change made on the page. A redraw without
-  input (a ticking value) still needs one. Phoenix's GPUI is Discord's fork `gpui-pre`, which
-  caches views (`view/discord_cached.rs`); `App::notify` is inlined everywhere, but
-  `Window::refresh(&mut Window)` is out of line in 2.0.101321: the 70-byte function matching
-  `48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 73 ? 0f b6 4f ? 80 c1 fd
-  80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9` (unique), whose borrow-panic `Location`
-  names `gpui-pre/src/window/discord_invalidation.rs`. It sets the window's refresh flag and
-  calls the invalidator's `set_dirty(true)`, which requests a frame. Whether that frame
-  re-renders a cached view without a notify is unproven.
+- A click on a switch redraws the page by itself: Phoenix re-renders the `UserSettings` view
+  within a few milliseconds of `toggle` returning, and `draw` then reads the state
+  `set_enabled` cached. A page link has no such re-render, so `page-links` calls
+  `Window::refresh(&mut Window)`, which is out of line in 2.0.101321: the 70-byte function
+  matching `48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 73 ? 0f b6 4f ?
+  80 c1 fd 80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9` (unique), whose borrow-panic
+  `Location` names `gpui-pre/src/window/discord_invalidation.rs`. It sets the window's refresh
+  flag and calls the invalidator's `set_dirty(true)`; seen live, the next frame re-renders the
+  cached settings view. The window is the one `draw` was last called with (its `Window` lives in
+  a box GPUI never moves), and the call is made on the main thread inside the click's dispatch.
 
 Seen live on a normal account: the row sits in Other between Developer and Log Out with the
-puzzle-piece icon, and the page lists every plugin as a native switch row with its name and
-description under the section headings; a toggle lands in `config.toml` and survives a
-relaunch, and typing in the settings search narrows the open page keystroke by keystroke. The
-staff path (Party Mode borrowed, Phoenix Dev left alone) is covered by
-`borrows_the_first_candidate_phoenix_hides` and waits on a live check (`docs/VERIFICATION.md`).
+puzzle-piece icon; the overview shows the status heading, the in-client switch and the
+two-column grid; **Settings**, **Back to all plugins** and the switches redraw at once with the
+pointer still; switches and the in-client switch land in `config.toml`; and typing in the
+settings search narrows the open page keystroke by keystroke. The staff path (Party Mode
+borrowed, Phoenix Dev left alone) is covered by `borrows_the_first_candidate_phoenix_hides`
+and waits on a live check (`docs/VERIFICATION.md`).
 
 ## Opening links (`hooks/open_link.rs`)
 
@@ -197,7 +238,10 @@ scheme, then tries the opener commands (`xdg-open`, `gio`, `open`) and the OpenU
 argument registers and passes `(url, url_len)` straight to the scheme check; that prologue is
 unique across the whole 2.0.101321 binary. The detour asks the plugins over the control socket
 (`open_link`, 250 ms timeout) and calls the original with their link, or with Phoenix's own
-when the socket fails, the link is not UTF-8 or no plugin changed it. The replacement lives
+when the socket fails, the link is not UTF-8 or no plugin changed it. The opener returns an
+error object in `rax` (`not an absolute URL a launcher can take` and the like) that its caller
+reads, so a detour always returns what the original returned; returning without calling it
+crashed Phoenix. The replacement lives
 until the original returns, which is enough because the opener copies what it spawns.
 
 ## What a real hook attaches to

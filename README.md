@@ -9,7 +9,8 @@ Phoenix has no JavaScript layer to patch, so vibecord works at two layers:
   on REST and gateway traffic. Its certificate authority is name-constrained to Discord's own
   domains and never leaves your machine.
 - **Injection.** An inline-hook engine loaded into the client adds a **vibecord** page to Phoenix's
-  settings sidebar, where every plugin has a native switch.
+  settings sidebar: vibecord's status and in-client switch, then every plugin as a native switch
+  in a two-column grid, each with a view of its own settings.
 
 vibecord never depends on offsets or symbols inside the Discord binary: hooks find their targets
 by strings and byte patterns at startup, and traffic it does not understand is passed through

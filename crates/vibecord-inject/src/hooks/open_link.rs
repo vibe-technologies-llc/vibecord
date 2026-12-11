@@ -8,6 +8,7 @@ use std::{
 use tracing::{info, warn};
 use vibecord_control::Client;
 
+use super::settings_view;
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -24,7 +25,10 @@ const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 
 static OPEN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
-type OpenFn = extern "C" fn(*const c_void, *const u8, usize, *const u8, usize);
+const REFUSED_LINK: &str = "";
+
+type OpenOutcome = usize;
+type OpenFn = extern "C" fn(*const c_void, *const u8, usize, *const u8, usize) -> OpenOutcome;
 
 pub fn opener(image: &MainImage) -> Located {
     let anchors = image.find_data(OPENER_ANCHOR);
@@ -73,15 +77,31 @@ fn replacement(url: *const u8, len: usize) -> Option<String> {
     Some(link)
 }
 
+fn page_link(url: *const u8, len: usize) -> bool {
+    let bytes = unsafe { std::slice::from_raw_parts(url, len) };
+
+    std::str::from_utf8(bytes).is_ok_and(settings_view::follow)
+}
+
 extern "C" fn open_detour(
     opener: *const c_void,
     url: *const u8,
     len: usize,
     token: *const u8,
     token_len: usize,
-) {
+) -> OpenOutcome {
     let original: OpenFn =
         unsafe { std::mem::transmute::<usize, OpenFn>(OPEN_ORIGINAL.load(Ordering::Acquire)) };
+
+    if catch_unwind(AssertUnwindSafe(|| page_link(url, len))).unwrap_or(false) {
+        return original(
+            opener,
+            REFUSED_LINK.as_ptr(),
+            REFUSED_LINK.len(),
+            token,
+            token_len,
+        );
+    }
 
     let replaced = catch_unwind(AssertUnwindSafe(|| replacement(url, len)))
         .ok()
@@ -101,7 +121,7 @@ impl Hook for OpenLink {
     }
 
     fn summary(&self) -> &'static str {
-        "lets plugins rewrite a link before Phoenix opens it (OpenInApp)"
+        "lets plugins rewrite a link before Phoenix opens it (Open In App)"
     }
 
     fn locate(&self, image: &MainImage) -> Located {
@@ -109,11 +129,15 @@ impl Hook for OpenLink {
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        unsafe {
+        let installed = unsafe {
             InlineHook::install_with(target, open_detour as *const u8, |trampoline| {
                 OPEN_ORIGINAL.store(trampoline as usize, Ordering::Release);
             })
-        }
+        }?;
+
+        settings_view::enable_links();
+
+        Ok(installed)
     }
 }
 

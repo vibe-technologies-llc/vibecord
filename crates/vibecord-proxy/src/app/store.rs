@@ -13,6 +13,9 @@ pub enum SettingsChange<'a> {
         key: &'a str,
         value: &'a SettingValue,
     },
+    Inject {
+        enabled: bool,
+    },
 }
 
 pub type StoreError = Box<dyn Error + Send + Sync + 'static>;

@@ -8,11 +8,11 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::json;
-use vibecord_control::{Client, Refusal, Request, Response, Saved, SettingKindView};
+use vibecord_control::{AboutView, Client, Refusal, Request, Response, Saved, SettingKindView};
 use vibecord_plugin_api::{Plugin, PluginSettings, SettingValue};
 use vibecord_proxy::{
-    CertificateAuthority, HostedPlugin, PluginHost, Proxy, Resolver, SettingsChange, SettingsStore,
-    StoreError, Upstream,
+    About, CertificateAuthority, HostedPlugin, PluginHost, Proxy, Resolver, SettingsChange,
+    SettingsStore, StoreError, Upstream,
 };
 use vibecord_surface::Surface;
 
@@ -22,6 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 enum Recorded {
     Enabled(String, bool),
     Value(String, String, SettingValue),
+    Inject(bool),
 }
 
 #[derive(Clone, Default)]
@@ -47,6 +48,7 @@ impl SettingsStore for RecordingStore {
             SettingsChange::Value { plugin, key, value } => {
                 Recorded::Value(plugin.to_owned(), key.to_owned(), value.clone())
             }
+            SettingsChange::Inject { enabled } => Recorded::Inject(enabled),
         });
 
         Ok(())
@@ -85,6 +87,26 @@ fn hosted(plugin: Box<dyn Plugin>, enabled: bool) -> HostedPlugin {
     }
 }
 
+fn about_view(inject: bool) -> AboutView {
+    let about = about();
+
+    AboutView {
+        version: about.version,
+        inject,
+        config_file: about.config_file,
+        data_dir: about.data_dir,
+    }
+}
+
+fn about() -> About {
+    About {
+        version: "1.2.3".to_owned(),
+        inject: true,
+        config_file: PathBuf::from("/home/kim/.config/vibecord/config.toml"),
+        data_dir: PathBuf::from("/home/kim/.local/share/vibecord"),
+    }
+}
+
 async fn start(path: &Path, store: RecordingStore) {
     let surface = Surface::default();
     let authority = CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap();
@@ -107,7 +129,7 @@ async fn start(path: &Path, store: RecordingStore) {
     .await
     .unwrap();
 
-    let control = proxy.bind_control(path).unwrap();
+    let control = proxy.bind_control(path, about()).unwrap();
 
     tokio::spawn(control.run());
 }
@@ -280,6 +302,52 @@ async fn refuses_bad_changes_and_reports_a_failed_save() {
 }
 
 #[tokio::test]
+async fn reports_vibecord_and_saves_the_in_client_switch() {
+    let socket = Socket::new("about");
+    let store = RecordingStore::default();
+    let failing = RecordingStore {
+        failing: true,
+        ..RecordingStore::default()
+    };
+    let refused = Socket::new("about-refused");
+
+    start(&socket.path, store.clone()).await;
+    start(&refused.path, failing).await;
+
+    let client = client(&socket.path).await;
+    let (client, before) = send(client, Request::About).await;
+    let (client, turned_off) = send(client, Request::SetInject { enabled: false }).await;
+    let (_, after) = send(client, Request::About).await;
+    let (_, unsaved) = send(
+        self::client(&refused.path).await,
+        Request::SetInject { enabled: false },
+    )
+    .await;
+
+    let off = about_view(false);
+
+    assert_eq!(
+        before,
+        Response::About {
+            about: about_view(true)
+        }
+    );
+    assert_eq!(
+        turned_off,
+        Response::Injected {
+            about: off.clone(),
+            saved: Saved::ToConfig
+        }
+    );
+    assert_eq!(after, Response::About { about: off });
+    assert_eq!(*store.saved.lock(), [Recorded::Inject(false)]);
+    assert!(matches!(
+        unsaved,
+        Response::Injected { ref about, saved: Saved::SessionOnly { .. } } if about.inject
+    ));
+}
+
+#[tokio::test]
 async fn answers_malformed_lines_and_keeps_the_socket_private() {
     let socket = Socket::new("malformed");
 
@@ -364,6 +432,6 @@ async fn replaces_a_stale_socket_but_not_a_file() {
     .unwrap();
 
     assert!(matches!(response, Response::Plugins { .. }));
-    assert!(proxy.bind_control(&file).is_err());
+    assert!(proxy.bind_control(&file, about()).is_err());
     assert_eq!(std::fs::read(&file).unwrap(), b"keep me");
 }

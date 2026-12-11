@@ -164,6 +164,32 @@ impl MainImage {
             .collect()
     }
 
+    pub fn words_within(&self, values: Range<usize>) -> Vec<usize> {
+        let word = size_of::<usize>();
+        let (low, high) = (values.start, values.end);
+
+        self.data
+            .iter()
+            .flat_map(|range| {
+                let region = Self::region(range);
+                let skip = range.start.next_multiple_of(word) - range.start;
+
+                region
+                    .get(skip..)
+                    .unwrap_or_default()
+                    .chunks_exact(word)
+                    .enumerate()
+                    .filter_map(move |(index, bytes)| {
+                        let value = usize::from_le_bytes(bytes.try_into().ok()?);
+
+                        (low..high)
+                            .contains(&value)
+                            .then_some(range.start + skip + index * word)
+                    })
+            })
+            .collect()
+    }
+
     pub fn lea_references(&self, targets: &[usize]) -> Vec<usize> {
         let mut sites = Vec::new();
 
@@ -206,6 +232,20 @@ impl MainImage {
         Some((
             from,
             &Self::region(range)[from - range.start..address - range.start],
+        ))
+    }
+
+    pub fn code_around(&self, address: usize, radius: usize) -> Option<(usize, &'static [u8])> {
+        let range = self
+            .executable
+            .iter()
+            .find(|range| range.contains(&address))?;
+        let from = address.saturating_sub(radius).max(range.start);
+        let to = address.saturating_add(radius).min(range.end);
+
+        Some((
+            from,
+            &Self::region(range)[from - range.start..to - range.start],
         ))
     }
 

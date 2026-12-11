@@ -8,7 +8,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 use vibecord_plugin_api::SettingValue;
 use vibecord_proxy::{SettingsChange, SettingsStore, StoreError};
 
-use crate::config::{CURRENT_VERSION, ENABLED_KEY, PLUGINS_KEY, VERSION_KEY};
+use crate::config::{CURRENT_VERSION, ENABLED_KEY, INJECT_KEY, PLUGINS_KEY, VERSION_KEY};
 
 const TEMPORARY_SUFFIX: &str = "vibecord-saving";
 
@@ -113,6 +113,13 @@ fn updated_document(
     let (plugin, key, stored) = match change {
         SettingsChange::Enabled { plugin, enabled } => (plugin, ENABLED_KEY, value(enabled)),
         SettingsChange::Value { plugin, key, value } => (plugin, key, item_for(value)),
+        SettingsChange::Inject { enabled } => {
+            let inject = table_at(path, document.as_table_mut(), INJECT_KEY, INJECT_KEY)?;
+
+            inject.insert(ENABLED_KEY, value(enabled));
+
+            return Ok(document.to_string());
+        }
     };
 
     let plugins = table_at(path, document.as_table_mut(), PLUGINS_KEY, PLUGINS_KEY)?;
@@ -173,6 +180,29 @@ mod tests {
 
     fn update(text: &str, change: SettingsChange<'_>) -> String {
         updated_document(Path::new("config.toml"), text, change).unwrap()
+    }
+
+    #[test]
+    fn the_inject_switch_lands_in_its_own_section_and_keeps_comments() {
+        let written = update(
+            "version = 1\n\n# mine\n[inject]\nenabled = true\n\n[plugins.silent-typing]\nenabled = true\n",
+            SettingsChange::Inject { enabled: false },
+        );
+
+        assert_eq!(
+            written,
+            "version = 1\n\n# mine\n[inject]\nenabled = false\n\n[plugins.silent-typing]\nenabled = true\n"
+        );
+        assert!(
+            !Config::parse(Path::new("config.toml"), &written)
+                .unwrap()
+                .inject
+                .enabled
+        );
+
+        let fresh = update("", SettingsChange::Inject { enabled: false });
+
+        assert_eq!(fresh, "version = 1\n\n[inject]\nenabled = false\n");
     }
 
     #[test]

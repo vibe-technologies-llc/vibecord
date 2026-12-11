@@ -18,7 +18,7 @@ use tracing::{info, warn};
 use vibecord_control::SOCKET_ENV as CONTROL_SOCKET_ENV;
 use vibecord_inject::{FINGERPRINT_TAG, InjectReport, STATUS_PATH_ENV as INJECT_STATUS_ENV};
 use vibecord_proxy::{
-    AuthorityError, CertificateAuthority, PluginHost, Proxy, ProxyError, Resolver, Upstream,
+    About, AuthorityError, CertificateAuthority, PluginHost, Proxy, ProxyError, Resolver, Upstream,
 };
 use vibecord_surface::{
     SHIM_INJECT_CLIENT_ENV, SHIM_INTERCEPT_ENV, SHIM_PROXY_PORT_ENV, SHIM_TARGET_ROOT_ENV, Surface,
@@ -312,7 +312,14 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
     )
     .await?;
     let port = proxy.local_addr()?.port();
-    let control = match proxy.bind_control(&paths.control_socket) {
+    let about = About {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        inject: config.inject.enabled,
+        config_file: paths.config_file.clone(),
+        data_dir: paths.data_directory.clone(),
+    };
+
+    let control = match proxy.bind_control(&paths.control_socket, about) {
         Ok(control) => Some(control),
         Err(error) => {
             warn!(

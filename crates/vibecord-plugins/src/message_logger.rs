@@ -26,7 +26,7 @@ const LOG_VERSION: u64 = 1;
 static META: PluginMeta = PluginMeta {
     id: "message-logger",
     name: "Message Logger",
-    description: "Keeps deleted messages visible in red and shows the earlier text of edited ones above them, faint.",
+    description: "Keeps deleted messages in view, faint and marked (deleted), and shows the earlier text of edited ones above them, faint.",
     authors: &["vibecord"],
     enabled_by_default: true,
     message_commands: &[

@@ -1,4 +1,7 @@
+mod flex_style;
 mod open_link;
+mod page_links;
+mod page_model;
 mod settings_icon;
 mod settings_page;
 mod settings_view;
@@ -14,5 +17,6 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(settings_icon::SettingsIcon),
         Box::new(settings_page::SettingsSearch),
         Box::new(open_link::OpenLink),
+        Box::new(page_links::PageLinks),
     ]
 }

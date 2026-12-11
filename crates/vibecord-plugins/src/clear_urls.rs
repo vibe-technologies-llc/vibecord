@@ -70,7 +70,7 @@ const TRAILING_PUNCTUATION: &[char] = &[
 
 static META: PluginMeta = PluginMeta {
     id: "clear-urls",
-    name: "ClearURLs",
+    name: "Clear URLs",
     description: "Removes tracking parameters from links in messages you send.",
     authors: &["vibecord"],
     enabled_by_default: true,
