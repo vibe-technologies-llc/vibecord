@@ -148,8 +148,8 @@ UI checks happen in the user's test server only (never in their DMs).
   only. In the test channel, with each plugin on: **Apps ▸ Reverse Image Search** on a message
   with an image and on one with an embed; **Apps ▸ View Icons** on a message of someone with a
   banner and a server avatar, and `/server-icons`; `/create-friend-invite`, `/view-friend-invites`
-  and `/revoke-friend-invites` (opening the link from the alt); `/tag-add`, then `/tag` (the tag
-  arrives as the user's own message); `/track`, `/album` and `/artist` while Spotify plays on
+  and `/revoke-friend-invites` (opening the link from the alt); `/tag-add` with a `{{who=you}}` placeholder, then `/tag`
+  with and without `values` (the tag arrives as the user's own message) and with `ephemeral`; `/track`, `/album` and `/artist` while Spotify plays on
   the account; `/server-info`; `/pause-invites` then `/resume-invites` in the test server
   (an invite from the alt fails in between); **Apps ▸ Unsuppress Embeds** on a message whose
   link preview was removed; **Apps ▸ Emoji Markdown** on a message with custom emojis and

@@ -13,6 +13,10 @@ const REMOVE: &str = "tag-remove";
 const LIST: &str = "tag-list";
 const NAME: &str = "name";
 const CONTENT: &str = "content";
+const VALUES: &str = "values";
+const EPHEMERAL: &str = "ephemeral";
+const OPENER: &str = "{{";
+const CLOSER: &str = "}}";
 const SEND_TAG: &str = "send";
 const TAGS_VERSION: u64 = 1;
 const MAX_TAGS: usize = 200;
@@ -23,7 +27,7 @@ const PREVIEW_CHARS: usize = 60;
 static META: PluginMeta = PluginMeta {
     id: "message-tags",
     name: "Message Tags",
-    description: "Saves messages under a name with /tag-add and sends them as you with /tag.",
+    description: "Saves messages under a name with /tag-add and sends them as you with /tag; {{name}} or {{name=default}} in a tag is filled from /tag's values.",
     authors: &["vibecord"],
     enabled_by_default: false,
     message_commands: &[],
@@ -31,12 +35,26 @@ static META: PluginMeta = PluginMeta {
         ChatCommand {
             name: TAG,
             description: "Send a saved tag in this channel as yourself",
-            options: &[ChatOption {
-                name: NAME,
-                description: "The tag's name",
-                kind: ChatOptionKind::Text,
-                required: true,
-            }],
+            options: &[
+                ChatOption {
+                    name: NAME,
+                    description: "The tag's name",
+                    kind: ChatOptionKind::Text,
+                    required: true,
+                },
+                ChatOption {
+                    name: VALUES,
+                    description: "Its {{placeholders}}, as name=value separated by semicolons",
+                    kind: ChatOptionKind::Text,
+                    required: false,
+                },
+                ChatOption {
+                    name: EPHEMERAL,
+                    description: "Show it only to you instead of sending it",
+                    kind: ChatOptionKind::Bool,
+                    required: false,
+                },
+            ],
         },
         ChatCommand {
             name: ADD,
@@ -89,6 +107,52 @@ pub struct MessageTags {
 
 fn normalized_name(name: &str) -> String {
     name.trim().to_lowercase()
+}
+
+fn values(given: &str) -> Vec<(String, String)> {
+    given
+        .split(';')
+        .filter_map(|pair| {
+            let (name, value) = pair.split_once('=')?;
+
+            Some((normalized_name(name), value.trim().to_owned()))
+        })
+        .filter(|(name, _)| !name.is_empty())
+        .collect()
+}
+
+fn filled(content: &str, given: &[(String, String)]) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+
+    while let Some(start) = rest.find(OPENER) {
+        let Some(length) = rest[start + OPENER.len()..].find(CLOSER) else {
+            break;
+        };
+        let inner = &rest[start + OPENER.len()..start + OPENER.len() + length];
+        let (name, default) = match inner.split_once('=') {
+            Some((name, default)) => (normalized_name(name), Some(default.trim())),
+            None => (normalized_name(inner), None),
+        };
+
+        let value = given
+            .iter()
+            .find(|(given_name, _)| *given_name == name)
+            .map(|(_, value)| value.as_str())
+            .or(default);
+
+        out.push_str(&rest[..start]);
+
+        match value {
+            Some(value) if !name.is_empty() => out.push_str(value),
+            _ => out.push_str(&rest[start..start + OPENER.len() + length + CLOSER.len()]),
+        }
+
+        rest = &rest[start + OPENER.len() + length + CLOSER.len()..];
+    }
+
+    out.push_str(rest);
+    out.replace("\\n", "\n")
 }
 
 impl MessageTags {
@@ -220,12 +284,21 @@ impl Plugin for MessageTags {
                     return CommandReply::text("There is no tag by that name; see /tag-list.");
                 };
 
+                let content = filled(
+                    &self.tags[index].content,
+                    &values(invocation.text(VALUES).unwrap_or_default()),
+                );
+
+                if invocation.bool(EPHEMERAL) == Some(true) {
+                    return CommandReply::text(content);
+                }
+
                 CommandReply::fetching(vec![
                     Fetch::discord(
                         Method::POST,
                         format!("/channels/{}/messages", invocation.channel_id),
                     )
-                    .json(json!({ "content": self.tags[index].content }))
+                    .json(json!({ "content": content }))
                     .tagged(SEND_TAG),
                 ])
             }
@@ -287,6 +360,41 @@ mod tests {
             .collect();
 
         plugin.on_chat_command(context(&session), &invocation(command, &options))
+    }
+
+    #[test]
+    fn placeholders_take_values_then_defaults() {
+        let given = values("Who = Ana; mood=great;bad pair");
+
+        assert_eq!(
+            filled(
+                "Hi {{who}}, I feel {{MOOD=ok}} at {{place=home}}{{gone}}\\nbye {{",
+                &given
+            ),
+            "Hi Ana, I feel great at home{{gone}}\nbye {{"
+        );
+    }
+
+    #[test]
+    fn an_ephemeral_tag_is_shown_filled_instead_of_sent() {
+        let mut plugin = MessageTags::default();
+        let session = Session::default();
+        let options = [
+            (NAME.to_owned(), json!("hi")),
+            (VALUES.to_owned(), json!("who=Ana")),
+            (EPHEMERAL.to_owned(), json!(true)),
+        ];
+
+        run(
+            &mut plugin,
+            ADD,
+            &[(NAME, "hi"), (CONTENT, "hello {{who}}")],
+        );
+
+        let reply = plugin.on_chat_command(context(&session), &invocation(TAG, &options));
+
+        assert_eq!(reply.content, "hello Ana");
+        assert!(reply.fetches.is_empty());
     }
 
     #[test]
