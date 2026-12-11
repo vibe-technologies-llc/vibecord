@@ -12,7 +12,14 @@
   draw), focused, and read back. Find the editor's constructor and its change or blur event
   from a settings field that edits text (a profile's display name, `profile_view::editor::fields`),
   keep one entity per setting for the page's lifetime, and send `Request::SetValue` when editing
-  ends. **Done when** every text setting can be changed on the vibecord page, the change lands
+  ends. Found so far (2.0.101321): the settings sidebar's search box takes an existing
+  `Entity<RichTextState>` kept in the `UserSettings` view at `+0x348`; `0x12a4d500(out,
+  &entity)` makes a 0xF0-byte field builder holding a clone of the handle, `0x10738ae3(out,
+  &builder, id, len)` gives it its id (`user-settings-search`), and `0x10828663` and
+  `0x141ec200` turn it into the element (all called from the sidebar render `0xac9302a` after
+  the `lea` of `user-settings-search`). GPUI here has no keyed-state helper, so the missing piece
+  is creating the entity: find where `UserSettings` is built and stores `+0x348`
+  (`RichTextState::new` inside `cx.new`). **Done when** every text setting can be changed on the vibecord page, the change lands
   in `config.toml`, takes effect in the running session and shows after a relaunch.
 - [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
@@ -112,7 +119,13 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
 - [L: blocked GPUI theming and message decorations] **Vencord's UI-only plugins.** Every
   Vencord plugin that the wire can reach has a built-in (`.claude/rules/builtin-plugins.md`)
   or an entry above. What is left changes only how Phoenix draws or behaves, so each needs a
-  hook of its own: NoPendingCount (badge counts), ReplyTimestamp, ImageLink (keep an image's
+  hook of its own (notes from looking: DisableCallIdle's timer lives in
+  `discord-desktop-voice/src/voice/call_idle.rs`, `voice::HoldCallIdle` and
+  `call_idle::prevent_idle`, checkable only in a real call; NotificationVolume's sounds go to the
+  media process as `play_sound` requests with a gain, so the hook belongs where Phoenix builds
+  that request; ShowHiddenThings' discovery part does not apply, since Phoenix's discovery sends
+  no Algolia filters; NoMaskedUrlPaste found no masked-link-on-paste code in Phoenix, so check
+  the composer before building it): NoPendingCount (badge counts), ReplyTimestamp, ImageLink (keep an image's
   link text), RevealAllSpoilers, ImageZoom, NoMosaic, MentionAvatars, RoleColorEverywhere,
   IrcColors, ShowTimeoutDuration, TypingTweaks, NoTypingAnimation, PreviewMessage,
   CharacterCounter, QuickReply and QuickMention keybinds, MessageClickActions, PinDMs,
