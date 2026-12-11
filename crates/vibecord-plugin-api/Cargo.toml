@@ -3,6 +3,7 @@ name = "vibecord-plugin-api"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 http.workspace = true
