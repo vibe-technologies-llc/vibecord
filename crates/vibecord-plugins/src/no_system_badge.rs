@@ -1,0 +1,21 @@
+use vibecord_plugin_api::{Plugin, PluginMeta};
+
+static META: PluginMeta = PluginMeta {
+    id: "no-system-badge",
+    name: "No System Badge",
+    description: "Keeps the unread count and dot off Discord's taskbar and dock icon. Works \
+                  through the in-client layer (the system-badge hook).",
+    authors: &["vibecord"],
+    enabled_by_default: false,
+    message_commands: &[],
+    chat_commands: &[],
+    settings: &[],
+};
+
+pub struct NoSystemBadge;
+
+impl Plugin for NoSystemBadge {
+    fn meta(&self) -> &'static PluginMeta {
+        &META
+    }
+}

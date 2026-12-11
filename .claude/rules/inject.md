@@ -306,6 +306,25 @@ it only when the code between holds that `-1` write (`0x16c826a0` in 2.0.101321,
 three sites). While Always Trust and its `file` setting are on, the detour writes `usize::MAX`
 itself and returns `out` without calling the check; otherwise it calls the original.
 
+## The taskbar badge (`hooks/system_badge.rs`)
+
+Phoenix publishes its unread badge as a `com.canonical.Unity.LauncherEntry` `Update` signal
+with `count` and `count-visible` (`count != 0`). The function building it, the one code
+referencing `count-visible`, first sums the unread state into a badge, `(kind, count)` in
+`eax:edx` (kind 0 none, 1 a dot, 2 a count), and passes it through a decision
+`(kind, count, &App) -> (kind, count)` called through its GOT slot right after
+`mov edi, eax; mov esi, edx; mov rdx, r14`, which drops the dot unless the user's
+notification setting asks for it (`0x1119ad0a` in 2.0.101321, also called from `0xc519f33`).
+`system-badge` finds that call within 0x800 bytes before the `lea` of `count-visible`, reads
+the slot, and takes the target only when it has the decision's shape (prologue, `mov ebx, esi;
+mov ebp, edi`, the settings read, `cmp ebp, 1`). The pair comes back in `rax:rdx`, so the
+detour returns a `#[repr(C)]` pair of `u64`. While No System Badge is on it returns `(0, 0)`
+without calling the decision; otherwise it calls the original. The caller compares the result
+with the badge it sent last and sends only a change. Seen live: with the plugin off Phoenix
+sent `count 76`; after turning it on, the first update still went out with the count (the
+switch cache answered from its previous list while refreshing) and the next with `count 0`,
+`count-visible false`.
+
 ## What a real hook attaches to
 
 Two facts from the earlier live runs steer the targets:

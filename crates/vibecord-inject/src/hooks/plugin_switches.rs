@@ -68,6 +68,10 @@ fn ask(question: impl FnOnce(&[Running]) -> bool) -> bool {
     answer
 }
 
+pub fn is_on(plugin: &str) -> bool {
+    ask(|on| on.iter().any(|running| running.id == plugin))
+}
+
 pub fn is_switched_on(plugin: &str, setting: &str) -> bool {
     ask(|on| {
         on.iter().any(|running| {

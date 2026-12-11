@@ -8,6 +8,7 @@ mod plugin_switches;
 mod settings_icon;
 mod settings_page;
 mod settings_view;
+mod system_badge;
 
 use crate::registry::Hook;
 
@@ -23,5 +24,6 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(page_links::PageLinks),
         Box::new(link_trust::LinkTrust),
         Box::new(download_trust::DownloadTrust),
+        Box::new(system_badge::SystemBadge),
     ]
 }
