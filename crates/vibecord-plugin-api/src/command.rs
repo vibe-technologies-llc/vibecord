@@ -29,6 +29,7 @@ pub enum ChatOptionKind {
     Integer,
     Bool,
     Choice { options: &'static [&'static str] },
+    User,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +67,10 @@ impl<'a> ChatInvocation<'a> {
 
     pub fn bool(&self, name: &str) -> Option<bool> {
         self.option(name).and_then(Value::as_bool)
+    }
+
+    pub fn user(&self, name: &str) -> Option<Snowflake> {
+        self.option(name).and_then(Snowflake::from_json)
     }
 }
 

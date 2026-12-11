@@ -32,7 +32,7 @@ picker (observed live, December 2026). The exchange buffers that response and ap
 application and its commands: `/vibecord` with a `plugin` choice per plugin, one type-3
 command per `MessageCommand` of each running plugin, which show under **Apps ▸** in the message
 context menu, and one type-1 command per `ChatCommand` of each running plugin, its options mapped
-to string (3), integer (4) and boolean (5) options, a `Choice` becoming a string option with
+to string (3), integer (4), boolean (5) and user (6) options, a `Choice` becoming a string option with
 choices. Upstream's `version` is kept.
 
 ## Answering (`App::recognise`, `App::respond`)

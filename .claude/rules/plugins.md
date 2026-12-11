@@ -48,10 +48,10 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   Discord has it (`None` once deleted) and returns a `CommandReply`: ephemeral markdown, plus
   dispatches to push to the client (Message Logger's **Remove From Log** sends `MESSAGE_DELETE`).
 - **Slash commands:** `PluginMeta::chat_commands` lists `ChatCommand`s with their `ChatOption`s
-  (`Text`, `Integer`, `Bool`, `Choice`); names follow Discord's rules (lowercase, digits, `-`,
+  (`Text`, `Integer`, `Bool`, `Choice`, `User`, Discord's user picker); names follow Discord's rules (lowercase, digits, `-`,
   `_`, at most 32) and must not collide with each other or `vibecord`, which a `lib.rs` test
-  checks. `on_chat_command` gets a `ChatInvocation` and reads options with `text`, `integer`
-  and `bool`.
+  checks. `on_chat_command` gets a `ChatInvocation` and reads options with `text`, `integer`,
+  `bool` and `user`.
 - **Requests of its own:** since hooks cannot do I/O, a command hook that needs the network
   returns `CommandReply::fetching(vec![Fetch::discord(..) | Fetch::web(..)])`, each `tagged` so
   the result can be found again. The client shows the command as thinking; `on_fetched` then

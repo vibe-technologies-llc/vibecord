@@ -368,6 +368,12 @@ static LOOKUP: PluginMeta = PluginMeta {
                 },
                 required: false,
             },
+            ChatOption {
+                name: "about",
+                description: "Whom it is about.",
+                kind: ChatOptionKind::User,
+                required: false,
+            },
         ],
     }],
 };
@@ -460,6 +466,7 @@ fn chat_commands_are_listed_with_their_options() {
         command["options"][1]["choices"][1]["value"],
         json!("discord")
     );
+    assert_eq!(command["options"][2]["type"], json!(6));
 
     host.set_enabled("lookup", false).unwrap();
 

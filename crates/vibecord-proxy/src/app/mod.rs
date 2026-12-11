@@ -43,6 +43,7 @@ const MESSAGE_TARGET: u64 = 3;
 const STRING_OPTION: u64 = 3;
 const INTEGER_OPTION: u64 = 4;
 const BOOLEAN_OPTION: u64 = 5;
+const USER_OPTION: u64 = 6;
 const USER_INSTALL: u64 = 1;
 const ALL_CONTEXTS: [u64; 3] = [0, 1, 2];
 const CHAT_INPUT_MESSAGE: u64 = 20;
@@ -920,6 +921,7 @@ fn chat_option(option: &ChatOption) -> Value {
         ChatOptionKind::Text | ChatOptionKind::Choice { .. } => STRING_OPTION,
         ChatOptionKind::Integer => INTEGER_OPTION,
         ChatOptionKind::Bool => BOOLEAN_OPTION,
+        ChatOptionKind::User => USER_OPTION,
     };
 
     let mut entry = json!({
