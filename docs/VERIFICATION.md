@@ -44,12 +44,13 @@ UI checks happen in the user's test server only (never in their DMs).
   profile without Nitro, and the surface note drops "not yet seen on the wire".
 
 - [S] **Message rewrites of the Vencord parity plugins.** Unindent, Normalize Message
-  Links, Silent Messages and Text Replace rewrite sends (and all but Silent Messages edits),
+  Links, Silent Messages, Text Replace and Send Timestamps rewrite sends (and all but Silent Messages edits),
   tested on request bodies only. In the test channel, with each plugin on,
   send a message it should change: an indented code block for Unindent, a
   `canary.discord.com/channels/…` link for Normalize Message Links, any message for Silent
   Messages (it shows the silent bell and pings nobody), a plain and a `/…/gi` rule added with
-  `/text-replace-add` for Text Replace, which also survive a relaunch. **Done when** each
+  `/text-replace-add` for Text Replace, which also survive a relaunch, and `<2:30pm>` for Send Timestamps (it shows
+  that time today in the user's zone). **Done when** each
   message arrives rewritten as its row in `.claude/rules/builtin-plugins.md` says, and editing
   it afterwards starts from the rewritten text.
 

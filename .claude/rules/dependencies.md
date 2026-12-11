@@ -27,7 +27,9 @@ paths:
   | zstd | none at runtime: the bridge writes raw blocks; `ruzstd` decodes in tests | no `zstd-sys` |
   | Config edits | `toml_edit` (defaults: `parse`, `display`) | keeps the user's comments when the panel saves |
   | Desktop notifications | `zbus` without default features, on `tokio` | pure Rust D-Bus; no `libdbus` |
-  | x86-64 relocation | `iced-x86` with `decoder`, `encoder`, `block_encoder` only | |
+  | Local time zone | `jiff` with `std`, `tz-system`, `tzdb-zoneinfo` | `time`'s local offset is refused in multi-threaded processes such as the proxy |
+| User regular expressions | `regex` with `std`, `unicode` | |
+| x86-64 relocation | `iced-x86` with `decoder`, `encoder`, `block_encoder` only | |
 
 - `libc` is the one system interface, for the shim's interposition, the hook engine's `mmap` and
   `mprotect`, and signals.

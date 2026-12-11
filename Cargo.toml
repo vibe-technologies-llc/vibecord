@@ -33,6 +33,11 @@ iced-x86 = {
     default-features = false,
     features = ["std", "decoder", "encoder", "block_encoder"]
 }
+jiff = {
+    version = "1.1.1",
+    default-features = false,
+    features = ["std", "tz-system", "tzdb-zoneinfo"]
+}
 libc = "0.2.191"
 memchr = "2.8.4"
 parking_lot = "0.13.0"
