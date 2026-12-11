@@ -92,6 +92,12 @@ UI checks happen in the user's test server only (never in their DMs).
   within a minute, the user's status (and custom status) is unchanged, the activity goes when
   playback stops, and Discord did not close the gateway (no reconnect in the log).
 
+- [S] **Greet Sticker Picker in the real client.** Tested on a request body shaped like the
+  web client's; Phoenix's `/greet` body has not been seen. Needs a new member's welcome message
+  in the test server (the alt joining, an account action) and a sticker id set. **Done when**
+  waving answers with the chosen sticker, and with an id Discord refuses the wave fails
+  visibly rather than silently.
+
 - [S] **iLoveSpam in the real client.** Tested on events and pages shaped like the web
   client's; which flag Phoenix reads is inferred from its flag names (`.claude/rules/surface.md`).
   Needs a channel with a message from an account Discord flags as a likely spammer, which the

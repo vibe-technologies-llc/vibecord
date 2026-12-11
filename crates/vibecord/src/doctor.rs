@@ -103,6 +103,7 @@ const PROFILE_NEEDLES: &[&[u8]] = &[b"with_mutual_guilds", b"theme_colors", b"pr
 const SPAMMER_NEEDLE: &[u8] = b"JUMP_REJECTED_SPAM_TITLE";
 const SILENT_NEEDLE: &[u8] = b"SUPPRESS_NOTIFICATIONS";
 const SPOILER_NEEDLES: &[&[u8]] = &[b"SPOILER_", b"IS_SPOILER"];
+const GREET_NEEDLES: &[&[u8]] = &[b"/greet", b"sticker_ids"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
@@ -164,6 +165,7 @@ fn probe_binary(
     needles.push(SPAMMER_NEEDLE);
     needles.push(SILENT_NEEDLE);
     needles.extend(SPOILER_NEEDLES);
+    needles.extend(GREET_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -352,6 +354,20 @@ fn probe_binary(
             "spoilers",
             Verdict::Warn,
             "client no longer mentions SPOILER_ or IS_SPOILER; Blur NSFW may stop hiding files",
+        )
+    });
+
+    findings.push(if GREET_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "greet",
+            Verdict::Pass,
+            "client waves at new members through /greet with sticker_ids, which Greet Sticker Picker rewrites",
+        )
+    } else {
+        Finding::new(
+            "greet",
+            Verdict::Warn,
+            "client no longer mentions /greet or sticker_ids; Greet Sticker Picker may stop choosing the sticker",
         )
     });
 
@@ -744,6 +760,7 @@ mod tests {
             HAND_OFF_NEEDLES,
             PROFILE_NEEDLES,
             SPOILER_NEEDLES,
+            GREET_NEEDLES,
             &fixed,
             &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE],
         ];
@@ -775,5 +792,6 @@ mod tests {
         assert!(findings.iter().any(|finding| finding.probe == "spammers"));
         assert!(findings.iter().any(|finding| finding.probe == "silent"));
         assert!(findings.iter().any(|finding| finding.probe == "spoilers"));
+        assert!(findings.iter().any(|finding| finding.probe == "greet"));
     }
 }
