@@ -17,13 +17,15 @@ const SUBTEXT_MARK: &str = "-# ";
 const ANSI_RED: &str = "\u{1b}[31m";
 const ANSI_RESET: &str = "\u{1b}[0m";
 const SEPARATOR: &str = " · ";
+const NO_TEXT: &str = "(no text)";
+const DELETED_NOTE: &str = "(deleted)";
 const MESSAGE_LOG: &str = "message-log";
 const LOG_VERSION: u64 = 1;
 
 static META: PluginMeta = PluginMeta {
     id: "message-logger",
     name: "MessageLogger",
-    description: "Keeps deleted messages visible in red and shows the earlier text of edited ones.",
+    description: "Keeps deleted messages visible in red and shows the earlier text of edited ones above them, faint.",
     authors: &["vibecord"],
     enabled_by_default: true,
     message_commands: &[
@@ -90,15 +92,20 @@ static META: PluginMeta = PluginMeta {
         },
         SettingSpec {
             key: "deleted_marker",
-            description: "Note under a deleted message, followed by when it was deleted.",
-            kind: SettingKind::Text {
-                default: "🗑️ Deleted",
-            },
+            description: "Note under a deleted message, followed by when it was deleted (empty for none).",
+            kind: SettingKind::Text { default: "" },
         },
         SettingSpec {
             key: "edited_prefix",
             description: "Mark in front of each earlier version of an edited message.",
-            kind: SettingKind::Text { default: "✏️" },
+            kind: SettingKind::Text { default: "" },
+        },
+        SettingSpec {
+            key: "edited_suffix",
+            description: "Mark after each earlier version of an edited message.",
+            kind: SettingKind::Text {
+                default: "(edited)",
+            },
         },
     ],
 };
@@ -195,6 +202,7 @@ pub struct MessageLogger {
     deleted_style: DeletedStyle,
     deleted_marker: String,
     edited_prefix: String,
+    edited_suffix: String,
     messages: HashMap<Snowflake, Remembered>,
     arrival: VecDeque<Snowflake>,
     log_size: usize,
@@ -213,6 +221,7 @@ impl Default for MessageLogger {
             deleted_style: DeletedStyle::Red,
             deleted_marker: String::new(),
             edited_prefix: String::new(),
+            edited_suffix: String::new(),
             messages: HashMap::new(),
             arrival: VecDeque::new(),
             log_size: 0,
@@ -301,7 +310,7 @@ impl MessageLogger {
             .map(|logged| {
                 let quote = |text: &str| {
                     if text.trim().is_empty() {
-                        "> *(no text)*".to_owned()
+                        format!("> *{NO_TEXT}*")
                     } else {
                         text.lines()
                             .map(|line| format!("> {line}"))
@@ -311,12 +320,12 @@ impl MessageLogger {
                 };
                 let mut lines = vec![match logged.deleted_at {
                     Some(at) => format!(
-                        "🗑️ **{}** · deleted {}",
+                        "**{}** · deleted {}",
                         logged.author,
                         at.markdown(TimestampStyle::Relative)
                     ),
                     None => format!(
-                        "✏️ **{}** · sent {}",
+                        "**{}** · edited, sent {}",
                         logged.author,
                         logged.id.created_at().markdown(TimestampStyle::Relative)
                     ),
@@ -333,7 +342,10 @@ impl MessageLogger {
                 lines.push(quote(&logged.content));
 
                 if !logged.attachments.is_empty() {
-                    lines.push(format!("📎 {}", logged.attachments.join(", ")));
+                    lines.push(markdown::subtext(&format!(
+                        "Attachments: {}",
+                        logged.attachments.join(", ")
+                    )));
                 }
 
                 lines.join("\n")
@@ -354,11 +366,7 @@ impl MessageLogger {
             .and_then(|author| author.get("bot"))
             .and_then(Value::as_bool)
             == Some(true);
-        let is_self = author
-            .and_then(|author| Snowflake::field(author, "id"))
-            .is_some_and(|id| context.session.is_self(id));
-
-        (self.ignore_bots && is_bot) || (self.ignore_self && is_self)
+        (self.ignore_bots && is_bot) || (self.ignore_self && Self::is_own(context, message))
     }
 
     fn remember(&mut self, id: Snowflake, message: Value) {
@@ -389,7 +397,7 @@ impl MessageLogger {
             .unwrap_or_default()
     }
 
-    fn history_lines(&self, history: &[Version]) -> Vec<String> {
+    fn earlier_versions(&self, history: &[Version]) -> Vec<String> {
         if !self.log_edits {
             return Vec::new();
         }
@@ -398,36 +406,39 @@ impl MessageLogger {
             .iter()
             .map(|version| {
                 let text = if version.content.trim().is_empty() {
-                    "*(no text)*".to_owned()
+                    NO_TEXT
                 } else {
-                    version.content.clone()
+                    version.content.as_str()
                 };
-                let stamped = format!(
-                    "{} {text}{SEPARATOR}{}",
-                    self.edited_prefix,
-                    version.replaced_at.markdown(TimestampStyle::Relative)
-                );
+                let marked: Vec<&str> = [self.edited_prefix.as_str(), text, &self.edited_suffix]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect();
 
-                markdown::subtext(stamped.trim_start())
+                markdown::subtext(&marked.join(" "))
             })
             .collect()
     }
 
     fn edited(&self, content: &str, history: &[Version]) -> String {
-        let mut lines = vec![content.to_owned()];
+        let mut lines = self.earlier_versions(history);
 
-        lines.extend(self.history_lines(history));
+        lines.push(content.to_owned());
         lines.retain(|line| !line.is_empty());
         lines.join("\n")
     }
 
     fn deleted(&self, message: &Value, history: &[Version], deleted_at: Timestamp) -> String {
         let content = Self::content(message);
-        let mut lines = Vec::new();
+        let mut lines = self.earlier_versions(history);
 
         match self.deleted_style {
-            DeletedStyle::Red if !content.trim().is_empty() => {
-                let readable = markdown::readable_mentions(content, message);
+            DeletedStyle::Red => {
+                let readable = if content.trim().is_empty() {
+                    DELETED_NOTE.to_owned()
+                } else {
+                    markdown::readable_mentions(content, message)
+                };
                 let red: Vec<String> = markdown::escape_fences(&readable)
                     .lines()
                     .map(|line| format!("{ANSI_RED}{line}{ANSI_RESET}"))
@@ -435,17 +446,28 @@ impl MessageLogger {
 
                 lines.push(format!("```ansi\n{}\n```", red.join("\n")));
             }
-            _ if !content.is_empty() => lines.push(content.to_owned()),
-            _ => {}
+            DeletedStyle::Subtext if !content.is_empty() => lines.push(content.to_owned()),
+            DeletedStyle::Subtext => {}
         }
 
-        lines.extend(self.history_lines(history));
-        lines.push(markdown::subtext(&format!(
-            "{}{SEPARATOR}{}",
-            self.deleted_marker,
-            deleted_at.markdown(TimestampStyle::Relative)
-        )));
+        if !self.deleted_marker.is_empty() {
+            lines.push(markdown::subtext(&format!(
+                "{}{SEPARATOR}{}",
+                self.deleted_marker,
+                deleted_at.markdown(TimestampStyle::Relative)
+            )));
+        } else if self.deleted_style == DeletedStyle::Subtext {
+            lines.push(markdown::subtext(DELETED_NOTE));
+        }
+
         lines.join("\n")
+    }
+
+    fn is_own(context: HookContext<'_>, message: &Value) -> bool {
+        message
+            .get("author")
+            .and_then(|author| Snowflake::field(author, "id"))
+            .is_some_and(|id| context.session.is_self(id))
     }
 
     fn on_create(&mut self, context: HookContext<'_>, event: &Dispatch) -> DispatchFlow {
@@ -509,7 +531,10 @@ impl MessageLogger {
             return DispatchFlow::Forward;
         };
 
-        if log_edits && !remembered.history.is_empty() {
+        if log_edits
+            && !remembered.history.is_empty()
+            && !Self::is_own(context, &remembered.message)
+        {
             event.data["content"] = Value::String(self.edited(&new_content, &remembered.history));
         }
 
@@ -614,7 +639,7 @@ impl MessageLogger {
 
         if let Some(deleted_at) = remembered.deleted_at {
             sections.push(format!(
-                "🗑️ Deleted {}",
+                "Deleted {}",
                 deleted_at.markdown(TimestampStyle::ShortDateTime)
             ));
         }
@@ -628,7 +653,7 @@ impl MessageLogger {
 
     fn version_section(content: &str, written_at: Timestamp) -> String {
         let quoted = if content.trim().is_empty() {
-            "> *(no text)*".to_owned()
+            format!("> *{NO_TEXT}*")
         } else {
             content
                 .lines()
@@ -702,6 +727,7 @@ impl Plugin for MessageLogger {
         };
         self.deleted_marker = without_subtext_mark(settings.text("deleted_marker"));
         self.edited_prefix = without_subtext_mark(settings.text("edited_prefix"));
+        self.edited_suffix = without_subtext_mark(settings.text("edited_suffix"));
         self.log_size = usize::try_from(settings.integer("log_size")).unwrap_or(usize::MAX);
 
         if self.trim_log() {
@@ -827,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn deleted_message_turns_red_with_a_timed_note() {
+    fn deleted_message_turns_fully_red() {
         let session = Session::default();
         let mut plugin = logger();
 
@@ -840,9 +866,7 @@ mod tests {
         assert_eq!(events[0].seq, Some(3));
         assert_eq!(
             events[0].data["content"],
-            json!(format!(
-                "```ansi\n\u{1b}[31mhello\u{1b}[0m\n\u{1b}[31mworld\u{1b}[0m\n```\n-# 🗑️ Deleted · {STAMP}"
-            ))
+            json!("```ansi\n\u{1b}[31mhello\u{1b}[0m\n\u{1b}[31mworld\u{1b}[0m\n```")
         );
         assert_eq!(events[0].data["channel_id"], json!("50"));
     }
@@ -903,10 +927,7 @@ mod tests {
 
         plugin.on_dispatch(context(&session), &mut second);
 
-        assert_eq!(
-            second.data["content"],
-            json!(format!("second\n-# ✏️ first · {STAMP}"))
-        );
+        assert_eq!(second.data["content"], json!("-# first (edited)\nsecond"));
 
         let mut third = edit("1", "third\nline");
 
@@ -914,18 +935,16 @@ mod tests {
 
         assert_eq!(
             third.data["content"],
-            json!(format!(
-                "third\nline\n-# ✏️ first · {STAMP}\n-# ✏️ second · {STAMP}"
-            ))
+            json!("-# first (edited)\n-# second (edited)\nthird\nline")
         );
 
         let events = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
 
         assert_eq!(
             events[0].data["content"],
-            json!(format!(
-                "```ansi\n\u{1b}[31mthird\u{1b}[0m\n\u{1b}[31mline\u{1b}[0m\n```\n-# ✏️ first · {STAMP}\n-# ✏️ second · {STAMP}\n-# 🗑️ Deleted · {STAMP}"
-            ))
+            json!(
+                "-# first (edited)\n-# second (edited)\n```ansi\n\u{1b}[31mthird\u{1b}[0m\n\u{1b}[31mline\u{1b}[0m\n```"
+            )
         );
     }
 
@@ -940,10 +959,7 @@ mod tests {
 
         plugin.on_dispatch(context(&session), &mut update);
 
-        assert_eq!(
-            update.data["content"],
-            json!(format!("c\n-# ✏️ a\n-# b · {STAMP}"))
-        );
+        assert_eq!(update.data["content"], json!("-# a\n-# b (edited)\nc"));
     }
 
     #[test]
@@ -958,10 +974,7 @@ mod tests {
 
         plugin.on_dispatch(context(&session), &mut unfurl);
 
-        assert_eq!(
-            unfurl.data["content"],
-            json!(format!("second\n-# ✏️ first · {STAMP}"))
-        );
+        assert_eq!(unfurl.data["content"], json!("-# first (edited)\nsecond"));
     }
 
     #[test]
@@ -999,6 +1012,66 @@ mod tests {
             plugin.on_dispatch(context(&session), &mut delete("1")),
             DispatchFlow::Forward
         );
+    }
+
+    #[test]
+    fn own_edits_never_reach_the_text_the_edit_box_starts_from() {
+        let session = Session {
+            user_id: Some(Snowflake(9)),
+            ..Session::default()
+        };
+        let mut plugin = configured(MessageLogger::default(), json!({ "ignore_self": false }));
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
+
+        let mut update = edit("1", "second");
+
+        plugin.on_dispatch(context(&session), &mut update);
+
+        assert_eq!(update.data["content"], json!("second"));
+        assert_eq!(plugin.messages[&Snowflake(1)].history.len(), 1);
+    }
+
+    #[test]
+    fn a_deleted_message_without_text_still_shows_it_was_deleted() {
+        let session = Session::default();
+        let mut red = logger();
+        let mut subtext = configured(
+            MessageLogger::default(),
+            json!({ "deleted_style": "subtext" }),
+        );
+
+        red.on_dispatch(context(&session), &mut created("1", "9", ""));
+        subtext.on_dispatch(context(&session), &mut created("1", "9", "kept"));
+
+        let red_events = replaced(red.on_dispatch(context(&session), &mut delete("1")));
+        let subtext_events = replaced(subtext.on_dispatch(context(&session), &mut delete("1")));
+
+        assert_eq!(
+            red_events[0].data["content"],
+            json!("```ansi\n\u{1b}[31m(deleted)\u{1b}[0m\n```")
+        );
+        assert_eq!(
+            subtext_events[0].data["content"],
+            json!("kept\n-# (deleted)")
+        );
+    }
+
+    #[test]
+    fn edit_marks_can_be_changed() {
+        let session = Session::default();
+        let mut plugin = configured(
+            MessageLogger::default(),
+            json!({ "edited_prefix": "was:", "edited_suffix": "" }),
+        );
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
+
+        let mut update = edit("1", "second");
+
+        plugin.on_dispatch(context(&session), &mut update);
+
+        assert_eq!(update.data["content"], json!("-# was: first\nsecond"));
     }
 
     #[test]
@@ -1129,7 +1202,7 @@ mod tests {
         assert_eq!(
             message_log(&mut relaunched, 50),
             format!(
-                "✏️ **someone** · sent <t:1420070400:R>\n> draft\n-# replaced {STAMP}\n> final\n📎 cat.png\n\n🗑️ **alice** · deleted {STAMP}\n> hello"
+                "**someone** · edited, sent <t:1420070400:R>\n> draft\n-# replaced {STAMP}\n> final\n-# Attachments: cat.png\n\n**alice** · deleted {STAMP}\n> hello"
             )
         );
         assert_eq!(

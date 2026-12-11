@@ -595,7 +595,7 @@ async fn gateway_is_bridged_with_plugins_and_zstd_framing() {
         payloads[1]["d"]["content"]
             .as_str()
             .unwrap()
-            .starts_with("```ansi\n\u{1b}[31mhey\u{1b}[0m\n```\n-# 🗑️ Deleted · <t:")
+            .starts_with("```ansi\n\u{1b}[31mhey\u{1b}[0m\n```")
     );
     assert_eq!(payloads[2]["d"]["d"]["compress"], json!(false));
     assert_eq!(

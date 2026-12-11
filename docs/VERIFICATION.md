@@ -9,8 +9,9 @@ UI checks happen in the user's test server only (never in their DMs).
 - [S] **MessageLogger in the real client.** Phoenix logs in through the proxy and decodes the
   bridged `zstd-stream` (`.claude/rules/surface.md`), but no message has yet been edited or
   deleted in a channel it showed during a vibecord run. Watch one of each happen. **Done when**
-  an edited message shows its earlier versions as subtext with a relative time, a deleted one
-  shows red (the `ansi` block renders coloured, not as escape codes) with the deletion note, and
+  an edited message shows its earlier versions as faint subtext above it marked `(edited)`, a
+  deleted one shows fully red (the `ansi` block renders coloured, not as escape codes), editing
+  one of the user's own messages (with `ignore_self` off) starts the edit box from its own text, and
   what Phoenix drew is recorded in `.claude/rules/builtin-plugins.md`; if `ansi` blocks do not
   colour, `deleted_style` defaults to `subtext` instead.
 
