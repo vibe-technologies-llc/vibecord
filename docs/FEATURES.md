@@ -144,7 +144,11 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   PictureInPicture, PlainFolderIcon, SecretRingTone, ShikiCodeblocks,
   ShowAllMessageButtons, ShowHiddenThings (timeout icons, the invites-paused tooltip, mod view
   and discovery's client-side filters), SpotifyControls, StickerPaste, SuperReactionTweaks,
-  UnlockedAvatarZoom and VcDoubleClick. Split one out into its own
+  UnlockedAvatarZoom, VcDoubleClick, FullUserInChatbox, FavoriteGifSearch, BetterNotesBox,
+  BANger, CtrlEnterSend, YoutubeAdblock (if Phoenix plays YouTube embeds in its own player),
+  Summaries (Phoenix carries `CONVERSATION_SUMMARY_UPDATE` and a `summaries_open` state) and
+  NoDefaultHangStatus (Phoenix has hang statuses; on the wire the automatic one cannot be told
+  from one the user picked, so it needs the code that sets it). Split one out into its own
   entry when it is started. **Done when** each
   is built or ruled out here with its reason.
 

@@ -123,7 +123,9 @@ depends on in Discord's wire format:
   DevCompanion, F8Break, NoDevtoolsWarning, NoF1, ReactErrorDecoder, StartupTimings,
   ThemeAttributes, VencordToolbox, WebContextMenus, WebKeybinds, WebPWA, WebScreenShare,
   WebScreenShareFixes, NoDeepLinks, FixSpotifyEmbeds, BetterYoutubeEmbeds, VolumeBooster,
-  XSOverlay and StreamerModeOnStream.
+  XSOverlay, StreamerModeOnStream and FixYoutubeEmbeds. AppleMusicRichPresence reads the macOS
+  Music app, which Linux has no counterpart of; Music Rich Presence covers Last.fm and
+  ListenBrainz.
 - Under other names: Vencord's FixImagesQuality is Original Images, CopyFileContents and
   VoiceDownload are Media Links, EmoteCloner is Expression Cloner, CustomCommands is Message
   Tags, GameActivityToggle is Ignore Activities' switches, SilentMessageToggle is Silent
