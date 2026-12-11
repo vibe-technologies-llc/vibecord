@@ -112,6 +112,7 @@ const GIF_NEEDLES: &[&[u8]] = &[
     b"media_format",
 ];
 const REPLY_NEEDLES: &[&[u8]] = &[b"REPLY_QUOTE_MESSAGE_NOT_LOADED", b"referenced_message"];
+const MENTION_NEEDLE: &[u8] = b"UNKNOWN_USER_MENTION_PLACEHOLDER";
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
@@ -180,6 +181,7 @@ fn probe_binary(
     needles.extend(AGE_GATE_NEEDLES);
     needles.extend(GIF_NEEDLES);
     needles.extend(REPLY_NEEDLES);
+    needles.push(MENTION_NEEDLE);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -438,6 +440,20 @@ fn probe_binary(
             "replies",
             Verdict::Warn,
             "client no longer mentions REPLY_QUOTE_MESSAGE_NOT_LOADED or referenced_message; Valid Reply may stop helping",
+        )
+    });
+
+    findings.push(if has(MENTION_NEEDLE) {
+        Finding::new(
+            "mentions",
+            Verdict::Pass,
+            "client shows mentions of users it does not hold as unknown-user, which Valid User fills in",
+        )
+    } else {
+        Finding::new(
+            "mentions",
+            Verdict::Warn,
+            "client no longer mentions UNKNOWN_USER_MENTION_PLACEHOLDER; Valid User may no longer be needed or may stop helping",
         )
     });
 
@@ -836,7 +852,7 @@ mod tests {
             GIF_NEEDLES,
             REPLY_NEEDLES,
             &fixed,
-            &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE],
+            &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE, MENTION_NEEDLE],
         ];
 
         for needle in groups.iter().flat_map(|group| group.iter()) {
@@ -875,5 +891,6 @@ mod tests {
         assert!(findings.iter().any(|finding| finding.probe == "age-gate"));
         assert!(findings.iter().any(|finding| finding.probe == "gifs"));
         assert!(findings.iter().any(|finding| finding.probe == "replies"));
+        assert!(findings.iter().any(|finding| finding.probe == "mentions"));
     }
 }

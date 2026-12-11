@@ -38,6 +38,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `age-gate` | It mentions `nsfw_allowed` and `age_verification_status`, the user fields that gate age-restricted channels and NSFW Gate Bypass sets; warns otherwise |
 | `gifs` | It mentions `/gifs/search`, `/gifs/suggest`, `trending-gifs`, `/gifs/select` and `media_format`, the GIF picker's routes GIF Provider Switcher answers; warns otherwise |
 | `replies` | It mentions `REPLY_QUOTE_MESSAGE_NOT_LOADED` and `referenced_message`, the reply state Valid Reply fills in; warns otherwise |
+| `mentions` | It mentions `UNKNOWN_USER_MENTION_PLACEHOLDER`, the `unknown-user` mention Valid User fills in; warns otherwise |
 | `silent` | It mentions `SUPPRESS_NOTIFICATIONS`, the message flag (`1 << 12`) Silent Messages sets on sends and One Ping Per DM on received DMs; warns that both may stop silencing otherwise |
 | `hand-off` | It mentions `app.port` and `bad token`, the single-instance listener a later `vibecord run` hands its `discord://` link to (`launch.md`); warns that such links may be dropped otherwise |
 | `ansi` | It carries the `ansi-red` theme colour that draws Message Logger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |

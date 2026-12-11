@@ -99,6 +99,12 @@ UI checks happen in the user's test server only (never in their DMs).
   waving answers with the chosen sticker, and with an id Discord refuses the wave fails
   visibly rather than silently.
 
+- [S] **Valid User in the real client.** Phoenix's `unknown-user` placeholder is read from the
+  binary; whether it learns users from a message's `mentions` for mentions in embeds is
+  unseen. Needs a bot message whose embed mentions someone the client has not seen (a
+  leaderboard). **Done when** the mention shows the name after the fetch, and the message is not
+  marked as mentioning the user.
+
 - [S] **Valid Reply in the real client.** Phoenix shows "Message could not be loaded", but which
   of its loads leave `referenced_message` out has not been seen. Needs a reply whose referenced
   message Phoenix does not load (an old reply, or one reached through search or pins). **Done
