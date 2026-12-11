@@ -60,12 +60,15 @@ UI checks happen in the user's test server only (never in their DMs).
   user may not have. **Done when** such a message shows in full with the plugin on and behind
   the notice with it off.
 
-- [S] **Custom RPC in the real client.** Tested on commands shaped like the web client's;
+- [S] **Custom RPC and Ignore Activities in the real client.** Tested on commands shaped like
+  the web client's;
   whether Phoenix's IDENTIFY carries a `presence` and when it sends op 3 has not been seen.
   With `VIBECORD_LOG=info,vibecord_proxy=debug` and a `name` set, launch, then change the
   user's status once, and look at the profile from the alt. **Done when** the activity shows
   with its details, buttons and elapsed time (no later than after the status change), the
-  user's custom status stays, and `.claude/rules/surface.md` records when Phoenix sends op 3.
+  user's custom status stays, a game named in Ignore Activities' `names` (or every game with
+  `hide_playing`) stays off the profile while running, and `.claude/rules/surface.md` records
+  when Phoenix sends op 3 and whether it reports games on Linux.
 
 ## vibecord application
 
