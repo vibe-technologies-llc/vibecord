@@ -28,6 +28,7 @@ mod message_link_embeds;
 mod message_logger;
 mod message_tags;
 mod more_kaomoji;
+mod mutual_group_dms;
 mod new_guild_settings;
 mod no_blocked_messages;
 mod no_profile_themes;
@@ -77,9 +78,9 @@ pub use self::{
     hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
     ignore_activities::IgnoreActivities, media_links::MediaLinks,
     message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
-    message_tags::MessageTags, more_kaomoji::MoreKaomoji, new_guild_settings::NewGuildSettings,
-    no_blocked_messages::NoBlockedMessages, no_profile_themes::NoProfileThemes,
-    no_reply_mention::NoReplyMention, no_track::NoTrack,
+    message_tags::MessageTags, more_kaomoji::MoreKaomoji, mutual_group_dms::MutualGroupDms,
+    new_guild_settings::NewGuildSettings, no_blocked_messages::NoBlockedMessages,
+    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, one_ping_per_dm::OnePingPerDm,
     open_in_app::OpenInApp, original_images::OriginalImages,
     override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
@@ -150,6 +151,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(PermissionsViewer),
         Box::new(BlurNsfw::default()),
         Box::new(BetterSessions::default()),
+        Box::new(MutualGroupDms::new(surface)),
     ]
 }
 
