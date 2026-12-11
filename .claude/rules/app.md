@@ -78,7 +78,9 @@ loading message. A plugin turned off meanwhile answers that it stopped.
   then the header hooks, as Phoenix itself would send it.
 - `FetchTarget::Web { url }` takes only `https://host/path` with no port or user info, and
   carries nothing of the session: its only headers are `Host`, `User-Agent: vibecord/<version>`,
-  `Accept-Encoding: identity` and the JSON body's type and length.
+  `Accept-Encoding: identity` and the body's type and length.
+- A body is JSON (`Fetch::json`) or raw bytes with their content type (`Fetch::bytes`, for an
+  image upload or a multipart form the plugin builds); setting one clears the other.
 - Each fetch opens its own connection through `Upstream` (webpki roots; the fixed resolver in
   tests sends it to the fake upstream), times out after 20 s and refuses bodies over 8 MiB. A
   failure reaches the plugin as a `FetchError` variant; the underlying error is logged at debug.

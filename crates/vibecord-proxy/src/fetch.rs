@@ -186,15 +186,24 @@ impl Fetcher {
         let connect = || FetchError::Connect { host: host.clone() };
         let exchange = || FetchError::Exchange { host: host.clone() };
 
-        let body = match &fetch.body {
-            Some(body) => {
+        let body = match (&fetch.body, &fetch.raw) {
+            (Some(body), _) => {
                 let body = Bytes::from(body.to_string());
 
                 headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(JSON));
                 headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
                 body
             }
-            None => Bytes::new(),
+            (None, Some(raw)) => {
+                let content_type =
+                    HeaderValue::from_str(&raw.content_type).map_err(|_| exchange())?;
+                let body = Bytes::from(raw.data.clone());
+
+                headers.insert(header::CONTENT_TYPE, content_type);
+                headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
+                body
+            }
+            (None, None) => Bytes::new(),
         };
 
         headers.insert(

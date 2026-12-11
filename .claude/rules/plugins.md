@@ -53,7 +53,8 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   checks. `on_chat_command` gets a `ChatInvocation` and reads options with `text`, `integer`,
   `bool` and `user`.
 - **Requests of its own:** since hooks cannot do I/O, a command hook that needs the network
-  returns `CommandReply::fetching(vec![Fetch::discord(..) | Fetch::web(..)])`, each `tagged` so
+  returns `CommandReply::fetching(vec![Fetch::discord(..) | Fetch::web(..)])` (with a
+  `json` or raw `bytes` body when it sends one), each `tagged` so
   the result can be found again. The client shows the command as thinking; `on_fetched` then
   gets the same `Invocation` and the `Fetched` results (`Fetched::tagged`, `response()`,
   `FetchResponse::json`/`text`) and returns the answer, or more fetches (`app.md` has the

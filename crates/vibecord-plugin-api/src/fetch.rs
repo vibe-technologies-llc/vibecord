@@ -7,12 +7,19 @@ pub enum FetchTarget {
     Web { url: String },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawBody {
+    pub content_type: String,
+    pub data: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fetch {
     pub tag: String,
     pub method: Method,
     pub target: FetchTarget,
     pub body: Option<Value>,
+    pub raw: Option<RawBody>,
 }
 
 impl Fetch {
@@ -24,6 +31,7 @@ impl Fetch {
                 route: route.into(),
             },
             body: None,
+            raw: None,
         }
     }
 
@@ -33,6 +41,7 @@ impl Fetch {
             method,
             target: FetchTarget::Web { url: url.into() },
             body: None,
+            raw: None,
         }
     }
 
@@ -43,6 +52,16 @@ impl Fetch {
 
     pub fn json(mut self, body: Value) -> Self {
         self.body = Some(body);
+        self.raw = None;
+        self
+    }
+
+    pub fn bytes(mut self, content_type: impl Into<String>, data: Vec<u8>) -> Self {
+        self.raw = Some(RawBody {
+            content_type: content_type.into(),
+            data,
+        });
+        self.body = None;
         self
     }
 }

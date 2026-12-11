@@ -196,10 +196,16 @@ async fn upstream_service(
         .get("x-super-properties")
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let content_type = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let body = request.into_body().collect().await.unwrap().to_bytes();
 
     let response = match path.as_str() {
         attachment if attachment.starts_with("/attachments/") => json!({ "query": query }),
+        "/echo" => json!({ "content_type": content_type, "length": body.len() }),
         "/greeting" => {
             json!({ "greeting": "hello", "super_properties": super_properties })
         }
@@ -273,6 +279,9 @@ impl Plugin for Fetching {
         CommandReply::fetching(vec![
             Fetch::web(http::Method::GET, "https://fetch.example/greeting").tagged("web"),
             Fetch::discord(http::Method::GET, "/users/@me").tagged("discord"),
+            Fetch::web(http::Method::POST, "https://fetch.example/echo")
+                .bytes("image/gif", vec![7; 3])
+                .tagged("raw"),
         ])
     }
 
@@ -290,6 +299,7 @@ impl Plugin for Fetching {
         };
         let web = json("web");
         let discord = json("discord");
+        let raw = json("raw");
         let target = match invocation {
             Invocation::Message(message) => message
                 .message
@@ -300,11 +310,13 @@ impl Plugin for Fetching {
         };
 
         CommandReply::text(format!(
-            "{} {} on {target}; web sent session headers: {}, discord did: {}",
+            "{} {} on {target}; web sent session headers: {}, discord did: {}; raw: {} {}",
             web["greeting"].as_str().unwrap_or("?"),
             discord["username"].as_str().unwrap_or("?"),
             !web["super_properties"].is_null(),
             !discord["super_properties"].is_null(),
+            raw["content_type"].as_str().unwrap_or("?"),
+            raw["length"],
         ))
     }
 }
@@ -940,7 +952,9 @@ async fn plugin_commands_answer_from_their_own_requests() {
     assert_eq!(answer["d"]["flags"], json!(64));
     assert_eq!(
         answer["d"]["content"],
-        json!("hello tester on raw *text*; web sent session headers: false, discord did: true")
+        json!(
+            "hello tester on raw *text*; web sent session headers: false, discord did: true; raw: image/gif 3"
+        )
     );
 }
 
