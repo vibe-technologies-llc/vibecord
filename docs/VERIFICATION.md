@@ -24,8 +24,9 @@ UI checks happen in the user's test server only (never in their DMs).
   parsing goes back into `BUGS.md`.
 
 - [S] **HideQuests in the real client.** HideQuests answers the quest routes Phoenix's binary
-  names (`.claude/rules/surface.md`) without Discord, but no quest traffic has been seen on the
-  wire. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, launch and open the
+  names (`.claude/rules/surface.md`) without Discord, and the `live-check` skill's curl run gets
+  the empty `/quests/@me` back through the real launch path, but no quest traffic from Phoenix
+  has been seen on the wire. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, launch and open the
   places quests show (account panel, member list, the Quests home). **Done when** no quest or
   orb promo shows, the log lists no `/quests` request forwarded upstream, the client raises no
   error over the empty answers, and any quest route or event the log shows that `surface.md`
@@ -68,8 +69,10 @@ UI checks happen in the user's test server only (never in their DMs).
   nothing changed shows none either (no false "no longer in" from a partial READY).
 
 - [S] **OriginalImages in the real client.** With the plugin on, the media proxy is
-  intercepted and resized attachment requests lose `width`/`height` (`.claude/rules/surface.md`),
-  tested against the fake upstream only. Launch with it on and
+  intercepted and resized attachment requests lose `width`/`height` (`.claude/rules/surface.md`).
+  The `live-check` skill's curl run confirms the launch adds `media.discordapp.net` to the
+  interception (vibecord's issuer, the request reaching Discord); the rewrite is tested against
+  the fake upstream only. Launch with it on and
   `VIBECORD_LOG=info,vibecord_proxy=debug`, and open a channel with a large image in the test
   server. **Done when** the log shows the media-proxy request without `width`/`height`, the image
   shows at its original resolution when opened, chat scrolling stays smooth, and the request shape

@@ -29,4 +29,11 @@ Expect `issuer: CN=vibecord local interception authority` for `discord.com` and 
 locally). Hosts outside the surface keep their real issuer. The sandboxed XDG directories keep the user's real
 authority key and config untouched.
 
+To check what plugins change at launch, turn them on in the sandboxed config and add requests
+with `--next`: with `[plugins.hide-quests] enabled = true`, `https://discord.com/api/v9/quests/@me`
+comes back `200` with an empty `quests` list from vibecord; with `[plugins.original-images]
+enabled = true`, `-v https://media.discordapp.net/attachments/1/2/x.png?width=10` shows vibecord's
+issuer (the plugin's `intercept_hosts` reached the authority and the shim) and Discord's own
+`404`. Set `[inject] enabled = false` there, since curl is not a client the hooks can attach to.
+
 A real Phoenix run (`./target/debug/vibecord run`) needs the user to close Discord first; ask before doing it.
