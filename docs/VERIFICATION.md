@@ -110,7 +110,8 @@ UI checks happen in the user's test server only (never in their DMs).
   reactions; **Apps ▸ Hide Attachments** on a message with an image, a relaunch, and again to
   show it; **Apps ▸ Friends Since** on a friend's message; **Apps ▸ User Reviews** and
   `/server-reviews`; **Apps ▸ Who Reacted** on a message with a unicode and a custom reaction;
-  `/smug` with a message. **Done when** each answers in the client as its row in
+  `/smug` with a message; **Apps ▸ Clone Emojis** on a message with another server's emojis.
+  **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
 
 - [S] **Convert Units in the real client.** Unit Converter answers **Apps ▸ Convert Units**

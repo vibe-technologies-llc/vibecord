@@ -3,8 +3,10 @@ mod clear_urls;
 mod copy_emoji_markdown;
 mod custom_idle;
 mod custom_rpc;
+mod emoji;
 mod encoding;
 mod experiments;
+mod expression_cloner;
 mod fake_nitro;
 mod fake_profile_themes;
 mod friend_invites;
@@ -58,8 +60,9 @@ use vibecord_surface::Surface;
 pub use self::{
     anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls,
     copy_emoji_markdown::CopyEmojiMarkdown, custom_idle::CustomIdle, custom_rpc::CustomRpc,
-    experiments::Experiments, fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes,
-    friend_invites::FriendInvites, friends_since::FriendsSince, hide_attachments::HideAttachments,
+    experiments::Experiments, expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
+    fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
+    friends_since::FriendsSince, hide_attachments::HideAttachments,
     hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
     ignore_activities::IgnoreActivities, media_links::MediaLinks, message_logger::MessageLogger,
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, no_blocked_messages::NoBlockedMessages,
@@ -125,6 +128,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(WhoReacted),
         Box::new(MoreKaomoji),
         Box::new(OverrideForumDefaults::default()),
+        Box::new(ExpressionCloner::new(surface)),
     ]
 }
 

@@ -1,8 +1,9 @@
-use serde_json::Value;
 use vibecord_plugin_api::{
     CommandReply, HookContext, MessageCommand, MessageInvocation, Plugin, PluginMeta,
 };
 use vibecord_surface::{MediaHosts, Surface};
+
+use crate::emoji::{Emoji, emojis};
 
 const EMOJI_MARKDOWN: &str = "Emoji Markdown";
 const MAX_EMOJIS: usize = 25;
@@ -23,79 +24,6 @@ static META: PluginMeta = PluginMeta {
     settings: &[],
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Emoji {
-    name: String,
-    id: String,
-    animated: bool,
-}
-
-impl Emoji {
-    fn markdown(&self) -> String {
-        let prefix = if self.animated { "a" } else { "" };
-
-        format!("<{prefix}:{}:{}>", self.name, self.id)
-    }
-}
-
-fn parse_tag(tag: &str) -> Option<Emoji> {
-    let (animated, rest) = match tag.strip_prefix("a:") {
-        Some(rest) => (true, rest),
-        None => (false, tag.strip_prefix(':')?),
-    };
-    let (name, id) = rest.split_once(':')?;
-
-    let valid_name = !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-    let valid_id = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
-
-    (valid_name && valid_id).then(|| Emoji {
-        name: name.to_owned(),
-        id: id.to_owned(),
-        animated,
-    })
-}
-
-fn emojis(message: &Value) -> Vec<Emoji> {
-    let content = message
-        .get("content")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-
-    let written = content
-        .split('<')
-        .skip(1)
-        .filter_map(|piece| piece.split_once('>'))
-        .filter_map(|(tag, _)| parse_tag(tag));
-
-    let reacted = message
-        .get("reactions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|reaction| {
-            let emoji = reaction.get("emoji")?;
-
-            Some(Emoji {
-                name: emoji.get("name")?.as_str()?.to_owned(),
-                id: emoji.get("id")?.as_str()?.to_owned(),
-                animated: emoji.get("animated").and_then(Value::as_bool) == Some(true),
-            })
-        });
-
-    let mut found: Vec<Emoji> = Vec::new();
-
-    for emoji in written.chain(reacted) {
-        if !found.iter().any(|known| known.id == emoji.id) {
-            found.push(emoji);
-        }
-    }
-
-    found
-}
-
 pub struct CopyEmojiMarkdown {
     media: MediaHosts,
 }
@@ -108,13 +36,10 @@ impl CopyEmojiMarkdown {
     }
 
     fn line(&self, emoji: &Emoji) -> String {
-        let extension = if emoji.animated { "gif" } else { "png" };
-
         format!(
-            "`{}` [image](<https://{}/emojis/{}.{extension}>)",
+            "`{}` [image](<{}>)",
             emoji.markdown(),
-            self.media.cdn,
-            emoji.id
+            emoji.image_url(&self.media)
         )
     }
 }
@@ -155,7 +80,7 @@ impl Plugin for CopyEmojiMarkdown {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
     use vibecord_plugin_api::{Session, Snowflake};
 
     use super::*;

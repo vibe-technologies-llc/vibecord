@@ -57,6 +57,7 @@ depends on in Discord's wire format:
 | Who Reacted (`who-reacted`) | off | Apps ▸ Who Reacted, Discord fetches | For the first four reactions, fetches `/channels/<c>/messages/<m>/reactions/<emoji>?limit=25` in one round (unicode emoji percent-encoded, custom ones as `name:id`) and lists each emoji with its reactors' names and how many more its `count` holds |
 | More Kaomoji (`more-kaomoji`) | off | `/dissatisfaction`, `/smug`, `/happy`, `/crying`, `/angry`, `/anger`, `/joy`, `/blush`, `/confused`, `/sleeping`, `/laughing`, a Discord fetch | Each posts the optional `message` followed by its kaomoji (the face alone without one) as the user through the fetcher; the table in `KAOMOJI` and the command list are checked against each other by a test |
 | Override Forum Defaults (`override-forum-defaults`) | off | READY, `GUILD_CREATE`, `CHANNEL_CREATE`/`CHANNEL_UPDATE` | Sets `default_forum_layout` (list 1, gallery 2) and `default_sort_order` (recent activity 0, date posted 1) on every forum (type 15) and media (16) channel in READY `guilds[].channels`, `GUILD_CREATE` `channels` and channel events; `keep` leaves one alone, and with both on `keep` it watches nothing. Channels the client already has keep their defaults until it is sent them again |
+| Expression Cloner (`expression-cloner`) | off | Apps ▸ Clone Emojis, web and Discord fetches | In a server, downloads the message's first five custom emojis from the surface's `cdn` (web fetches, no session), then `POST`s each that fits Discord's 256 KiB to `/guilds/<id>/emojis` as a base64 data URI under its own name, and reports each upload or Discord's `message` for a refusal. Stickers need a multipart upload the fetcher cannot send, so they are left out |
 
 ## Conventions
 
@@ -67,6 +68,8 @@ depends on in Discord's wire format:
   USER_UPDATE user objects go through `routes::user_object`, and No Track and Hide Client Mods share
   `routes::is_telemetry`. A new shared route goes in
   `routes.rs`, not into a second plugin's constants.
+- Custom emojis written in or reacted to a message are read by `emoji::emojis` (Copy Emoji
+  Markdown, Expression Cloner).
 - Markdown helpers shared by plugins (code blocks with broken fences, subtext lines, readable
   mentions) live in `markdown.rs`; `encoding::percent_encode` builds query values for links and
   web fetches.
