@@ -1,6 +1,7 @@
 mod download_trust;
 mod flex_style;
 mod link_trust;
+mod loading_quotes;
 mod open_link;
 mod page_links;
 mod page_model;
@@ -25,5 +26,6 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(link_trust::LinkTrust),
         Box::new(download_trust::DownloadTrust),
         Box::new(system_badge::SystemBadge),
+        Box::new(loading_quotes::LoadingQuotes),
     ]
 }

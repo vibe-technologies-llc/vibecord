@@ -271,8 +271,8 @@ until the original returns, which is enough because the opener copies what it sp
 A hook that acts only while a plugin and one of its `bool` settings are on (a plugin with no
 wire hooks, such as Always Trust) asks `plugin_switches::is_switched_on(id, key)`, which never
 blocks: it answers from the last list of running plugins (on and not faulted) with the `bool`
-settings each has on and, when that is older than two seconds, refreshes it on a background
-thread through the control socket. The settings page feeds it too: every listing
+settings each has on (`text_setting(id, key)` reads a text setting the same way) and, when that
+is older than two seconds, refreshes it on a background thread through the control socket. The settings page feeds it too: every listing
 it fetches and every plugin its switches change, so a click on the page applies at once. Before
 the first answer arrives, every plugin counts as off, and a failed refresh keeps the last list.
 
@@ -324,6 +324,24 @@ with the badge it sent last and sends only a change. Seen live: with the plugin 
 sent `count 76`; after turning it on, the first update still went out with the count (the
 switch cache answered from its previous list while refreshing) and the next with `count 0`,
 `count-visible false`.
+
+## The loading screen's line (`hooks/loading_quotes.rs`)
+
+The connecting screen (the function referencing `connecting-text` and `LOADING_DID_YOU_KNOW`)
+draws its line with `loading_line(out, index) -> out`, where `index` (0..=0x39 in 2.0.101321) was
+chosen once when the screen's state was made. Each arm of its jump table passes a
+`LOADING_LINE_n`, `ACCESSIBILITY_LOADING_TIP_n` or `LOADING_KEYBIND_TIP_n` key, hash and default
+to the plain translate; plain arms meet in a tail that translates into a scratch, writes 0 to
+`out[0]` and copies the 24-byte text to `out[1..4]`. `loading-quotes` finds the function from
+the `lea`s of `LOADING_LINE_1` (walking back to the prologue `push rbp … sub rsp, imm32; mov rbx,
+rdi; cmp rsi, imm8; ja`, whose `imm8` is the last index), and the translate from the GOT slot in
+that tail (`mov rdi, r14; call [slot]; mov rax, [r14+0x10]; mov [rbx+0x18], rax; …; and qword
+[rbx], 0`, unique). Phoenix calls the line on every frame of the screen, so the detour's pick is
+a function of `index` and a seed taken once per launch: `(index + seed) % (quotes + Discord's
+lines)`, a quote below the quote count and Phoenix's own line above it. A quote is translated
+under `VIBECORD_LOADING_QUOTE_<hash>` with the quote as its default and written the way the tail
+writes. Phoenix draws this screen only while the gateway is still connecting, so a quick start
+never calls it.
 
 ## What a real hook attaches to
 

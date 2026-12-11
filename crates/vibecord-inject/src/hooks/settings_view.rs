@@ -528,7 +528,7 @@ pub fn provider() -> Option<(usize, usize)> {
 }
 
 #[repr(C)]
-struct MessageDefault {
+pub struct MessageDefault {
     text: *const u8,
     len: usize,
     tag: u64,
@@ -635,7 +635,7 @@ fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
-fn static_id(text: String) -> &'static str {
+pub fn static_id(text: String) -> &'static str {
     let mut ids = IDS.lock();
 
     let ids = ids.get_or_insert_with(HashMap::new);
@@ -1297,7 +1297,7 @@ type RichTranslate = extern "C-unwind" fn(
 type Combine = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 type Keyed = extern "C-unwind" fn(*mut u8, *const u8, usize, *mut u8, *mut c_void) -> *mut u8;
 
-fn static_default(text: &'static str) -> MessageDefault {
+pub fn static_default(text: &'static str) -> MessageDefault {
     MessageDefault {
         text: text.as_ptr(),
         len: text.len(),

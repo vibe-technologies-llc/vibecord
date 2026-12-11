@@ -30,6 +30,7 @@ mod hide_quests;
 mod i_love_spam;
 mod ignore_activities;
 mod jump_to_top;
+mod loading_quotes;
 mod logged_images;
 mod markdown;
 mod media_links;
@@ -102,8 +103,8 @@ pub use self::{
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
     greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
     hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
-    ignore_activities::IgnoreActivities, jump_to_top::JumpToTop, media_links::MediaLinks,
-    message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
+    ignore_activities::IgnoreActivities, jump_to_top::JumpToTop, loading_quotes::LoadingQuotes,
+    media_links::MediaLinks, message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
     mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
     no_blocked_messages::NoBlockedMessages, no_profile_themes::NoProfileThemes,
@@ -201,6 +202,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(JumpToTop::new(surface)),
         Box::new(UserMessagesPronouns::default()),
         Box::new(NoSystemBadge),
+        Box::new(LoadingQuotes),
     ]
 }
 

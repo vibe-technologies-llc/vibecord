@@ -341,6 +341,13 @@ UI checks happen in the user's test server only (never in their DMs).
   icon. **Done when** the tray shows no badge with the plugin on, or the tray's own badge path
   is found and filed as an entry in `FEATURES.md`.
 
+- [S] **Loading Quotes on the real connecting screen.** The `loading-quotes` hook installs on
+  2.0.101321 at the loading line (`0x10c2f8e6`), but in the live launch Phoenix connected
+  without drawing the connecting screen, so the detour never ran. Start Phoenix with the plugin
+  on while the network is down (or the gateway is slow), so the screen stays up, and look at its
+  line; then with `custom_quotes` set and `preset_quotes` off. **Done when** the screen shows a
+  vibecord or custom quote that stays put rather than flickering, with no crash.
+
 - [S] **Replace Google Search on the real menu.** The link shape and the `open-link` path are
   read from the binary and tested on strings, but **Search with Google** has not been clicked
   with the plugin on. In the test channel, select a word in a message, choose **Search with

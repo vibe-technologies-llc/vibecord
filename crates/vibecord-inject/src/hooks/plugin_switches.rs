@@ -7,16 +7,25 @@ use std::{
 use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
-use vibecord_control::{Client, PluginView, SettingKindView};
+use vibecord_control::{Client, PluginView};
 
 const FRESH_FOR: Duration = Duration::from_secs(2);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 const REFRESH_THREAD: &str = "vibecord-switches";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Running {
     id: String,
-    switched_on: Vec<String>,
+    settings: Vec<(String, Value)>,
+}
+
+impl Running {
+    fn value(&self, key: &str) -> Option<&Value> {
+        self.settings
+            .iter()
+            .find(|(setting, _)| setting == key)
+            .map(|(_, value)| value)
+    }
 }
 
 struct Known {
@@ -32,18 +41,15 @@ fn running(plugin: &PluginView) -> bool {
 }
 
 fn summarise(plugin: &PluginView) -> Running {
-    let switched_on = plugin
+    let settings = plugin
         .settings
         .iter()
-        .filter(|setting| {
-            setting.kind == SettingKindView::Bool && setting.value == Value::Bool(true)
-        })
-        .map(|setting| setting.key.clone())
+        .map(|setting| (setting.key.clone(), setting.value.clone()))
         .collect();
 
     Running {
         id: plugin.id.clone(),
-        switched_on,
+        settings,
     }
 }
 
@@ -55,10 +61,10 @@ fn running_plugins(plugins: &[PluginView]) -> Vec<Running> {
         .collect()
 }
 
-fn ask(question: impl FnOnce(&[Running]) -> bool) -> bool {
+fn ask<T: Default>(question: impl FnOnce(&[Running]) -> T) -> T {
     let (answer, stale) = match KNOWN.lock().as_ref() {
         Some(known) => (question(&known.on), known.fetched.elapsed() >= FRESH_FOR),
-        None => (false, true),
+        None => (T::default(), true),
     };
 
     if stale {
@@ -75,8 +81,18 @@ pub fn is_on(plugin: &str) -> bool {
 pub fn is_switched_on(plugin: &str, setting: &str) -> bool {
     ask(|on| {
         on.iter().any(|running| {
-            running.id == plugin && running.switched_on.iter().any(|key| key == setting)
+            running.id == plugin && running.value(setting) == Some(&Value::Bool(true))
         })
+    })
+}
+
+pub fn text_setting(plugin: &str, setting: &str) -> Option<String> {
+    ask(|on| {
+        on.iter()
+            .find(|running| running.id == plugin)
+            .and_then(|running| running.value(setting))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     })
 }
 
@@ -138,7 +154,7 @@ fn refresh() {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use vibecord_control::SettingView;
+    use vibecord_control::{SettingKindView, SettingView};
 
     use super::*;
 
@@ -179,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn only_boolean_settings_that_are_on_are_kept() {
+    fn switches_and_texts_are_read_by_their_kind() {
         let mut always_trust = plugin("always-trust", true, false);
 
         always_trust.settings = vec![
@@ -190,6 +206,9 @@ mod tests {
 
         let running = summarise(&always_trust);
 
-        assert_eq!(running.switched_on, ["domain"]);
+        assert_eq!(running.value("domain"), Some(&json!(true)));
+        assert_eq!(running.value("file"), Some(&json!(false)));
+        assert_eq!(running.value("note").and_then(Value::as_str), Some("true"));
+        assert_eq!(running.value("missing"), None);
     }
 }
