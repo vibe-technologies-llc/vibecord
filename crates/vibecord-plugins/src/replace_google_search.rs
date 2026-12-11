@@ -96,7 +96,7 @@ impl Plugin for ReplaceGoogleSearch {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.template = template_for(&settings.text(ENGINE), &settings.text(CUSTOM_URL));
+        self.template = template_for(settings.text(ENGINE), settings.text(CUSTOM_URL));
     }
 
     fn on_open_link(&mut self, _context: HookContext<'_>, link: &mut String) {
