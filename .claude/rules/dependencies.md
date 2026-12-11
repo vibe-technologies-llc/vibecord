@@ -26,6 +26,7 @@ paths:
   | zlib-stream | `flate2` with `rust_backend` | no `zlib`/`zlib-ng` |
   | zstd | none at runtime: the bridge writes raw blocks; `ruzstd` decodes in tests | no `zstd-sys` |
   | Config edits | `toml_edit` (defaults: `parse`, `display`) | keeps the user's comments when the panel saves |
+  | Desktop notifications | `zbus` without default features, on `tokio` | pure Rust D-Bus; no `libdbus` |
   | x86-64 relocation | `iced-x86` with `decoder`, `encoder`, `block_encoder` only | |
 
 - `libc` is the one system interface, for the shim's interposition, the hook engine's `mmap` and

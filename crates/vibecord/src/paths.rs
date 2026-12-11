@@ -6,6 +6,7 @@ const INSTALL_DIRECTORY: &str = "bin";
 const APPLICATIONS_DIRECTORY: &str = "applications";
 const DESKTOP_ENTRY_FILE: &str = "discord.desktop";
 const CONTROL_SOCKET_FILE: &str = "control.sock";
+const PLUGIN_STATE_DIRECTORY: &str = "plugins";
 const SHIM_OVERRIDE_ENV: &str = "VIBECORD_SHIM";
 
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +31,7 @@ pub struct Paths {
     pub shim: PathBuf,
     pub inject_status: PathBuf,
     pub control_socket: PathBuf,
+    pub plugin_state: PathBuf,
     pub install_directory: PathBuf,
     pub desktop_entry: PathBuf,
 }
@@ -68,6 +70,7 @@ impl Paths {
             authority_certificate: data_directory.join("authority.pem"),
             trust_bundle: data_directory.join("trust-bundle.pem"),
             inject_status: data_directory.join("inject-status.json"),
+            plugin_state: data_directory.join(PLUGIN_STATE_DIRECTORY),
             install_directory: data_directory.join(INSTALL_DIRECTORY),
             desktop_entry,
             data_directory,

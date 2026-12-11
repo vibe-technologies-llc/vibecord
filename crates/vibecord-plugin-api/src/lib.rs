@@ -1,4 +1,5 @@
 mod command;
+mod effect;
 mod fetch;
 mod gateway;
 mod plugin;
@@ -12,6 +13,7 @@ pub use command::{
     ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Invocation,
     MessageCommand, MessageInvocation,
 };
+pub use effect::{Effect, Notice};
 pub use fetch::{Fetch, FetchError, FetchResponse, FetchTarget, Fetched};
 pub use gateway::{Dispatch, GatewayCommand, Opcode};
 pub use plugin::{DispatchFlow, HookContext, Plugin, PluginMeta, RequestFlow, SendFlow};

@@ -27,6 +27,7 @@ use vibecord_surface::{
 
 use crate::{
     config::{Config, ConfigError},
+    effects,
     paths::Paths,
     phoenix::{self, LocateError},
     settings_file::ConfigFileSettings,
@@ -243,7 +244,10 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         authority.certificate_pem(),
     )?;
 
-    let plugins = PluginHost::new(hosted);
+    let plugins = PluginHost::with_effects(hosted, effects::start(paths.plugin_state.clone()));
+
+    effects::restore_all(&plugins, &paths.plugin_state);
+
     let enabled: Vec<&str> = plugins.enabled().map(|meta| meta.id).collect();
 
     let inject_client = config

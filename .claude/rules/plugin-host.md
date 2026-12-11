@@ -23,6 +23,10 @@ active slots are asked `wants_*` or run hooks.
 - **Sequence.** `inbound` records the highest gateway `s` it has seen (`last_sequence`), which
   injected dispatches reuse.
 
+- **Effects.** `PluginHost::with_effects` takes an `EffectSink`; `new` uses `NoEffects`, which
+  drops them. `Slot::call` calls `take_effects` after the hook, inside the same panic guard, and
+  emits each effect to the sink with the plugin's meta. `restore(id, saved)` hands a plugin its
+  saved document.
 - **Panic isolation.** `Slot::call` runs every hook, `configure` and `wants_*` included, under
   `catch_unwind`. A panic marks the slot faulted, logs it, returns the hook's fallback (forward,
   unchanged, `false`) and skips the plugin for the rest of the session. Traffic never stops.

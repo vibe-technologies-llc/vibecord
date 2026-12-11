@@ -1,9 +1,10 @@
 use http::HeaderMap;
+use serde_json::Value;
 
 use crate::{
-    ChatCommand, ChatInvocation, CommandReply, Dispatch, Fetched, GatewayCommand, Invocation,
-    MessageCommand, MessageInvocation, Opcode, RequestHead, RestRequest, RestResponse, Session,
-    SettingSpec, SyntheticResponse, Timestamp, settings::PluginSettings,
+    ChatCommand, ChatInvocation, CommandReply, Dispatch, Effect, Fetched, GatewayCommand,
+    Invocation, MessageCommand, MessageInvocation, Opcode, RequestHead, RestRequest, RestResponse,
+    Session, SettingSpec, SyntheticResponse, Timestamp, settings::PluginSettings,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -58,6 +59,12 @@ pub trait Plugin: Send + 'static {
     fn configure(&mut self, _settings: &PluginSettings) {}
 
     fn intercept_hosts(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn restore(&mut self, _saved: &Value) {}
+
+    fn take_effects(&mut self) -> Vec<Effect> {
         Vec::new()
     }
 

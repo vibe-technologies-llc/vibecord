@@ -34,7 +34,10 @@ pub use self::{
     error::ProxyError,
     etf::{EtfError, EtfKeys, decode_etf, encode_etf},
     gateway::{GatewayEncoding, GatewayPlan, PassthroughReason},
-    host::{ControlError, HostedPlugin, Inbound, Outbound, PluginHost, PluginState},
+    host::{
+        ControlError, EffectSink, HostedPlugin, Inbound, NoEffects, Outbound, PluginHost,
+        PluginState,
+    },
     upstream::{Resolver, Upstream},
 };
 

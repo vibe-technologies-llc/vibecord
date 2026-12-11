@@ -58,6 +58,7 @@ tracing-subscriber = {
     features = ["ansi", "env-filter", "fmt"]
 }
 webpki-roots = "1.0.12"
+zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

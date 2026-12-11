@@ -55,6 +55,12 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   limits). Discord fetches carry the user's session; web fetches carry nothing of it, so a
   plugin that sends message text to a third party is off by default and names the service in
   its description.
+- **Effects:** hooks cannot do I/O, so a plugin queues `Effect`s instead and hands them over in
+  `take_effects`, which the host calls after every hook: `Effect::Notify(Notice)` shows a desktop
+  notification, `Effect::Save(Value)` replaces the plugin's saved document. At launch the host
+  calls `restore` with the document saved last, after `configure`. The document carries its own
+  `version`; a change to its shape bumps it and `restore` upgrades the older shape (or starts
+  fresh only when it cannot), per the migration rule.
 - **Time:** `HookContext::now` is the moment the host called the hook; tests use
   `testing::NOW`. `Timestamp::markdown` renders Discord's `<t:…>` markup, which the client shows
   in the user's own time zone.

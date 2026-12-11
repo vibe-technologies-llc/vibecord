@@ -51,6 +51,15 @@ UI checks happen in the user's test server only (never in their DMs).
   **Done when** each reply lists the conversions in the client, and a message without
   convertible units says so.
 
+- [M] **RelationshipNotifier in the real client.** Tested on READY and events shaped like
+  Discord's and on the effect queue, but Phoenix's own READY (which may carry guilds or
+  relationships differently, given its local cache) and a desktop notification have not been
+  seen. With the plugin on, launch once so it saves a snapshot, then from another client (the
+  user's alt or a friend) unfriend the account and remove it from a test server, once while
+  Phoenix runs and once while it is closed. **Done when** each removal shows a desktop
+  notification naming who or what, the user's own removals show none, and a plain relaunch with
+  nothing changed shows none either (no false "no longer in" from a partial READY).
+
 - [S] **OriginalImages in the real client.** With the plugin on, the media proxy is
   intercepted and resized attachment requests lose `width`/`height` (`.claude/rules/surface.md`),
   tested against the fake upstream only. Launch with it on and

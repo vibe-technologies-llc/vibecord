@@ -24,6 +24,7 @@ vibecord-inject.workspace = true
 vibecord-plugins.workspace = true
 vibecord-proxy.workspace = true
 vibecord-surface.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true

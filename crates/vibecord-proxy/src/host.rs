@@ -1,7 +1,10 @@
 use std::{
     borrow::Cow,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 
 use http::HeaderMap;
@@ -10,10 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use tracing::{error, warn};
 use vibecord_plugin_api::{
-    ChatInvocation, CommandReply, Dispatch, DispatchFlow, Fetched, GatewayCommand, HookContext,
-    Invocation, MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings,
-    RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow, Session, SettingValue,
-    SettingsError,
+    ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetched, GatewayCommand,
+    HookContext, Invocation, MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta,
+    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow, Session,
+    SettingValue, SettingsError,
 };
 
 pub struct HostedPlugin {
@@ -42,7 +45,24 @@ pub enum ControlError {
     },
 }
 
+pub trait EffectSink: Send + Sync {
+    fn emit(&self, plugin: &'static PluginMeta, effect: Effect);
+}
+
+pub struct NoEffects;
+
+impl EffectSink for NoEffects {
+    fn emit(&self, plugin: &'static PluginMeta, effect: Effect) {
+        tracing::debug!(
+            plugin = plugin.id,
+            ?effect,
+            "no effect sink; dropping a plugin effect"
+        );
+    }
+}
+
 struct Slot {
+    sink: Arc<dyn EffectSink>,
     meta: &'static PluginMeta,
     plugin: Mutex<Box<dyn Plugin>>,
     settings: Mutex<PluginSettings>,
@@ -76,8 +96,21 @@ impl Slot {
 
         let mut plugin = self.plugin.lock();
 
-        match catch_unwind(AssertUnwindSafe(|| body(plugin.as_mut()))) {
-            Ok(value) => value,
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            let value = body(plugin.as_mut());
+            let effects = plugin.take_effects();
+
+            (value, effects)
+        }));
+
+        match outcome {
+            Ok((value, effects)) => {
+                for effect in effects {
+                    self.sink.emit(self.meta, effect);
+                }
+
+                value
+            }
             Err(_) => {
                 self.faulted.store(true, Ordering::Relaxed);
                 error!(
@@ -124,6 +157,10 @@ pub struct PluginHost {
 
 impl PluginHost {
     pub fn new(plugins: Vec<HostedPlugin>) -> Self {
+        Self::with_effects(plugins, Arc::new(NoEffects))
+    }
+
+    pub fn with_effects(plugins: Vec<HostedPlugin>, sink: Arc<dyn EffectSink>) -> Self {
         let slots = plugins
             .into_iter()
             .map(
@@ -133,6 +170,7 @@ impl PluginHost {
                      enabled,
                  }| {
                     let slot = Slot {
+                        sink: Arc::clone(&sink),
                         meta: plugin.meta(),
                         plugin: Mutex::new(plugin),
                         settings: Mutex::new(settings.clone()),
@@ -181,6 +219,14 @@ impl PluginHost {
             .iter()
             .find(|slot| slot.meta.id == id)
             .ok_or_else(|| ControlError::UnknownPlugin { id: id.to_owned() })
+    }
+
+    pub fn restore(&self, id: &str, saved: &Value) -> Result<(), ControlError> {
+        let slot = self.slot(id)?;
+
+        slot.call("restore", (), |plugin| plugin.restore(saved));
+
+        Ok(())
     }
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<PluginState, ControlError> {
@@ -694,5 +740,86 @@ mod tests {
             host.request(&mut RestRequest { head, body: None }),
             RequestFlow::Respond(SyntheticResponse::no_content())
         );
+    }
+
+    static NOTIFYING: PluginMeta = PluginMeta {
+        id: "notifying",
+        ..PANICKY
+    };
+
+    #[derive(Default)]
+    struct Notifying {
+        restored: Option<Value>,
+        pending: Vec<Effect>,
+    }
+
+    impl Plugin for Notifying {
+        fn meta(&self) -> &'static PluginMeta {
+            &NOTIFYING
+        }
+
+        fn restore(&mut self, saved: &Value) {
+            self.restored = Some(saved.clone());
+        }
+
+        fn wants_dispatch(&self, _name: &str) -> bool {
+            true
+        }
+
+        fn on_dispatch(&mut self, _context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
+            self.pending
+                .push(Effect::Notify(vibecord_plugin_api::Notice::new(
+                    "seen",
+                    event.name.clone(),
+                )));
+            self.pending.push(Effect::Save(json!({
+                "restored": self.restored.clone(),
+            })));
+            DispatchFlow::Forward
+        }
+
+        fn take_effects(&mut self) -> Vec<Effect> {
+            std::mem::take(&mut self.pending)
+        }
+    }
+
+    #[derive(Default)]
+    struct Collected(Mutex<Vec<(&'static str, Effect)>>);
+
+    impl EffectSink for Collected {
+        fn emit(&self, plugin: &'static PluginMeta, effect: Effect) {
+            self.0.lock().push((plugin.id, effect));
+        }
+    }
+
+    #[test]
+    fn effects_reach_the_sink_and_saved_state_is_restored() {
+        let sink = Arc::new(Collected::default());
+        let host = PluginHost::with_effects(
+            vec![HostedPlugin {
+                plugin: Box::new(Notifying::default()),
+                settings: PluginSettings::defaults(&[]),
+                enabled: true,
+            }],
+            sink.clone(),
+        );
+
+        host.restore("notifying", &json!({ "version": 1 })).unwrap();
+        host.inbound(r#"{"op":0,"t":"PING","s":1,"d":{}}"#);
+
+        assert_eq!(
+            *sink.0.lock(),
+            vec![
+                (
+                    "notifying",
+                    Effect::Notify(vibecord_plugin_api::Notice::new("seen", "PING"))
+                ),
+                (
+                    "notifying",
+                    Effect::Save(json!({ "restored": { "version": 1 } }))
+                ),
+            ]
+        );
+        assert!(host.restore("missing", &json!({})).is_err());
     }
 }

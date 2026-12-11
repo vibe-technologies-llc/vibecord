@@ -95,20 +95,14 @@
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.
 
-- [M] **RelationshipNotifier.** Tell the user when a friend removes them, a friend request is
-  cancelled, they are removed from a guild or a group DM: `RELATIONSHIP_REMOVE`,
-  `GUILD_DELETE` without `unavailable`, and `CHANNEL_RECIPIENT_REMOVE` for the current user.
-  Notify through the desktop's `org.freedesktop.Notifications` (pure-Rust D-Bus). For removals
-  while offline, keep a versioned snapshot of friends, guilds and groups in the data directory
-  and compare it with each READY. **Done when** a removal made from another client while
-  Phoenix runs, and one made while it is closed, each produce a notification naming who or
-  what.
 - [M] **Keep MessageLogger's log across launches.** After Equicord's MessageLoggerEnhanced. Save
   deleted and edited messages to a versioned store in the data directory, with the images of
   deleted messages, and list a channel's log from a slash command. Find out first whether the
   CDN still serves an attachment just after its message is deleted; if it does not, images are
   saved when they arrive, behind a size cap; that needs fetches from `on_dispatch`, which only
-  command hooks can ask for today (`.claude/rules/app.md`). **Done when** a message deleted before a relaunch
+  command hooks can ask for today (`.claude/rules/app.md`). The store itself is
+  `Effect::Save`/`restore` (`.claude/rules/plugins.md`), which keeps one JSON document per plugin
+  and rewrites it whole, so a large log wants its own file format. **Done when** a message deleted before a relaunch
   is still listed after it, with its image.
 - [M] **Mark everything read.** After Equicord's ReadAllNotificationsButton. A slash command
   builds `POST read-states/ack-bulk` (Phoenix uses the route) from the read states in READY and

@@ -1,5 +1,6 @@
 mod config;
 mod doctor;
+mod effects;
 mod install;
 mod launch;
 mod paths;
