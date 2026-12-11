@@ -296,13 +296,13 @@ fn probe_binary(
         Finding::new(
             "profiles",
             Verdict::Pass,
-            "client fetches profiles from `users/<id>/profile` and reads their theme colours and effects, which No Profile Themes rewrites",
+            "client fetches profiles from `users/<id>/profile` and reads their theme colours and effects, which No Profile Themes and Fake Profile Themes rewrite",
         )
     } else {
         Finding::new(
             "profiles",
             Verdict::Warn,
-            "client no longer mentions with_mutual_guilds, theme_colors and profile_effect; profiles may load another way, and No Profile Themes may leave themes in place",
+            "client no longer mentions with_mutual_guilds, theme_colors and profile_effect; profiles may load another way, and No Profile Themes and Fake Profile Themes may stop working",
         )
     });
 

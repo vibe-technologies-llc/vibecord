@@ -2,6 +2,7 @@ mod anonymise_file_names;
 mod clear_urls;
 mod experiments;
 mod fake_nitro;
+mod fake_profile_themes;
 mod hide_client_mods;
 mod hide_quests;
 mod markdown;
@@ -30,8 +31,9 @@ use vibecord_surface::Surface;
 
 pub use self::{
     anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, experiments::Experiments,
-    fake_nitro::FakeNitro, hide_client_mods::HideClientMods, hide_quests::HideQuests,
-    media_links::MediaLinks, message_logger::MessageLogger, no_blocked_messages::NoBlockedMessages,
+    fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes,
+    hide_client_mods::HideClientMods, hide_quests::HideQuests, media_links::MediaLinks,
+    message_logger::MessageLogger, no_blocked_messages::NoBlockedMessages,
     no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
     open_in_app::OpenInApp, original_images::OriginalImages, platform_spoof::PlatformSpoof,
     read_all::ReadAll, relationship_notifier::RelationshipNotifier, silent_typing::SilentTyping,
@@ -61,6 +63,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ReadAll::default()),
         Box::new(OpenInApp::default()),
         Box::new(NoProfileThemes::default()),
+        Box::new(FakeProfileThemes),
     ]
 }
 
