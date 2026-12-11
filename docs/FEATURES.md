@@ -116,6 +116,20 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   per image beside the plugin's saved document rather than inside it. **Done when** a message
   with an image deleted before a relaunch is listed after it with its image.
 
+- [L: blocked GPUI theming and message decorations] **Vencord's UI-only plugins.** Every
+  Vencord plugin that the wire can reach has a built-in (`.claude/rules/builtin-plugins.md`)
+  or an entry above. What is left changes only how Phoenix draws or behaves, so each needs a
+  hook of its own: NoPendingCount (badge counts), ReplyTimestamp, ImageLink (keep an image's
+  link text), RevealAllSpoilers, ImageZoom, NoMosaic, MentionAvatars, RoleColorEverywhere,
+  IrcColors, ShowTimeoutDuration, TypingTweaks, NoTypingAnimation, PreviewMessage,
+  CharacterCounter, QuickReply and QuickMention keybinds, MessageClickActions, PinDMs,
+  BetterFolders, SortFriendRequests, ImplicitRelationships (Phoenix has implicit-relationship
+  strings of its own, so check its UI first), FavoriteEmojiFirst, NoServerEmojis,
+  ServerListIndicators, MutedServersActivityBadge, UserVoiceShow, VcNarrator, VoiceMessages
+  (sending a file as a voice message), DisableCallIdle, NoOnboardingDelay and
+  PermissionFreeWill. Split one out into its own entry when it is started. **Done when** each
+  is built or ruled out here with its reason.
+
 ## Platforms
 
 - [L] **Windows.** The shim is Linux-only. Windows needs DLL-proxy injection hooking `ws2_32`'s
