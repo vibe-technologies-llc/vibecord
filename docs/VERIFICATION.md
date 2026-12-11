@@ -98,6 +98,12 @@ UI checks happen in the user's test server only (never in their DMs).
   waving answers with the chosen sticker, and with an id Discord refuses the wave fails
   visibly rather than silently.
 
+- [S] **No Screenshare Preview in the real client.** The route is read from the binary
+  (`/streams/<key>/preview`), not seen on the wire. Needs a screen share in the test server and
+  the alt watching the channel (an account action). **Done when** the proxy log shows the
+  thumbnail `POST` answered locally, the share still runs, and the alt sees no preview image
+  before joining it.
+
 - [S] **iLoveSpam in the real client.** Tested on events and pages shaped like the web
   client's; which flag Phoenix reads is inferred from its flag names (`.claude/rules/surface.md`).
   Needs a channel with a message from an account Discord flags as a likely spammer, which the

@@ -104,6 +104,7 @@ const SPAMMER_NEEDLE: &[u8] = b"JUMP_REJECTED_SPAM_TITLE";
 const SILENT_NEEDLE: &[u8] = b"SUPPRESS_NOTIFICATIONS";
 const SPOILER_NEEDLES: &[&[u8]] = &[b"SPOILER_", b"IS_SPOILER"];
 const GREET_NEEDLES: &[&[u8]] = &[b"/greet", b"sticker_ids"];
+const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
@@ -166,6 +167,7 @@ fn probe_binary(
     needles.push(SILENT_NEEDLE);
     needles.extend(SPOILER_NEEDLES);
     needles.extend(GREET_NEEDLES);
+    needles.extend(STREAM_PREVIEW_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -368,6 +370,20 @@ fn probe_binary(
             "greet",
             Verdict::Warn,
             "client no longer mentions /greet or sticker_ids; Greet Sticker Picker may stop choosing the sticker",
+        )
+    });
+
+    findings.push(if STREAM_PREVIEW_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "screen-share",
+            Verdict::Pass,
+            "client uploads screen share thumbnails through /streams/<key>/preview, which No Screenshare Preview answers",
+        )
+    } else {
+        Finding::new(
+            "screen-share",
+            Verdict::Warn,
+            "client no longer mentions /streams/ or stream_preview_image; No Screenshare Preview may stop holding back thumbnails",
         )
     });
 
@@ -761,6 +777,7 @@ mod tests {
             PROFILE_NEEDLES,
             SPOILER_NEEDLES,
             GREET_NEEDLES,
+            STREAM_PREVIEW_NEEDLES,
             &fixed,
             &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE],
         ];
@@ -793,5 +810,10 @@ mod tests {
         assert!(findings.iter().any(|finding| finding.probe == "silent"));
         assert!(findings.iter().any(|finding| finding.probe == "spoilers"));
         assert!(findings.iter().any(|finding| finding.probe == "greet"));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.probe == "screen-share")
+        );
     }
 }

@@ -86,6 +86,10 @@ name constraints.
 - Phoenix has its own Spotify integration (`api.spotify.com`) and names the activity fields
   `sync_id`, `album_id` and `artist_ids`, which Spotify Share Commands reads from the presence it
   sends; not yet seen on the wire.
+- Screen shares: the binary builds `/streams/<stream key>/preview` beside
+  `voice/stream_preview_image.rs` (and `/preview?version=` to fetch others'), the web client's
+  thumbnail upload route; not yet seen on the wire. No Screenshare Preview answers the `POST`
+  (the `screen-share` doctor probe).
 - Single instance: a running Phoenix writes `~/.config/discord/phoenix/app.port` (`<port> <32 hex
   token>\n`, mode 0600; the `phoenix/` directory sits beside the `phoenix-<version>` installs) and
   listens on `127.0.0.1:<port>`. A later launch sends `<token>\n<JSON array of its arguments>\n`

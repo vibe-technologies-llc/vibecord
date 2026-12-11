@@ -40,6 +40,7 @@ mod new_guild_settings;
 mod no_blocked_messages;
 mod no_profile_themes;
 mod no_reply_mention;
+mod no_screenshare_preview;
 mod no_track;
 mod normalize_message_links;
 mod one_ping_per_dm;
@@ -92,7 +93,8 @@ pub use self::{
     message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, mutual_group_dms::MutualGroupDms,
     new_guild_settings::NewGuildSettings, no_blocked_messages::NoBlockedMessages,
-    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
+    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention,
+    no_screenshare_preview::NoScreensharePreview, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, one_ping_per_dm::OnePingPerDm,
     open_in_app::OpenInApp, original_images::OriginalImages,
     override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
@@ -172,6 +174,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(AutoDndWhilePlaying::default()),
         Box::new(EditUsers::default()),
         Box::new(Petpet::new(surface)),
+        Box::new(NoScreensharePreview),
     ]
 }
 
