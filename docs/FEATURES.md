@@ -158,10 +158,3 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   user decides whether re-signing is acceptable or macOS waits for another route. **Done when**
   the ruling is recorded and, if accepted, `vibecord run` on macOS reaches the proxy with plugins
   active.
-
-## Gateway
-
-- [M] **ETF gateway encoding.** A gateway asked for with `encoding=etf` is relayed without
-  plugins. Phoenix uses JSON today; if the doctor's `gateway` probe or the startup log ever shows
-  ETF, decode it to the same `Dispatch`/`GatewayCommand` events in the bridge and encode back.
-  **Done when** an ETF gateway in `tests/end_to_end.rs` runs plugins the same as JSON.

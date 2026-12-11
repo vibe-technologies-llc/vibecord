@@ -34,14 +34,17 @@ impl GatewayEncoder {
     pub fn encode(&mut self, payload: String) -> Result<Message, ProxyError> {
         match self {
             Self::Plain => Ok(Message::text(payload)),
-            Self::Zstd { header_written } => Ok(Message::binary(zstd_raw_chunk(
-                header_written,
-                payload.as_bytes(),
-            ))),
-            Self::Zlib(compress) => Ok(Message::binary(zlib_sync_chunk(
-                compress,
-                payload.as_bytes(),
-            )?)),
+            _ => self.encode_binary(payload.as_bytes()),
+        }
+    }
+
+    pub fn encode_binary(&mut self, payload: &[u8]) -> Result<Message, ProxyError> {
+        match self {
+            Self::Plain => Ok(Message::binary(payload.to_vec())),
+            Self::Zstd { header_written } => {
+                Ok(Message::binary(zstd_raw_chunk(header_written, payload)))
+            }
+            Self::Zlib(compress) => Ok(Message::binary(zlib_sync_chunk(compress, payload)?)),
         }
     }
 }
@@ -62,6 +65,12 @@ impl Default for ZlibInflater {
 
 impl ZlibInflater {
     pub fn push(&mut self, chunk: &[u8]) -> Result<Option<String>, ProxyError> {
+        self.push_bytes(chunk)?
+            .map(|payload| String::from_utf8(payload).map_err(ProxyError::GatewayPayloadNotUtf8))
+            .transpose()
+    }
+
+    pub fn push_bytes(&mut self, chunk: &[u8]) -> Result<Option<Vec<u8>>, ProxyError> {
         self.pending.extend_from_slice(chunk);
 
         if !self.pending.ends_with(&ZLIB_SYNC_TRAILER) {
@@ -99,9 +108,7 @@ impl ZlibInflater {
 
         self.pending.clear();
 
-        String::from_utf8(output)
-            .map(Some)
-            .map_err(ProxyError::GatewayPayloadNotUtf8)
+        Ok(Some(output))
     }
 }
 

@@ -28,8 +28,8 @@ use vibecord_plugin_api::{
     Plugin, PluginMeta, PluginSettings,
 };
 use vibecord_proxy::{
-    APPLICATION_ID, CertificateAuthority, GatewayEncoder, HostedPlugin, PluginHost, Proxy,
-    Resolver, SessionOnlySettings, Upstream,
+    APPLICATION_ID, CertificateAuthority, EtfKeys, GatewayEncoder, HostedPlugin, PluginHost, Proxy,
+    Resolver, SessionOnlySettings, Upstream, decode_etf, encode_etf,
 };
 use vibecord_surface::{Surface, TransportCompression};
 
@@ -122,6 +122,7 @@ async fn upstream_service(
     if let Some(key) = request.headers().get(header::SEC_WEBSOCKET_KEY).cloned() {
         let query = request.uri().query().unwrap_or_default().to_owned();
         let zlib = query.split('&').any(|pair| pair == "compress=zlib-stream");
+        let etf = query.split('&').any(|pair| pair == "encoding=etf");
 
         queries.lock().await.push(query);
 
@@ -132,24 +133,39 @@ async fn upstream_service(
             let mut gateway = WebSocketStream::from_raw_socket(socket, Role::Server, None).await;
             let mut encoder = GatewayEncoder::new(zlib.then_some(TransportCompression::ZlibStream));
 
+            let mut frame = |payload: Value| {
+                if etf {
+                    encoder.encode_binary(&encode_etf(&payload, EtfKeys::Atom))
+                } else {
+                    encoder.encode(payload.to_string())
+                }
+                .unwrap()
+            };
+            let id = |value: u64| {
+                if etf {
+                    json!(value)
+                } else {
+                    json!(value.to_string())
+                }
+            };
+
             for payload in [
-                json!({ "op": 0, "t": "MESSAGE_CREATE", "s": 1, "d": { "id": "1", "channel_id": "2", "author": { "id": "3" }, "content": "hey" } }),
-                json!({ "op": 0, "t": "MESSAGE_DELETE", "s": 2, "d": { "id": "1", "channel_id": "2" } }),
+                json!({ "op": 0, "t": "MESSAGE_CREATE", "s": 1, "d": { "id": id(1), "channel_id": id(2), "author": { "id": id(3) }, "content": "hey" } }),
+                json!({ "op": 0, "t": "MESSAGE_DELETE", "s": 2, "d": { "id": id(1), "channel_id": id(2) } }),
             ] {
-                gateway
-                    .send(encoder.encode(payload.to_string()).unwrap())
-                    .await
-                    .unwrap();
+                gateway.send(frame(payload)).await.unwrap();
             }
 
-            if let Some(Ok(Message::Text(identify))) = gateway.next().await {
-                let identify: Value = serde_json::from_str(identify.as_str()).unwrap();
+            let identify = match gateway.next().await {
+                Some(Ok(Message::Text(text))) => serde_json::from_str(text.as_str()).ok(),
+                Some(Ok(Message::Binary(bytes))) => decode_etf(&bytes).ok().map(|(value, _)| value),
+                _ => None,
+            };
+
+            if let Some(identify) = identify {
                 let echo = json!({ "op": 0, "t": "ECHO", "s": 3, "d": identify });
 
-                gateway
-                    .send(encoder.encode(echo.to_string()).unwrap())
-                    .await
-                    .unwrap();
+                gateway.send(frame(echo)).await.unwrap();
             }
         });
 
@@ -584,6 +600,96 @@ async fn gateway_is_bridged_with_plugins_and_zstd_framing() {
     assert_eq!(
         *upstream.gateway_queries.lock().await,
         vec!["encoding=json&v=9&compress=zlib-stream".to_owned()]
+    );
+}
+
+async fn next_etf(gateway: &mut WebSocketStream<TlsStream<TcpStream>>) -> Value {
+    match gateway.next().await.unwrap().unwrap() {
+        Message::Binary(bytes) => decode_etf(&bytes).unwrap().0,
+        other => panic!("expected a binary ETF frame, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn etf_gateway_runs_plugins_like_json() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = start_proxy(&upstream).await;
+
+    let tls = connect_through(proxy, &authority, "gateway.discord.gg").await;
+    let (mut gateway, _) =
+        tokio_tungstenite::client_async("wss://gateway.discord.gg/?encoding=etf&v=9", tls)
+            .await
+            .unwrap();
+
+    let created = next_etf(&mut gateway).await;
+    let tombstone = next_etf(&mut gateway).await;
+
+    assert_eq!(created["t"], json!("MESSAGE_CREATE"));
+    assert_eq!(created["d"]["id"], json!(1));
+    assert_eq!(tombstone["t"], json!("MESSAGE_UPDATE"));
+    assert!(
+        tombstone["d"]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("```ansi\n\u{1b}[31mhey\u{1b}[0m\n```")
+    );
+
+    let rest = connect_through(proxy, &authority, "discord.com").await;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(rest))
+        .await
+        .unwrap();
+
+    tokio::spawn(connection);
+
+    call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/interactions",
+        Some(json!({
+            "type": 2,
+            "application_id": APPLICATION_ID.json(),
+            "channel_id": "2",
+            "nonce": "44",
+            "data": { "type": 3, "name": "View Raw", "target_id": "1" },
+        })),
+    )
+    .await;
+
+    let injected = next_etf(&mut gateway).await;
+
+    assert_eq!(injected["t"], json!("INTERACTION_CREATE"));
+    assert_eq!(injected["s"], json!(2));
+    assert_eq!(injected["d"]["nonce"], json!("44"));
+    assert_eq!(
+        next_etf(&mut gateway).await["t"],
+        json!("INTERACTION_SUCCESS")
+    );
+    assert_eq!(
+        next_etf(&mut gateway).await["d"]["content"],
+        json!("```\nraw *text*\n```")
+    );
+
+    let identify = json!({ "op": 2, "d": { "token": "t", "compress": true, "properties": { "os": "Linux", "browser": "Discord Client", "has_client_mods": true } } });
+
+    gateway
+        .send(Message::binary(encode_etf(&identify, EtfKeys::Atom)))
+        .await
+        .unwrap();
+
+    let echo = next_etf(&mut gateway).await;
+
+    assert_eq!(echo["d"]["d"]["compress"], json!(false));
+    assert_eq!(
+        echo["d"]["d"]["properties"]["browser"],
+        json!("Discord Android")
+    );
+    assert_eq!(
+        echo["d"]["d"]["properties"]["has_client_mods"],
+        json!(false)
+    );
+    assert_eq!(
+        *upstream.gateway_queries.lock().await,
+        vec!["encoding=etf&v=9&compress=zlib-stream".to_owned()]
     );
 }
 

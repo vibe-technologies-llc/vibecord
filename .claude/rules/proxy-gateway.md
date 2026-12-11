@@ -2,14 +2,16 @@
 paths:
   - crates/vibecord-proxy/src/gateway.rs
   - crates/vibecord-proxy/src/codec.rs
+  - crates/vibecord-proxy/src/etf.rs
 ---
 
 # The gateway bridge
 
-`GatewayPlan::for_request` decides from the surface: a gateway host, the JSON encoding and a
-compression the bridge can re-frame are bridged. Anything else is `Passthrough` with its reason
-(not a gateway host, such as the QR-login gateway; an encoding other than JSON; an unknown
-compression) and is relayed untouched, per fail-open.
+`GatewayPlan::for_request` decides from the surface: a gateway host, the JSON or ETF encoding
+(`GatewayEncoding`, named by `bridged_encoding` and `etf_encoding`) and a compression the bridge
+can re-frame are bridged. Anything else is `Passthrough` with its reason (not a gateway host,
+such as the QR-login gateway; another encoding; an unknown compression) and is relayed untouched,
+per fail-open.
 
 Upstream, a bridge replaces the client's `compress` parameter with
 `surface.gateway_query.upstream_compression` (default `zlib-stream`) and inflates each binary
@@ -29,7 +31,19 @@ Downstream the bridge re-frames into whatever the client asked for:
   and cheap; the client is on loopback. Phoenix decodes it.
 - `zlib-stream`: one `flate2` deflater for the connection, each payload ending in a sync flush
   (`00 00 ff ff`), which is what the client splits messages on.
-- No `compress` parameter: `GatewayEncoder::Plain`, text frames as received.
+- No `compress` parameter: `GatewayEncoder::Plain`, text frames as received (binary frames on an
+  ETF bridge).
+
+An ETF bridge keeps ETF on both sides and translates only for the plugins (`etf.rs`): each
+upstream payload is decoded to JSON for `inbound`, and forwarded as its original bytes when no
+plugin changed it; a rewritten frame is encoded back with the key style the payload used (atoms
+or binaries, `EtfKeys`), and injected replies with the style last seen upstream. Client commands
+arrive as binary frames and go through `outbound` the same way. Decoding maps `true`/`false`/`nil`
+atoms to JSON, other atoms and binaries to strings, `SMALL_BIG`/`LARGE_BIG` to 64-bit integers
+(snowflakes stay numbers) and tuples to arrays; a payload it cannot read (compressed terms,
+integers past 64 bits, non-UTF-8 binaries) is forwarded untouched without plugins. Encoding writes
+strings as binaries, so a plugin's rewrite can turn an atom value or a number-typed id into a
+string; Phoenix speaks JSON, so no client has been seen relying on either.
 
 Frames go through `PluginHost::inbound` and `outbound` (`plugin-host.md`) one by one, so a
 replacement or dropped event never reorders the rest. Between them the bridge writes the

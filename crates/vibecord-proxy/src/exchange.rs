@@ -474,10 +474,21 @@ async fn relay(
 
     match plan {
         GatewayPlan::Bridge {
+            encoding,
             compression,
             inflate_upstream,
             ..
-        } => gateway::bridge(downstream, upstream, compression, inflate_upstream, shared).await,
+        } => {
+            gateway::bridge(
+                downstream,
+                upstream,
+                encoding,
+                compression,
+                inflate_upstream,
+                shared,
+            )
+            .await
+        }
         GatewayPlan::Passthrough(_) => {
             tokio::io::copy_bidirectional(&mut downstream, &mut upstream)
                 .await

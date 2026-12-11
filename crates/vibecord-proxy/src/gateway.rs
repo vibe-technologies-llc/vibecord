@@ -1,7 +1,7 @@
 use std::sync::{Arc, atomic::Ordering};
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::broadcast::{Receiver, error::RecvError},
@@ -14,7 +14,10 @@ use tracing::{debug, warn};
 use vibecord_plugin_api::{Dispatch, Opcode};
 use vibecord_surface::{Surface, TransportCompression};
 
-use crate::{GatewayEncoder, Inbound, Outbound, ProxyError, Shared, ZlibInflater};
+use crate::{
+    EtfKeys, GatewayEncoder, Inbound, Outbound, ProxyError, Shared, ZlibInflater, decode_etf,
+    encode_etf,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PassthroughReason {
@@ -23,9 +26,16 @@ pub enum PassthroughReason {
     UnknownCompression(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GatewayEncoding {
+    Json,
+    Etf,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GatewayPlan {
     Bridge {
+        encoding: GatewayEncoding,
         compression: Option<TransportCompression>,
         inflate_upstream: bool,
         upstream_query: String,
@@ -61,9 +71,13 @@ impl GatewayPlan {
 
         let encoding = lookup(&names.encoding_param).unwrap_or(&names.default_encoding);
 
-        if encoding != names.bridged_encoding {
+        let encoding = if encoding == names.bridged_encoding {
+            GatewayEncoding::Json
+        } else if encoding == names.etf_encoding {
+            GatewayEncoding::Etf
+        } else {
             return Self::Passthrough(PassthroughReason::UnsupportedEncoding(encoding.to_owned()));
-        }
+        };
 
         let compression = match lookup(&names.compress_param) {
             None => None,
@@ -101,6 +115,7 @@ impl GatewayPlan {
         }
 
         Self::Bridge {
+            encoding,
             compression,
             inflate_upstream,
             upstream_query: upstream_pairs.join("&"),
@@ -130,11 +145,67 @@ where
     Ok(())
 }
 
+async fn forward_inbound_etf<D>(
+    client: &mut WebSocketStream<D>,
+    encoder: &mut GatewayEncoder,
+    shared: &Shared,
+    payload: Vec<u8>,
+    keys: &mut EtfKeys,
+) -> Result<(), ProxyError>
+where
+    D: AsyncRead + AsyncWrite + Unpin,
+{
+    let (value, style) = match decode_etf(&payload) {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            debug!(%error, "an ETF gateway payload could not be read; forwarding it without plugins");
+            return Ok(client.send(encoder.encode_binary(&payload)?).await?);
+        }
+    };
+
+    *keys = style;
+
+    match shared.plugins.inbound(&value.to_string()) {
+        Inbound::Unchanged => client.send(encoder.encode_binary(&payload)?).await?,
+        Inbound::Rewritten(frames) => {
+            for frame in frames.iter().filter_map(|frame| json_frame(frame)) {
+                client
+                    .feed(encoder.encode_binary(&encode_etf(&frame, style))?)
+                    .await?;
+            }
+            client.flush().await?;
+        }
+    }
+
+    Ok(())
+}
+
+fn json_frame(text: &str) -> Option<Value> {
+    serde_json::from_str(text)
+        .inspect_err(|error| warn!(%error, "a rewritten gateway frame is not JSON; dropping it"))
+        .ok()
+}
+
+fn outbound_etf(shared: &Shared, payload: &[u8]) -> Option<Message> {
+    let Ok((value, style)) = decode_etf(payload) else {
+        return Some(Message::binary(payload.to_vec()));
+    };
+
+    match shared.plugins.outbound(&value.to_string()) {
+        Outbound::Unchanged => Some(Message::binary(payload.to_vec())),
+        Outbound::Rewritten(text) => json_frame(&text)
+            .map(|frame| Message::binary(encode_etf(&frame, style)))
+            .or_else(|| Some(Message::binary(payload.to_vec()))),
+        Outbound::Drop => None,
+    }
+}
+
 async fn inject<D>(
     client: &mut WebSocketStream<D>,
     encoder: &mut GatewayEncoder,
     shared: &Shared,
     events: Vec<Dispatch>,
+    etf_keys: Option<EtfKeys>,
 ) -> Result<(), ProxyError>
 where
     D: AsyncRead + AsyncWrite + Unpin,
@@ -144,7 +215,12 @@ where
     for event in events {
         let frame = json!({ "op": Opcode::DISPATCH.0, "t": event.name, "s": seq, "d": event.data });
 
-        client.feed(encoder.encode(frame.to_string())?).await?;
+        let message = match etf_keys {
+            Some(keys) => encoder.encode_binary(&encode_etf(&frame, keys))?,
+            None => encoder.encode(frame.to_string())?,
+        };
+
+        client.feed(message).await?;
     }
 
     client.flush().await?;
@@ -170,6 +246,7 @@ async fn next_injection(feed: &mut Receiver<Vec<Dispatch>>) -> Option<Vec<Dispat
 pub async fn bridge<D, U>(
     downstream: D,
     upstream: U,
+    encoding: GatewayEncoding,
     compression: Option<TransportCompression>,
     inflate_upstream: bool,
     shared: Arc<Shared>,
@@ -185,11 +262,14 @@ where
     let mut wire_bytes = 0_usize;
     let mut payload_bytes = 0_usize;
     let mut feed = shared.app.subscribe();
+    let mut etf_keys = EtfKeys::Atom;
 
     loop {
         tokio::select! {
             Some(events) = next_injection(&mut feed) => {
-                inject(&mut client, &mut encoder, &shared, events).await?;
+                let keys = (encoding == GatewayEncoding::Etf).then_some(etf_keys);
+
+                inject(&mut client, &mut encoder, &shared, events, keys).await?;
             },
             frame = server.next() => match frame {
                 None => break,
@@ -202,23 +282,40 @@ where
                     Message::Binary(bytes) => {
                         wire_bytes += bytes.len();
 
-                        let Some(inflater) = inflater.as_mut() else {
-                            warn!(length = bytes.len(), "gateway sent a binary frame on an uncompressed bridge; forwarding untouched");
-                            client.send(Message::Binary(bytes)).await?;
-                            continue;
+                        let inflated = match (inflater.as_mut(), encoding) {
+                            (Some(inflater), _) => inflater.push_bytes(&bytes),
+                            (None, GatewayEncoding::Etf) => Ok(Some(bytes.to_vec())),
+                            (None, GatewayEncoding::Json) => {
+                                warn!(length = bytes.len(), "gateway sent a binary frame on an uncompressed bridge; forwarding untouched");
+                                client.send(Message::Binary(bytes)).await?;
+                                continue;
+                            }
                         };
 
-                        match inflater.push(&bytes) {
-                            Ok(None) => {}
-                            Ok(Some(text)) => {
-                                payload_bytes += text.len();
-                                forward_inbound(&mut client, &mut encoder, &shared, text).await?;
-                            }
+                        let payload = match inflated {
+                            Ok(None) => continue,
+                            Ok(Some(payload)) => payload,
                             Err(error) => {
                                 warn!(%error, "inflating the upstream gateway failed; closing so the client reconnects uncompressed");
                                 shared.upstream_inflate_failed.store(true, Ordering::Relaxed);
                                 break;
                             }
+                        };
+
+                        payload_bytes += payload.len();
+
+                        match encoding {
+                            GatewayEncoding::Etf => {
+                                forward_inbound_etf(&mut client, &mut encoder, &shared, payload, &mut etf_keys).await?;
+                            }
+                            GatewayEncoding::Json => match String::from_utf8(payload) {
+                                Ok(text) => forward_inbound(&mut client, &mut encoder, &shared, text).await?,
+                                Err(error) => {
+                                    warn!(%error, "an inflated gateway payload is not UTF-8; closing so the client reconnects uncompressed");
+                                    shared.upstream_inflate_failed.store(true, Ordering::Relaxed);
+                                    break;
+                                }
+                            },
                         }
                     }
                     Message::Close(close) => {
@@ -237,6 +334,11 @@ where
                         Outbound::Rewritten(text) => server.send(Message::text(text)).await?,
                         Outbound::Drop => {}
                     },
+                    Message::Binary(bytes) if encoding == GatewayEncoding::Etf => {
+                        if let Some(message) = outbound_etf(&shared, &bytes) {
+                            server.send(message).await?;
+                        }
+                    }
                     Message::Binary(bytes) => server.send(Message::Binary(bytes)).await?,
                     Message::Close(close) => {
                         debug!(?close, "client closed the gateway connection");
@@ -273,6 +375,7 @@ mod tests {
                 "encoding=json&v=9&compress=zstd-stream"
             ),
             GatewayPlan::Bridge {
+                encoding: GatewayEncoding::Json,
                 compression: Some(TransportCompression::ZstdStream),
                 inflate_upstream: true,
                 upstream_query: "encoding=json&v=9&compress=zlib-stream".into(),
@@ -281,9 +384,26 @@ mod tests {
         assert_eq!(
             plan("gateway-us-east1-b.discord.gg", "v=9&encoding=json"),
             GatewayPlan::Bridge {
+                encoding: GatewayEncoding::Json,
                 compression: None,
                 inflate_upstream: true,
                 upstream_query: "v=9&encoding=json&compress=zlib-stream".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn etf_gateway_is_bridged_too() {
+        assert_eq!(
+            plan(
+                "gateway.discord.gg",
+                "encoding=etf&v=9&compress=zlib-stream"
+            ),
+            GatewayPlan::Bridge {
+                encoding: GatewayEncoding::Etf,
+                compression: Some(TransportCompression::ZlibStream),
+                inflate_upstream: true,
+                upstream_query: "encoding=etf&v=9&compress=zlib-stream".into(),
             }
         );
     }
@@ -304,6 +424,7 @@ mod tests {
                     compress_upstream
                 ),
                 GatewayPlan::Bridge {
+                    encoding: GatewayEncoding::Json,
                     compression: Some(TransportCompression::ZstdStream),
                     inflate_upstream: false,
                     upstream_query: "encoding=json&v=9".into(),
@@ -315,8 +436,8 @@ mod tests {
     #[test]
     fn unknown_shapes_fall_back_to_passthrough() {
         assert_eq!(
-            plan("gateway.discord.gg", "encoding=etf&v=9"),
-            GatewayPlan::Passthrough(PassthroughReason::UnsupportedEncoding("etf".into()))
+            plan("gateway.discord.gg", "encoding=msgpack&v=9"),
+            GatewayPlan::Passthrough(PassthroughReason::UnsupportedEncoding("msgpack".into()))
         );
         assert_eq!(
             plan("gateway.discord.gg", "encoding=json&compress=brotli-stream"),

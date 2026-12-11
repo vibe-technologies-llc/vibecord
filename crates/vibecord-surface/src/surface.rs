@@ -18,6 +18,7 @@ pub struct GatewayQuery {
     pub compress_param: String,
     pub default_encoding: String,
     pub bridged_encoding: String,
+    pub etf_encoding: String,
     pub upstream_compression: String,
 }
 
@@ -28,6 +29,7 @@ impl Default for GatewayQuery {
             compress_param: "compress".into(),
             default_encoding: "json".into(),
             bridged_encoding: "json".into(),
+            etf_encoding: "etf".into(),
             upstream_compression: "zlib-stream".into(),
         }
     }

@@ -4,6 +4,7 @@ mod codec;
 mod control;
 mod crypto;
 mod error;
+mod etf;
 mod exchange;
 mod fetch;
 mod gateway;
@@ -31,7 +32,8 @@ pub use self::{
     control::{ControlServer, ControlSocketError},
     crypto::missing_cpu_features,
     error::ProxyError,
-    gateway::{GatewayPlan, PassthroughReason},
+    etf::{EtfError, EtfKeys, decode_etf, encode_etf},
+    gateway::{GatewayEncoding, GatewayPlan, PassthroughReason},
     host::{ControlError, HostedPlugin, Inbound, Outbound, PluginHost, PluginState},
     upstream::{Resolver, Upstream},
 };
