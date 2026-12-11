@@ -43,6 +43,12 @@ UI checks happen in the user's test server only (never in their DMs).
   keeps its theme in the profile editor, the bio's hidden colours draw as a theme on a
   profile without Nitro, and the surface note drops "not yet seen on the wire".
 
+- [S] **Message rewrites of the Vencord parity plugins.** Unindent rewrites the content of
+  sends and edits, tested on request bodies only. In the test channel, with each plugin on,
+  send a message it should change: an indented code block for Unindent. **Done when** each
+  message arrives rewritten as its row in `.claude/rules/builtin-plugins.md` says, and editing
+  it afterwards starts from the rewritten text.
+
 ## vibecord application
 
 - [M] **`/vibecord` panel and Apps entries in the real client.** Phoenix fetched

@@ -20,6 +20,7 @@ mod relationship_notifier;
 mod routes;
 mod silent_typing;
 mod translate;
+mod unindent;
 mod unit_converter;
 mod view_raw;
 
@@ -37,7 +38,7 @@ pub use self::{
     no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
     open_in_app::OpenInApp, original_images::OriginalImages, platform_spoof::PlatformSpoof,
     read_all::ReadAll, relationship_notifier::RelationshipNotifier, silent_typing::SilentTyping,
-    translate::Translate, unit_converter::UnitConverter, view_raw::ViewRaw,
+    translate::Translate, unindent::Unindent, unit_converter::UnitConverter, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -64,6 +65,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(OpenInApp::default()),
         Box::new(NoProfileThemes::default()),
         Box::new(FakeProfileThemes),
+        Box::new(Unindent),
     ]
 }
 
