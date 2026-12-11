@@ -156,7 +156,7 @@ UI checks happen in the user's test server only (never in their DMs).
   reactions; **Apps ▸ Hide Attachments** on a message with an image, a relaunch, and again to
   show it; **Apps ▸ Friends Since** on a friend's message; **Apps ▸ User Reviews** and
   `/server-reviews`; **Apps ▸ Who Reacted** on a message with a unicode and a custom reaction;
-  `/smug` with a message; **Apps ▸ Clone Emojis** on a message with another server's emojis;
+  `/smug` with a message; **Apps ▸ Clone Expressions** on a message with another server's emojis and on one with a sticker;
   **Apps ▸ Permissions** on the alt's message in a channel with overwrites and in a thread;
   **Apps ▸ Mutual Group DMs**, **Apps ▸ Connections** and **Apps ▸ User Link** on the alt's
   message; `/petpet` on the alt (the GIF animates and its transparent corners show the

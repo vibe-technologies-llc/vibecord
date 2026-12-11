@@ -9,6 +9,7 @@ use vibecord_surface::{MediaHosts, Surface};
 
 use crate::{
     avatar,
+    multipart::Form,
     raster::{self, Rgba},
 };
 
@@ -27,7 +28,6 @@ const DEFAULT_SIZE: i64 = 128;
 const SIZES: std::ops::RangeInclusive<i64> = 32..=512;
 const AVATAR_SIZE: u32 = 256;
 const FILE_NAME: &str = "petpet.gif";
-const BOUNDARY_LENGTH: usize = 32;
 
 static META: PluginMeta = PluginMeta {
     id: "petpet",
@@ -106,21 +106,6 @@ fn compose(avatar: &Rgba, hands: &[Rgba], size: usize) -> Vec<Rgba> {
             canvas
         })
         .collect()
-}
-
-fn multipart(boundary: &str, gif: &[u8]) -> Vec<u8> {
-    let payload = json!({
-        "content": "",
-        "attachments": [{ "id": 0, "filename": FILE_NAME }],
-    });
-    let mut body = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n{payload}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"{FILE_NAME}\"\r\nContent-Type: image/gif\r\n\r\n"
-    )
-    .into_bytes();
-
-    body.extend_from_slice(gif);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    body
 }
 
 impl Petpet {
@@ -221,19 +206,23 @@ impl Plugin for Petpet {
         if Fetched::tagged(fetched, AVATAR_TAG).is_some() {
             return match self.render(&invocation, fetched) {
                 Ok(gif) => {
-                    let boundary: String = (0..BOUNDARY_LENGTH)
-                        .map(|_| fastrand::alphanumeric())
-                        .collect();
+                    let (content_type, body) = Form::new()
+                        .json(
+                            "payload_json",
+                            &json!({
+                                "content": "",
+                                "attachments": [{ "id": 0, "filename": FILE_NAME }],
+                            }),
+                        )
+                        .file("files[0]", FILE_NAME, "image/gif", &gif)
+                        .finish();
 
                     CommandReply::fetching(vec![
                         Fetch::discord(
                             Method::POST,
                             format!("/channels/{}/messages", invocation.channel_id),
                         )
-                        .bytes(
-                            format!("multipart/form-data; boundary={boundary}"),
-                            multipart(&boundary, &gif),
-                        )
+                        .bytes(content_type, body)
                         .tagged(SEND_TAG),
                     ])
                 }

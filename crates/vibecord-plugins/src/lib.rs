@@ -34,6 +34,7 @@ mod message_link_embeds;
 mod message_logger;
 mod message_tags;
 mod more_kaomoji;
+mod multipart;
 mod mutual_group_dms;
 mod new_guild_settings;
 mod no_blocked_messages;
