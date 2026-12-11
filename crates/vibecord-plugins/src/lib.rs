@@ -75,6 +75,7 @@ mod translate;
 mod unindent;
 mod unit_converter;
 mod unsuppress_embeds;
+mod user_messages_pronouns;
 mod usrbg;
 mod valid_reply;
 mod valid_user;
@@ -117,8 +118,8 @@ pub use self::{
     silent_messages::SilentMessages, silent_typing::SilentTyping,
     spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace, translate::Translate,
     unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
-    usrbg::Usrbg, valid_reply::ValidReply, valid_user::ValidUser, view_icons::ViewIcons,
-    view_raw::ViewRaw, who_reacted::WhoReacted,
+    user_messages_pronouns::UserMessagesPronouns, usrbg::Usrbg, valid_reply::ValidReply,
+    valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw, who_reacted::WhoReacted,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -196,6 +197,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(AlwaysTrust),
         Box::new(ReplaceGoogleSearch::default()),
         Box::new(JumpToTop::new(surface)),
+        Box::new(UserMessagesPronouns::default()),
     ]
 }
 

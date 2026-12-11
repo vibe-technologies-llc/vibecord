@@ -169,6 +169,11 @@ UI checks happen in the user's test server only (never in their DMs).
   `Display (username)`, history loaded by scrolling does too, and what else picked up the pair
   (member list, DM list, profile) is recorded in `.claude/rules/builtin-plugins.md`.
 
+- [S] **User Messages Pronouns in the real client.** Tested on profiles and messages shaped
+  like the web client's. With the plugin on, open the alt's profile (with pronouns set) in the
+  test channel, then have the alt send a message and reload the channel. **Done when** the
+  alt's new and loaded messages show its name with its pronouns, and nobody whose profile was
+  not opened changes.
 - [S] **Override Forum Defaults in the real client.** Tested on READY and channel events shaped
   like the web client's; whether Phoenix's READY carries guild channels or its local cache
   supplies them is not known. With the plugin on, launch and open a forum in the test server

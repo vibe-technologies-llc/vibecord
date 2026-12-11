@@ -30,7 +30,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `upload` | It mentions `upload_url` and `uploaded_filename`, so messages with files are sent as JSON after an upload-URL request; warns that multipart sends would skip plugins otherwise |
 | `images` | It mentions `&height=` and `format=webp`, the resize parameters Original Images removes from media-proxy requests; warns that images may stay resized otherwise |
 | `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields Hide Quests answers; warns that quests may show otherwise |
-| `profiles` | It mentions `with_mutual_guilds`, `theme_colors` and `profile_effect`, the profile route's query and the fields No Profile Themes clears and Fake Profile Themes fills; warns that both may stop working otherwise |
+| `profiles` | It mentions `with_mutual_guilds`, `theme_colors`, `profile_effect` and `pronouns`, the profile route's query, the fields No Profile Themes clears and Fake Profile Themes fills, and the one User Messages Pronouns reads; warns that they may stop working otherwise |
 | `spammers` | It mentions `JUMP_REJECTED_SPAM_TITLE`, its likely-spammer warning, so it hides messages by the user flag iLoveSpam clears; warns otherwise |
 | `spoilers` | It mentions the `SPOILER_` file name prefix and the `IS_SPOILER` attachment flag, which Blur NSFW sets on received files; warns otherwise |
 | `greet` | It mentions `/greet` and `sticker_ids`, the route and field of the wave at new members that Greet Sticker Picker rewrites; warns otherwise |

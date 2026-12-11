@@ -99,7 +99,12 @@ const APP_NEEDLES: &[&[u8]] = &[
 const ANSI_NEEDLE: &[u8] = b"ansi-red";
 const UPLOAD_NEEDLES: &[&[u8]] = &[b"upload_url", b"uploaded_filename"];
 const IMAGE_NEEDLES: &[&[u8]] = &[b"&height=", b"format=webp"];
-const PROFILE_NEEDLES: &[&[u8]] = &[b"with_mutual_guilds", b"theme_colors", b"profile_effect"];
+const PROFILE_NEEDLES: &[&[u8]] = &[
+    b"with_mutual_guilds",
+    b"theme_colors",
+    b"profile_effect",
+    b"pronouns",
+];
 const SPAMMER_NEEDLE: &[u8] = b"JUMP_REJECTED_SPAM_TITLE";
 const SILENT_NEEDLE: &[u8] = b"SUPPRESS_NOTIFICATIONS";
 const SPOILER_NEEDLES: &[&[u8]] = &[b"SPOILER_", b"IS_SPOILER"];
@@ -325,13 +330,13 @@ fn probe_binary(
         Finding::new(
             "profiles",
             Verdict::Pass,
-            "client fetches profiles from `users/<id>/profile` and reads their theme colours and effects, which No Profile Themes and Fake Profile Themes rewrite",
+            "client fetches profiles from `users/<id>/profile` and reads their theme colours, effects and pronouns, which No Profile Themes and Fake Profile Themes rewrite and User Messages Pronouns reads",
         )
     } else {
         Finding::new(
             "profiles",
             Verdict::Warn,
-            "client no longer mentions with_mutual_guilds, theme_colors and profile_effect; profiles may load another way, and No Profile Themes and Fake Profile Themes may stop working",
+            "client no longer mentions with_mutual_guilds, theme_colors, profile_effect and pronouns; profiles may load another way, and No Profile Themes, Fake Profile Themes and User Messages Pronouns may stop working",
         )
     });
 

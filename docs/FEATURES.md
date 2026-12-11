@@ -136,7 +136,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   PictureInPicture, PlainFolderIcon, SecretRingTone, ShikiCodeblocks,
   ShowAllMessageButtons, ShowHiddenThings (timeout icons, the invites-paused tooltip, mod view
   and discovery's client-side filters), SpotifyControls, StickerPaste, SuperReactionTweaks,
-  UnlockedAvatarZoom, UserMessagesPronouns and VcDoubleClick. Split one out into its own
+  UnlockedAvatarZoom and VcDoubleClick. Split one out into its own
   entry when it is started. **Done when** each
   is built or ruled out here with its reason.
 
