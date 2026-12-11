@@ -1,16 +1,16 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, HookContext,
-    MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, SettingKind,
-    SettingSpec, Snowflake, Timestamp, TimestampStyle,
+    MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, RequestHead,
+    RestResponse, SettingKind, SettingSpec, Snowflake, Timestamp, TimestampStyle,
 };
 
-use crate::markdown;
+use crate::{markdown, routes};
 
 const EDIT_HISTORY: &str = "Edit History";
-const REMOVE_DELETED: &str = "Remove Deleted";
+const REMOVE_FROM_LOG: &str = "Remove From Log";
 const FAINT_STYLE: &str = "faint";
 const RED_STYLE: &str = "red";
 const SUBTEXT_STYLE: &str = "subtext";
@@ -21,12 +21,14 @@ const SEPARATOR: &str = " · ";
 const NO_TEXT: &str = "(no text)";
 const DELETED_NOTE: &str = "(deleted)";
 const MESSAGE_LOG: &str = "message-log";
-const LOG_VERSION: u64 = 1;
+const LOG_VERSION: u64 = 2;
+const FIRST_LOG_VERSION: u64 = 1;
+const DEFAULT_PAGE_LIMIT: u64 = 50;
 
 static META: PluginMeta = PluginMeta {
     id: "message-logger",
     name: "Message Logger",
-    description: "Keeps deleted messages in view, faint and marked (deleted), and shows the earlier text of edited ones above them, faint.",
+    description: "Keeps deleted messages in view, faint and marked (deleted), and shows the earlier text of edited ones above them, faint, also after Discord restarts.",
     authors: &["vibecord"],
     enabled_by_default: true,
     message_commands: &[
@@ -35,8 +37,8 @@ static META: PluginMeta = PluginMeta {
             description: "Lists every version of the message Message Logger saw.",
         },
         MessageCommand {
-            name: REMOVE_DELETED,
-            description: "Removes a deleted message that Message Logger kept in view.",
+            name: REMOVE_FROM_LOG,
+            description: "Removes a kept deletion, or an edited message's earlier versions, from view and from the log.",
         },
     ],
     chat_commands: &[ChatCommand {
@@ -133,6 +135,7 @@ struct Logged {
     attachments: Vec<String>,
     versions: Vec<Version>,
     deleted_at: Option<Timestamp>,
+    message: Option<Value>,
 }
 
 impl Logged {
@@ -148,6 +151,7 @@ impl Logged {
                 "replaced_at": version.replaced_at.unix_millis,
             })).collect::<Vec<_>>(),
             "deleted_at": self.deleted_at.map(|moment| moment.unix_millis),
+            "message": self.message,
         })
     }
 
@@ -185,6 +189,10 @@ impl Logged {
                 .get("deleted_at")
                 .and_then(Value::as_i64)
                 .map(Timestamp::from_unix_millis),
+            message: value
+                .get("message")
+                .filter(|message| message.is_object())
+                .cloned(),
         })
     }
 }
@@ -296,6 +304,7 @@ impl MessageLogger {
                 .collect(),
             versions: remembered.history.clone(),
             deleted_at: remembered.deleted_at,
+            message: Some(remembered.message.clone()),
         };
 
         self.log.retain(|logged| logged.id != id);
@@ -372,7 +381,7 @@ impl MessageLogger {
     }
 
     fn remember(&mut self, id: Snowflake, message: Value) {
-        let previous = self.messages.insert(
+        self.remember_with(
             id,
             Remembered {
                 message,
@@ -380,6 +389,10 @@ impl MessageLogger {
                 deleted_at: None,
             },
         );
+    }
+
+    fn remember_with(&mut self, id: Snowflake, remembered: Remembered) {
+        let previous = self.messages.insert(id, remembered);
 
         if previous.is_none() {
             self.arrival.push_back(id);
@@ -686,37 +699,227 @@ impl MessageLogger {
         )
     }
 
-    fn remove_deleted(&mut self, invocation: &MessageInvocation<'_>) -> CommandReply {
+    fn remove_from_log(&mut self, invocation: &MessageInvocation<'_>) -> CommandReply {
         let id = invocation.message_id;
 
-        let is_deleted = self
-            .messages
-            .get(&id)
-            .is_some_and(|remembered| remembered.deleted_at.is_some());
+        let remembered = self.messages.get(&id);
+        let logged = self.log.iter().find(|logged| logged.id == id);
+        let is_deleted = remembered.is_some_and(|remembered| remembered.deleted_at.is_some())
+            || logged.is_some_and(|logged| logged.deleted_at.is_some());
+        let is_edited = remembered.is_some_and(|remembered| !remembered.history.is_empty())
+            || logged.is_some_and(|logged| !logged.versions.is_empty());
 
-        if !is_deleted {
+        if !is_deleted && !is_edited {
             return CommandReply::text(
-                "This message was not deleted, so there is nothing to remove.",
+                "Message Logger has no deletion or edit of this message to remove.",
             );
         }
 
-        self.messages.remove(&id);
-        self.arrival.retain(|kept| *kept != id);
-
-        let mut deletion = json!({
-            "id": id.json(),
-            "channel_id": invocation.channel_id.json(),
-        });
-
-        if let Some(guild) = invocation.guild_id {
-            deletion["guild_id"] = guild.json();
+        if logged.is_some() {
+            self.log.retain(|logged| logged.id != id);
+            self.save_log();
         }
 
-        CommandReply::text("Removed the deleted message from view.").with_dispatch(Dispatch::new(
-            "MESSAGE_DELETE",
-            None,
-            deletion,
-        ))
+        let mut location = json!({ "id": id.json(), "channel_id": invocation.channel_id.json() });
+
+        if let Some(guild) = invocation.guild_id {
+            location["guild_id"] = guild.json();
+        }
+
+        if is_deleted {
+            self.messages.remove(&id);
+            self.arrival.retain(|kept| *kept != id);
+
+            return CommandReply::text("Removed the deleted message from view and from the log.")
+                .with_dispatch(Dispatch::new("MESSAGE_DELETE", None, location));
+        }
+
+        if let Some(remembered) = self.messages.get_mut(&id) {
+            remembered.history.clear();
+        }
+
+        let current = invocation
+            .message
+            .cloned()
+            .or_else(|| self.messages.get(&id).map(|kept| kept.message.clone()));
+
+        let Some(mut message) = current else {
+            return CommandReply::text(
+                "Removed the earlier versions from the log; they leave the view when Discord next loads the channel.",
+            );
+        };
+
+        if let (Some(message), Some(location)) = (message.as_object_mut(), location.as_object()) {
+            for (key, value) in location {
+                message.insert(key.clone(), value.clone());
+            }
+        }
+
+        CommandReply::text("Removed the earlier versions from view and from the log.")
+            .with_dispatch(Dispatch::new("MESSAGE_UPDATE", None, message))
+    }
+
+    fn learn_page(&mut self, context: HookContext<'_>, page: &[Value]) {
+        for message in page {
+            let Some(id) = Snowflake::field(message, "id") else {
+                continue;
+            };
+
+            if self.messages.contains_key(&id) {
+                continue;
+            }
+
+            let logged_edit = self
+                .log
+                .iter()
+                .find(|logged| logged.id == id && logged.deleted_at.is_none());
+
+            match logged_edit {
+                Some(logged) => {
+                    let mut history = logged.versions.clone();
+
+                    if logged.content != Self::content(message) {
+                        history.push(Version {
+                            content: logged.content.clone(),
+                            replaced_at: context.now,
+                        });
+                    }
+
+                    self.remember_with(
+                        id,
+                        Remembered {
+                            message: message.clone(),
+                            history,
+                            deleted_at: None,
+                        },
+                    );
+                }
+                None if !self.is_ignored(context, message) => self.remember(id, message.clone()),
+                None => {}
+            }
+        }
+    }
+
+    fn recall_deleted(
+        &mut self,
+        channel: Snowflake,
+        window: PageWindow,
+        present: &HashSet<Snowflake>,
+    ) {
+        let recalled: Vec<(Snowflake, Remembered)> = self
+            .log
+            .iter()
+            .filter(|logged| {
+                logged.channel == channel
+                    && window.contains(logged.id)
+                    && !present.contains(&logged.id)
+                    && !self.messages.contains_key(&logged.id)
+            })
+            .filter_map(|logged| {
+                Some((
+                    logged.id,
+                    Remembered {
+                        message: logged.message.clone()?,
+                        history: logged.versions.clone(),
+                        deleted_at: Some(logged.deleted_at?),
+                    },
+                ))
+            })
+            .collect();
+
+        for (id, remembered) in recalled {
+            self.remember_with(id, remembered);
+        }
+    }
+
+    fn deleted_on_page(
+        &self,
+        channel: Snowflake,
+        window: PageWindow,
+        present: &HashSet<Snowflake>,
+    ) -> Vec<Value> {
+        self.messages
+            .iter()
+            .filter(|(id, _)| window.contains(**id) && !present.contains(id))
+            .filter(|(_, kept)| Snowflake::field(&kept.message, "channel_id") == Some(channel))
+            .filter_map(|(_, kept)| {
+                let deleted_at = kept.deleted_at?;
+                let mut message = kept.message.clone();
+
+                message["content"] =
+                    Value::String(self.deleted(&kept.message, &kept.history, deleted_at));
+
+                Some(message)
+            })
+            .collect()
+    }
+
+    fn show_edits_on_page(&self, context: HookContext<'_>, page: &mut [Value]) {
+        for message in page {
+            let Some(kept) = Snowflake::field(message, "id").and_then(|id| self.messages.get(&id))
+            else {
+                continue;
+            };
+
+            if kept.history.is_empty()
+                || kept.deleted_at.is_some()
+                || Self::is_own(context, message)
+            {
+                continue;
+            }
+
+            let content = Self::content(message).to_owned();
+
+            message["content"] = Value::String(self.edited(&content, &kept.history));
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PageWindow {
+    lowest: u64,
+    above: Option<u64>,
+}
+
+impl PageWindow {
+    fn of(query: Option<&str>, page: &[Snowflake]) -> Option<Self> {
+        let parameter = |key: &str| {
+            query?
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .find(|(name, _)| *name == key)
+                .and_then(|(_, value)| value.parse::<u64>().ok())
+        };
+
+        let lowest_present = page.iter().map(|id| id.0).min();
+        let highest_present = page.iter().map(|id| id.0).max();
+
+        if parameter("around").is_some() {
+            return Some(Self {
+                lowest: lowest_present?,
+                above: Some(highest_present?.saturating_add(1)),
+            });
+        }
+
+        let limit = parameter("limit").unwrap_or(DEFAULT_PAGE_LIMIT);
+        let is_full = u64::try_from(page.len()).unwrap_or(u64::MAX) >= limit;
+        let after = parameter("after");
+
+        let lowest = match lowest_present {
+            Some(lowest) if is_full => lowest,
+            _ => after.map_or(0, |after| after.saturating_add(1)),
+        };
+        let above = match parameter("before") {
+            Some(before) => Some(before),
+            None if after.is_some() && is_full => highest_present.map(|id| id.saturating_add(1)),
+            None => None,
+        };
+
+        Some(Self { lowest, above })
+    }
+
+    fn contains(self, id: Snowflake) -> bool {
+        id.0 >= self.lowest && self.above.is_none_or(|above| id.0 < above)
     }
 }
 
@@ -755,7 +958,9 @@ impl Plugin for MessageLogger {
     }
 
     fn restore(&mut self, saved: &Value) {
-        if saved.get("version").and_then(Value::as_u64) != Some(LOG_VERSION) {
+        let version = saved.get("version").and_then(Value::as_u64);
+
+        if !matches!(version, Some(FIRST_LOG_VERSION | LOG_VERSION)) {
             return;
         }
 
@@ -799,6 +1004,62 @@ impl Plugin for MessageLogger {
         }
     }
 
+    fn wants_response(&self, head: &RequestHead) -> bool {
+        (self.log_deletes || self.log_edits) && routes::is_message_list(head)
+    }
+
+    fn on_response(
+        &mut self,
+        context: HookContext<'_>,
+        head: &RequestHead,
+        response: &mut RestResponse,
+    ) {
+        let Some(channel) = routes::channel_of(head) else {
+            return;
+        };
+        let Some(Value::Array(page)) = response.body.as_mut() else {
+            return;
+        };
+
+        if response.status != 200 {
+            return;
+        }
+
+        self.learn_page(context, page);
+
+        if self.log_edits {
+            self.show_edits_on_page(context, page);
+        }
+
+        let ids: Vec<Snowflake> = page
+            .iter()
+            .filter_map(|message| Snowflake::field(message, "id"))
+            .collect();
+
+        let Some(window) = PageWindow::of(head.query.as_deref(), &ids) else {
+            return;
+        };
+
+        if !self.log_deletes {
+            return;
+        }
+
+        let present: HashSet<Snowflake> = ids.into_iter().collect();
+
+        self.recall_deleted(channel, window, &present);
+
+        let recalled = self.deleted_on_page(channel, window, &present);
+
+        if recalled.is_empty() {
+            return;
+        }
+
+        page.extend(recalled);
+        page.sort_by_key(|message| {
+            std::cmp::Reverse(Snowflake::field(message, "id").unwrap_or(Snowflake(0)))
+        });
+    }
+
     fn on_message_command(
         &mut self,
         _context: HookContext<'_>,
@@ -806,7 +1067,7 @@ impl Plugin for MessageLogger {
     ) -> CommandReply {
         match invocation.command {
             EDIT_HISTORY => CommandReply::text(self.history_report(invocation.message_id)),
-            REMOVE_DELETED => self.remove_deleted(invocation),
+            REMOVE_FROM_LOG => self.remove_from_log(invocation),
             _ => CommandReply::default(),
         }
     }
@@ -814,10 +1075,11 @@ impl Plugin for MessageLogger {
 
 #[cfg(test)]
 mod tests {
+    use http::Method;
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{NOW, configured, context};
+    use crate::testing::{NOW, configured, context, head};
 
     const STAMP: &str = "<t:1765400000:R>";
 
@@ -1155,17 +1417,21 @@ mod tests {
     }
 
     #[test]
-    fn remove_deleted_takes_the_tombstone_away() {
+    fn remove_from_log_takes_the_tombstone_away() {
         let session = Session::default();
         let mut plugin = logger();
 
         plugin.on_dispatch(context(&session), &mut created("1", "9", "gone"));
 
-        assert!(invoke(&mut plugin, REMOVE_DELETED, 1).dispatches.is_empty());
+        assert!(
+            invoke(&mut plugin, REMOVE_FROM_LOG, 1)
+                .dispatches
+                .is_empty()
+        );
 
         plugin.on_dispatch(context(&session), &mut delete("1"));
 
-        let reply = invoke(&mut plugin, REMOVE_DELETED, 1);
+        let reply = invoke(&mut plugin, REMOVE_FROM_LOG, 1);
 
         assert_eq!(reply.dispatches.len(), 1);
         assert_eq!(reply.dispatches[0].name, "MESSAGE_DELETE");
@@ -1234,7 +1500,7 @@ mod tests {
 
         let document = saved(&mut plugin).unwrap();
 
-        assert_eq!(document["version"], json!(1));
+        assert_eq!(document["version"], json!(2));
         assert_eq!(document["log"].as_array().unwrap().len(), 2);
         assert_eq!(document["log"][1]["deleted_at"], json!(NOW.unix_millis));
 
@@ -1276,8 +1542,251 @@ mod tests {
 
         assert_eq!(saved(&mut silent), None);
 
-        silent.restore(&json!({ "version": 2, "log": [] }));
+        silent.restore(&json!({ "version": 99, "log": [{ "id": "1", "channel_id": "50" }] }));
 
         assert!(silent.log.is_empty());
+    }
+
+    fn message(id: &str, author: &str, content: &str) -> Value {
+        json!({ "id": id, "channel_id": "50", "author": { "id": author }, "content": content })
+    }
+
+    fn page(plugin: &mut MessageLogger, query: Option<&str>, messages: Vec<Value>) -> Vec<Value> {
+        let session = Session::default();
+        let mut listing = head(Method::GET, "/api/v9/channels/50/messages");
+        let mut response = RestResponse {
+            status: 200,
+            body: Some(Value::Array(messages)),
+        };
+
+        listing.query = query.map(str::to_owned);
+
+        assert!(plugin.wants_response(&listing));
+
+        plugin.on_response(context(&session), &listing, &mut response);
+
+        match response.body {
+            Some(Value::Array(messages)) => messages,
+            other => panic!("expected a page, got {other:?}"),
+        }
+    }
+
+    fn ids(messages: &[Value]) -> Vec<&str> {
+        messages
+            .iter()
+            .map(|message| message["id"].as_str().unwrap())
+            .collect()
+    }
+
+    fn relaunched_with(build: impl FnOnce(&mut MessageLogger)) -> MessageLogger {
+        let mut plugin = logger();
+
+        build(&mut plugin);
+
+        let document = saved(&mut plugin).unwrap();
+        let mut relaunched = logger();
+
+        relaunched.restore(&document);
+        relaunched
+    }
+
+    #[test]
+    fn a_deletion_comes_back_in_its_place_after_a_relaunch() {
+        let session = Session::default();
+        let mut relaunched = relaunched_with(|plugin| {
+            plugin.on_dispatch(context(&session), &mut created("20", "9", "gone"));
+            plugin.on_dispatch(context(&session), &mut delete("20"));
+        });
+
+        let latest = page(
+            &mut relaunched,
+            Some("limit=50"),
+            vec![message("30", "9", "after"), message("10", "9", "before")],
+        );
+
+        assert_eq!(ids(&latest), ["30", "20", "10"]);
+        assert_eq!(latest[1]["content"], json!("-# gone (deleted)"));
+        assert_eq!(latest[1]["author"]["id"], json!("9"));
+        assert_eq!(
+            relaunched.on_dispatch(context(&session), &mut edit("20", "back")),
+            DispatchFlow::Drop
+        );
+    }
+
+    #[test]
+    fn a_deletion_shows_only_on_the_page_that_covers_it() {
+        let session = Session::default();
+        let mut relaunched = relaunched_with(|plugin| {
+            plugin.on_dispatch(context(&session), &mut created("5", "9", "old"));
+            plugin.on_dispatch(context(&session), &mut delete("5"));
+        });
+
+        let full = page(
+            &mut relaunched,
+            Some("limit=2"),
+            vec![message("30", "9", "a"), message("10", "9", "b")],
+        );
+        let older = page(
+            &mut relaunched,
+            Some("before=10&limit=2"),
+            vec![message("3", "9", "c")],
+        );
+        let elsewhere = page(
+            &mut relaunched,
+            Some("after=30&limit=2"),
+            vec![message("31", "9", "d")],
+        );
+
+        assert_eq!(ids(&full), ["30", "10"]);
+        assert_eq!(ids(&older), ["5", "3"]);
+        assert_eq!(ids(&elsewhere), ["31"]);
+    }
+
+    #[test]
+    fn an_edit_keeps_its_earlier_versions_after_a_relaunch() {
+        let session = Session::default();
+        let mut relaunched = relaunched_with(|plugin| {
+            plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
+            plugin.on_dispatch(context(&session), &mut edit("1", "second"));
+        });
+
+        let latest = page(&mut relaunched, None, vec![message("1", "9", "third")]);
+
+        assert_eq!(
+            latest[0]["content"],
+            json!("-# first (edited)\n-# second (edited)\nthird")
+        );
+
+        let mut update = edit("1", "fourth");
+
+        relaunched.on_dispatch(context(&session), &mut update);
+
+        assert_eq!(
+            update.data["content"],
+            json!("-# first (edited)\n-# second (edited)\n-# third (edited)\nfourth")
+        );
+    }
+
+    #[test]
+    fn messages_loaded_from_history_are_kept_when_deleted() {
+        let session = Session::default();
+        let mut plugin = logger();
+
+        page(&mut plugin, None, vec![message("1", "9", "older")]);
+
+        let events = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
+
+        assert_eq!(events[0].data["content"], json!("-# older (deleted)"));
+    }
+
+    #[test]
+    fn remove_from_log_forgets_a_recalled_deletion() {
+        let session = Session::default();
+        let mut relaunched = relaunched_with(|plugin| {
+            plugin.on_dispatch(context(&session), &mut created("20", "9", "gone"));
+            plugin.on_dispatch(context(&session), &mut delete("20"));
+        });
+
+        let reply = invoke(&mut relaunched, REMOVE_FROM_LOG, 20);
+
+        assert_eq!(reply.dispatches[0].name, "MESSAGE_DELETE");
+        assert_eq!(saved(&mut relaunched).unwrap()["log"], json!([]));
+        assert_eq!(
+            ids(&page(&mut relaunched, None, vec![message("30", "9", "x")])),
+            ["30"]
+        );
+    }
+
+    #[test]
+    fn remove_from_log_restores_an_edited_message_as_it_is_now() {
+        let session = Session::default();
+        let mut plugin = logger();
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
+        plugin.on_dispatch(context(&session), &mut edit("1", "second"));
+
+        let reply = invoke(&mut plugin, REMOVE_FROM_LOG, 1);
+
+        assert_eq!(reply.dispatches[0].name, "MESSAGE_UPDATE");
+        assert_eq!(reply.dispatches[0].data["content"], json!("second"));
+        assert_eq!(reply.dispatches[0].data["guild_id"], json!("60"));
+        assert_eq!(saved(&mut plugin).unwrap()["log"], json!([]));
+        assert_eq!(
+            page(&mut plugin, None, vec![message("1", "9", "second")])[0]["content"],
+            json!("second")
+        );
+
+        let mut update = edit("1", "third");
+
+        plugin.on_dispatch(context(&session), &mut update);
+
+        assert_eq!(update.data["content"], json!("-# second (edited)\nthird"));
+    }
+
+    #[test]
+    fn a_first_version_log_is_kept_without_bringing_deletions_back() {
+        let mut plugin = logger();
+
+        plugin.restore(&json!({
+            "version": 1,
+            "log": [{
+                "id": "20",
+                "channel_id": "50",
+                "author": "alice",
+                "content": "gone",
+                "attachments": [],
+                "versions": [],
+                "deleted_at": NOW.unix_millis,
+            }],
+        }));
+
+        assert_eq!(plugin.log.len(), 1);
+        assert_eq!(
+            ids(&page(&mut plugin, None, vec![message("30", "9", "x")])),
+            ["30"]
+        );
+        assert!(message_log(&mut plugin, 50).contains("> gone"));
+    }
+
+    #[test]
+    fn page_windows_follow_the_query() {
+        let page_of = |ids: &[u64]| ids.iter().copied().map(Snowflake).collect::<Vec<_>>();
+
+        assert_eq!(
+            PageWindow::of(None, &page_of(&[30, 10])),
+            Some(PageWindow {
+                lowest: 0,
+                above: None
+            })
+        );
+        assert_eq!(
+            PageWindow::of(Some("limit=2"), &page_of(&[30, 10])),
+            Some(PageWindow {
+                lowest: 10,
+                above: None
+            })
+        );
+        assert_eq!(
+            PageWindow::of(Some("before=10&limit=2"), &page_of(&[9, 8])),
+            Some(PageWindow {
+                lowest: 8,
+                above: Some(10)
+            })
+        );
+        assert_eq!(
+            PageWindow::of(Some("after=30&limit=2"), &page_of(&[32, 31])),
+            Some(PageWindow {
+                lowest: 31,
+                above: Some(33)
+            })
+        );
+        assert_eq!(
+            PageWindow::of(Some("around=20&limit=3"), &page_of(&[21, 20, 19])),
+            Some(PageWindow {
+                lowest: 19,
+                above: Some(22)
+            })
+        );
+        assert_eq!(PageWindow::of(Some("around=20"), &[]), None);
     }
 }

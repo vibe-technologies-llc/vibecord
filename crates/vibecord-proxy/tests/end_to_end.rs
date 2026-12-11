@@ -753,7 +753,7 @@ async fn vibecord_app_is_listed_and_answers_over_the_gateway() {
         vec![
             "vibecord",
             "Edit History",
-            "Remove Deleted",
+            "Remove From Log",
             "View Raw",
             "View JSON",
             "Fetch It",

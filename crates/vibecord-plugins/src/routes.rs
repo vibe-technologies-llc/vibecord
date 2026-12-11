@@ -14,6 +14,10 @@ pub fn is_message_send(head: &RequestHead) -> bool {
     head.matches(&Method::POST, &["channels", "*", "messages"])
 }
 
+pub fn is_message_list(head: &RequestHead) -> bool {
+    head.matches(&Method::GET, &["channels", "*", "messages"])
+}
+
 pub fn is_attachment_upload(head: &RequestHead) -> bool {
     head.matches(&Method::POST, &["channels", "*", "attachments"])
 }

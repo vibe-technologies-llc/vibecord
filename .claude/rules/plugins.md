@@ -46,7 +46,7 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   characters); the vibecord application shows them under **Apps ▸** on every message
   (`app.md`). `on_message_command` gets a `MessageInvocation` with the target message as
   Discord has it (`None` once deleted) and returns a `CommandReply`: ephemeral markdown, plus
-  dispatches to push to the client (Message Logger's **Remove Deleted** sends `MESSAGE_DELETE`).
+  dispatches to push to the client (Message Logger's **Remove From Log** sends `MESSAGE_DELETE`).
 - **Slash commands:** `PluginMeta::chat_commands` lists `ChatCommand`s with their `ChatOption`s
   (`Text`, `Integer`, `Bool`, `Choice`); names follow Discord's rules (lowercase, digits, `-`,
   `_`, at most 32) and must not collide with each other or `vibecord`, which a `lib.rs` test

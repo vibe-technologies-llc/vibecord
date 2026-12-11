@@ -59,6 +59,17 @@ UI checks happen in the user's test server only (never in their DMs).
   times, `~/.local/share/vibecord/plugins/message-logger.json` holds them, and a busy channel
   with many edits does not slow the client.
 
+- [S] **Message Logger's deletions and edits after a relaunch.** Message pages
+  (`GET channels/<id>/messages`) now get logged deletions inserted and logged edits'
+  earlier versions shown (`.claude/rules/builtin-plugins.md`), tested on pages shaped like
+  Discord's only. Phoenix may keep its own message cache across launches and skip the fetch,
+  or refuse a message the server did not list. In the test channel, edit and delete a message
+  during a vibecord run, relaunch, open the channel and scroll up past both, then run
+  **Apps ▸ Remove From Log** on each. **Done when** both show as they did before the relaunch
+  in their places, scrolling back to them from a later page finds them, and Remove From Log
+  takes the deletion away and leaves the edited one with its current text only, also after
+  another relaunch.
+
 - [M] **Relationship Notifier in the real client.** Tested on READY and events shaped like
   Discord's and on the effect queue, but Phoenix's own READY (which may carry guilds or
   relationships differently, given its local cache) and a desktop notification have not been
