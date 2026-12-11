@@ -75,6 +75,9 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   calls `restore` with the document saved last, after `configure`. The document carries its own
   `version`; a change to its shape bumps it and `restore` upgrades the older shape (or starts
   fresh only when it cannot), per the migration rule.
+- **Requests in flight** are remembered with the time they were asked for and forgotten after
+  `background::in_flight`'s minute, so a request the host dropped (queue full, proxy restarting)
+  is asked again rather than never.
 - **Time:** `HookContext::now` is the moment the host called the hook; tests use
   `testing::NOW`. `Timestamp::markdown` renders Discord's `<t:…>` markup, which the client shows
   in the user's own time zone.

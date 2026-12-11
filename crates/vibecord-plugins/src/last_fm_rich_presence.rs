@@ -132,7 +132,7 @@ pub struct LastFmRichPresence {
     track: Option<Track>,
     art: Option<(String, String)>,
     last_poll: Option<Timestamp>,
-    polling: bool,
+    polling_since: Option<Timestamp>,
     shown: bool,
     effects: Vec<Effect>,
 }
@@ -350,11 +350,15 @@ impl LastFmRichPresence {
             .last_poll
             .is_none_or(|last| now.unix_millis - last.unix_millis >= POLL_MILLIS);
 
-        if self.polling || !due {
+        let polling = self
+            .polling_since
+            .is_some_and(|since| background::in_flight(since, now));
+
+        if polling || !due {
             return;
         }
 
-        self.polling = true;
+        self.polling_since = Some(now);
         self.last_poll = Some(now);
 
         let url = format!(
@@ -399,7 +403,7 @@ impl LastFmRichPresence {
     }
 
     fn on_tracks(&mut self, fetched: &Fetched) {
-        self.polling = false;
+        self.polling_since = None;
 
         let Some(answer) = fetched
             .response()
@@ -487,6 +491,7 @@ impl Plugin for LastFmRichPresence {
         };
         self.track = None;
         self.last_poll = None;
+        self.polling_since = None;
     }
 
     fn take_effects(&mut self) -> Vec<Effect> {

@@ -74,8 +74,9 @@ with more fetches starts another round, up to `MAX_FETCH_ROUNDS` (4); the last r
 loading message. A plugin turned off meanwhile answers that it stopped.
 
 - `FetchTarget::Discord { route }` goes to the host and `/api/v<n>` prefix of the interaction
-  request, with that request's headers (`session_headers` drops the body and transfer ones) and
-  then the header hooks, as Phoenix itself would send it.
+  request, with that request's headers (`session_headers` drops the body, transfer and
+  conditional ones, so a borrowed `If-None-Match` never turns an answer into a bodiless `304`)
+  and then the header hooks, as Phoenix itself would send it.
 - `FetchTarget::Web { url }` takes only `https://host/path` with no port or user info, and
   carries nothing of the session: its only headers are `Host`, `User-Agent: vibecord/<version>`,
   `Accept-Encoding: identity` and the body's type and length.
@@ -87,8 +88,9 @@ loading message. A plugin turned off meanwhile answers that it stopped.
 - Responses do not pass the response hooks, and the requests are not seen by request hooks.
 
 Any other hook asks for requests with `Effect::Fetch(fetches)`. The host queues them (64
-deep) to `background::run`, which runs at most 8 per request concurrently and passes the results
-to the plugin's `on_background_fetched`; the dispatches it returns are published to the client
+deep) to `background::run`, which keeps at most 4 effects in flight at once (one slow host
+does not hold up the others, nor a flood of them the proxy), runs at most 8 fetches per effect
+concurrently and passes the results to the plugin's `on_background_fetched`; the dispatches it returns are published to the client
 like a command's. There is no interaction to borrow a session from, so Discord fetches use the
 headers of the last API request Phoenix sent with an `Authorization` header (`Shared::
 latest_session`, recorded by the exchange after the header hooks); before the first one they

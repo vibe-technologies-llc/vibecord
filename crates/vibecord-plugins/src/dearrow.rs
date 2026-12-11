@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Plugin, PluginMeta,
-    PluginSettings, RequestHead, RestResponse, SettingKind, SettingSpec, Snowflake,
+    PluginSettings, RequestHead, RestResponse, SettingKind, SettingSpec, Snowflake, Timestamp,
 };
 
 use crate::{background, bounded::Bounded, encoding::percent_encode, routes};
@@ -74,7 +74,7 @@ pub struct Dearrow {
     thumbnail_url: String,
     messages: Bounded<Snowflake, Value>,
     brandings: Bounded<String, Option<Branding>>,
-    requested: HashSet<String>,
+    requested: HashMap<String, Timestamp>,
     effects: Vec<Effect>,
 }
 
@@ -88,7 +88,7 @@ impl Default for Dearrow {
             thumbnail_url: DEFAULT_THUMBNAIL_URL.to_owned(),
             messages: Bounded::new(REMEMBERED_MESSAGES),
             brandings: Bounded::new(REMEMBERED_VIDEOS),
-            requested: HashSet::new(),
+            requested: HashMap::new(),
             effects: Vec::new(),
         }
     }
@@ -246,7 +246,7 @@ impl Dearrow {
         changed
     }
 
-    fn observe(&mut self, message: &mut Value, budget: &mut usize) -> Vec<Fetch> {
+    fn observe(&mut self, message: &mut Value, budget: &mut usize, now: Timestamp) -> Vec<Fetch> {
         let Some(id) = Snowflake::field(message, "id") else {
             return Vec::new();
         };
@@ -282,7 +282,13 @@ impl Dearrow {
                 break;
             }
 
-            if !self.brandings.contains(&video) && self.requested.insert(video.clone()) {
+            let waiting = self
+                .requested
+                .get(&video)
+                .is_some_and(|since| background::in_flight(*since, now));
+
+            if !self.brandings.contains(&video) && !waiting {
+                self.requested.insert(video.clone(), now);
                 fetches.push(
                     Fetch::web(
                         Method::GET,
@@ -300,7 +306,7 @@ impl Dearrow {
     fn resolve(&mut self, fetched: &Fetched) -> Option<String> {
         let video = fetched.fetch.tag.clone();
 
-        if !self.requested.remove(&video) || background::retry_later(fetched) {
+        if self.requested.remove(&video).is_none() || background::retry_later(fetched) {
             return None;
         }
 
@@ -341,10 +347,10 @@ impl Plugin for Dearrow {
         matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
     }
 
-    fn on_dispatch(&mut self, _context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
+    fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
         let mut budget = MAX_FETCHES_PER_MESSAGE;
 
-        let fetches = self.observe(&mut event.data, &mut budget);
+        let fetches = self.observe(&mut event.data, &mut budget, context.now);
 
         background::queue(&mut self.effects, fetches);
 
@@ -357,7 +363,7 @@ impl Plugin for Dearrow {
 
     fn on_response(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         _head: &RequestHead,
         response: &mut RestResponse,
     ) {
@@ -368,7 +374,7 @@ impl Plugin for Dearrow {
         let mut fetches = Vec::new();
 
         for message in page {
-            fetches.extend(self.observe(message, &mut budget));
+            fetches.extend(self.observe(message, &mut budget, context.now));
         }
 
         background::queue(&mut self.effects, fetches);

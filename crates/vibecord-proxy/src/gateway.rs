@@ -412,6 +412,9 @@ where
                 Some(frame) => match frame? {
                     message if !identified && client_opens_session(&message, encoding) => {
                         identified = true;
+
+                        while commands.try_recv().is_ok() {}
+
                         forward_outbound(&mut server, &shared, message, encoding).await?;
                     }
                     message @ (Message::Text(_) | Message::Binary(_)) => {

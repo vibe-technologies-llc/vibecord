@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tracing::{debug, warn};
 use vibecord_plugin_api::Fetch;
 
@@ -8,8 +8,9 @@ use crate::{Shared, fetch::Fetcher, host::BackgroundWork};
 
 pub(crate) const QUEUE_DEPTH: usize = 64;
 const MAX_FETCHES_PER_REQUEST: usize = 8;
+const CONCURRENT_REQUESTS: usize = 4;
 
-async fn fetch(shared: &Arc<Shared>, plugin: &'static str, mut fetches: Vec<Fetch>) {
+async fn fetch(shared: Arc<Shared>, plugin: &'static str, mut fetches: Vec<Fetch>) {
     if fetches.len() > MAX_FETCHES_PER_REQUEST {
         warn!(
             plugin,
@@ -20,7 +21,7 @@ async fn fetch(shared: &Arc<Shared>, plugin: &'static str, mut fetches: Vec<Fetc
     }
 
     let session = shared.latest_session.lock().clone();
-    let fetched = Fetcher::new(Arc::clone(shared), session)
+    let fetched = Fetcher::new(Arc::clone(&shared), session)
         .run_all(fetches)
         .await;
     let dispatches = shared.plugins.background_fetched(plugin, &fetched);
@@ -38,9 +39,21 @@ async fn fetch(shared: &Arc<Shared>, plugin: &'static str, mut fetches: Vec<Fetc
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<BackgroundWork>) {
+    let slots = Arc::new(Semaphore::new(CONCURRENT_REQUESTS));
+
     while let Some(work) = requests.recv().await {
         match work {
-            BackgroundWork::Fetch { plugin, fetches } => fetch(&shared, plugin, fetches).await,
+            BackgroundWork::Fetch { plugin, fetches } => {
+                let Ok(slot) = Arc::clone(&slots).acquire_owned().await else {
+                    break;
+                };
+                let shared = Arc::clone(&shared);
+
+                tokio::spawn(async move {
+                    fetch(shared, plugin, fetches).await;
+                    drop(slot);
+                });
+            }
             BackgroundWork::Gateway { plugin, command } => {
                 debug!(
                     plugin,

@@ -12,6 +12,7 @@ const TOGGLE: &str = "Hide Attachments";
 const HIDDEN_VERSION: u64 = 1;
 const MAX_HIDDEN: usize = 2000;
 const HIDDEN_FIELDS: &[&str] = &["attachments", "embeds"];
+const SUPPRESS_EMBEDS: u64 = 1 << 2;
 const UNAVAILABLE: &str =
     "Discord no longer has this message (it was deleted, or fetching it failed).";
 
@@ -43,6 +44,10 @@ fn strip(message: &mut Value) {
                 message.insert((*field).to_owned(), json!([]));
             }
         }
+
+        let flags = message.get("flags").and_then(Value::as_u64).unwrap_or(0);
+
+        message.insert("flags".to_owned(), json!(flags | SUPPRESS_EMBEDS));
     }
 }
 
@@ -207,6 +212,7 @@ mod tests {
         assert_eq!(hidden.dispatches[0].data["attachments"], json!([]));
         assert_eq!(hidden.dispatches[0].data["embeds"], json!([]));
         assert_eq!(hidden.dispatches[0].data["guild_id"], json!("60"));
+        assert_eq!(hidden.dispatches[0].data["flags"], json!(SUPPRESS_EMBEDS));
 
         let shown = toggle(&mut plugin, &message());
 
@@ -244,6 +250,7 @@ mod tests {
         relaunched.on_dispatch(context(&session), &mut update);
 
         assert_eq!(update.data["attachments"], json!([]));
+        assert_eq!(update.data["flags"], json!(SUPPRESS_EMBEDS));
 
         let listing = head(Method::GET, "/api/v9/channels/50/messages");
         let mut response = RestResponse {

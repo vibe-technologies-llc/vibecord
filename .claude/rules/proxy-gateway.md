@@ -53,5 +53,6 @@ Upstream, every bridge also subscribes to the application's command feed
 (`App::send_upstream`, fed by plugins' `Effect::Gateway`) and sends each command as
 `{"op", "d"}` through `outbound`, so other plugins rewrite it as they would the client's own
 (an ETF bridge encodes it with the key style last seen upstream). It does so only once the
-client has sent its IDENTIFY or RESUME on that connection; commands arriving earlier wait in
-the feed, so nothing reaches Discord before the session is open.
+client has sent its IDENTIFY or RESUME on that connection, so nothing reaches Discord before
+the session is open; commands that arrived before it are dropped then, since they were built
+for a session that is gone (a presence from before a reconnect would undo the client's own).

@@ -17,7 +17,8 @@ active slots are asked `wants_*` or run hooks.
 - **Commands.** `message_commands()` lists the `MessageCommand`s of active plugins;
   `run_message_command`, `run_chat_command` and `run_fetched` call `on_message_command`,
   `on_chat_command` and `on_fetched` under the same panic isolation, and return `None` when the
-  plugin is off or faulted. The dispatches a reply carries go through `pass_on`: every other
+  plugin is off or faulted. They get a clone of the session taken before the call, so a slow
+  command (Petpet encoding a GIF) holds no session lock and never stalls the gateway. The dispatches a reply carries go through `pass_on`: every other
   active plugin's `on_dispatch`, in order, as if they had come from Discord (the session
   observes nothing), since a reply builds them from Discord's own copy of the message. Those
   `background_fetched` returns go through `pass_after`, only the plugins after the producer:

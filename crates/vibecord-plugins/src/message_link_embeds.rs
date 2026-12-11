@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Plugin, PluginMeta,
     PluginSettings, RequestHead, RestResponse, Session, SettingKind, SettingSpec, Snowflake,
+    Timestamp,
 };
 use vibecord_surface::{MediaHosts, Surface};
 
@@ -19,6 +20,7 @@ const MAX_FETCHES_PER_PAGE: usize = 10;
 const REMEMBERED: usize = 500;
 const DESCRIPTION_LIMIT: usize = 1000;
 const AVATAR_SIZE: u32 = 64;
+const SUPPRESS_EMBEDS: u64 = 1 << 2;
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 
 static META: PluginMeta = PluginMeta {
@@ -87,8 +89,15 @@ pub struct MessageLinkEmbeds {
     ignored: HashSet<Snowflake>,
     linking: Bounded<Snowflake, Linking>,
     previews: Bounded<Snowflake, Option<Value>>,
-    requested: HashMap<Snowflake, Link>,
+    requested: HashMap<Snowflake, (Link, Timestamp)>,
     effects: Vec<Effect>,
+}
+
+fn suppressed(message: &Value) -> bool {
+    message
+        .get("flags")
+        .and_then(Value::as_u64)
+        .is_some_and(|flags| flags & SUPPRESS_EMBEDS != 0)
 }
 
 fn digits(text: &str) -> (&str, &str) {
@@ -341,7 +350,7 @@ impl MessageLinkEmbeds {
         };
         let previews = self.previews_for(&linking.links);
 
-        if previews.is_empty() || message.get("embeds").is_none() {
+        if previews.is_empty() || message.get("embeds").is_none() || suppressed(&linking.message) {
             return;
         }
 
@@ -350,8 +359,15 @@ impl MessageLinkEmbeds {
         }
     }
 
-    fn request(&mut self, id: Snowflake, budget: &mut usize) -> Vec<Fetch> {
-        let Some(linking) = self.linking.get(&id) else {
+    fn request(&mut self, id: Snowflake, budget: &mut usize, now: Timestamp) -> Vec<Fetch> {
+        self.requested
+            .retain(|_, (_, since)| background::in_flight(*since, now));
+
+        let Some(linking) = self
+            .linking
+            .get(&id)
+            .filter(|linking| !suppressed(&linking.message))
+        else {
             return Vec::new();
         };
         let mut fetches = Vec::new();
@@ -365,7 +381,7 @@ impl MessageLinkEmbeds {
                 self.previews.contains(&link.message) || self.requested.contains_key(&link.message);
 
             if !known {
-                self.requested.insert(link.message, *link);
+                self.requested.insert(link.message, (*link, now));
                 fetches.push(link.fetch());
                 *budget -= 1;
             }
@@ -415,7 +431,7 @@ impl MessageLinkEmbeds {
 
     fn resolve(&mut self, fetched: &Fetched) -> Option<Snowflake> {
         let wanted: Snowflake = fetched.fetch.tag.parse().ok()?;
-        let link = self.requested.remove(&wanted)?;
+        let (link, _) = self.requested.remove(&wanted)?;
 
         if background::retry_later(fetched) {
             return None;
@@ -470,7 +486,7 @@ impl Plugin for MessageLinkEmbeds {
 
             self.decorate(id, &mut event.data);
 
-            let fetches = self.request(id, &mut budget);
+            let fetches = self.request(id, &mut budget, context.now);
 
             background::queue(&mut self.effects, fetches);
         }
@@ -497,7 +513,7 @@ impl Plugin for MessageLinkEmbeds {
         for message in page {
             if let Some(id) = self.observe(context.session, message) {
                 self.decorate(id, message);
-                fetches.extend(self.request(id, &mut budget));
+                fetches.extend(self.request(id, &mut budget, context.now));
             }
         }
 
@@ -517,10 +533,11 @@ impl Plugin for MessageLinkEmbeds {
         self.linking
             .values()
             .filter(|linking| {
-                linking
-                    .links
-                    .iter()
-                    .any(|link| shown.contains(&link.message))
+                !suppressed(&linking.message)
+                    && linking
+                        .links
+                        .iter()
+                        .any(|link| shown.contains(&link.message))
             })
             .map(|linking| {
                 let mut message = linking.message.clone();
@@ -545,7 +562,7 @@ mod tests {
     use vibecord_plugin_api::{FetchError, FetchResponse, FetchTarget};
 
     use super::*;
-    use crate::testing::{configured, context, head};
+    use crate::testing::{NOW, configured, context, head};
 
     const LINKED: &str = "https://discord.com/channels/10/20/30";
 
@@ -733,6 +750,53 @@ mod tests {
         assert_eq!(unfurled.data["embeds"][0]["author"]["name"], json!("Posty"));
         assert_eq!(again.data["embeds"][1]["author"]["name"], json!("Posty"));
         assert!(fetches(&mut plugin).is_empty());
+    }
+
+    #[test]
+    fn messages_with_suppressed_embeds_get_no_preview() {
+        let mut plugin = plugin();
+
+        dispatch(&mut plugin, create(50, LINKED));
+
+        let requested = fetches(&mut plugin);
+        let hidden = dispatch(
+            &mut plugin,
+            Dispatch::new(
+                "MESSAGE_UPDATE",
+                Some(2),
+                json!({ "id": "50", "channel_id": "40", "flags": 4, "embeds": [] }),
+            ),
+        );
+        let pushed = background(
+            &mut plugin,
+            &[answered(requested[0].clone(), 200, linked_page())],
+        );
+
+        let mut suppressed = create(51, LINKED);
+
+        suppressed.data["flags"] = json!(4);
+
+        let later = dispatch(&mut plugin, suppressed);
+
+        assert_eq!(hidden.data["embeds"], json!([]));
+        assert!(pushed.is_empty());
+        assert_eq!(later.data["embeds"].as_array().map(Vec::len), Some(1));
+        assert!(fetches(&mut plugin).is_empty());
+    }
+
+    #[test]
+    fn a_request_left_unanswered_is_made_again_after_a_minute() {
+        let mut plugin = plugin();
+        let mut budget = 10;
+        let later = Timestamp {
+            unix_millis: NOW.unix_millis + 61_000,
+        };
+
+        dispatch(&mut plugin, create(50, LINKED));
+
+        assert_eq!(fetches(&mut plugin).len(), 1);
+        assert!(plugin.request(Snowflake(50), &mut budget, NOW).is_empty());
+        assert_eq!(plugin.request(Snowflake(50), &mut budget, later).len(), 1);
     }
 
     #[test]

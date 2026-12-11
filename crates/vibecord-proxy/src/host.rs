@@ -326,14 +326,13 @@ impl PluginHost {
         invocation: &MessageInvocation<'_>,
     ) -> Option<CommandReply> {
         let slot = self.slot(plugin).ok().filter(|slot| slot.is_active())?;
-        let session = self.session.read();
+        let session = self.session.read().clone();
         let context = HookContext::new(&session);
 
         let reply = slot.call("on_message_command", None, |plugin| {
             Some(plugin.on_message_command(context, invocation))
         });
 
-        drop(session);
         self.passed_on(plugin, reply)
     }
 
@@ -343,14 +342,13 @@ impl PluginHost {
         invocation: &ChatInvocation<'_>,
     ) -> Option<CommandReply> {
         let slot = self.slot(plugin).ok().filter(|slot| slot.is_active())?;
-        let session = self.session.read();
+        let session = self.session.read().clone();
         let context = HookContext::new(&session);
 
         let reply = slot.call("on_chat_command", None, |plugin| {
             Some(plugin.on_chat_command(context, invocation))
         });
 
-        drop(session);
         self.passed_on(plugin, reply)
     }
 
@@ -380,14 +378,13 @@ impl PluginHost {
         fetched: &[Fetched],
     ) -> Option<CommandReply> {
         let slot = self.slot(plugin).ok().filter(|slot| slot.is_active())?;
-        let session = self.session.read();
+        let session = self.session.read().clone();
         let context = HookContext::new(&session);
 
         let reply = slot.call("on_fetched", None, |plugin| {
             Some(plugin.on_fetched(context, invocation, fetched))
         });
 
-        drop(session);
         self.passed_on(plugin, reply)
     }
 

@@ -42,13 +42,21 @@ impl DiscordSession {
 pub(crate) fn session_headers(headers: &HeaderMap) -> HeaderMap {
     let mut kept = HeaderMap::new();
 
+    let dropped = [
+        header::CONTENT_TYPE,
+        header::CONTENT_LENGTH,
+        header::TRANSFER_ENCODING,
+        header::CONNECTION,
+        header::ACCEPT_ENCODING,
+        header::IF_NONE_MATCH,
+        header::IF_MODIFIED_SINCE,
+        header::IF_MATCH,
+        header::IF_UNMODIFIED_SINCE,
+        header::IF_RANGE,
+    ];
+
     for (name, value) in headers {
-        if name != header::CONTENT_TYPE
-            && name != header::CONTENT_LENGTH
-            && name != header::TRANSFER_ENCODING
-            && name != header::CONNECTION
-            && name != header::ACCEPT_ENCODING
-        {
+        if !dropped.contains(name) {
             kept.append(name, value.clone());
         }
     }

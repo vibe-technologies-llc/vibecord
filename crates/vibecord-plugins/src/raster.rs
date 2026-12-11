@@ -6,6 +6,7 @@ use png::{ColorType, Transformations};
 const CHANNELS: usize = 4;
 const OPAQUE_FROM: u8 = 128;
 const QUANTIZE_SPEED: i32 = 10;
+const MAX_SIDE: usize = 2048;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rgba {
@@ -118,12 +119,22 @@ impl Rgba {
     }
 }
 
+fn within_limits(width: usize, height: usize) -> bool {
+    width <= MAX_SIDE && height <= MAX_SIDE
+}
+
 pub fn decode_png(bytes: &[u8]) -> Option<Rgba> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
 
     decoder.set_transformations(Transformations::normalize_to_color8());
 
     let mut reader = decoder.read_info().ok()?;
+
+    let header = reader.info();
+
+    if !within_limits(header.width as usize, header.height as usize) {
+        return None;
+    }
 
     let mut buffer = vec![0; reader.output_buffer_size()?];
 
@@ -165,6 +176,10 @@ pub fn decode_gif_first_frame(bytes: &[u8]) -> Option<Rgba> {
     options.set_color_output(ColorOutput::RGBA);
 
     let mut decoder = options.read_info(bytes).ok()?;
+
+    if !within_limits(usize::from(decoder.width()), usize::from(decoder.height())) {
+        return None;
+    }
 
     let mut canvas = Rgba::transparent(usize::from(decoder.width()), usize::from(decoder.height()));
     let frame = decoder.read_next_frame().ok()??;
@@ -273,5 +288,18 @@ pub mod tests {
         assert_eq!((decoded.width, decoded.height), (3, 2));
         assert_eq!(decoded.pixels[3], 255);
         assert!(gif.starts_with(b"GIF89a"));
+    }
+
+    #[test]
+    fn huge_screens_are_refused_before_allocating() {
+        let mut gif = b"GIF89a".to_vec();
+
+        gif.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0]);
+        gif.extend_from_slice(&[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0, 0x3b]);
+
+        let wide = solid(MAX_SIDE + 1, 1, [0, 0, 0, 255]);
+
+        assert_eq!(decode_gif_first_frame(&gif), None);
+        assert_eq!(decode_png(&png_of(&wide)), None);
     }
 }

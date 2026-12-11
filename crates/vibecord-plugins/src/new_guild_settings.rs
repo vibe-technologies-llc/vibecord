@@ -186,12 +186,19 @@ impl Plugin for NewGuildSettings {
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
-        matches!(name, "READY" | "GUILD_CREATE")
+        matches!(name, "READY" | "GUILD_CREATE" | "GUILD_DELETE")
     }
 
     fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
         match event.name.as_str() {
             "READY" => self.learn_ready(&event.data),
+            "GUILD_DELETE" => {
+                let left = event.data.get("unavailable") != Some(&json!(true));
+
+                if let Some(id) = Snowflake::field(&event.data, "id").filter(|_| left) {
+                    self.known.remove(&id);
+                }
+            }
             _ => self.apply_to(&context, &event.data),
         }
 
@@ -343,6 +350,43 @@ mod tests {
         }
 
         assert!(fetches(&mut plugin).is_empty());
+    }
+
+    #[test]
+    fn a_server_left_and_joined_again_is_set_up_again() {
+        let mut plugin = configured(NewGuildSettings::default(), json!({}));
+        let session = Session::default();
+
+        run(
+            &mut plugin,
+            &session,
+            "READY",
+            json!({ "guilds": [{ "id": "1" }] }),
+        );
+        run(
+            &mut plugin,
+            &session,
+            "GUILD_DELETE",
+            json!({ "id": "1", "unavailable": true }),
+        );
+        run(
+            &mut plugin,
+            &session,
+            "GUILD_CREATE",
+            json!({ "id": "1", "joined_at": JUST_NOW }),
+        );
+
+        assert!(fetches(&mut plugin).is_empty());
+
+        run(&mut plugin, &session, "GUILD_DELETE", json!({ "id": "1" }));
+        run(
+            &mut plugin,
+            &session,
+            "GUILD_CREATE",
+            json!({ "id": "1", "joined_at": JUST_NOW }),
+        );
+
+        assert_eq!(fetches(&mut plugin).len(), 1);
     }
 
     #[test]
