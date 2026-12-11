@@ -2,6 +2,7 @@
 paths:
   - crates/vibecord-surface/**
   - crates/vibecord/src/phoenix.rs
+  - crates/vibecord/src/handoff.rs
   - crates/vibecord/src/doctor.rs
 ---
 
@@ -62,14 +63,25 @@ name constraints.
   store (`read_state_version`, `read_state_resync_version`), so READY's `read_state` may be
   partial. ReadAll's body is the web client's shape (`read_states[{channel_id, message_id,
   read_state_type}]`), not yet seen on the wire.
-- Quests (read from the binary's `libdiscord/crates/http/src/routes/quests.rs` strings, not yet
-  seen on the wire): `GET /quests/@me` (`quests`, `excluded_quests`,
-  `quest_enrollment_blocked_until`, `quest_access_suspended_until`), `GET /quests/@me/claimed`,
-  `POST /quests/get-decisions` (`decisions`, `batch_ttl_seconds`, with `num_decisions_requested`,
-  `visible_guild_ids`, `client_ad_session_id` in the request), `/quests/decision`,
-  `/quests/preview`, and per-quest `/quests/{id}/enroll`, `/video-progress`, `/console/stop`,
+- Quests (read from the binary's `libdiscord/crates/http/src/routes/quests.rs` strings):
+  `GET /quests/@me` (`quests`, `excluded_quests`, `quest_enrollment_blocked_until`,
+  `quest_access_suspended_until`), `GET /quests/@me/claimed`, `/quests/get-decisions`
+  (`decisions`, `batch_ttl_seconds`, with `num_decisions_requested`, `visible_guild_ids`,
+  `client_ad_session_id` named next to it), `/quests/decision`, `/quests/preview`, and per-quest `/quests/{id}/enroll`, `/video-progress`, `/console/stop`,
   `/claim-reward`; gateway `QUESTS_USER_STATUS_UPDATE`, `QUESTS_USER_COMPLETION_UPDATE`,
   `QUEST_PREVIEW_UPDATE`. HideQuests answers all of them; the `quests` doctor probe watches them.
+  Seen on the wire with HideQuests off (December 2026): `GET /quests/earned-decision` and `GET
+  /quests/get-decisions` at startup (a `GET`, not the `POST` the strings suggested, so HideQuests
+  answers both methods), `GET /quests/decision`, and `GET /quests/@me` with
+  `users/@me/achievements/unread-state` and `users/@me/virtual-currency/balance` when the Quests
+  home opens.
+- Single instance: a running Phoenix writes `~/.config/discord/phoenix/app.port` (`<port> <32 hex
+  token>\n`, mode 0600; the `phoenix/` directory sits beside the `phoenix-<version>` installs) and
+  listens on `127.0.0.1:<port>`. A later launch sends `<token>\n<JSON array of its arguments>\n`
+  and the running one answers `ok\n` and acts on them (a `discord://` link navigates; seen with
+  `strace` on a plain second Phoenix, December 2026), or another line such as `bad token`.
+  `handoff.rs` speaks it for `vibecord run` (`launch.md`); the `hand-off` doctor probe watches
+  `app.port` and `bad token`.
 - The start-at-login switch writes `~/.config/autostart/discord.desktop` pointing at the
   distribution's launcher and rewrites it at every launch while on (`launch.md`); the
   `autostart` doctor probe watches the file name.

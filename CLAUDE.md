@@ -50,7 +50,7 @@ for now.
 
 - **Update resilience comes from never depending on the binary's internals.** No offsets, signatures or symbol
   names of Discord code anywhere; vibecord hooks only libc, TLS and Discord's wire protocol.
-- **Phoenix knowledge lives in `vibecord-surface` (plus `phoenix.rs` and `doctor.rs` in the CLI)**, and the user can
+- **Phoenix knowledge lives in `vibecord-surface` (plus `phoenix.rs`, `handoff.rs` and `doctor.rs` in the CLI)**, and the user can
   override it through the `[surface]` config section without a rebuild. The proxy and plugins never hard-code Discord
   hosts or query parameter names.
 - **Fail open.** Unknown gateway encodings or compressions, non-JSON bodies, unparseable payloads and non-gateway

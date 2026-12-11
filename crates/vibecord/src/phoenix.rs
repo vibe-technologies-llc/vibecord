@@ -12,6 +12,8 @@ const PACKAGING_FILE: &str = "discord-packaging.json";
 const FALLBACK_LAUNCHERS: &[&str] = &["Discord", "bin/discord-phoenix"];
 const CLIENT_BINARY_DIRECTORY: &str = "bin";
 const CLIENT_BINARY_NAME: &str = "discord-phoenix";
+const DATA_DIRECTORY: &str = "phoenix";
+const HAND_OFF_FILE: &str = "app.port";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LocateError {
@@ -71,6 +73,14 @@ impl Install {
 
         binaries.sort();
         binaries
+    }
+
+    pub fn data_directory(&self) -> Option<PathBuf> {
+        Some(self.root.parent()?.join(DATA_DIRECTORY))
+    }
+
+    pub fn hand_off_file(&self) -> Option<PathBuf> {
+        Some(self.data_directory()?.join(HAND_OFF_FILE))
     }
 
     pub fn client_binary(&self) -> Option<PathBuf> {
@@ -246,6 +256,10 @@ mod tests {
         assert_eq!(install.root, newest);
         assert_eq!(install.version_label(), "2.0.101321");
         assert_eq!(install.launcher, newest.join("bin/discord-phoenix"));
+        assert_eq!(
+            install.hand_off_file(),
+            Some(scratch.0.join("phoenix/app.port"))
+        );
     }
 
     #[test]

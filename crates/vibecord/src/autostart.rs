@@ -216,7 +216,7 @@ mod tests {
 
         let restored = restore(&redirected).unwrap();
 
-        assert!(redirected.contains(&format!("\nExec=\"{VIBECORD}\" run\n")));
+        assert!(redirected.contains(&format!("\nExec={VIBECORD} run\n")));
         assert!(redirected.contains("\nX-Vibecord-Original-Exec=/usr/share/discord/discord\n"));
         assert!(redirected.ends_with("X-GNOME-Autostart-enabled=true\n"));
         assert_eq!(
@@ -239,9 +239,9 @@ mod tests {
         );
         let bare = vibecord_exec(Path::new(VIBECORD), "\"/opt/discord\"");
 
-        assert_eq!(plain, format!("\"{VIBECORD}\" run -- --start-minimized"));
-        assert_eq!(quoted, format!("\"{VIBECORD}\" run -- --start-minimized"));
-        assert_eq!(bare, format!("\"{VIBECORD}\" run"));
+        assert_eq!(plain, format!("{VIBECORD} run -- --start-minimized"));
+        assert_eq!(quoted, format!("{VIBECORD} run -- --start-minimized"));
+        assert_eq!(bare, format!("{VIBECORD} run"));
     }
 
     #[test]

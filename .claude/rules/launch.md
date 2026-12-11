@@ -5,6 +5,7 @@ paths:
   - crates/vibecord/src/paths.rs
   - crates/vibecord/src/trust.rs
   - crates/vibecord/src/install.rs
+  - crates/vibecord/src/handoff.rs
 ---
 
 # The CLI and the launch loop
@@ -30,11 +31,12 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
 
 1. Load the config, build the `Surface` from `[surface]`, `phoenix::locate` the install.
 2. If any process runs from the install root and vibecord's control socket answers a `List`
-   within 250 ms, the client is already vibecord's: log it and exit 0 without starting anything,
-   so opening Discord again from the menu is harmless. A second Phoenix is never started for
-   this: Phoenix runs several instances side by side (`slot=1`), and one started next to
-   vibecord's aborted at startup in 2.0.101321. Arguments such as a `discord://` link are
-   dropped then (`docs/FEATURES.md`). Otherwise refuse with `AlreadyRunning`: a client started
+   within 250 ms, the client is already vibecord's: hand this launch's extra arguments (those
+   after `--`, not `[phoenix] args`) to it the way a second Phoenix would (`handoff.rs`, the
+   protocol in `surface.md`) and exit 0 without starting anything. So a `discord://` link
+   clicked while Discord runs navigates the running client, and opening Discord again from the
+   menu hands off `[]`. A hand-off that fails (no `app.port`, a refusal) only warns and drops the
+   arguments. vibecord never starts a second Phoenix for this itself. Otherwise refuse with `AlreadyRunning`: a client started
    outside vibecord is not behind the proxy, so the user closes it and vibecord starts it again.
    Refuse with `ShimMissing` before writing anything, and with `StaleShim` when the shim's
    `vibecord-inject-fingerprint:<hash>;` tag differs from the CLI's `FINGERPRINT_TAG`. The hash is
@@ -82,8 +84,14 @@ copies both into `<local data dir>/vibecord/bin/` (each through a `.vibecord-new
 rename, so a copy that is running keeps its old inode), and writes
 `<data dir>/applications/discord.desktop`. That file shadows the distribution's own
 `discord.desktop` by name, so the menu entry and the `x-scheme-handler/discord` handler start
-`"<bin>/vibecord" run -- %u`; Phoenix takes a `discord://` link as a bare argument. Its Exec path
-is quoted and escaped per the Desktop Entry spec (`exec_argument`). It carries
+`<bin>/vibecord run -- %u`; Phoenix takes a `discord://` link as a bare argument. Its Exec path
+is quoted and escaped per the Desktop Entry spec (`exec_argument`) only when it holds a reserved
+character: `xdg-open`'s generic path (no `XDG_CURRENT_DESKTOP`) takes the first word of `Exec`
+literally, quotes included, fails `command -v` on a quoted path, and falls through to the
+distribution's `/usr/share/applications/discord.desktop`, starting Discord without vibecord.
+Firefox keeps no handler for `discord://` until the user picks one, then launches it through
+GIO, which honours the shadowing. Plasma's `kioclient exec` hands `discord://` links to the
+web browser instead of any desktop entry. The entry carries
 `X-Vibecord-Managed=true`: `install` refuses (`ForeignEntry`) to replace a `discord.desktop` there
 without it, and `uninstall` removes the entry only when it has it, plus the two installed files.
 Running `install` again after a rebuild updates the copy; the `menu-entry` doctor probe fails

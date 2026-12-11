@@ -99,6 +99,7 @@ const APP_NEEDLES: &[&[u8]] = &[
 const ANSI_NEEDLE: &[u8] = b"ansi-red";
 const UPLOAD_NEEDLES: &[&[u8]] = &[b"upload_url", b"uploaded_filename"];
 const IMAGE_NEEDLES: &[&[u8]] = &[b"&height=", b"format=webp"];
+const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
     b"/quests/get-decisions",
@@ -154,6 +155,7 @@ fn probe_binary(
     needles.extend(UPLOAD_NEEDLES);
     needles.extend(QUEST_NEEDLES);
     needles.extend(IMAGE_NEEDLES);
+    needles.extend(HAND_OFF_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -286,6 +288,20 @@ fn probe_binary(
             "images",
             Verdict::Warn,
             "client no longer mentions `&height=` and `format=webp`; it may size images another way, and OriginalImages may leave them resized",
+        )
+    });
+
+    findings.push(if HAND_OFF_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "hand-off",
+            Verdict::Pass,
+            "client takes later launches through its app.port listener, so a discord:// link opened while it runs through vibecord reaches it",
+        )
+    } else {
+        Finding::new(
+            "hand-off",
+            Verdict::Warn,
+            "client no longer mentions app.port and its `bad token` answer; a discord:// link opened while Discord runs through vibecord may be dropped",
         )
     });
 

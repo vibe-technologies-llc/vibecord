@@ -89,10 +89,21 @@ pub enum EntryState {
     Foreign,
 }
 
+const EXEC_RESERVED: &[char] = &[
+    ' ', '\t', '\n', '"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')',
+    '`', '%', '=',
+];
+
 pub fn exec_argument(path: &Path) -> String {
+    let path = path.to_string_lossy();
+
+    if !path.contains(EXEC_RESERVED) {
+        return path.into_owned();
+    }
+
     let mut quoted = String::from("\"");
 
-    for character in path.to_string_lossy().chars() {
+    for character in path.chars() {
         match character {
             '"' | '`' | '$' => {
                 quoted.push_str("\\\\");
@@ -342,10 +353,10 @@ mod tests {
     }
 
     #[test]
-    fn exec_arguments_are_quoted_for_desktop_entries() {
+    fn exec_arguments_are_quoted_only_when_they_must_be() {
         assert_eq!(
             exec_argument(Path::new("/home/user/.local/share/vibecord/bin/vibecord")),
-            "\"/home/user/.local/share/vibecord/bin/vibecord\""
+            "/home/user/.local/share/vibecord/bin/vibecord"
         );
         assert_eq!(
             exec_argument(Path::new("/odd dir/$x/100%/vibecord")),
@@ -357,7 +368,7 @@ mod tests {
     fn the_entry_launches_through_vibecord_and_keeps_discord_links() {
         let entry = desktop_entry(Path::new("/opt/vc/vibecord"));
 
-        assert!(entry.contains("Exec=\"/opt/vc/vibecord\" run -- %u\n"));
+        assert!(entry.contains("Exec=/opt/vc/vibecord run -- %u\n"));
         assert!(entry.contains("MimeType=x-scheme-handler/discord;\n"));
         assert!(is_managed(&entry));
         assert!(!is_managed("[Desktop Entry]\nExec=/usr/bin/discord\n"));
@@ -384,7 +395,7 @@ mod tests {
         assert!(
             fs::read_to_string(&autostart)
                 .unwrap()
-                .contains("vibecord/bin/vibecord\" run\n")
+                .contains("vibecord/bin/vibecord run\n")
         );
         assert_eq!(
             entry_state(&entry, &installed.binary).unwrap(),

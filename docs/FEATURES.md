@@ -96,24 +96,6 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   per image beside the plugin's saved document rather than inside it. **Done when** a message
   with an image deleted before a relaunch is listed after it with its image.
 
-## Launching
-
-- [M] **Hand a `discord://` link to the running client.** While vibecord's Phoenix runs, a
-  second `vibecord run` (a link clicked in the browser, the menu entry again) exits without
-  starting anything and drops its arguments, because Phoenix runs a second instance instead of
-  forwarding (`.claude/rules/launch.md`). Phoenix 2.0.101321 does have a hand-off: a running
-  instance writes `~/.config/discord/phoenix/app.port` (`<port> <32 hex token>\n`, mode 0600)
-  and listens on that local port, a second one reads it and sends its `args` with the token, and
-  the answer decides (`bad token`, `the running instance refused the hand-off`, `single instance:
-  another instance runs and didn't take this launch; exiting`; the listener is the function
-  holding the one `lea` of `bad token`, the sender the one referencing `app.port`). Capture the
-  exact message by running Phoenix through vibecord on the private display and starting a plain
-  second Phoenix under `strace -f -e trace=network,read,write` with `discord://-/channels/@me`,
-  then have `vibecord run` send the link that way, or through a control-socket request the
-  in-client code acts on. **Done when**
-  clicking a `discord://` link in a browser while Discord runs through vibecord opens it in the
-  running client and no second client starts.
-
 ## Platforms
 
 - [L] **Windows.** The shim is Linux-only. Windows needs DLL-proxy injection hooking `ws2_32`'s

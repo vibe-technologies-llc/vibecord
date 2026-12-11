@@ -28,9 +28,9 @@ use vibecord_surface::{
 use crate::{
     autostart,
     config::{Config, ConfigError},
-    effects, install,
+    effects, handoff, install,
     paths::Paths,
-    phoenix::{self, LocateError},
+    phoenix::{self, Install, LocateError},
     settings_file::ConfigFileSettings,
     trust::{self, TrustError},
 };
@@ -213,6 +213,25 @@ pub fn vibecord_is_serving(control_socket: &Path) -> bool {
         .is_ok()
 }
 
+fn hand_off_to_running(install: &Install, running: &[u32], args: &[String]) {
+    let Some(port_file) = install.hand_off_file() else {
+        warn!(pids = ?running, dropped_args = ?args, "Phoenix already runs through vibecord, and its install has no data directory to hand this launch to");
+        return;
+    };
+
+    match handoff::hand_off(&port_file, args) {
+        Ok(()) => {
+            info!(pids = ?running, ?args, "Phoenix already runs through vibecord; handed this launch to it")
+        }
+        Err(error) => warn!(
+            pids = ?running,
+            dropped_args = ?args,
+            error = %report_chain(&error),
+            "Phoenix already runs through vibecord, and handing this launch to it failed"
+        ),
+    }
+}
+
 pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, LaunchError> {
     let config = Config::load(&paths.config_file)?;
     let mut surface = Surface::from_overrides(&config.surface)?;
@@ -222,12 +241,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
 
     if !running.is_empty() {
         if vibecord_is_serving(&paths.control_socket) {
-            info!(
-                pids = ?running,
-                ignored_args = ?extra_args,
-                "Phoenix already runs through vibecord; leaving it as it is"
-            );
-
+            hand_off_to_running(&install, &running, extra_args);
             return Ok(ExitStatus::from_raw(0));
         }
 

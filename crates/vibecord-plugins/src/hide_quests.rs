@@ -52,7 +52,9 @@ fn empty_answer(head: &RequestHead) -> SyntheticResponse {
         return SyntheticResponse::json(200, json!({ "quests": [] }));
     }
 
-    if head.matches(&Method::POST, &[QUESTS_ROUTE, "get-decisions"]) {
+    let decisions = [QUESTS_ROUTE, "get-decisions"];
+
+    if head.matches(&Method::GET, &decisions) || head.matches(&Method::POST, &decisions) {
         return SyntheticResponse::json(
             200,
             json!({ "decisions": [], "batch_ttl_seconds": DECISION_BATCH_SECONDS }),
@@ -111,18 +113,21 @@ mod tests {
         let mine = answer(Method::GET, "/api/v9/quests/@me");
         let claimed = answer(Method::GET, "/api/v9/quests/@me/claimed");
         let decisions = answer(Method::POST, "/api/v9/quests/get-decisions");
+        let fetched_decisions = answer(Method::GET, "/api/v9/quests/get-decisions");
 
         assert_eq!(mine.status, 200);
         assert_eq!(mine.body.as_ref().unwrap()["quests"], json!([]));
         assert_eq!(mine.body.as_ref().unwrap()["excluded_quests"], json!([]));
         assert_eq!(claimed.body, Some(json!({ "quests": [] })));
         assert_eq!(decisions.body.as_ref().unwrap()["decisions"], json!([]));
+        assert_eq!(fetched_decisions.body, decisions.body);
     }
 
     #[test]
     fn every_other_quest_call_is_answered_without_discord() {
         for (method, path) in [
             (Method::GET, "/api/v9/quests/decision"),
+            (Method::GET, "/api/v9/quests/earned-decision"),
             (Method::POST, "/api/v9/quests/123/enroll"),
             (Method::POST, "/api/v9/quests/123/video-progress"),
             (Method::GET, "/api/v9/quests/preview"),

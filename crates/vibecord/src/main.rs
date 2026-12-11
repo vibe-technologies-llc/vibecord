@@ -2,6 +2,7 @@ mod autostart;
 mod config;
 mod doctor;
 mod effects;
+mod handoff;
 mod install;
 mod launch;
 mod paths;

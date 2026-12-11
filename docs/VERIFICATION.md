@@ -25,8 +25,8 @@ UI checks happen in the user's test server only (never in their DMs).
 
 - [S] **HideQuests in the real client.** HideQuests answers the quest routes Phoenix's binary
   names (`.claude/rules/surface.md`) without Discord, and the `live-check` skill's curl run gets
-  the empty `/quests/@me` back through the real launch path, but no quest traffic from Phoenix
-  has been seen on the wire. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, launch and open the
+  the empty `/quests/@me` back through the real launch path. Phoenix's quest requests have been
+  seen with the plugin off (`surface.md`), never answered by it. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, launch and open the
   places quests show (account panel, member list, the Quests home). **Done when** no quest or
   orb promo shows, the log lists no `/quests` request forwarded upstream, the client raises no
   error over the empty answers, and any quest route or event the log shows that `surface.md`
@@ -114,6 +114,14 @@ UI checks happen in the user's test server only (never in their DMs).
   has not been tried. Turn the switch on in a run through the installed vibecord, log out and in.
   **Done when** Discord comes up with `vibecord hooks` reporting that launch, and `vibecord
   uninstall` (then `vibecord install` again) leaves Phoenix's line back in the file.
+
+- [S] **A `discord://` link clicked in Firefox.** `vibecord run` hands its link to the running
+  client (`.claude/rules/launch.md`): seen from the installed copy and through `xdg-open`, the
+  client navigating at once with no second Phoenix, but not yet from a click in a browser.
+  Firefox has no saved choice for `discord://`, so it asks first. With Discord running through
+  vibecord, click a `discord://-/channels/@me` link in Firefox and pick Discord. **Done when**
+  the client shows the Friends page, the journal shows vibecord's `handed this launch to it`, and
+  no second `discord-phoenix` process appears.
 
 ## In-client injection
 
