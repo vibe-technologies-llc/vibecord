@@ -1,5 +1,6 @@
 mod anonymise_file_names;
 mod clear_urls;
+mod copy_emoji_markdown;
 mod custom_idle;
 mod custom_rpc;
 mod encoding;
@@ -49,13 +50,14 @@ use vibecord_plugin_api::Plugin;
 use vibecord_surface::Surface;
 
 pub use self::{
-    anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, custom_idle::CustomIdle,
-    custom_rpc::CustomRpc, experiments::Experiments, fake_nitro::FakeNitro,
-    fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
-    hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
-    ignore_activities::IgnoreActivities, media_links::MediaLinks, message_logger::MessageLogger,
-    message_tags::MessageTags, no_blocked_messages::NoBlockedMessages,
-    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
+    anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls,
+    copy_emoji_markdown::CopyEmojiMarkdown, custom_idle::CustomIdle, custom_rpc::CustomRpc,
+    experiments::Experiments, fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes,
+    friend_invites::FriendInvites, hide_client_mods::HideClientMods, hide_quests::HideQuests,
+    i_love_spam::ILoveSpam, ignore_activities::IgnoreActivities, media_links::MediaLinks,
+    message_logger::MessageLogger, message_tags::MessageTags,
+    no_blocked_messages::NoBlockedMessages, no_profile_themes::NoProfileThemes,
+    no_reply_mention::NoReplyMention, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
     original_images::OriginalImages, pause_invites_forever::PauseInvitesForever,
     platform_spoof::PlatformSpoof, read_all::ReadAll, relationship_notifier::RelationshipNotifier,
@@ -109,6 +111,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(CustomIdle::default()),
         Box::new(ShowMeYourName::default()),
         Box::new(UnsuppressEmbeds),
+        Box::new(CopyEmojiMarkdown::new(surface)),
     ]
 }
 
