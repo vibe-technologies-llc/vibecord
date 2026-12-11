@@ -8,8 +8,10 @@ license.workspace = true
 [dependencies]
 base64.workspace = true
 fastrand.workspace = true
+gif.workspace = true
 http.workspace = true
 jiff.workspace = true
+png.workspace = true
 regex.workspace = true
 serde_json.workspace = true
 vibecord-plugin-api.workspace = true

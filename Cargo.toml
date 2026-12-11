@@ -27,6 +27,7 @@ http-body-util = "0.1.5"
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
 base64 = "0.23.1"
+gif = { version = "0.14.2", default-features = false, features = ["std", "color_quant"] }
 graviola = "0.4.6"
 iced-x86 = {
     version = "1.22.0",
@@ -41,6 +42,7 @@ jiff = {
 libc = "0.2.191"
 memchr = "2.8.4"
 parking_lot = "0.13.0"
+png = "0.18.1"
 rcgen = { version = "0.14.12", default-features = false, features = ["pem"] }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode"] }
 ruzstd = "0.9.1"

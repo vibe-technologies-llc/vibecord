@@ -159,7 +159,8 @@ UI checks happen in the user's test server only (never in their DMs).
   `/smug` with a message; **Apps ▸ Clone Emojis** on a message with another server's emojis;
   **Apps ▸ Permissions** on the alt's message in a channel with overwrites and in a thread;
   **Apps ▸ Mutual Group DMs**, **Apps ▸ Connections** and **Apps ▸ User Link** on the alt's
-  message; `/edit-user` on the alt with a name, then a relaunch (the alt shows under it in
+  message; `/petpet` on the alt (the GIF animates and its transparent corners show the
+  channel behind them); `/edit-user` on the alt with a name, then a relaunch (the alt shows under it in
   messages, the member list and its profile); **Apps ▸ AutoMod Context** on an AutoMod alert in the test server's alert channel; `/sessions`, then `/session-name` on one (the startup notice of Better Sessions needs a new
   login on the user's account, an account action to ask the user for).
   **Done when** each answers in the client as its row in

@@ -44,3 +44,14 @@ pub fn user_avatar(media: &MediaHosts, user: &Value, id: Snowflake, size: u32) -
         None => default_avatar(media, user, id),
     }
 }
+
+pub fn still_avatar(media: &MediaHosts, user: &Value, id: Snowflake, size: u32) -> String {
+    match user
+        .get("avatar")
+        .and_then(Value::as_str)
+        .filter(|hash| !hash.is_empty())
+    {
+        Some(hash) => format!("https://{}/avatars/{id}/{hash}.png?size={size}", media.cdn),
+        None => default_avatar(media, user, id),
+    }
+}
