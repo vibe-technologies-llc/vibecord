@@ -50,6 +50,7 @@ mod review_db;
 mod routes;
 mod send_timestamps;
 mod server_info;
+mod show_connections;
 mod show_me_your_name;
 mod silent_messages;
 mod silent_typing;
@@ -88,11 +89,11 @@ pub use self::{
     permissions_viewer::PermissionsViewer, platform_spoof::PlatformSpoof, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
     review_db::ReviewDb, send_timestamps::SendTimestamps, server_info::ServerInfo,
-    show_me_your_name::ShowMeYourName, silent_messages::SilentMessages,
-    silent_typing::SilentTyping, spotify_share_commands::SpotifyShareCommands,
-    text_replace::TextReplace, translate::Translate, unindent::Unindent,
-    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds, view_icons::ViewIcons,
-    view_raw::ViewRaw, who_reacted::WhoReacted,
+    show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
+    silent_messages::SilentMessages, silent_typing::SilentTyping,
+    spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace, translate::Translate,
+    unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
+    view_icons::ViewIcons, view_raw::ViewRaw, who_reacted::WhoReacted,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -154,6 +155,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(BetterSessions::default()),
         Box::new(MutualGroupDms::new(surface)),
         Box::new(LastFmRichPresence::default()),
+        Box::new(ShowConnections),
     ]
 }
 
