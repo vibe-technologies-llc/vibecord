@@ -318,6 +318,13 @@ UI checks happen in the user's test server only (never in their DMs).
   straight away with it on; if the warning still shows, find what else `getOnClick`
   (`ops-chat/src/masked_links.rs`) consults and record it in `inject.md`.
 
+- [S] **Replace Google Search on the real menu.** The link shape and the `open-link` path are
+  read from the binary and tested on strings, but **Search with Google** has not been clicked
+  with the plugin on. In the test channel, select a word in a message, choose **Search with
+  Google**, with the plugin off and then on. **Done when** the search opens on Google with it
+  off and on DuckDuckGo with it on; if the link Phoenix opens has another shape, record it in
+  `surface.md` and widen `replaced`.
+
 - [S] **The vibecord settings row on a staff account.** With staff experiments on, Phoenix shows
   Phoenix Dev with its own body, so vibecord must borrow Party Mode instead
   (`.claude/rules/inject.md`). On the user's laptop, launch through vibecord and open settings.

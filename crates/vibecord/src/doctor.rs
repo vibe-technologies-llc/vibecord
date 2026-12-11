@@ -114,6 +114,7 @@ const GIF_NEEDLES: &[&[u8]] = &[
 const REPLY_NEEDLES: &[&[u8]] = &[b"REPLY_QUOTE_MESSAGE_NOT_LOADED", b"referenced_message"];
 const MENTION_NEEDLE: &[u8] = b"UNKNOWN_USER_MENTION_PLACEHOLDER";
 const BANNER_NEEDLES: &[&[u8]] = &[b"/banners", b".png?size="];
+const WEB_SEARCH_NEEDLES: &[&[u8]] = &[b"SEARCH_WITH_GOOGLE", b"https://www.google.com/search?q="];
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
@@ -184,6 +185,7 @@ fn probe_binary(
     needles.extend(REPLY_NEEDLES);
     needles.push(MENTION_NEEDLE);
     needles.extend(BANNER_NEEDLES);
+    needles.extend(WEB_SEARCH_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -470,6 +472,20 @@ fn probe_binary(
             "banners",
             Verdict::Warn,
             "client no longer mentions /banners or .png?size=; USRBG may stop showing banners",
+        )
+    });
+
+    findings.push(if WEB_SEARCH_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "web-search",
+            Verdict::Pass,
+            "client's Search with Google opens https://www.google.com/search?q=, which Replace Google Search rewrites",
+        )
+    } else {
+        Finding::new(
+            "web-search",
+            Verdict::Warn,
+            "client no longer builds https://www.google.com/search?q= for Search with Google; Replace Google Search may stop applying",
         )
     });
 
@@ -868,6 +884,7 @@ mod tests {
             GIF_NEEDLES,
             REPLY_NEEDLES,
             BANNER_NEEDLES,
+            WEB_SEARCH_NEEDLES,
             &fixed,
             &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE, MENTION_NEEDLE],
         ];
@@ -910,5 +927,6 @@ mod tests {
         assert!(findings.iter().any(|finding| finding.probe == "replies"));
         assert!(findings.iter().any(|finding| finding.probe == "mentions"));
         assert!(findings.iter().any(|finding| finding.probe == "banners"));
+        assert!(findings.iter().any(|finding| finding.probe == "web-search"));
     }
 }

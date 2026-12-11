@@ -133,7 +133,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   FixCodeblockGap, ForceOwnerCrown, FullSearchContext, GifPaste, ImageFilename, JumpToTop,
   KeepCurrentChannel, LoadingQuotes, MoreQuickReactions, NoMaskedUrlPaste,
   NoMiddleClickPaste, NoSystemBadge, NoUnblockToJump, NotificationVolume, Oneko,
-  PictureInPicture, PlainFolderIcon, ReplaceGoogleSearch, SecretRingTone, ShikiCodeblocks,
+  PictureInPicture, PlainFolderIcon, SecretRingTone, ShikiCodeblocks,
   ShowAllMessageButtons, ShowHiddenThings (timeout icons, the invites-paused tooltip, mod view
   and discovery's client-side filters), SpotifyControls, StickerPaste, SuperReactionTweaks,
   UnlockedAvatarZoom, UserMessagesPronouns and VcDoubleClick. Split one out into its own

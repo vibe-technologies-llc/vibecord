@@ -97,6 +97,9 @@ name constraints.
 - Profile banners load from the CDN as `banners/<user>/<hash>.png?size=` (the strings sit
   beside `avatars/` and `.png?size=`), as on the web; not yet seen on the wire. USRBG answers
   them (the `banners` doctor probe).
+- The message menu's **Search with Google** (`SEARCH_WITH_GOOGLE`) opens
+  `https://www.google.com/search?q=` followed by the encoded text, through the same opener as a
+  clicked link, so `on_open_link` sees it (the `web-search` doctor probe).
 - Screen shares: the binary builds `/streams/<stream key>/preview` beside
   `voice/stream_preview_image.rs` (and `/preview?version=` to fetch others'), the web client's
   thumbnail upload route; not yet seen on the wire. No Screenshare Preview answers the `POST`
