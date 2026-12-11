@@ -69,7 +69,8 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   `RequestFlow::Fetch(fetches)`; the client's request waits while the exchange runs them (Discord
   fetches with that request's own headers) and hands the results to `on_request_fetched`, which
   returns `Respond`, `Forward` (the later plugins then run and the request goes on) or more
-  fetches, up to four rounds of at most eight. Fail open: when the fetches fail, forward rather
+  fetches, up to four rounds of at most eight, all within six seconds, after which the request
+  is passed on as if the plugin had forwarded it. Fail open: when the fetches fail, forward rather
   than answer with an error. GIF Provider Switcher answers the GIF picker this way, and USRBG
   answers image requests with `SyntheticResponse::bytes(status, content_type, data)`.
 - **Effects:** hooks cannot do I/O, so a plugin queues `Effect`s instead and hands them over in

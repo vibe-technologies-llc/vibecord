@@ -17,7 +17,11 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use rustls::server::Acceptor;
 use serde_json::Value;
-use tokio::{net::TcpStream, sync::Mutex, time::sleep};
+use tokio::{
+    net::TcpStream,
+    sync::Mutex,
+    time::{Instant, sleep, timeout_at},
+};
 use tokio_rustls::LazyConfigAcceptor;
 use tracing::{debug, warn};
 use vibecord_plugin_api::{
@@ -39,6 +43,7 @@ const INTERACTION_ROUTE_SUFFIX: &str = "/interactions";
 const TARGET_FETCH_WINDOW: u8 = 3;
 const REPLY_DELAY: Duration = Duration::from_millis(60);
 const MAX_REQUEST_ROUNDS: u8 = 4;
+const REQUEST_FETCH_BUDGET: Duration = Duration::from_secs(6);
 
 pub async fn serve(stream: TcpStream, shared: Arc<Shared>) -> Result<(), ProxyError> {
     let _ = stream.set_nodelay(true);
@@ -386,42 +391,52 @@ impl Connection {
         session: Option<DiscordSession>,
     ) -> Option<SyntheticResponse> {
         let plugins = &self.shared.plugins;
+        let deadline = Instant::now() + REQUEST_FETCH_BUDGET;
         let mut step = plugins.request(request);
-        let mut rounds = 0;
+        let mut rounds = (None, 0);
 
         loop {
-            match step {
+            let (plugin, mut fetches) = match step {
                 RequestStep::Forward => return None,
                 RequestStep::Respond(response) => return Some(response),
-                RequestStep::Fetch { plugin, .. } if rounds == MAX_REQUEST_ROUNDS => {
-                    warn!(
-                        plugin,
-                        "a plugin asked for more than {MAX_REQUEST_ROUNDS} rounds of requests to answer one; passing it on"
-                    );
-                    step = plugins.request_after(plugin, request);
-                }
-                RequestStep::Fetch {
+                RequestStep::Fetch { plugin, fetches } => (plugin, fetches),
+            };
+
+            rounds = match rounds {
+                (Some(asking), count) if asking == plugin => (Some(plugin), count + 1),
+                _ => (Some(plugin), 1),
+            };
+
+            if rounds.1 > MAX_REQUEST_ROUNDS {
+                warn!(
                     plugin,
-                    mut fetches,
-                } => {
-                    rounds += 1;
-
-                    if fetches.len() > MAX_FETCHES_PER_ROUND {
-                        warn!(
-                            plugin,
-                            asked = fetches.len(),
-                            "a plugin asked for too many fetches to answer a request; the rest are dropped"
-                        );
-                        fetches.truncate(MAX_FETCHES_PER_ROUND);
-                    }
-
-                    let fetched = Fetcher::new(Arc::clone(&self.shared), session.clone())
-                        .run_all(fetches)
-                        .await;
-
-                    step = plugins.request_fetched(plugin, request, &fetched);
-                }
+                    "a plugin asked for more than {MAX_REQUEST_ROUNDS} rounds of requests to answer one; passing it on"
+                );
+                step = plugins.request_after(plugin, request);
+                continue;
             }
+
+            if fetches.len() > MAX_FETCHES_PER_ROUND {
+                warn!(
+                    plugin,
+                    asked = fetches.len(),
+                    "a plugin asked for too many fetches to answer a request; the rest are dropped"
+                );
+                fetches.truncate(MAX_FETCHES_PER_ROUND);
+            }
+
+            let fetcher = Fetcher::new(Arc::clone(&self.shared), session.clone());
+
+            step = match timeout_at(deadline, fetcher.run_all(fetches)).await {
+                Ok(fetched) => plugins.request_fetched(plugin, request, &fetched),
+                Err(_) => {
+                    debug!(
+                        plugin,
+                        "a plugin's requests took too long; passing the request on"
+                    );
+                    plugins.request_after(plugin, request)
+                }
+            };
         }
     }
 
@@ -610,7 +625,9 @@ fn status_only(status: StatusCode) -> Response<ProxyBody> {
 }
 
 fn synthetic(synthetic: SyntheticResponse) -> Response<ProxyBody> {
-    let status = StatusCode::from_u16(synthetic.status).unwrap_or(StatusCode::OK);
+    let Ok(status) = StatusCode::from_u16(synthetic.status) else {
+        return status_only(StatusCode::BAD_GATEWAY);
+    };
 
     let (bytes, content_type) = match (synthetic.body, synthetic.raw) {
         (Some(body), _) => (

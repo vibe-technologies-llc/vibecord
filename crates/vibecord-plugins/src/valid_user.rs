@@ -164,6 +164,10 @@ impl ValidUser {
         budget: &mut usize,
         now: Timestamp,
     ) -> Vec<Fetch> {
+        if message.get("author").is_none() {
+            return Vec::new();
+        }
+
         let missing = self.missing(message, own);
 
         for id in carried(message) {
@@ -447,6 +451,11 @@ mod tests {
 
         assert_eq!(later["mentions"][1]["username"], json!("ranked"));
         assert!(fetches(&mut plugin).is_empty());
+
+        let partial =
+            json!({ "id": "52", "channel_id": "40", "embeds": [{ "description": "<@5>" }] });
+
+        assert_eq!(dispatch(&mut plugin, partial.clone()), partial);
     }
 
     #[test]

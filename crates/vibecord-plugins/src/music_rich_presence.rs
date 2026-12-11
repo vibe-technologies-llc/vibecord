@@ -181,6 +181,9 @@ pub struct MusicRichPresence {
     art: Option<(String, String)>,
     last_poll: Option<Timestamp>,
     polling_since: Option<Timestamp>,
+    cover: Option<String>,
+    covers_since: Option<Timestamp>,
+    covers_done: bool,
     shown: bool,
     effects: Vec<Effect>,
 }
@@ -383,7 +386,7 @@ impl MusicRichPresence {
         let mut assets = Map::new();
 
         if let Some((url, asset)) = &self.art
-            && track.image.as_ref() == Some(url)
+            && self.image().as_ref() == Some(url)
         {
             assets.insert("large_image".into(), json!(asset));
         }
@@ -539,7 +542,40 @@ impl MusicRichPresence {
         }
     }
 
-    fn on_tracks(&mut self, fetched: &Fetched) {
+    fn image(&self) -> Option<String> {
+        self.cover
+            .clone()
+            .or_else(|| self.track.as_ref()?.image.clone())
+    }
+
+    fn look_up_covers(&mut self, now: Timestamp) -> bool {
+        let looking = self
+            .covers_since
+            .is_some_and(|since| background::in_flight(since, now));
+        let covers: Vec<Fetch> = self
+            .track
+            .iter()
+            .flat_map(|track| &track.covers)
+            .map(|path| {
+                Fetch::web(Method::GET, format!("{}{path}", self.choices.cover_art_url))
+                    .tagged(COVER_TAG)
+            })
+            .collect();
+
+        if covers.is_empty() || self.covers_done {
+            self.covers_done = true;
+            return false;
+        }
+
+        if !looking {
+            self.covers_since = Some(now);
+            background::queue(&mut self.effects, covers);
+        }
+
+        true
+    }
+
+    fn on_tracks(&mut self, fetched: &Fetched, now: Timestamp) {
         self.polling_since = None;
 
         let Some(answer) = fetched
@@ -556,25 +592,17 @@ impl MusicRichPresence {
         };
 
         if track == self.track {
+            self.look_up_covers(now);
             return;
         }
 
         self.track = track;
+        self.cover = None;
+        self.covers_since = None;
+        self.covers_done = false;
 
-        let covers: Vec<Fetch> = self
-            .track
-            .iter()
-            .flat_map(|track| &track.covers)
-            .map(|path| {
-                Fetch::web(Method::GET, format!("{}{path}", self.choices.cover_art_url))
-                    .tagged(COVER_TAG)
-            })
-            .collect();
-
-        if covers.is_empty() {
+        if !self.look_up_covers(now) {
             self.show_with_art();
-        } else {
-            background::queue(&mut self.effects, covers);
         }
     }
 
@@ -592,7 +620,7 @@ impl MusicRichPresence {
             })
         };
 
-        if !wanted.iter().any(|url| answered(url).is_some()) {
+        if self.covers_done || !wanted.iter().any(|url| answered(url).is_some()) {
             return;
         }
 
@@ -603,19 +631,16 @@ impl MusicRichPresence {
                 .and_then(|answer| front_cover(&answer))
         });
 
-        if let Some(track) = self.track.as_mut() {
-            track.covers.clear();
-            track.image = found.or(track.image.take());
-        }
+        self.cover = found;
+        self.covers_since = None;
+        self.covers_done = true;
 
         self.show_with_art();
     }
 
     fn show_with_art(&mut self) {
         let needs_art = self
-            .track
-            .as_ref()
-            .and_then(|track| track.image.clone())
+            .image()
             .filter(|image| self.art.as_ref().is_none_or(|(url, _)| url != image));
 
         match needs_art {
@@ -688,6 +713,9 @@ impl Plugin for MusicRichPresence {
             cover_art_url: text("cover_art_url").trim_end_matches('/').to_owned(),
         };
         self.track = None;
+        self.cover = None;
+        self.covers_since = None;
+        self.covers_done = false;
         self.last_poll = None;
         self.polling_since = None;
     }
@@ -737,7 +765,7 @@ impl Plugin for MusicRichPresence {
 
     fn on_background_fetched(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         fetched: &[Fetched],
     ) -> Vec<Dispatch> {
         let covers: Vec<&Fetched> = fetched
@@ -747,7 +775,7 @@ impl Plugin for MusicRichPresence {
 
         for item in fetched {
             match item.fetch.tag.as_str() {
-                TRACKS_TAG => self.on_tracks(item),
+                TRACKS_TAG => self.on_tracks(item, context.now),
                 ART_TAG => self.on_art(item),
                 _ => {}
             }
@@ -1181,6 +1209,84 @@ mod tests {
                 json!({ "images": [{ "front": true, "image": "https://stale" }] }),
             )],
         );
+
+        assert_eq!(effects(&mut plugin), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn the_same_song_polled_again_changes_nothing_and_lost_lookups_are_retried() {
+        let mut plugin = listenbrainz();
+        let song = || listening("Song", json!({ "release_mbid": RELEASE }));
+
+        command(
+            &mut plugin,
+            Opcode::PRESENCE_UPDATE,
+            json!({ "status": "online", "since": 0, "afk": false, "activities": [] }),
+            NOW,
+        );
+        command(&mut plugin, Opcode::HEARTBEAT, json!(1), NOW);
+
+        let (polls, _) = effects(&mut plugin);
+
+        background(&mut plugin, &[answered(&polls[0], song())]);
+
+        let (lost, _) = effects(&mut plugin);
+
+        assert_eq!(lost.len(), 1);
+
+        command(&mut plugin, Opcode::HEARTBEAT, json!(2), later(31));
+
+        let (polls, _) = effects(&mut plugin);
+
+        background(&mut plugin, &[answered(&polls[0], song())]);
+
+        assert_eq!(effects(&mut plugin), (Vec::new(), Vec::new()));
+
+        command(&mut plugin, Opcode::HEARTBEAT, json!(3), later(62));
+
+        let (polls, _) = effects(&mut plugin);
+        let session = Session::default();
+        let mut hook = context(&session);
+
+        hook.now = later(62);
+        plugin.on_background_fetched(hook, &[answered(&polls[0], song())]);
+
+        let (retried, _) = effects(&mut plugin);
+
+        assert_eq!(retried.len(), 1);
+
+        background(
+            &mut plugin,
+            &[answered(
+                &retried[0],
+                json!({ "images": [{ "front": true, "image": "https://coverartarchive.org/c.jpg" }] }),
+            )],
+        );
+
+        let (art, _) = effects(&mut plugin);
+
+        assert_eq!(
+            art[0].body,
+            Some(json!({ "urls": ["https://coverartarchive.org/c.jpg"] }))
+        );
+
+        background(
+            &mut plugin,
+            &[answered(
+                &art[0],
+                json!([{ "url": "https://coverartarchive.org/c.jpg", "external_asset_path": "external/c" }]),
+            )],
+        );
+
+        let (_, shown) = effects(&mut plugin);
+
+        assert_eq!(shown.len(), 1);
+
+        command(&mut plugin, Opcode::HEARTBEAT, json!(4), later(100));
+
+        let (polls, _) = effects(&mut plugin);
+
+        background(&mut plugin, &[answered(&polls[0], song())]);
 
         assert_eq!(effects(&mut plugin), (Vec::new(), Vec::new()));
     }

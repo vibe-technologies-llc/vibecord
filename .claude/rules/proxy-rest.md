@@ -33,9 +33,11 @@ paths:
   bytes and content type of `SyntheticResponse::bytes` (a content type that is not a valid header
   value turns into a `502`). `RequestFlow::Fetch` holds
   the request while `Connection::settle` (`exchange.rs`) runs the plugin's fetches through `Fetcher` (Discord
-  fetches carry that request's headers after the header hooks), at most four rounds
-  (`MAX_REQUEST_ROUNDS`) of eight (`MAX_FETCHES_PER_ROUND`, shared with background work), and
-  then forwards or answers as `on_request_fetched` decides; `request_hooks_answer_from_their_own_requests`
+  fetches carry that request's headers after the header hooks), at most four rounds per plugin
+  (`MAX_REQUEST_ROUNDS`) of eight (`MAX_FETCHES_PER_ROUND`, shared with background work), all
+  within six seconds of the request (`REQUEST_FETCH_BUDGET`; a slow host then passes the
+  request on to the later plugins and Discord), and then forwards or answers as
+  `on_request_fetched` decides; `request_hooks_answer_from_their_own_requests`
   covers it.
 - Two routes belong to the vibecord application (`app.md`): the user command-index response is
   always buffered and extended, and `POST /interactions` is always buffered so interactions with

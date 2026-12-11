@@ -114,10 +114,10 @@ fn parse_web_url(url: &str) -> Result<Destination, FetchError> {
 }
 
 fn redirect_target(location: &str, from: &Destination) -> String {
+    let first_delimiter = location.find(['/', '?', '#']).unwrap_or(location.len());
     let has_scheme = location
-        .get(..HTTPS_SCHEME.len())
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(HTTPS_SCHEME))
-        || location.contains("://");
+        .find("://")
+        .is_some_and(|scheme| scheme < first_delimiter);
 
     if has_scheme {
         return location.to_owned();
@@ -132,6 +132,11 @@ fn redirect_target(location: &str, from: &Destination) -> String {
     }
 
     let path = from.path_and_query.split('?').next().unwrap_or("/");
+
+    if location.starts_with('?') {
+        return format!("{HTTPS_SCHEME}{}{path}{location}", from.host);
+    }
+
     let directory = &path[..=path.rfind('/').unwrap_or(0)];
 
     format!("{HTTPS_SCHEME}{}{directory}{location}", from.host)
@@ -404,6 +409,14 @@ mod tests {
         assert_eq!(
             redirect_target("http://plain.example/", &from),
             "http://plain.example/"
+        );
+        assert_eq!(
+            redirect_target("next?u=https://x.example", &from),
+            "https://coverartarchive.org/release/abc/next?u=https://x.example"
+        );
+        assert_eq!(
+            redirect_target("?page=2", &from),
+            "https://coverartarchive.org/release/abc/sub?page=2"
         );
         assert!(parse_web_url(&redirect_target("http://plain.example/", &from)).is_err());
     }
