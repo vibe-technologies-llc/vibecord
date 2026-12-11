@@ -66,6 +66,12 @@ UI checks happen in the user's test server only (never in their DMs).
   title and thumbnail change to DeArrow's within a few seconds of the unfurl, and stay changed
   after scrolling away and back.
 
+- [S] **New Guild Settings in the real client.** Tested on events shaped like the web
+  client's; whether Phoenix's `GUILD_CREATE` for a server joined while running carries
+  `joined_at` has not been seen. Needs the user to join a server (an account action) with the
+  plugin on. **Done when** the server shows muted with only mentions notifying, as the defaults
+  say, right after joining, and a relaunch leaves other servers' settings unchanged.
+
 - [S] **iLoveSpam in the real client.** Tested on events and pages shaped like the web
   client's; which flag Phoenix reads is inferred from its flag names (`.claude/rules/surface.md`).
   Needs a channel with a message from an account Discord flags as a likely spammer, which the
