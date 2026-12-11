@@ -206,7 +206,8 @@ UI checks happen in the user's test server only (never in their DMs).
   message; `/petpet` on the alt (the GIF animates and its transparent corners show the
   channel behind them); `/edit-user` on the alt with a name, then a relaunch (the alt shows under it in
   messages, the member list and its profile); **Apps ▸ AutoMod Context** on an AutoMod alert in the test server's alert channel; `/sessions`, then `/session-name` on one (the startup notice of Better Sessions needs a new
-  login on the user's account, an account action to ask the user for).
+  login on the user's account, an account action to ask the user for);
+  `/jump-to-top` in the test channel and in a DM with the alt (the link scrolls to the first message).
   **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
 

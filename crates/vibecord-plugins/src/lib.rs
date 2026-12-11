@@ -29,6 +29,7 @@ mod hide_client_mods;
 mod hide_quests;
 mod i_love_spam;
 mod ignore_activities;
+mod jump_to_top;
 mod logged_images;
 mod markdown;
 mod media_links;
@@ -99,7 +100,7 @@ pub use self::{
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
     greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
     hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
-    ignore_activities::IgnoreActivities, media_links::MediaLinks,
+    ignore_activities::IgnoreActivities, jump_to_top::JumpToTop, media_links::MediaLinks,
     message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
     mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
@@ -194,6 +195,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(Usrbg::new(surface)),
         Box::new(AlwaysTrust),
         Box::new(ReplaceGoogleSearch::default()),
+        Box::new(JumpToTop::new(surface)),
     ]
 }
 

@@ -130,7 +130,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   BetterSearch, BetterSettings, BetterUploadButton, BiggerStreamPreview, ClientTheme,
   ColorSighted, DirectFileDownload, DontRoundMyTimestamps, ExpressionManager (editing and
   deleting expressions and pruning frequently used ones; cloning is Expression Cloner),
-  FixCodeblockGap, ForceOwnerCrown, FullSearchContext, GifPaste, ImageFilename, JumpToTop,
+  FixCodeblockGap, ForceOwnerCrown, FullSearchContext, GifPaste, ImageFilename,
   KeepCurrentChannel, LoadingQuotes, MoreQuickReactions, NoMaskedUrlPaste,
   NoMiddleClickPaste, NoSystemBadge, NoUnblockToJump, NotificationVolume, Oneko,
   PictureInPicture, PlainFolderIcon, SecretRingTone, ShikiCodeblocks,
