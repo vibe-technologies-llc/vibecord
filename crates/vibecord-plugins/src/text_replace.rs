@@ -459,11 +459,11 @@ mod tests {
         let saved = plugin
             .take_effects()
             .into_iter()
-            .filter_map(|effect| match effect {
+            .rev()
+            .find_map(|effect| match effect {
                 Effect::Save(document) => Some(document),
                 Effect::Notify(_) => None,
             })
-            .last()
             .unwrap();
         let mut relaunched = TextReplace::default();
 
