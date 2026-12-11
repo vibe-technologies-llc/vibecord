@@ -90,6 +90,15 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   candidate page it asks the original closure about every candidate whose body hook installed,
   records the borrowed page, and reports it visible. It refuses to install when no body hook
   installed, so a borrowed page can never show Phoenix's body under vibecord's name.
+- `settings-icon` (`hooks/settings_icon.rs`) gives the borrowed page the `PuzzlePiece` icon.
+  A page's sidebar icon comes from a 16-byte function, `movzx eax, dil; lea rcx, [table];
+  movzx eax, word [rcx+rax*2]; ret`, over a 32-entry `u16` table indexed by page. Fourteen
+  functions in 2.0.101321 match that pattern, so the one meant is the only match called directly
+  within 0x60 bytes after a `call [slot]` whose GOT slot holds the title function (the sidebar
+  asks for a page's title and then its icon). An icon id is the position of its name in
+  Phoenix's space-separated icon name list, found by its start `A Accessibility Achievements `
+  (Fire is 293, PuzzlePiece 506 in 2.0.101321). The detour answers the borrowed page with that
+  id and calls the original for every other page.
 
 ## The page body (`hooks/settings_view.rs`)
 
@@ -132,6 +141,30 @@ assumed.
   `PluginView` replaces that plugin in the cached list by id. A plugin that is off shows no
   setting rows. Seen live: the rows draw like Phoenix's own, and a click flips the switch and
   lands in `config.toml`.
+- The page is laid out in sections drawn with the heading Phoenix Dev's page uses for
+  "Folders": the plain translate, then `heading(out, &text)` and `append(out, column,
+  heading)`, the two calls after the translate that follows the one `lea` of
+  `DESKTOP_PHOENIX_FOLDERS`. The first section, headed `Plugins · <on> of <total> on`, lists
+  every plugin's switch row sorted by name; each running plugin with `bool` settings then gets
+  its own `<Name> settings` section. Phoenix's column styles are flex flags with no gap, and a
+  heading has no top margin, so a heading with a single space stands before each settings
+  section as its spacing. Heading texts are leaked once per distinct text under
+  `VIBECORD_PAGE_HEADING_<hash>` keys. Without the heading the page falls back to one column,
+  each plugin row followed by its setting rows.
+- The settings search filters the page. The sidebar keeps its query in the `UserSettings` view,
+  but the page builder's `view` argument is a per-page entity, not that view, so the query is
+  read where the sidebar reads it: `settings-search` hooks the function the sidebar calls
+  directly after the `lea` of `user-settings-search` (two code sites reference the string; the
+  one with the call is used). That function takes `(out, &UserSettings, cx)` and starts with
+  `add rsi, <offset>` (0x188), copies the query into `[rsp+A]` and reads it with `as_str`
+  (`call [slot]` right after `lea rdi, [rsp+A]`), returning `(ptr, len)` in `rax:rdx`. The
+  detour calls `as_str` on the live field, keeps a copy of the query, and calls the original.
+  A plugin matches when its name, id or description contains the query (case-insensitive) and
+  then shows all its settings; a plugin matching only by settings (of any kind, so a plugin
+  that is off can be found by them) shows just those. The first heading then reads `N plugins
+  match “q”` or `No plugins match “q”`. Phoenix lists the vibecord row in search results when
+  nothing else matches or when the Other section has a match (Log Out for "log"), but not when
+  other sections match and Other does not ("cord" lists Account and others without it).
 - The plugin list comes from the control socket (`Client::plugins`, 250 ms timeout), cached
   for two seconds so a change made on the `/vibecord` panel shows on the next render.
 - A click redraws the page by itself: Phoenix re-renders the `UserSettings` view within a few
@@ -147,10 +180,11 @@ assumed.
   re-renders a cached view without a notify is unproven.
 
 Seen live on a normal account: the row sits in Other between Developer and Log Out with the
-Phoenix flame icon, and the page lists every plugin as a native switch row with its name and
-description; a toggle lands in `config.toml` and survives a relaunch. The staff path (Party Mode
-borrowed, Phoenix Dev left alone) is covered by `borrows_the_first_candidate_phoenix_hides` and
-waits on a live check (`docs/VERIFICATION.md`).
+puzzle-piece icon, and the page lists every plugin as a native switch row with its name and
+description under the section headings; a toggle lands in `config.toml` and survives a
+relaunch, and typing in the settings search narrows the open page keystroke by keystroke. The
+staff path (Party Mode borrowed, Phoenix Dev left alone) is covered by
+`borrows_the_first_candidate_phoenix_hides` and waits on a live check (`docs/VERIFICATION.md`).
 
 ## Opening links (`hooks/open_link.rs`)
 

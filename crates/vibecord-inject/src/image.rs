@@ -69,6 +69,8 @@ const LEA_LEN: usize = 7;
 const LEA_OPCODE: u8 = 0x8d;
 const RIP_RELATIVE_MODRM_MASK: u8 = 0xc7;
 const RIP_RELATIVE_MODRM: u8 = 0x05;
+const INDIRECT_CALL: [u8; 2] = [0xff, 0x15];
+const INDIRECT_CALL_LEN: usize = 6;
 
 fn is_wide_rex(byte: u8) -> bool {
     byte & 0xf8 == 0x48 && byte & 0x02 == 0
@@ -94,6 +96,20 @@ pub fn rip_lea_targets(code: &[u8], base: usize, mut found: impl FnMut(usize, us
         let displacement =
             i32::from_le_bytes([code[at + 3], code[at + 4], code[at + 5], code[at + 6]]);
         let next = base + at + LEA_LEN;
+
+        found(base + at, next.wrapping_add_signed(displacement as isize));
+    }
+}
+
+pub fn rip_call_slots(code: &[u8], base: usize, mut found: impl FnMut(usize, usize)) {
+    if code.len() < INDIRECT_CALL_LEN {
+        return;
+    }
+
+    for at in memchr::memmem::find_iter(&code[..=code.len() - INDIRECT_CALL_LEN], &INDIRECT_CALL) {
+        let displacement =
+            i32::from_le_bytes([code[at + 2], code[at + 3], code[at + 4], code[at + 5]]);
+        let next = base + at + INDIRECT_CALL_LEN;
 
         found(base + at, next.wrapping_add_signed(displacement as isize));
     }
@@ -154,6 +170,20 @@ impl MainImage {
         for range in &self.executable {
             rip_lea_targets(Self::region(range), range.start, |site, target| {
                 if targets.contains(&target) {
+                    sites.push(site);
+                }
+            });
+        }
+
+        sites
+    }
+
+    pub fn call_references(&self, slots: &[usize]) -> Vec<usize> {
+        let mut sites = Vec::new();
+
+        for range in &self.executable {
+            rip_call_slots(Self::region(range), range.start, |site, slot| {
+                if slots.contains(&slot) {
                     sites.push(site);
                 }
             });
@@ -295,6 +325,19 @@ mod tests {
         rip_lea_targets(&code, 0x1000, |site, target| found.push((site, target)));
 
         assert_eq!(found, vec![(0x1001, 0x1018), (0x1008, 0x1000 + 15 - 0x10)]);
+    }
+
+    #[test]
+    fn finds_calls_through_rip_relative_slots() {
+        let code = [
+            0x90, 0xff, 0x15, 0x10, 0x00, 0x00, 0x00, 0xff, 0x15, 0xf0, 0xff, 0xff, 0xff, 0xff,
+            0xd0,
+        ];
+        let mut found = Vec::new();
+
+        rip_call_slots(&code, 0x1000, |site, slot| found.push((site, slot)));
+
+        assert_eq!(found, vec![(0x1001, 0x1017), (0x1007, 0x1000 + 13 - 0x10)]);
     }
 
     #[test]

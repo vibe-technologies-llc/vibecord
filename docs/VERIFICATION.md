@@ -138,7 +138,7 @@ UI checks happen in the user's test server only (never in their DMs).
   Phoenix Dev with its own body, so vibecord must borrow Party Mode instead
   (`.claude/rules/inject.md`). On the user's laptop, launch through vibecord and open settings.
   **Done when** a Phoenix Dev row still shows Phoenix's own page, a vibecord row shows in
-  Experience with the plugin list, and `vibecord hooks` shows all four settings hooks on.
+  Experience with the plugin list, and `vibecord hooks` shows all six settings hooks on.
 - [S] **The vibecord page's switches on the user's own display.** On the private nested display,
   Phoenix re-renders the page within milliseconds of a click with the new state
   (`.claude/rules/inject.md`), while screenshots there lag by seconds, which is what first read

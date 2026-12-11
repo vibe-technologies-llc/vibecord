@@ -2,7 +2,10 @@ use std::{
     collections::HashMap,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -14,10 +17,21 @@ use vibecord_control::{
     Client, PluginView, Request, Response, SettingKindView, SettingView, setting_label,
 };
 
-use crate::image::MainImage;
+use crate::{
+    hook::{HookError, InlineHook},
+    image::MainImage,
+};
 
 const SWITCH_ANCHOR: &[u8] = b"set-devmode";
 const ROW_ANCHOR: &[u8] = b"developer_mode";
+const HEADING_ANCHOR: &[u8] = b"DESKTOP_PHOENIX_FOLDERS";
+const HEADING_DECODE_BYTES: usize = 0x80;
+const SEARCH_ANCHOR: &[u8] = b"user-settings-search";
+const SEARCH_CALLER_BYTES: usize = 0x200;
+const SEARCH_CALLEE_BYTES: usize = 0x400;
+const SEARCH_OFFSET_WITHIN: usize = 16;
+const QUERY_MAX_LEN: usize = 256;
+const SECTION_SPACER: &str = " ";
 const ARM_DECODE_BYTES: usize = 0x400;
 const SHORT_ARM_DECODE_BYTES: usize = 0x80;
 const CLICK_DECODE_LIMIT: usize = 48;
@@ -63,11 +77,31 @@ pub struct ArmPicks {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Heading {
+    pub make: usize,
+    pub append: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchQuery {
+    pub offset: usize,
+    pub as_str: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchFilter {
+    pub function: usize,
+    pub query: SearchQuery,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewKit {
     pub picks: ArmPicks,
     pub translate: usize,
     pub into_any: usize,
     pub click_slot: usize,
+    pub heading: Option<Heading>,
+    pub search: Option<SearchFilter>,
 }
 
 fn calls(steps: &[Step]) -> impl Iterator<Item = Option<usize>> + '_ {
@@ -173,6 +207,106 @@ pub fn pick_into_any(arms: &[Vec<Step>], div: usize) -> Option<usize> {
     }
 
     found
+}
+
+pub fn pick_heading(steps: &[Step], translate: usize) -> Option<Heading> {
+    let mut after = calls(steps)
+        .skip_while(|target| *target != Some(translate))
+        .skip(1);
+
+    Some(Heading {
+        make: after.next()??,
+        append: after.next()??,
+    })
+}
+
+fn stack_lea_rdi(instruction: &Instruction) -> Option<u64> {
+    (instruction.mnemonic() == Mnemonic::Lea
+        && instruction.op0_register() == Register::RDI
+        && instruction.memory_base() == Register::RSP
+        && instruction.memory_index() == Register::None)
+        .then(|| instruction.memory_displacement64())
+}
+
+fn is_immediate(kind: OpKind) -> bool {
+    matches!(
+        kind,
+        OpKind::Immediate8to64 | OpKind::Immediate32to64 | OpKind::Immediate32
+    )
+}
+
+pub fn search_query_in(
+    instructions: &[Instruction],
+    slot_target: impl Fn(&Instruction) -> Option<usize>,
+) -> Option<SearchQuery> {
+    let add = instructions
+        .iter()
+        .take(SEARCH_OFFSET_WITHIN)
+        .position(|instruction| {
+            instruction.mnemonic() == Mnemonic::Add
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register() == Register::RSI
+                && is_immediate(instruction.op1_kind())
+        })?;
+    let offset = usize::try_from(instructions[add].immediate(1)).ok()?;
+    let copy = stack_lea_rdi(instructions.get(add + 1)?)?;
+
+    let as_str = instructions[add + 2..].windows(2).find_map(|pair| {
+        let reads_copy = stack_lea_rdi(&pair[0]) == Some(copy)
+            && pair[1].mnemonic() == Mnemonic::Call
+            && pair[1].is_ip_rel_memory_operand();
+
+        reads_copy.then(|| slot_target(&pair[1])).flatten()
+    })?;
+
+    Some(SearchQuery { offset, as_str })
+}
+
+fn resolve_heading(image: &MainImage, translate: usize) -> Option<Heading> {
+    let keys = image.find_data(HEADING_ANCHOR);
+    let [site] = image.lea_references(&keys)[..] else {
+        return None;
+    };
+
+    pick_heading(&steps(image, site, HEADING_DECODE_BYTES), translate)
+}
+
+fn resolve_search(image: &MainImage) -> Option<SearchFilter> {
+    let anchors = image.find_data(SEARCH_ANCHOR);
+
+    let mut found: Vec<SearchFilter> = image
+        .lea_references(&anchors)
+        .into_iter()
+        .filter_map(|site| search_query_after(image, site))
+        .collect();
+
+    found.dedup();
+
+    match found[..] {
+        [query] => Some(query),
+        _ => None,
+    }
+}
+
+fn search_query_after(image: &MainImage, site: usize) -> Option<SearchFilter> {
+    decode(image, site, SEARCH_CALLER_BYTES)
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
+        .filter(|instruction| {
+            instruction.mnemonic() == Mnemonic::Call
+                && instruction.op0_kind() == OpKind::NearBranch64
+        })
+        .find_map(|call| {
+            let function = call.near_branch64() as usize;
+            let callee = decode(image, function, SEARCH_CALLEE_BYTES);
+
+            let query = search_query_in(&callee, |slot_call| {
+                read_usize(image, slot_call.ip_rel_memory_address() as usize)
+                    .filter(|target| image.is_code(*target))
+            })?;
+
+            Some(SearchFilter { function, query })
+        })
 }
 
 fn read_usize(image: &MainImage, address: usize) -> Option<usize> {
@@ -298,6 +432,8 @@ pub fn resolve(image: &MainImage, arms: &[usize], translate: usize) -> Option<Vi
         translate,
         into_any,
         click_slot,
+        heading: resolve_heading(image, translate),
+        search: resolve_search(image),
     })
 }
 
@@ -311,6 +447,9 @@ fn lea_target(image: &MainImage, site: usize) -> Option<usize> {
 static KIT: OnceLock<ViewKit> = OnceLock::new();
 static PLUGINS: Mutex<Option<Listing>> = Mutex::new(None);
 static TEXTS: Mutex<Option<HashMap<String, &'static RowText>>> = Mutex::new(None);
+static QUERY: Mutex<String> = Mutex::new(String::new());
+static SEARCH_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static HEADINGS: Mutex<Option<HashMap<String, (&'static str, &'static str)>>> = Mutex::new(None);
 static PROVIDER_DATA: u8 = 1;
 
 pub fn install_kit(kit: ViewKit) {
@@ -530,6 +669,84 @@ pub fn switch_settings(plugin: &PluginView) -> impl Iterator<Item = (&SettingVie
         .filter(|_| plugin.enabled)
         .filter(|setting| setting.kind == SettingKindView::Bool)
         .filter_map(|setting| Some((setting, setting.value.as_bool()?)))
+}
+
+pub struct Listed<'a> {
+    pub index: usize,
+    pub plugin: &'a PluginView,
+    pub settings: Vec<(&'a SettingView, bool)>,
+}
+
+fn mentions(text: &str, needle: &str) -> bool {
+    text.to_lowercase().contains(needle)
+}
+
+fn setting_mentions(setting: &SettingView, needle: &str) -> bool {
+    mentions(&setting_label(&setting.key), needle)
+        || mentions(&setting.key, needle)
+        || mentions(&setting.description, needle)
+}
+
+pub fn listed<'a>(plugins: &'a [PluginView], query: &str) -> Vec<Listed<'a>> {
+    let needle = query.trim().to_lowercase();
+
+    let mut shown: Vec<Listed<'a>> = plugins
+        .iter()
+        .enumerate()
+        .filter_map(|(index, plugin)| {
+            let settings: Vec<(&SettingView, bool)> = switch_settings(plugin).collect();
+
+            let named = needle.is_empty()
+                || [&plugin.name, &plugin.id, &plugin.description]
+                    .iter()
+                    .any(|text| mentions(text, &needle));
+
+            if named {
+                return Some(Listed {
+                    index,
+                    plugin,
+                    settings,
+                });
+            }
+
+            plugin
+                .settings
+                .iter()
+                .any(|setting| setting_mentions(setting, &needle))
+                .then(|| Listed {
+                    index,
+                    plugin,
+                    settings: settings
+                        .into_iter()
+                        .filter(|(setting, _)| setting_mentions(setting, &needle))
+                        .collect(),
+                })
+        })
+        .collect();
+
+    shown.sort_by_cached_key(|listed| listed.plugin.name.to_lowercase());
+
+    shown
+}
+
+pub fn plugins_heading(plugins: &[PluginView], shown: usize, query: &str) -> String {
+    let query = query.trim();
+
+    if query.is_empty() {
+        let on = plugins.iter().filter(|plugin| plugin.enabled).count();
+
+        return format!("Plugins · {on} of {} on", plugins.len());
+    }
+
+    match shown {
+        0 => format!("No plugins match “{query}”"),
+        1 => format!("1 plugin matches “{query}”"),
+        shown => format!("{shown} plugins match “{query}”"),
+    }
+}
+
+pub fn settings_heading(plugin: &PluginView) -> String {
+    format!("{} settings", plugin.name)
 }
 
 fn fetch_plugins() -> Option<Vec<PluginView>> {
@@ -800,8 +1017,98 @@ impl Page {
         std::mem::swap(&mut self.column, &mut self.next);
     }
 
+    fn add_heading(&mut self, heading: Heading, text: &str) {
+        let (key, text) = heading_text(text);
+
+        self.translate(key, text);
+        function::<Restyle>(heading.make)(self.element.at(), self.text.at());
+        function::<Combine>(heading.append)(self.next.at(), self.column.at(), self.element.at());
+        std::mem::swap(&mut self.column, &mut self.next);
+    }
+
+    fn add_settings(&mut self, listed: &Listed) {
+        for (setting, checked) in &listed.settings {
+            self.add_row(
+                *checked,
+                setting_row(listed.plugin, setting),
+                &SETTING_VTABLE,
+            );
+        }
+    }
+
     fn finish(mut self, out: *mut u8) {
         function::<Restyle>(self.kit.into_any)(out, self.column.at());
+    }
+}
+
+fn heading_text(text: &str) -> (&'static str, &'static str) {
+    let mut headings = HEADINGS.lock();
+
+    let headings = headings.get_or_insert_with(HashMap::new);
+
+    if let Some(known) = headings.get(text) {
+        return *known;
+    }
+
+    let key = leak(format!("VIBECORD_PAGE_HEADING_{:016X}", message_hash(text)));
+    let leaked = (key, leak(text.to_owned()));
+
+    headings.insert(text.to_owned(), leaked);
+
+    leaked
+}
+
+#[repr(C)]
+struct StrParts {
+    ptr: *const u8,
+    len: usize,
+}
+
+type AsStr = extern "C-unwind" fn(*const u8) -> StrParts;
+
+fn read_query(query: SearchQuery, settings: *const u8) -> Option<String> {
+    let parts = function::<AsStr>(query.as_str)(unsafe { settings.add(query.offset) });
+
+    if parts.ptr.is_null() || parts.len > QUERY_MAX_LEN {
+        return None;
+    }
+
+    let bytes = unsafe { std::slice::from_raw_parts(parts.ptr, parts.len) };
+
+    Some(String::from_utf8_lossy(bytes).into_owned())
+}
+
+type SearchFn = extern "C-unwind" fn(*mut u8, *const u8, usize, usize, usize, usize) -> *mut u8;
+
+extern "C-unwind" fn search_detour(
+    out: *mut u8,
+    settings: *const u8,
+    cx: usize,
+    fourth: usize,
+    fifth: usize,
+    sixth: usize,
+) -> *mut u8 {
+    if let Some(search) = KIT.get().and_then(|kit| kit.search)
+        && !settings.is_null()
+        && let Ok(Some(query)) = catch_unwind(|| read_query(search.query, settings))
+    {
+        let mut current = QUERY.lock();
+
+        if *current != query {
+            *current = query;
+        }
+    }
+
+    let original: SearchFn = function(SEARCH_ORIGINAL.load(Ordering::Acquire));
+
+    original(out, settings, cx, fourth, fifth, sixth)
+}
+
+pub unsafe fn install_search(target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe {
+        InlineHook::install_with(target, search_detour as *const u8, |trampoline| {
+            SEARCH_ORIGINAL.store(trampoline as usize, Ordering::Release);
+        })
     }
 }
 
@@ -816,17 +1123,40 @@ extern "C-unwind" fn draw(out: *mut u8, _view: *mut c_void, _window: *mut c_void
 
     let app = unsafe { *cx.cast::<*mut c_void>() };
     let plugins = catch_unwind(plugins).unwrap_or_default();
+    let query = QUERY.lock().clone();
 
+    let shown = listed(&plugins, &query);
     let mut page = Page::new(kit, app);
 
     page.open_column();
 
-    for (index, plugin) in plugins.iter().enumerate() {
-        page.add_row(plugin.enabled, plugin_row(index, plugin), &TOGGLE_VTABLE);
-
-        for (setting, checked) in switch_settings(plugin) {
-            page.add_row(checked, setting_row(plugin, setting), &SETTING_VTABLE);
+    let Some(heading) = kit.heading else {
+        for listed in &shown {
+            page.add_row(
+                listed.plugin.enabled,
+                plugin_row(listed.index, listed.plugin),
+                &TOGGLE_VTABLE,
+            );
+            page.add_settings(listed);
         }
+
+        return page.finish(out);
+    };
+
+    page.add_heading(heading, &plugins_heading(&plugins, shown.len(), &query));
+
+    for listed in &shown {
+        page.add_row(
+            listed.plugin.enabled,
+            plugin_row(listed.index, listed.plugin),
+            &TOGGLE_VTABLE,
+        );
+    }
+
+    for listed in shown.iter().filter(|listed| !listed.settings.is_empty()) {
+        page.add_heading(heading, SECTION_SPACER);
+        page.add_heading(heading, &settings_heading(listed.plugin));
+        page.add_settings(listed);
     }
 
     page.finish(out);
@@ -1013,5 +1343,127 @@ mod tests {
         assert_eq!(spec.name, "Log deletes");
         assert_eq!(spec.description, "log_deletes description");
         assert_ne!(spec.switch_id, RowSpec::plugin(&plugin).switch_id);
+    }
+
+    #[test]
+    fn the_heading_functions_follow_the_translate_call() {
+        let steps = vec![
+            Step::Lea { address: 0x7000 },
+            call(0x100),
+            call(TRANSLATE),
+            call(0x301),
+            call(0x302),
+            call(0x303),
+        ];
+
+        assert_eq!(
+            pick_heading(&steps, TRANSLATE),
+            Some(Heading {
+                make: 0x301,
+                append: 0x302,
+            })
+        );
+        assert_eq!(pick_heading(&steps, 0x999), None);
+        assert_eq!(pick_heading(&steps[..4], TRANSLATE), None);
+    }
+
+    fn decoded(code: &[u8]) -> Vec<Instruction> {
+        Decoder::with_ip(64, code, 0x1000, DecoderOptions::NONE)
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn the_search_query_is_the_field_the_callee_copies_and_reads() {
+        let code = [
+            0x53, 0x48, 0x83, 0xec, 0x40, 0x48, 0x81, 0xc6, 0x88, 0x01, 0x00, 0x00, 0x48, 0x8d,
+            0x7c, 0x24, 0x38, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x89, 0xe7, 0x48, 0x8d, 0x7c,
+            0x24, 0x38, 0xff, 0x15, 0x00, 0x01, 0x00, 0x00,
+        ];
+
+        let found = search_query_in(&decoded(&code), |_| Some(0xaaaa));
+
+        assert_eq!(
+            found,
+            Some(SearchQuery {
+                offset: 0x188,
+                as_str: 0xaaaa,
+            })
+        );
+        assert_eq!(
+            search_query_in(&decoded(&code[..30]), |_| Some(0xaaaa)),
+            None
+        );
+        assert_eq!(search_query_in(&decoded(&code), |_| None), None);
+    }
+
+    fn named(id: &str, name: &str, enabled: bool) -> PluginView {
+        PluginView {
+            id: id.into(),
+            name: name.into(),
+            description: format!("{name} does things"),
+            enabled,
+            faulted: false,
+            settings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn listing_sorts_by_name_and_keeps_each_plugins_own_index() {
+        let plugins = vec![
+            plugin_with(true),
+            named("hide-quests", "HideQuests", false),
+            named("anonymise", "anonymiseFileNames", true),
+        ];
+
+        let shown: Vec<(usize, &str)> = listed(&plugins, "")
+            .iter()
+            .map(|listed| (listed.index, listed.plugin.name.as_str()))
+            .collect();
+
+        assert_eq!(
+            shown,
+            [
+                (2, "anonymiseFileNames"),
+                (1, "HideQuests"),
+                (0, "MessageLogger")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_search_matches_names_descriptions_and_settings() {
+        let plugins = vec![plugin_with(true), named("hide-quests", "HideQuests", false)];
+
+        let by_name = listed(&plugins, "  QUESTS ");
+        let by_setting = listed(&plugins, "bots");
+        let by_description = listed(&plugins, "deleted");
+
+        assert_eq!(by_name.len(), 1);
+        assert_eq!(by_name[0].plugin.id, "hide-quests");
+        assert_eq!(by_setting.len(), 1);
+        assert_eq!(
+            by_setting[0]
+                .settings
+                .iter()
+                .map(|(setting, _)| setting.key.as_str())
+                .collect::<Vec<_>>(),
+            ["ignore_bots"]
+        );
+        assert_eq!(by_description[0].settings.len(), 2);
+        assert!(listed(&plugins, "nothing like this").is_empty());
+    }
+
+    #[test]
+    fn the_plugins_heading_counts_or_echoes_the_search() {
+        let plugins = vec![plugin_with(true), named("hide-quests", "HideQuests", false)];
+
+        assert_eq!(plugins_heading(&plugins, 2, ""), "Plugins · 1 of 2 on");
+        assert_eq!(plugins_heading(&plugins, 0, "zz"), "No plugins match “zz”");
+        assert_eq!(
+            plugins_heading(&plugins, 1, "log "),
+            "1 plugin matches “log”"
+        );
+        assert_eq!(plugins_heading(&plugins, 2, "e"), "2 plugins match “e”");
     }
 }

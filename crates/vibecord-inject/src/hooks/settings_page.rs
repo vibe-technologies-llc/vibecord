@@ -480,6 +480,31 @@ impl Hook for SettingsSidebarEntry {
     }
 }
 
+pub struct SettingsSearch;
+
+impl Hook for SettingsSearch {
+    fn id(&self) -> &'static str {
+        "settings-search"
+    }
+
+    fn summary(&self) -> &'static str {
+        "filters the vibecord page by the settings search"
+    }
+
+    fn locate(&self, image: &MainImage) -> Located {
+        let ready = BODY_READY.iter().any(|ready| ready.load(Ordering::Acquire));
+
+        settings_pages(image)
+            .filter(|_| ready)
+            .and_then(|pages| pages.view?.search)
+            .map_or(Located::NotFound, |search| Located::At(search.function))
+    }
+
+    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+        unsafe { settings_view::install_search(target) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
