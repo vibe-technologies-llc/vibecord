@@ -22,6 +22,7 @@ depends on in Discord's wire format:
 | PlatformSpoof (`platform-spoof`) | off | IDENTIFY | Rewrites `properties.browser` and `os` to the chosen platform's values |
 | Experiments (`experiments`) | off | READY/USER_UPDATE | Sets the staff bit in the user's `flags` in what the client sees |
 | ViewRaw (`view-raw`) | on | Apps ▸ View Raw / View JSON | Answers with the target message's markdown source in a code block, or its JSON as Discord returns it |
+| UnitConverter (`unit-converter`) | on | Apps ▸ Convert Units | Scans the message text for lengths, masses, volumes (US measures) and temperatures, merges feet followed by inches (`5'11"`, `6 ft 2 in`), and answers one line per quantity not already in `system` (`metric` or `imperial`), in the unit that fits its size. Single-letter units (`m`, `g`, `l`, `C`, `F`) match only in their own case, quote marks only directly after the number, and a number glued to a letter or inside `<t:…>` markup is skipped |
 
 ## Conventions
 

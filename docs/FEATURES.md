@@ -123,10 +123,6 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   the message translated into the chosen language. The text goes to a third-party service, so
   the plugin is off by default and its description names the service. **Done when** a message in
   another language comes back translated in the client.
-- [S] **Convert units.** After Equicord's UnitConverter. An **Apps ▸ Convert Units** command
-  finds lengths, weights, temperatures and volumes in a message and answers with them in the
-  user's system (metric or imperial). The parser is pure and unit-tested. **Done when** a
-  message with imperial units comes back converted in the client.
 - [M] **Media links and file contents.** After Equicord's CopyStickerLinks, VoiceDownload and
   CopyFileContents. An **Apps ▸ Media** command answers with the direct CDN links of a message's
   attachments, stickers and voice message, and the contents of small text attachments in code

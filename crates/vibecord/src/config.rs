@@ -252,7 +252,8 @@ mod tests {
                 "hide-client-mods",
                 "message-logger",
                 "clear-urls",
-                "view-raw"
+                "view-raw",
+                "unit-converter"
             ]
         );
     }
@@ -291,7 +292,8 @@ mod tests {
                 "hide-client-mods",
                 "clear-urls",
                 "fake-nitro",
-                "view-raw"
+                "view-raw",
+                "unit-converter"
             ]
         );
         assert_eq!(enabled[3].settings.integer("emoji_size"), 96);

@@ -36,6 +36,13 @@ UI checks happen in the user's test server only (never in their DMs).
   application did not respond", a panel change lands in `config.toml`, and nothing for the
   vibecord application id reaches Discord.
 
+- [S] **Convert Units in the real client.** UnitConverter answers **Apps ▸ Convert Units**
+  (`.claude/rules/builtin-plugins.md`), tested on its parser and through the plugin hook only.
+  In the test channel, post a message with imperial units (`5'11", 3 miles, 72°F, 16 fl oz`)
+  and run the command on it, then once more with `system = "imperial"` on a metric message.
+  **Done when** each reply lists the conversions in the client, and a message without
+  convertible units says so.
+
 - [S: blocked Mark everything read] **Plugin slash commands and deferred answers in the real
   client.** Plugins can declare slash commands and answer from requests of their own
   (`.claude/rules/app.md`, `fetch.rs`); the end-to-end test drives both against the fake
