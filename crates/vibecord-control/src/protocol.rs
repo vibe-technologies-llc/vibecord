@@ -84,6 +84,16 @@ pub enum SettingKindView {
     Choice { options: Vec<String> },
 }
 
+pub fn setting_label(key: &str) -> String {
+    let spaced = key.replace(['_', '-'], " ");
+    let mut characters = spaced.chars();
+
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -149,5 +159,12 @@ mod tests {
         );
         assert!(encoded.contains(r#""result":"changed""#));
         assert!(encoded.contains(r#""state":"session_only""#));
+    }
+
+    #[test]
+    fn setting_keys_read_as_sentence_case_labels() {
+        assert_eq!(setting_label("log_deletes"), "Log deletes");
+        assert_eq!(setting_label("deleted-style"), "Deleted style");
+        assert_eq!(setting_label(""), "");
     }
 }

@@ -8,8 +8,11 @@ use std::{
 
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
+use serde_json::Value;
 use tracing::warn;
-use vibecord_control::{Client, PluginView, Request, Response};
+use vibecord_control::{
+    Client, PluginView, Request, Response, SettingKindView, SettingView, setting_label,
+};
 
 use crate::image::MainImage;
 
@@ -370,6 +373,20 @@ static TOGGLE_VTABLE: ToggleVtable = ToggleVtable {
     call: toggle,
 };
 
+static SETTING_VTABLE: ToggleVtable = ToggleVtable {
+    drop_in_place: keep,
+    size: size_of::<usize>(),
+    align: align_of::<usize>(),
+    call_once: flip_setting,
+    call_mut: flip_setting,
+    call: flip_setting,
+};
+
+struct SettingTarget {
+    plugin: String,
+    key: String,
+}
+
 struct RowText {
     switch_id: &'static str,
     row_id: &'static str,
@@ -405,14 +422,67 @@ pub fn message_key(plugin: &str, part: &str) -> String {
     format!("VIBECORD_PLUGIN_{id}_{part}")
 }
 
-fn row_text(index: usize, plugin: &PluginView) -> &'static RowText {
+struct RowSpec {
+    cache_key: String,
+    switch_id: String,
+    row_id: String,
+    name_key: String,
+    name: String,
+    description_key: String,
+    description: String,
+}
+
+impl RowSpec {
+    fn plugin(plugin: &PluginView) -> Self {
+        Self {
+            cache_key: plugin.id.clone(),
+            switch_id: format!("vibecord-switch-{}", plugin.id),
+            row_id: format!("vibecord-plugin-{}", plugin.id),
+            name_key: message_key(&plugin.id, "NAME"),
+            name: plugin.name.clone(),
+            description_key: message_key(&plugin.id, "DESCRIPTION"),
+            description: plugin.description.clone(),
+        }
+    }
+
+    fn setting(plugin: &PluginView, setting: &SettingView) -> Self {
+        let part = setting_part(&setting.key);
+
+        Self {
+            cache_key: format!("{}/{}", plugin.id, setting.key),
+            switch_id: format!("vibecord-switch-{}-{}", plugin.id, setting.key),
+            row_id: format!("vibecord-setting-{}-{}", plugin.id, setting.key),
+            name_key: message_key(&plugin.id, &format!("{part}_NAME")),
+            name: setting_label(&setting.key),
+            description_key: message_key(&plugin.id, &format!("{part}_DESCRIPTION")),
+            description: setting.description.clone(),
+        }
+    }
+}
+
+fn setting_part(key: &str) -> String {
+    let key: String = key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+
+    format!("SETTING_{key}")
+}
+
+fn row_text(spec: RowSpec, handler_value: impl FnOnce() -> usize) -> &'static RowText {
     let mut texts = TEXTS.lock();
 
     let texts = texts.get_or_insert_with(HashMap::new);
 
-    if let Some(known) = texts.get(&plugin.id)
-        && known.name == plugin.name
-        && known.description == plugin.description
+    if let Some(known) = texts.get(&spec.cache_key)
+        && known.name == spec.name
+        && known.description == spec.description
     {
         return known;
     }
@@ -420,22 +490,46 @@ fn row_text(index: usize, plugin: &PluginView) -> &'static RowText {
     let handler = Box::leak(Box::new(Shared {
         strong: SHARED_FOREVER,
         weak: SHARED_FOREVER,
-        value: index,
+        value: handler_value(),
     }));
 
     let text: &'static RowText = Box::leak(Box::new(RowText {
-        switch_id: leak(format!("vibecord-switch-{}", plugin.id)),
-        row_id: leak(format!("vibecord-plugin-{}", plugin.id)),
-        name_key: leak(message_key(&plugin.id, "NAME")),
-        name: leak(plugin.name.clone()),
-        description_key: leak(message_key(&plugin.id, "DESCRIPTION")),
-        description: leak(plugin.description.clone()),
+        switch_id: leak(spec.switch_id),
+        row_id: leak(spec.row_id),
+        name_key: leak(spec.name_key),
+        name: leak(spec.name),
+        description_key: leak(spec.description_key),
+        description: leak(spec.description),
         handler: handler as *mut Shared<usize> as usize,
     }));
 
-    texts.insert(plugin.id.clone(), text);
+    texts.insert(spec.cache_key, text);
 
     text
+}
+
+fn plugin_row(index: usize, plugin: &PluginView) -> &'static RowText {
+    row_text(RowSpec::plugin(plugin), || index)
+}
+
+fn setting_row(plugin: &PluginView, setting: &SettingView) -> &'static RowText {
+    row_text(RowSpec::setting(plugin, setting), || {
+        let target = Box::leak(Box::new(SettingTarget {
+            plugin: plugin.id.clone(),
+            key: setting.key.clone(),
+        }));
+
+        target as *const SettingTarget as usize
+    })
+}
+
+pub fn switch_settings(plugin: &PluginView) -> impl Iterator<Item = (&SettingView, bool)> {
+    plugin
+        .settings
+        .iter()
+        .filter(|_| plugin.enabled)
+        .filter(|setting| setting.kind == SettingKindView::Bool)
+        .filter_map(|setting| Some((setting, setting.value.as_bool()?)))
 }
 
 fn fetch_plugins() -> Option<Vec<PluginView>> {
@@ -492,15 +586,7 @@ fn set_enabled(index: usize, enabled: bool) {
     });
 
     match answer {
-        Ok(Response::Changed { plugin: view, .. }) => {
-            if let Some(slot) = PLUGINS
-                .lock()
-                .as_mut()
-                .and_then(|listing| listing.plugins.get_mut(index))
-            {
-                *slot = view;
-            }
-        }
+        Ok(Response::Changed { plugin: view, .. }) => replace_plugin(view),
         Ok(other) => warn!(
             plugin,
             answer = other.name(),
@@ -508,6 +594,54 @@ fn set_enabled(index: usize, enabled: bool) {
         ),
         Err(error) => warn!(plugin, %error, "toggling a plugin from the vibecord page failed"),
     }
+}
+
+fn replace_plugin(view: PluginView) {
+    if let Some(slot) = PLUGINS.lock().as_mut().and_then(|listing| {
+        listing
+            .plugins
+            .iter_mut()
+            .find(|plugin| plugin.id == view.id)
+    }) {
+        *slot = view;
+    }
+}
+
+fn set_setting(target: &SettingTarget, checked: bool) {
+    let answer = Client::from_env(CONTROL_TIMEOUT).and_then(|mut client| {
+        client.send(&Request::SetValue {
+            plugin: target.plugin.clone(),
+            key: target.key.clone(),
+            value: Value::Bool(checked),
+        })
+    });
+
+    match answer {
+        Ok(Response::Changed { plugin, .. }) => replace_plugin(plugin),
+        Ok(other) => warn!(
+            plugin = target.plugin,
+            key = target.key,
+            answer = other.name(),
+            "the control socket refused a setting change"
+        ),
+        Err(error) => warn!(
+            plugin = target.plugin,
+            key = target.key,
+            %error,
+            "changing a setting from the vibecord page failed"
+        ),
+    }
+}
+
+extern "C-unwind" fn flip_setting(
+    target: *const usize,
+    checked: u8,
+    _window: *mut c_void,
+    _cx: *mut c_void,
+) {
+    let target = unsafe { &*(*target as *const SettingTarget) };
+
+    let _ = catch_unwind(AssertUnwindSafe(|| set_setting(target, checked != 0)));
 }
 
 extern "C-unwind" fn toggle(
@@ -626,14 +760,14 @@ impl Page {
         std::mem::swap(&mut self.column, &mut self.next);
     }
 
-    fn add_row(&mut self, plugin: &PluginView, text: &'static RowText) {
+    fn add_row(&mut self, checked: bool, text: &'static RowText, vtable: &'static ToggleVtable) {
         let picks = self.kit.picks;
 
         function::<NewSwitch>(picks.switch)(
             self.switch.at(),
             text.switch_id.as_ptr(),
             text.switch_id.len(),
-            plugin.enabled,
+            checked,
         );
 
         self.translate(text.name_key, text.name);
@@ -651,7 +785,7 @@ impl Page {
 
             slot.write_unaligned(text.handler);
             slot.add(1)
-                .write_unaligned(&TOGGLE_VTABLE as *const ToggleVtable as usize);
+                .write_unaligned(vtable as *const ToggleVtable as usize);
         }
 
         function::<Restyle>(picks.row_element)(self.element.at(), self.described.at());
@@ -688,9 +822,11 @@ extern "C-unwind" fn draw(out: *mut u8, _view: *mut c_void, _window: *mut c_void
     page.open_column();
 
     for (index, plugin) in plugins.iter().enumerate() {
-        let text = row_text(index, plugin);
+        page.add_row(plugin.enabled, plugin_row(index, plugin), &TOGGLE_VTABLE);
 
-        page.add_row(plugin, text);
+        for (setting, checked) in switch_settings(plugin) {
+            page.add_row(checked, setting_row(plugin, setting), &SETTING_VTABLE);
+        }
     }
 
     page.finish(out);
@@ -821,5 +957,61 @@ mod tests {
             message_hash("VIBECORD_PLUGIN_A_NAME"),
             message_hash("VIBECORD_PLUGIN_A_DESCRIPTION")
         );
+    }
+
+    fn plugin_with(enabled: bool) -> PluginView {
+        let setting = |key: &str, kind: SettingKindView, value: Value| SettingView {
+            key: key.into(),
+            description: format!("{key} description"),
+            kind,
+            value,
+        };
+
+        PluginView {
+            id: "message-logger".into(),
+            name: "MessageLogger".into(),
+            description: "Keeps deleted messages".into(),
+            enabled,
+            faulted: false,
+            settings: vec![
+                setting("log_deletes", SettingKindView::Bool, Value::Bool(true)),
+                setting(
+                    "cache_size",
+                    SettingKindView::Integer { min: 1, max: 10 },
+                    Value::from(5),
+                ),
+                setting("ignore_bots", SettingKindView::Bool, Value::Bool(false)),
+                setting("broken", SettingKindView::Bool, Value::from("yes")),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_running_plugin_lists_its_switch_settings_in_order() {
+        let plugin = plugin_with(true);
+
+        let rows: Vec<(&str, bool)> = switch_settings(&plugin)
+            .map(|(setting, checked)| (setting.key.as_str(), checked))
+            .collect();
+
+        assert_eq!(rows, [("log_deletes", true), ("ignore_bots", false)]);
+        assert_eq!(switch_settings(&plugin_with(false)).count(), 0);
+    }
+
+    #[test]
+    fn setting_rows_get_their_own_ids_keys_and_label() {
+        let plugin = plugin_with(true);
+
+        let spec = RowSpec::setting(&plugin, &plugin.settings[0]);
+
+        assert_eq!(spec.cache_key, "message-logger/log_deletes");
+        assert_eq!(spec.row_id, "vibecord-setting-message-logger-log_deletes");
+        assert_eq!(
+            spec.name_key,
+            "VIBECORD_PLUGIN_MESSAGE_LOGGER_SETTING_LOG_DELETES_NAME"
+        );
+        assert_eq!(spec.name, "Log deletes");
+        assert_eq!(spec.description, "log_deletes description");
+        assert_ne!(spec.switch_id, RowSpec::plugin(&plugin).switch_id);
     }
 }

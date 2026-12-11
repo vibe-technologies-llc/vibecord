@@ -123,6 +123,15 @@ assumed.
   there without dropping anything. The counts never reach zero, so Phoenix never frees memory
   its allocator did not hand out. `toggle` gets the new state by value and sends
   `set_enabled` over the control socket.
+- Under each running plugin's row, each of its `bool` settings gets a switch row of its own
+  (`switch_settings`), labelled with `setting_label` (the key in sentence case, as on the
+  `/vibecord` panel) and described by the setting's description, under keys
+  `VIBECORD_PLUGIN_<ID>_SETTING_<KEY>_NAME`/`_DESCRIPTION`. Its handler is the same leaked
+  `RcBox` shape whose value points at a leaked `SettingTarget { plugin, key }`, with a second
+  static vtable whose calls are `flip_setting`, which sends `SetValue`; either answer's
+  `PluginView` replaces that plugin in the cached list by id. A plugin that is off shows no
+  setting rows. Seen live: the rows draw like Phoenix's own, and a click flips the switch and
+  lands in `config.toml`.
 - The plugin list comes from the control socket (`Client::plugins`, 250 ms timeout), cached
   for two seconds so a change made on the `/vibecord` panel shows on the next render.
 - A click redraws the page by itself: Phoenix re-renders the `UserSettings` view within a few

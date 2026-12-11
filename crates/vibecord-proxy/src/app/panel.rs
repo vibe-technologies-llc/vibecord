@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use vibecord_control::setting_label;
 use vibecord_plugin_api::{PluginSettings, SettingKind, SettingSpec, SettingValue, Snowflake};
 
 use crate::PluginState;
@@ -202,9 +203,9 @@ pub fn editor(state: &PluginState, panel: Snowflake) -> Option<Modal> {
             };
             let label = match spec.kind {
                 SettingKind::Integer { min, max, .. } => {
-                    format!("{} ({min}–{max})", humanize(spec.key))
+                    format!("{} ({min}–{max})", setting_label(spec.key))
                 }
-                _ => humanize(spec.key),
+                _ => setting_label(spec.key),
             };
             let style = if current.chars().count() > PARAGRAPH_THRESHOLD {
                 PARAGRAPH
@@ -274,7 +275,11 @@ fn setting_line(spec: &SettingSpec, settings: &PluginSettings) -> String {
         None => "*(unset)*".to_owned(),
     };
 
-    format!("- {}: {value} — {}", humanize(spec.key), spec.description)
+    format!(
+        "- {}: {value} — {}",
+        setting_label(spec.key),
+        spec.description
+    )
 }
 
 fn picker(plugins: &[PluginState], selected: Option<&str>) -> Value {
@@ -336,7 +341,11 @@ fn toggle(plugin: &str, spec: &SettingSpec, settings: &PluginSettings) -> Option
     };
 
     let on = settings.get(spec.key) == Some(&SettingValue::Bool(true));
-    let label = format!("{}: {}", humanize(spec.key), if on { "on" } else { "off" });
+    let label = format!(
+        "{}: {}",
+        setting_label(spec.key),
+        if on { "on" } else { "off" }
+    );
 
     Some(button(
         format!("{PREFIX}:flip:{plugin}:{}", spec.key),
@@ -358,9 +367,9 @@ fn choice(plugin: &str, spec: &SettingSpec, settings: &PluginSettings) -> Option
     Some(json!({
         "type": STRING_SELECT,
         "custom_id": format!("{PREFIX}:choose:{plugin}:{}", spec.key),
-        "placeholder": clip(&humanize(spec.key), PLACEHOLDER_LIMIT),
+        "placeholder": clip(&setting_label(spec.key), PLACEHOLDER_LIMIT),
         "options": options.iter().take(MAX_SELECT_OPTIONS).map(|option| json!({
-            "label": clip(&format!("{}: {option}", humanize(spec.key)), LABEL_LIMIT),
+            "label": clip(&format!("{}: {option}", setting_label(spec.key)), LABEL_LIMIT),
             "value": option,
             "default": *option == current,
         })).collect::<Vec<_>>(),
@@ -385,16 +394,6 @@ fn row(components: Vec<Value>) -> Value {
 fn push_notice(lines: &mut Vec<String>, notice: Option<&str>) {
     if let Some(notice) = notice {
         lines.push(format!("> {notice}"));
-    }
-}
-
-fn humanize(key: &str) -> String {
-    let spaced = key.replace(['_', '-'], " ");
-    let mut characters = spaced.chars();
-
-    match characters.next() {
-        Some(first) => first.to_uppercase().chain(characters).collect(),
-        None => String::new(),
     }
 }
 

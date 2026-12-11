@@ -3,14 +3,14 @@
 ## In-client integration
 
 - [L] **Plugin settings on the vibecord page.** The page lists every plugin with a native switch
-  row; its settings are still edited on the `/vibecord` panel. Add a native row per setting from
-  `PluginView::settings` (`kind` gives `bool`, `integer { min, max }`, `text`,
-  `choice { options }`): a switch row for `bool` the way plugins get one today, and a select and a text field built
-  from Phoenix's own GPUI functions, found with `vibecord-xref` from a settings page that draws
-  each one, with their change handlers swapped for vibecord's the way `on_click`'s slot is. A
-  change goes through `Request::SetValue`. A faulted plugin should say so on its row. **Done
-  when** every setting of every plugin can be changed on the vibecord page, the change lands in
-  `config.toml`, takes effect in the running session, and shows after a relaunch.
+  row, and a running plugin's `bool` settings as switch rows under it
+  (`.claude/rules/inject.md`); its `integer { min, max }`, `text` and `choice { options }`
+  settings are still edited on the `/vibecord` panel. Add a select and a text field built from
+  Phoenix's own GPUI functions, found with `vibecord-xref` from a settings page that draws each
+  one, with their change handlers swapped for vibecord's the way `on_click`'s slot is, sending
+  `Request::SetValue`. A faulted plugin should say so on its row. **Done when** every setting of
+  every plugin can be changed on the vibecord page, the change lands in `config.toml`, takes
+  effect in the running session, and shows after a relaunch.
 - [L] **Keep a file's own name from the composer.** AnonymiseFileNames renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
   Equicord's AnonymiseFileNames does, drawn with Phoenix's own icon-button functions found from
