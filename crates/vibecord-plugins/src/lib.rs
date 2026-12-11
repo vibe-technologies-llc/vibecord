@@ -38,6 +38,7 @@ mod text_replace;
 mod translate;
 mod unindent;
 mod unit_converter;
+mod unsuppress_embeds;
 mod view_icons;
 mod view_raw;
 
@@ -62,7 +63,8 @@ pub use self::{
     server_info::ServerInfo, show_me_your_name::ShowMeYourName, silent_messages::SilentMessages,
     silent_typing::SilentTyping, spotify_share_commands::SpotifyShareCommands,
     text_replace::TextReplace, translate::Translate, unindent::Unindent,
-    unit_converter::UnitConverter, view_icons::ViewIcons, view_raw::ViewRaw,
+    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds, view_icons::ViewIcons,
+    view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -106,6 +108,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(PauseInvitesForever),
         Box::new(CustomIdle::default()),
         Box::new(ShowMeYourName::default()),
+        Box::new(UnsuppressEmbeds),
     ]
 }
 

@@ -99,7 +99,8 @@ UI checks happen in the user's test server only (never in their DMs).
   and `/revoke-friend-invites` (opening the link from the alt); `/tag-add`, then `/tag` (the tag
   arrives as the user's own message); `/track`, `/album` and `/artist` while Spotify plays on
   the account; `/server-info`; `/pause-invites` then `/resume-invites` in the test server
-  (an invite from the alt fails in between). **Done when** each answers in the client as its row in
+  (an invite from the alt fails in between); **Apps ▸ Unsuppress Embeds** on a message whose
+  link preview was removed. **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
 
 - [S] **Convert Units in the real client.** Unit Converter answers **Apps ▸ Convert Units**
