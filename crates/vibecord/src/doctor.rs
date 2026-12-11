@@ -97,6 +97,7 @@ const APP_NEEDLES: &[&[u8]] = &[
 ];
 const ANSI_NEEDLE: &[u8] = b"ansi-red";
 const UPLOAD_NEEDLES: &[&[u8]] = &[b"upload_url", b"uploaded_filename"];
+const IMAGE_NEEDLES: &[&[u8]] = &[b"&height=", b"format=webp"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
     b"/quests/get-decisions",
@@ -151,6 +152,7 @@ fn probe_binary(
     needles.push(ANSI_NEEDLE);
     needles.extend(UPLOAD_NEEDLES);
     needles.extend(QUEST_NEEDLES);
+    needles.extend(IMAGE_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -269,6 +271,20 @@ fn probe_binary(
             "upload",
             Verdict::Warn,
             "client no longer mentions upload_url and uploaded_filename; it may send messages with files as multipart, which plugins skip, so AnonymiseFileNames would leave names untouched",
+        )
+    });
+
+    findings.push(if IMAGE_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "images",
+            Verdict::Pass,
+            "client asks the media proxy for resized webp copies, which OriginalImages turns into full-size requests",
+        )
+    } else {
+        Finding::new(
+            "images",
+            Verdict::Warn,
+            "client no longer mentions `&height=` and `format=webp`; it may size images another way, and OriginalImages may leave them resized",
         )
     });
 

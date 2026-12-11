@@ -87,13 +87,29 @@ struct Connection {
 }
 
 impl Connection {
-    async fn handle(&self, request: Request<Incoming>) -> Response<ProxyBody> {
-        let head = RequestHead {
+    async fn handle(&self, mut request: Request<Incoming>) -> Response<ProxyBody> {
+        let mut head = RequestHead {
             method: request.method().clone(),
             host: self.host.clone(),
             path: request.uri().path().to_owned(),
             query: request.uri().query().map(str::to_owned),
         };
+
+        if self.shared.plugins.request_target(&mut head) {
+            let target = match &head.query {
+                Some(query) => format!("{}?{query}", head.path),
+                None => head.path.clone(),
+            };
+
+            match Uri::builder().path_and_query(target).build() {
+                Ok(uri) => *request.uri_mut() = uri,
+                Err(error) => {
+                    warn!(%error, path = %head.path, "a plugin rewrote a request target into an invalid URI; sending the original");
+                    head.path = request.uri().path().to_owned();
+                    head.query = request.uri().query().map(str::to_owned);
+                }
+            }
+        }
 
         let outcome = if is_websocket_upgrade(request.headers()) {
             self.upgrade(request, head.clone()).await

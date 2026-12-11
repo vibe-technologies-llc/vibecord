@@ -114,11 +114,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   builds `POST read-states/ack-bulk` (Phoenix uses the route) from the read states in READY and
   each channel's last message id. **Done when** running it clears every unread badge and the
   badges stay clear after a relaunch.
-- [M] **Original-quality images.** After Equicord's FixImagesQuality. Phoenix loads images from
-  `media.discordapp.net` with resize parameters. Confirm the URL shape it asks for, then
-  intercept the media proxy host (a surface entry and a name constraint, only while the plugin
-  is on, since every image then passes the proxy) and drop the resize parameters, with a
-  `doctor` probe for the shape. **Done when** an image in chat loads at its original resolution.
+
 ## Launching
 
 - [S] **Start with the desktop session through vibecord.** Phoenix has its own autostart module

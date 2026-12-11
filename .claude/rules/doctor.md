@@ -28,6 +28,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `gateway` | It mentions at least one of the surface's gateway compressions |
 | `app` | It mentions `/application-command-index`, `INTERACTION_SUCCESS` and `INTERACTION_MODAL_CREATE`, which the vibecord application relies on (`app.md`); warns otherwise |
 | `upload` | It mentions `upload_url` and `uploaded_filename`, so messages with files are sent as JSON after an upload-URL request; warns that multipart sends would skip plugins otherwise |
+| `images` | It mentions `&height=` and `format=webp`, the resize parameters OriginalImages removes from media-proxy requests; warns that images may stay resized otherwise |
 | `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields HideQuests answers; warns that quests may show otherwise |
 | `ansi` | It carries the `ansi-red` theme colour that draws MessageLogger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |
 | `menu-entry` | The `discord.desktop` that `vibecord install` writes: passes when absent or when it points at an installed copy that exists, fails when that copy is gone, warns when a file vibecord did not write holds the name |

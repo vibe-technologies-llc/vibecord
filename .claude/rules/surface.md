@@ -53,6 +53,10 @@ name constraints.
   `num_upload_attempts`; its one `multipart/form-data` builder sits with the feedback-report
   `files[`/`logs[` parts), not yet seen on the wire (`docs/VERIFICATION.md`). The `upload` doctor
   probe watches it.
+- Attachment and embed images load from the media proxy (`media.discordapp.net`) with
+  `width=`, `&height=` and `format=webp` appended (read from the binary next to
+  `crates/channels/src/new_message.rs`, not yet seen on the wire); avatars, emojis and stickers
+  use `?size=` on the CDN instead. OriginalImages relies on it (the `images` doctor probe).
 - Quests (read from the binary's `libdiscord/crates/http/src/routes/quests.rs` strings, not yet
   seen on the wire): `GET /quests/@me` (`quests`, `excluded_quests`,
   `quest_enrollment_blocked_until`, `quest_access_suspended_until`), `GET /quests/@me/claimed`,

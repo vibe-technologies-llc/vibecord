@@ -143,6 +143,16 @@ impl Surface {
         })
     }
 
+    pub fn intercept_also(&mut self, host: &str) -> Result<(), SurfaceError> {
+        for pattern in parse_all("plugin intercept_hosts", &[host])? {
+            if !self.intercept.contains(&pattern) {
+                self.intercept.push(pattern);
+            }
+        }
+
+        Ok(())
+    }
+
     pub fn intercept_patterns(&self) -> &[HostPattern] {
         &self.intercept
     }

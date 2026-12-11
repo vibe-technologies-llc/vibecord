@@ -17,6 +17,14 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
 - **Dispatch results:** `DispatchFlow::Forward`, `Drop`, or `Replace(events)`. Replacements flow through the remaining
   plugins. `SendFlow::Drop` swallows a client command. `RequestFlow::Respond` answers a request locally without
   reaching Discord.
+- **Request targets:** `on_request_target` may rewrite a request's `path` and `query` (never its
+  host) before anything else sees it; the exchange sends the rewritten URI upstream.
+  OriginalImages drops resize parameters this way.
+- **Hosts of its own:** a plugin that needs a host intercepted that the surface does not
+  intercept returns it, taken from the surface, from `intercept_hosts`. The launch adds the hosts
+  of the plugins that are on to the surface before it builds the authority and the shim's host
+  list, so turning such a plugin on or off takes effect at the next launch, which its
+  description says.
 - **Headers vs bodies:** `on_request_headers` edits the `HeaderMap` of every request it wants (including WebSocket
   upgrades) without buffering anything; prefer it over `on_request` whenever the body is irrelevant.
 - **Panics are contained:** the host catches them, disables that plugin for the session and keeps traffic flowing.

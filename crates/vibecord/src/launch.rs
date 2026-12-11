@@ -192,7 +192,7 @@ pub fn vibecord_is_serving(control_socket: &Path) -> bool {
 
 pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, LaunchError> {
     let config = Config::load(&paths.config_file)?;
-    let surface = Surface::from_overrides(&config.surface)?;
+    let mut surface = Surface::from_overrides(&config.surface)?;
     let install = phoenix::locate(&config.phoenix)?;
 
     let running = phoenix::running_processes(&install.root).map_err(LaunchError::ProcessList)?;
@@ -225,6 +225,14 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
 
     check_shim(&paths.shim)?;
 
+    let hosted = config.hosted_plugins(vibecord_plugins::builtin(&surface))?;
+
+    for plugin in hosted.iter().filter(|plugin| plugin.enabled) {
+        for host in plugin.plugin.intercept_hosts() {
+            surface.intercept_also(&host)?;
+        }
+    }
+
     let authority =
         CertificateAuthority::load_or_create(&paths.authority_key, surface.certificate_domains())?;
 
@@ -235,7 +243,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         authority.certificate_pem(),
     )?;
 
-    let plugins = PluginHost::new(config.hosted_plugins(vibecord_plugins::builtin(&surface))?);
+    let plugins = PluginHost::new(hosted);
     let enabled: Vec<&str> = plugins.enabled().map(|meta| meta.id).collect();
 
     let inject_client = config

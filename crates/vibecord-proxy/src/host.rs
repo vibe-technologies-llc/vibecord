@@ -421,6 +421,26 @@ impl PluginHost {
         Outbound::Rewritten(Value::Object(payload).to_string())
     }
 
+    pub fn request_target(&self, head: &mut RequestHead) -> bool {
+        let before = (head.path.clone(), head.query.clone());
+
+        for slot in self.slots.iter().filter(|slot| slot.is_active()) {
+            if !slot.call("wants_request_target", false, |plugin| {
+                plugin.wants_request_target(head)
+            }) {
+                continue;
+            }
+
+            let session = self.session.read();
+
+            slot.call("on_request_target", (), |plugin| {
+                plugin.on_request_target(HookContext::new(&session), head)
+            });
+        }
+
+        (&head.path, &head.query) != (&before.0, &before.1)
+    }
+
     pub fn request_headers(&self, head: &RequestHead, headers: &mut HeaderMap) {
         let session = self.session.read();
         let context = HookContext::new(&session);

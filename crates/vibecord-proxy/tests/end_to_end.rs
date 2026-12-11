@@ -54,6 +54,7 @@ impl FakeTls {
             "discord.com".into(),
             "gateway.discord.gg".into(),
             "fetch.example".into(),
+            "media.discordapp.net".into(),
         ])
         .unwrap();
         let mut roots = RootCertStore::empty();
@@ -193,6 +194,7 @@ async fn upstream_service(
     let body = request.into_body().collect().await.unwrap().to_bytes();
 
     let response = match path.as_str() {
+        attachment if attachment.starts_with("/attachments/") => json!({ "query": query }),
         "/greeting" => {
             json!({ "greeting": "hello", "super_properties": super_properties })
         }
@@ -320,7 +322,10 @@ async fn start_proxy_to(
     roots: RootCertStore,
     upstream: SocketAddr,
 ) -> (SocketAddr, CertificateDer<'static>) {
-    let surface = Surface::default();
+    let mut surface = Surface::default();
+
+    surface.intercept_also("media.discordapp.net").unwrap();
+
     let authority = CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap();
     let authority_certificate = authority.certificate_der().clone();
 
@@ -345,6 +350,10 @@ async fn start_proxy_to(
             json!({ "platform": "android" }),
         ),
         enabled(Box::new(Fetching), json!({})),
+        enabled(
+            Box::new(vibecord_plugins::OriginalImages::new(&Surface::default())),
+            json!({}),
+        ),
     ]);
 
     let proxy = Proxy::bind(
@@ -778,6 +787,31 @@ async fn vibecord_app_is_listed_and_answers_over_the_gateway() {
     assert_eq!(reply["t"], json!("MESSAGE_CREATE"));
     assert_eq!(reply["d"]["flags"], json!(64));
     assert_eq!(reply["d"]["content"], json!("```\nraw *text*\n```"));
+}
+
+#[tokio::test]
+async fn resized_images_are_asked_for_at_full_size() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = start_proxy(&upstream).await;
+
+    let tls = connect_through(proxy, &authority, "media.discordapp.net").await;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+        .await
+        .unwrap();
+
+    tokio::spawn(connection);
+
+    let (status, _, body) = call(
+        &mut sender,
+        http::Method::GET,
+        "/attachments/1/2/cat.png?ex=6&width=400&height=300&format=webp",
+        None,
+    )
+    .await;
+    let echoed: Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(echoed["query"], json!("ex=6&format=webp&quality=lossless"));
 }
 
 #[tokio::test]

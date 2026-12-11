@@ -51,6 +51,14 @@ UI checks happen in the user's test server only (never in their DMs).
   **Done when** each reply lists the conversions in the client, and a message without
   convertible units says so.
 
+- [S] **OriginalImages in the real client.** With the plugin on, the media proxy is
+  intercepted and resized attachment requests lose `width`/`height` (`.claude/rules/surface.md`),
+  tested against the fake upstream only. Launch with it on and
+  `VIBECORD_LOG=info,vibecord_proxy=debug`, and open a channel with a large image in the test
+  server. **Done when** the log shows the media-proxy request without `width`/`height`, the image
+  shows at its original resolution when opened, chat scrolling stays smooth, and the request shape
+  in `surface.md` drops "not yet seen on the wire".
+
 - [S] **MediaLinks in the real client.** **Apps ▸ Media** is tested on message objects shaped
   like Discord's, never on one Phoenix fetched. In the test channel, post an image, a small
   `.txt` or `.rs` file, a sticker and a voice message, and run it on each. **Done when** every

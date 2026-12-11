@@ -57,6 +57,10 @@ pub trait Plugin: Send + 'static {
 
     fn configure(&mut self, _settings: &PluginSettings) {}
 
+    fn intercept_hosts(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn wants_dispatch(&self, _name: &str) -> bool {
         false
     }
@@ -72,6 +76,12 @@ pub trait Plugin: Send + 'static {
     fn on_command(&mut self, _context: HookContext<'_>, _command: &mut GatewayCommand) -> SendFlow {
         SendFlow::Forward
     }
+
+    fn wants_request_target(&self, _head: &RequestHead) -> bool {
+        false
+    }
+
+    fn on_request_target(&mut self, _context: HookContext<'_>, _head: &mut RequestHead) {}
 
     fn wants_request_headers(&self, _head: &RequestHead) -> bool {
         false

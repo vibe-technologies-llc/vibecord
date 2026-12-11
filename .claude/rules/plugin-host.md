@@ -35,6 +35,8 @@ active slots are asked `wants_*` or run hooks.
   events through the remaining plugins and they keep the original sequence number.
 - **Outbound.** `outbound` forces `compress: false` in IDENTIFY, because the bridge owns
   compression, then runs command hooks in order; the first `SendFlow::Drop` swallows the command.
-- **REST.** `request_headers`, `request` and `response` run the interested plugins in order. In
+- **REST.** `request_target` runs first and reports whether a plugin rewrote the path or query;
+  each plugin is asked `wants_request_target` with the target as the plugins before it left it.
+  `request_headers`, `request` and `response` run the interested plugins in order. In
   `request` the first `RequestFlow::Respond` answers locally and later plugins do not see it.
 - `enabled()` lists the active plugins, which is what the launch log prints.
