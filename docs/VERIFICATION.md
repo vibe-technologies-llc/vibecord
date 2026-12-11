@@ -84,6 +84,14 @@ UI checks happen in the user's test server only (never in their DMs).
   when** the image shows behind the spoiler cover, live and after scrolling back, and opens on
   a click.
 
+- [M] **Last.fm Rich Presence and plugin gateway commands in the real client.** Upstream
+  commands (`Effect::Gateway`) are tested end to end against the fake gateway only. Needs the
+  user's Last.fm user name and API key and something scrobbling. With
+  `VIBECORD_LOG=info,vibecord_proxy=debug`, launch with the plugin set up and play a song.
+  **Done when** the alt sees the user listening with the song, artist, cover and the button
+  within a minute, the user's status (and custom status) is unchanged, the activity goes when
+  playback stops, and Discord did not close the gateway (no reconnect in the log).
+
 - [S] **iLoveSpam in the real client.** Tested on events and pages shaped like the web
   client's; which flag Phoenix reads is inferred from its flag names (`.claude/rules/surface.md`).
   Needs a channel with a message from an account Discord flags as a likely spammer, which the

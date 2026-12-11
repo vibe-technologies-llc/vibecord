@@ -226,6 +226,10 @@ impl Plugin for CustomRpc {
             .or_insert_with(|| Value::Array(Vec::new()));
 
         if let Some(list) = activities.as_array_mut() {
+            list.retain(|kept| {
+                kept.get("name") != activity.get("name")
+                    || kept.get("application_id") != activity.get("application_id")
+            });
             list.push(activity);
         } else {
             *activities = Value::Array(vec![activity]);
@@ -302,6 +306,16 @@ mod tests {
                 },
             ])
         );
+    }
+
+    #[test]
+    fn a_presence_that_already_carries_the_activity_keeps_one() {
+        let mut plugin = configured(CustomRpc::default(), json!({ "name": "Rust" }));
+
+        let once = presence_update(&mut plugin, json!({ "status": "online", "activities": [] }));
+        let again = presence_update(&mut plugin, once.clone());
+
+        assert_eq!(again, once);
     }
 
     #[test]

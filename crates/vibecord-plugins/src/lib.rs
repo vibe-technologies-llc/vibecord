@@ -22,6 +22,7 @@ mod hide_client_mods;
 mod hide_quests;
 mod i_love_spam;
 mod ignore_activities;
+mod last_fm_rich_presence;
 mod markdown;
 mod media_links;
 mod message_link_embeds;
@@ -76,8 +77,8 @@ pub use self::{
     fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
     friends_since::FriendsSince, hide_attachments::HideAttachments,
     hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
-    ignore_activities::IgnoreActivities, media_links::MediaLinks,
-    message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
+    ignore_activities::IgnoreActivities, last_fm_rich_presence::LastFmRichPresence,
+    media_links::MediaLinks, message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, mutual_group_dms::MutualGroupDms,
     new_guild_settings::NewGuildSettings, no_blocked_messages::NoBlockedMessages,
     no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
@@ -152,6 +153,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(BlurNsfw::default()),
         Box::new(BetterSessions::default()),
         Box::new(MutualGroupDms::new(surface)),
+        Box::new(LastFmRichPresence::default()),
     ]
 }
 
