@@ -1,7 +1,10 @@
 use std::{env, path::PathBuf};
 
 const APP_DIRECTORY: &str = "vibecord";
-const SHIM_FILE: &str = "libvibecord_shim.so";
+pub const SHIM_FILE: &str = "libvibecord_shim.so";
+const INSTALL_DIRECTORY: &str = "bin";
+const APPLICATIONS_DIRECTORY: &str = "applications";
+const DESKTOP_ENTRY_FILE: &str = "discord.desktop";
 const CONTROL_SOCKET_FILE: &str = "control.sock";
 const SHIM_OVERRIDE_ENV: &str = "VIBECORD_SHIM";
 
@@ -11,6 +14,8 @@ pub enum PathsError {
     NoConfigDirectory,
     #[error("the platform reports no local data directory")]
     NoDataDirectory,
+    #[error("the platform reports no shared data directory for desktop entries")]
+    NoApplicationsDirectory,
     #[error("locating the running vibecord executable failed")]
     CurrentExecutable(#[source] std::io::Error),
 }
@@ -25,6 +30,8 @@ pub struct Paths {
     pub shim: PathBuf,
     pub inject_status: PathBuf,
     pub control_socket: PathBuf,
+    pub install_directory: PathBuf,
+    pub desktop_entry: PathBuf,
 }
 
 impl Paths {
@@ -35,6 +42,10 @@ impl Paths {
         let data_directory = dirs::data_local_dir()
             .ok_or(PathsError::NoDataDirectory)?
             .join(APP_DIRECTORY);
+        let desktop_entry = dirs::data_dir()
+            .ok_or(PathsError::NoApplicationsDirectory)?
+            .join(APPLICATIONS_DIRECTORY)
+            .join(DESKTOP_ENTRY_FILE);
 
         let shim = match env::var_os(SHIM_OVERRIDE_ENV) {
             Some(path) => PathBuf::from(path),
@@ -57,6 +68,8 @@ impl Paths {
             authority_certificate: data_directory.join("authority.pem"),
             trust_bundle: data_directory.join("trust-bundle.pem"),
             inject_status: data_directory.join("inject-status.json"),
+            install_directory: data_directory.join(INSTALL_DIRECTORY),
+            desktop_entry,
             data_directory,
             shim,
         })

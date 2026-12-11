@@ -1,5 +1,6 @@
 mod config;
 mod doctor;
+mod install;
 mod launch;
 mod paths;
 mod phoenix;
@@ -45,6 +46,12 @@ enum Command {
     Paths,
     #[command(about = "Show the in-client hooks and whether each one installed at the last launch")]
     Hooks,
+    #[command(
+        about = "Copy vibecord to a stable place and make the Discord menu entry and discord:// links start Discord through it"
+    )]
+    Install,
+    #[command(about = "Remove what `vibecord install` put in place")]
+    Uninstall,
 }
 
 fn report(error: &dyn Error) -> ExitCode {
@@ -171,9 +178,36 @@ async fn main() -> ExitCode {
             println!("shim          {}", paths.shim.display());
             println!("hook status   {}", paths.inject_status.display());
             println!("control       {}", paths.control_socket.display());
+            println!("installed     {}", paths.install_directory.display());
+            println!("menu entry    {}", paths.desktop_entry.display());
             ExitCode::SUCCESS
         }
         Command::Hooks => print_hooks(&paths),
+        Command::Install => match install::install(&paths) {
+            Ok(installed) => {
+                println!("installed     {}", installed.binary.display());
+                println!("              {}", installed.shim.display());
+                println!("menu entry    {}", installed.entry.display());
+                println!(
+                    "\nDiscord's menu entry and discord:// links now start Discord through vibecord. Run `vibecord install` again after rebuilding to update the installed copy."
+                );
+                ExitCode::SUCCESS
+            }
+            Err(error) => report(&error),
+        },
+        Command::Uninstall => match install::uninstall(&paths) {
+            Ok(removed) if removed.is_empty() => {
+                println!("Nothing to remove; vibecord is not installed.");
+                ExitCode::SUCCESS
+            }
+            Ok(removed) => {
+                for path in removed {
+                    println!("removed       {}", path.display());
+                }
+                ExitCode::SUCCESS
+            }
+            Err(error) => report(&error),
+        },
     }
 }
 

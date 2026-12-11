@@ -8,7 +8,13 @@ use memchr::memmem::Finder;
 use vibecord_inject::{FINGERPRINT_TAG, InjectReport};
 use vibecord_surface::Surface;
 
-use crate::{config::Config, launch, paths::Paths, phoenix, trust};
+use crate::{
+    config::Config,
+    install::{self, EntryState},
+    launch,
+    paths::Paths,
+    phoenix, trust,
+};
 
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 const SCAN_CHUNK: usize = 8 * 1024 * 1024;
@@ -390,8 +396,46 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
     }
 
     probe_inject(&config, paths, &mut findings);
+    findings.push(menu_entry_finding(paths));
 
     findings
+}
+
+fn menu_entry_finding(paths: &Paths) -> Finding {
+    let entry = paths.desktop_entry.display();
+
+    match install::state(paths) {
+        Ok(EntryState::Managed {
+            binary_present: true,
+        }) => Finding::new(
+            "menu-entry",
+            Verdict::Pass,
+            format!("{entry} starts Discord through vibecord"),
+        ),
+        Ok(EntryState::Managed {
+            binary_present: false,
+        }) => Finding::new(
+            "menu-entry",
+            Verdict::Fail,
+            format!(
+                "{entry} points at {}, which is gone; run `vibecord install` again",
+                paths.install_directory.display()
+            ),
+        ),
+        Ok(EntryState::Missing) => Finding::new(
+            "menu-entry",
+            Verdict::Pass,
+            "not installed; `vibecord install` makes Discord's menu entry start it through vibecord",
+        ),
+        Ok(EntryState::Foreign) => Finding::new(
+            "menu-entry",
+            Verdict::Warn,
+            format!(
+                "{entry} was not written by vibecord, so `vibecord install` cannot take it over"
+            ),
+        ),
+        Err(error) => Finding::new("menu-entry", Verdict::Warn, format!("{error}")),
+    }
 }
 
 fn probe_inject(config: &Config, paths: &Paths, findings: &mut Vec<Finding>) {

@@ -36,7 +36,7 @@ for now.
 
 | Crate | Role |
 | --- | --- |
-| `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`, `hooks`): config and its panel writer, install discovery, trust bundle, launch loop |
+| `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`, `hooks`, `install`, `uninstall`): config and its panel writer, install discovery, trust bundle, launch loop, the menu entry that starts Discord through vibecord |
 | `vibecord-surface` | Every Phoenix-specific fact (hosts, gateway query names, compressions) as overridable data |
 | `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (on by default) |
 | `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost`, the vibecord application (`app/`), the control socket server (`control.rs`) |
@@ -76,6 +76,7 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord hooks      # in-client hooks and whether each installed at the last launch
 ./target/debug/vibecord-xref --binary <client> string-refs <text>   # find the code behind a string
 ./target/debug/vibecord run -- <phoenix args>
+./target/debug/vibecord install    # copy to ~/.local/share/vibecord/bin and take over Discord's menu entry
 ```
 
 `VIBECORD_LOG` takes an `EnvFilter` (`VIBECORD_LOG=info,vibecord_proxy=debug`). `VIBECORD_SHIM` overrides the shim path.

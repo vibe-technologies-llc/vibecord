@@ -4,6 +4,7 @@ paths:
   - crates/vibecord/src/launch.rs
   - crates/vibecord/src/paths.rs
   - crates/vibecord/src/trust.rs
+  - crates/vibecord/src/install.rs
 ---
 
 # The CLI and the launch loop
@@ -11,14 +12,15 @@ paths:
 ## Commands
 
 `run` (the default with no subcommand; arguments after `--` go to Phoenix), `plugins`, `doctor`,
-`paths` and `hooks`. Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
+`paths`, `hooks`, `install` and `uninstall`. Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
 `info`). Any error is printed by `report` with its `caused by:` chain (`errors.md`), and `run`
 exits with Phoenix's own exit code.
 
 ## Paths (`paths.rs`)
 
 Config at `<config dir>/vibecord/config.toml`; data under `<local data dir>/vibecord/`:
-`authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`. The control
+`authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`, and `bin/` for
+the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`. The control
 socket is `$XDG_RUNTIME_DIR/vibecord/control.sock`, or `control.sock` in the data directory when
 the platform has no runtime directory. The shim is `libvibecord_shim.so` next to the running `vibecord` binary unless `VIBECORD_SHIM` names it, which
 is why `cargo build --workspace`, not `-p vibecord`, is the build.
@@ -26,7 +28,12 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
 ## `launch::run`, in order
 
 1. Load the config, build the `Surface` from `[surface]`, `phoenix::locate` the install.
-2. Refuse with `AlreadyRunning` if any process runs from the install root: a client started
+2. If any process runs from the install root and vibecord's control socket answers a `List`
+   within 250 ms, the client is already vibecord's: log it and exit 0 without starting anything,
+   so opening Discord again from the menu is harmless. A second Phoenix is never started for
+   this: Phoenix runs several instances side by side (`slot=1`), and one started next to
+   vibecord's aborted at startup in 2.0.101321. Arguments such as a `discord://` link are
+   dropped then (`docs/FEATURES.md`). Otherwise refuse with `AlreadyRunning`: a client started
    outside vibecord is not behind the proxy, so the user closes it and vibecord starts it again.
    Refuse with `ShimMissing` before writing anything, and with `StaleShim` when the shim's
    `vibecord-inject-fingerprint:<hash>;` tag differs from the CLI's `FINGERPRINT_TAG`. The hash is
@@ -54,3 +61,17 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
 
 The authority and trust bundle are per user and rebuilt every launch; nothing is installed into
 the system trust store.
+
+## `install` and `uninstall` (`install.rs`)
+
+`install` checks that the shim next to the running `vibecord` carries this CLI's fingerprint,
+copies both into `<local data dir>/vibecord/bin/` (each through a `.vibecord-new` sibling and a
+rename, so a copy that is running keeps its old inode), and writes
+`<data dir>/applications/discord.desktop`. That file shadows the distribution's own
+`discord.desktop` by name, so the menu entry and the `x-scheme-handler/discord` handler start
+`"<bin>/vibecord" run -- %u`; Phoenix takes a `discord://` link as a bare argument. Its Exec path
+is quoted and escaped per the Desktop Entry spec (`exec_argument`). It carries
+`X-Vibecord-Managed=true`: `install` refuses (`ForeignEntry`) to replace a `discord.desktop` there
+without it, and `uninstall` removes the entry only when it has it, plus the two installed files.
+Running `install` again after a rebuild updates the copy; the `menu-entry` doctor probe fails
+when the entry points at a copy that is gone.

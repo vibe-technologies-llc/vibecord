@@ -145,6 +145,25 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   intercept the media proxy host (a surface entry and a name constraint, only while the plugin
   is on, since every image then passes the proxy) and drop the resize parameters, with a
   `doctor` probe for the shape. **Done when** an image in chat loads at its original resolution.
+## Launching
+
+- [S] **Start with the desktop session through vibecord.** Phoenix has its own autostart module
+  (`discord-desktop-platform/src/autostart/`), which writes an entry that starts the client
+  without vibecord when the user turns on opening Discord at login. Turn the setting on in a
+  vibecord run, see which file Phoenix writes under `~/.config/autostart/`, and have
+  `vibecord install` point that entry at the installed copy too (keeping Phoenix's own
+  arguments, such as starting minimised), with a `doctor` probe for the file name. **Done when**
+  logging in starts Discord with `vibecord hooks` reporting this launch, and `vibecord uninstall`
+  leaves Phoenix's own entry as Phoenix wrote it.
+- [M] **Hand a `discord://` link to the running client.** While vibecord's Phoenix runs, a
+  second `vibecord run` (a link clicked in the browser, the menu entry again) exits without
+  starting anything and drops its arguments, because Phoenix runs a second instance instead of
+  forwarding (`.claude/rules/launch.md`). Find how Phoenix passes a link between its own
+  instances (its single-instance lock and `slot` strings are the first anchors) and send the
+  link that way, or through a control-socket request the in-client code acts on. **Done when**
+  clicking a `discord://` link in a browser while Discord runs through vibecord opens it in the
+  running client and no second client starts.
+
 ## Platforms
 
 - [L] **Windows.** The shim is Linux-only. Windows needs DLL-proxy injection hooking `ws2_32`'s

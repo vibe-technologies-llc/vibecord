@@ -3,6 +3,7 @@ use std::{
     ffi::OsString,
     io,
     net::{Ipv4Addr, SocketAddr},
+    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::ExitStatus,
     time::Duration,
@@ -38,6 +39,7 @@ const FINGERPRINT_PREFIX: &str = "vibecord-inject-fingerprint:";
 const FINGERPRINT_END: u8 = b';';
 const STATUS_POLL: Duration = Duration::from_millis(500);
 const STATUS_WAIT: Duration = Duration::from_secs(90);
+const SERVING_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -102,7 +104,7 @@ pub fn shim_fingerprint(library: &[u8]) -> Option<&str> {
     std::str::from_utf8(&library[start..end]).ok()
 }
 
-fn check_shim(path: &Path) -> Result<(), LaunchError> {
+pub fn check_shim(path: &Path) -> Result<(), LaunchError> {
     let library = std::fs::read(path).map_err(|source| LaunchError::ShimUnreadable {
         path: path.to_owned(),
         source,
@@ -182,6 +184,12 @@ fn preload_with(shim: &Path) -> OsString {
     preload
 }
 
+fn vibecord_is_serving(control_socket: &Path) -> bool {
+    vibecord_control::Client::connect(control_socket, SERVING_TIMEOUT)
+        .and_then(|mut client| client.plugins())
+        .is_ok()
+}
+
 pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, LaunchError> {
     let config = Config::load(&paths.config_file)?;
     let surface = Surface::from_overrides(&config.surface)?;
@@ -190,6 +198,16 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
     let running = phoenix::running_processes(&install.root).map_err(LaunchError::ProcessList)?;
 
     if !running.is_empty() {
+        if vibecord_is_serving(&paths.control_socket) {
+            info!(
+                pids = ?running,
+                ignored_args = ?extra_args,
+                "Phoenix already runs through vibecord; leaving it as it is"
+            );
+
+            return Ok(ExitStatus::from_raw(0));
+        }
+
         return Err(LaunchError::AlreadyRunning { pids: running });
     }
 

@@ -7,7 +7,8 @@ paths:
 
 Every compatibility assumption vibecord makes about Phoenix has a probe here, so an update that
 breaks one is named instead of surfacing as a silent failure. `doctor` never launches or touches
-the running client; it reads the config, the install and the client binary on disk.
+the running client; it reads the config, the install, the client binary and vibecord's own
+menu entry on disk.
 
 Each probe yields a `Finding` with a `Verdict`: `Pass`, `Warn` (vibecord still runs but something
 degrades, such as a gateway relayed without plugins) or `Fail` (a launch cannot work). Any `Fail`
@@ -28,6 +29,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `app` | It mentions `/application-command-index`, `INTERACTION_SUCCESS` and `INTERACTION_MODAL_CREATE`, which the vibecord application relies on (`app.md`); warns otherwise |
 | `upload` | It mentions `upload_url` and `uploaded_filename`, so messages with files are sent as JSON after an upload-URL request; warns that multipart sends would skip plugins otherwise |
 | `ansi` | It carries the `ansi-red` theme colour that draws MessageLogger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |
+| `menu-entry` | The `discord.desktop` that `vibecord install` writes: passes when absent or when it points at an installed copy that exists, fails when that copy is gone, warns when a file vibecord did not write holds the name |
 | `inject`, `hook` | With `[inject]` on: the last launch's status report, and one warning per hook that did not install |
 
 Binary probes stream the file in chunks and look for byte needles, carrying the overlap so a needle
