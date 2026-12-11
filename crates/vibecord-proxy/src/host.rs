@@ -11,9 +11,10 @@ use http::HeaderMap;
 use parking_lot::{Mutex, RwLock};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
-use tracing::{error, warn};
+use tokio::sync::mpsc;
+use tracing::{debug, error, warn};
 use vibecord_plugin_api::{
-    ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetched, GatewayCommand,
+    ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched, GatewayCommand,
     HookContext, Invocation, MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta,
     PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow, Session,
     SettingValue, SettingsError,
@@ -61,8 +62,13 @@ impl EffectSink for NoEffects {
     }
 }
 
+pub type BackgroundFetch = (&'static str, Vec<Fetch>);
+
+type BackgroundRoute = Arc<std::sync::OnceLock<mpsc::Sender<BackgroundFetch>>>;
+
 struct Slot {
     sink: Arc<dyn EffectSink>,
+    background: BackgroundRoute,
     meta: &'static PluginMeta,
     plugin: Mutex<Box<dyn Plugin>>,
     settings: Mutex<PluginSettings>,
@@ -81,6 +87,20 @@ impl Slot {
             enabled: self.enabled.load(Ordering::Relaxed),
             faulted: self.faulted.load(Ordering::Relaxed),
             settings: self.settings.lock().clone(),
+        }
+    }
+
+    fn fetch_in_background(&self, fetches: Vec<Fetch>) {
+        let Some(route) = self.background.get() else {
+            debug!(
+                plugin = self.meta.id,
+                "no background fetcher; dropping a plugin's fetches"
+            );
+            return;
+        };
+
+        if let Err(error) = route.try_send((self.meta.id, fetches)) {
+            warn!(plugin = self.meta.id, %error, "the background fetch queue is full or closed; dropping a plugin's fetches");
         }
     }
 
@@ -106,7 +126,10 @@ impl Slot {
         match outcome {
             Ok((value, effects)) => {
                 for effect in effects {
-                    self.sink.emit(self.meta, effect);
+                    match effect {
+                        Effect::Fetch(fetches) => self.fetch_in_background(fetches),
+                        other => self.sink.emit(self.meta, other),
+                    }
                 }
 
                 value
@@ -151,6 +174,7 @@ const NO_SEQUENCE: u64 = 0;
 
 pub struct PluginHost {
     slots: Vec<Slot>,
+    background: BackgroundRoute,
     session: RwLock<Session>,
     last_sequence: AtomicU64,
 }
@@ -161,6 +185,7 @@ impl PluginHost {
     }
 
     pub fn with_effects(plugins: Vec<HostedPlugin>, sink: Arc<dyn EffectSink>) -> Self {
+        let background = BackgroundRoute::default();
         let slots = plugins
             .into_iter()
             .map(
@@ -171,6 +196,7 @@ impl PluginHost {
                  }| {
                     let slot = Slot {
                         sink: Arc::clone(&sink),
+                        background: Arc::clone(&background),
                         meta: plugin.meta(),
                         plugin: Mutex::new(plugin),
                         settings: Mutex::new(settings.clone()),
@@ -186,6 +212,7 @@ impl PluginHost {
 
         Self {
             slots,
+            background,
             session: RwLock::new(Session::default()),
             last_sequence: AtomicU64::new(NO_SEQUENCE),
         }
@@ -301,6 +328,22 @@ impl PluginHost {
 
         slot.call("on_chat_command", None, |plugin| {
             Some(plugin.on_chat_command(context, invocation))
+        })
+    }
+
+    pub fn route_background_fetches(&self, route: mpsc::Sender<BackgroundFetch>) -> bool {
+        self.background.set(route).is_ok()
+    }
+
+    pub fn background_fetched(&self, plugin: &str, fetched: &[Fetched]) -> Vec<Dispatch> {
+        let Some(slot) = self.slot(plugin).ok().filter(|slot| slot.is_active()) else {
+            return Vec::new();
+        };
+        let session = self.session.read();
+        let context = HookContext::new(&session);
+
+        slot.call("on_background_fetched", Vec::new(), |plugin| {
+            plugin.on_background_fetched(context, fetched)
         })
     }
 

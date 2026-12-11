@@ -1,5 +1,6 @@
 mod app;
 mod authority;
+mod background;
 mod codec;
 mod control;
 mod crypto;
@@ -18,7 +19,8 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
-use tokio::net::TcpListener;
+use parking_lot::Mutex;
+use tokio::{net::TcpListener, sync::mpsc};
 use tracing::{debug, info};
 use vibecord_surface::Surface;
 
@@ -35,8 +37,8 @@ pub use self::{
     etf::{EtfError, EtfKeys, decode_etf, encode_etf},
     gateway::{GatewayEncoding, GatewayPlan, PassthroughReason},
     host::{
-        ControlError, EffectSink, HostedPlugin, Inbound, NoEffects, Outbound, PluginHost,
-        PluginState,
+        BackgroundFetch, ControlError, EffectSink, HostedPlugin, Inbound, NoEffects, Outbound,
+        PluginHost, PluginState,
     },
     upstream::{Resolver, Upstream},
 };
@@ -53,6 +55,7 @@ pub(crate) struct Shared {
     pub app: App,
     pub surface: Surface,
     pub upstream_inflate_failed: AtomicBool,
+    pub latest_session: Mutex<Option<fetch::DiscordSession>>,
 }
 
 impl Proxy {
@@ -68,17 +71,25 @@ impl Proxy {
             .await
             .map_err(|source| ProxyError::Bind { address, source })?;
 
-        Ok(Self {
-            listener,
-            shared: Arc::new(Shared {
-                authority,
-                upstream,
-                plugins,
-                app: App::new(settings),
-                surface,
-                upstream_inflate_failed: AtomicBool::new(false),
-            }),
-        })
+        let (background_route, background_requests) = mpsc::channel(background::QUEUE_DEPTH);
+
+        if !plugins.route_background_fetches(background_route) {
+            debug!("this plugin host already routes its background fetches elsewhere");
+        }
+
+        let shared = Arc::new(Shared {
+            authority,
+            upstream,
+            plugins,
+            app: App::new(settings),
+            surface,
+            upstream_inflate_failed: AtomicBool::new(false),
+            latest_session: Mutex::new(None),
+        });
+
+        tokio::spawn(background::run(Arc::clone(&shared), background_requests));
+
+        Ok(Self { listener, shared })
     }
 
     pub fn local_addr(&self) -> Result<SocketAddr, ProxyError> {

@@ -62,7 +62,10 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   its description.
 - **Effects:** hooks cannot do I/O, so a plugin queues `Effect`s instead and hands them over in
   `take_effects`, which the host calls after every hook: `Effect::Notify(Notice)` shows a desktop
-  notification, `Effect::Save(Value)` replaces the plugin's saved document. At launch the host
+  notification, `Effect::Save(Value)` replaces the plugin's saved document, and
+  `Effect::Fetch(fetches)` runs requests in the background from any hook (a dispatch, a
+  response), handing the results to `on_background_fetched`, which returns dispatches to push to
+  the client (`app.md`). At launch the host
   calls `restore` with the document saved last, after `configure`. The document carries its own
   `version`; a change to its shape bumps it and `restore` upgrades the older shape (or starts
   fresh only when it cannot), per the migration rule.

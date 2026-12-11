@@ -1,6 +1,7 @@
 ---
 paths:
   - crates/vibecord-proxy/src/app/**
+  - crates/vibecord-proxy/src/background.rs
   - crates/vibecord-proxy/src/exchange.rs
   - crates/vibecord-proxy/src/fetch.rs
   - crates/vibecord-proxy/src/gateway.rs
@@ -82,6 +83,15 @@ loading message. A plugin turned off meanwhile answers that it stopped.
   tests sends it to the fake upstream), times out after 20 s and refuses bodies over 8 MiB. A
   failure reaches the plugin as a `FetchError` variant; the underlying error is logged at debug.
 - Responses do not pass the response hooks, and the requests are not seen by request hooks.
+
+Any other hook asks for requests with `Effect::Fetch(fetches)`. The host queues them (64
+deep) to `background::run`, which runs at most 8 per request concurrently and passes the results
+to the plugin's `on_background_fetched`; the dispatches it returns are published to the client
+like a command's. There is no interaction to borrow a session from, so Discord fetches use the
+headers of the last API request Phoenix sent with an `Authorization` header (`Shared::
+latest_session`, recorded by the exchange after the header hooks); before the first one they
+fail with `NoDiscordSession`. There is a single round: a plugin wanting another queues a new
+effect from `on_background_fetched`.
 
 ## The panel (`panel.rs`)
 

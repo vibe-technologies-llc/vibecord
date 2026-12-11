@@ -603,7 +603,7 @@ mod tests {
             .iter()
             .filter_map(|effect| match effect {
                 Effect::Notify(notice) => Some(notice.body.as_str()),
-                Effect::Save(_) => None,
+                Effect::Save(_) | Effect::Fetch(_) => None,
             })
             .collect()
     }
@@ -614,7 +614,7 @@ mod tests {
             .rev()
             .find_map(|effect| match effect {
                 Effect::Save(state) => Some(state.clone()),
-                Effect::Notify(_) => None,
+                Effect::Notify(_) | Effect::Fetch(_) => None,
             })
             .unwrap()
     }

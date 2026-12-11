@@ -24,8 +24,8 @@ use tokio_tungstenite::{
     tungstenite::{Message, handshake::derive_accept_key, protocol::Role},
 };
 use vibecord_plugin_api::{
-    CommandReply, Fetch, Fetched, HookContext, Invocation, MessageCommand, MessageInvocation,
-    Plugin, PluginMeta, PluginSettings,
+    CommandReply, Dispatch, Effect, Fetch, Fetched, GatewayCommand, HookContext, Invocation,
+    MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow,
 };
 use vibecord_proxy::{
     APPLICATION_ID, CertificateAuthority, EtfKeys, GatewayEncoder, HostedPlugin, PluginHost, Proxy,
@@ -304,6 +304,65 @@ impl Plugin for Fetching {
     }
 }
 
+static BACKGROUND: PluginMeta = PluginMeta {
+    id: "background-test",
+    name: "Background Test",
+    description: "Fetches a greeting in the background when the client asks for one.",
+    authors: &[],
+    enabled_by_default: true,
+    settings: &[],
+    message_commands: &[],
+    chat_commands: &[],
+};
+
+#[derive(Default)]
+struct BackgroundFetching {
+    effects: Vec<Effect>,
+}
+
+impl Plugin for BackgroundFetching {
+    fn meta(&self) -> &'static PluginMeta {
+        &BACKGROUND
+    }
+
+    fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    fn wants_command(&self, op: Opcode) -> bool {
+        op == Opcode::PRESENCE_UPDATE
+    }
+
+    fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
+        if command.data["status"] != json!("background") {
+            return SendFlow::Forward;
+        }
+
+        self.effects.push(Effect::Fetch(vec![
+            Fetch::web(http::Method::GET, "https://fetch.example/greeting").tagged("greeting"),
+        ]));
+
+        SendFlow::Drop
+    }
+
+    fn on_background_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        fetched: &[Fetched],
+    ) -> Vec<Dispatch> {
+        let greeting = Fetched::tagged(fetched, "greeting")
+            .and_then(Fetched::response)
+            .and_then(|response| response.json())
+            .unwrap_or_default();
+
+        vec![Dispatch::new(
+            "BACKGROUND_GREETING",
+            None,
+            json!({ "greeting": greeting["greeting"] }),
+        )]
+    }
+}
+
 fn enabled(plugin: Box<dyn Plugin>, overrides: Value) -> HostedPlugin {
     let raw = overrides.as_object().cloned().unwrap_or_default();
 
@@ -350,6 +409,7 @@ async fn start_proxy_to(
             json!({ "platform": "android" }),
         ),
         enabled(Box::new(Fetching), json!({})),
+        enabled(Box::new(BackgroundFetching::default()), json!({})),
         enabled(
             Box::new(vibecord_plugins::OriginalImages::new(&Surface::default())),
             json!({}),
@@ -924,4 +984,31 @@ async fn header_case_is_preserved_both_ways() {
     );
     assert!(request.contains("\r\nuser-agent: test\r\n"), "{request}");
     assert!(response.contains("\r\nX-Mixed-Case: 1\r\n"), "{response}");
+}
+
+#[tokio::test]
+async fn background_fetches_answer_with_dispatches_over_the_gateway() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = start_proxy(&upstream).await;
+
+    let tls = connect_through(proxy, &authority, "gateway.discord.gg").await;
+    let (mut gateway, _) =
+        tokio_tungstenite::client_async("wss://gateway.discord.gg/?encoding=json&v=9", tls)
+            .await
+            .unwrap();
+
+    assert_eq!(next_text(&mut gateway).await["t"], json!("MESSAGE_CREATE"));
+    assert_eq!(next_text(&mut gateway).await["s"], json!(2));
+
+    let presence = json!({ "op": 3, "d": { "status": "background", "since": 0, "activities": [], "afk": false } });
+
+    gateway
+        .send(Message::Text(presence.to_string().into()))
+        .await
+        .unwrap();
+
+    let pushed = next_text(&mut gateway).await;
+
+    assert_eq!(pushed["t"], json!("BACKGROUND_GREETING"));
+    assert_eq!(pushed["d"]["greeting"], json!("hello"));
 }

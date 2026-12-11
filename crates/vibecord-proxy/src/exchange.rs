@@ -166,6 +166,16 @@ impl Connection {
         Ok(response)
     }
 
+    fn remember_session(&self, head: &RequestHead, headers: &HeaderMap) {
+        if !headers.contains_key(header::AUTHORIZATION) {
+            return;
+        }
+
+        if let Some(session) = DiscordSession::from_request(head, headers) {
+            *self.shared.latest_session.lock() = Some(session);
+        }
+    }
+
     async fn exchange(
         &self,
         request: Request<Incoming>,
@@ -185,6 +195,7 @@ impl Connection {
             "request"
         );
         plugins.request_headers(&head, &mut parts.headers);
+        self.remember_session(&head, &parts.headers);
 
         let body = if App::is_interaction(&head) {
             let bytes = Limited::new(body, BODY_LIMIT)

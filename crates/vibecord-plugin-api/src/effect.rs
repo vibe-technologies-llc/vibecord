@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+use crate::Fetch;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     pub title: String,
@@ -19,4 +21,5 @@ impl Notice {
 pub enum Effect {
     Notify(Notice),
     Save(Value),
+    Fetch(Vec<Fetch>),
 }

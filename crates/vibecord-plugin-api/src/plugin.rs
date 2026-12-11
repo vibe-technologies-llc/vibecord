@@ -147,5 +147,13 @@ pub trait Plugin: Send + 'static {
         CommandReply::default()
     }
 
+    fn on_background_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        _fetched: &[Fetched],
+    ) -> Vec<Dispatch> {
+        Vec::new()
+    }
+
     fn on_open_link(&mut self, _context: HookContext<'_>, _link: &mut String) {}
 }

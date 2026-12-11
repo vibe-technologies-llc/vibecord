@@ -178,6 +178,12 @@ pub fn start(directory: PathBuf) -> Arc<EffectQueue> {
                         }
                     }
                     Effect::Notify(notice) => notifier.show(plugin, &notice).await,
+                    Effect::Fetch(_) => {
+                        debug!(
+                            plugin,
+                            "background fetches belong to the proxy; dropping them"
+                        );
+                    }
                 }
             }
         }

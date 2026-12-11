@@ -328,7 +328,7 @@ mod tests {
             .rev()
             .find_map(|effect| match effect {
                 Effect::Save(document) => Some(document),
-                Effect::Notify(_) => None,
+                Effect::Notify(_) | Effect::Fetch(_) => None,
             })
             .unwrap();
         let mut relaunched = MessageTags::default();

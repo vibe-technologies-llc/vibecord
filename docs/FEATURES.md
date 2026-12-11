@@ -36,8 +36,8 @@
   Find the guild rail's render from its anchors (the Home button's translation key and the
   `guilds` sidebar source paths, `phoenix-hook-dev` skill), add a native button drawn the way
   the rail draws its own entries, and send the click over the control socket as a
-  plugin-addressed request that runs Read All's `ack-bulk` the way `/read-all` does (needs
-  fetches outside a command, `.claude/rules/app.md`). The button shows only while Read All is
+  plugin-addressed request that runs Read All's `ack-bulk` the way `/read-all` does, through a
+  background fetch (`Effect::Fetch`, `.claude/rules/app.md`). The button shows only while Read All is
   on. **Done when** clicking the button clears every unread badge, the badges stay clear after
   a relaunch, and `vibecord hooks` shows the hook on.
 - [M] **Open the GIF picker on favourites.** After Equicord's BetterGifPicker. Phoenix's
@@ -111,8 +111,8 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   as text and attachment names (`/message-log`, `.claude/rules/builtin-plugins.md`), but not
   their images. Find out first whether the CDN still serves an attachment just after its message
   is deleted. If it does, a `/message-log` entry can link it and Media Links-style fetches show
-  it; if not, images are saved when they arrive, behind a size cap, which needs fetches from
-  `on_dispatch` (only command hooks can ask for them today, `.claude/rules/app.md`) and a file
+  it; if not, images are saved when they arrive, behind a size cap, which can use background
+  fetches from `on_dispatch` (`Effect::Fetch`, `.claude/rules/app.md`) but needs a file
   per image beside the plugin's saved document rather than inside it. **Done when** a message
   with an image deleted before a relaunch is listed after it with its image.
 
