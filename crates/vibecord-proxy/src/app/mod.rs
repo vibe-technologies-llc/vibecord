@@ -14,8 +14,8 @@ use tokio::sync::broadcast;
 use tracing::warn;
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Dispatch, Fetch,
-    Fetched, Invocation, MessageCommand, MessageInvocation, PluginMeta, RequestHead, Session,
-    SettingKind, SettingValue, Snowflake, Timestamp,
+    Fetched, GatewayCommand, Invocation, MessageCommand, MessageInvocation, PluginMeta,
+    RequestHead, Session, SettingKind, SettingValue, Snowflake, Timestamp,
 };
 
 use self::panel::{Action, Modal, Panel};
@@ -57,6 +57,7 @@ const INTERACTIONS_ROUTE: &[&str] = &["interactions"];
 pub struct App {
     store: Box<dyn SettingsStore>,
     feed: broadcast::Sender<Vec<Dispatch>>,
+    upstream: broadcast::Sender<GatewayCommand>,
     minted: AtomicU64,
 }
 
@@ -65,12 +66,23 @@ impl App {
         Self {
             store,
             feed: broadcast::channel(FEED_CAPACITY).0,
+            upstream: broadcast::channel(FEED_CAPACITY).0,
             minted: AtomicU64::new(0),
         }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Vec<Dispatch>> {
         self.feed.subscribe()
+    }
+
+    pub fn subscribe_upstream(&self) -> broadcast::Receiver<GatewayCommand> {
+        self.upstream.subscribe()
+    }
+
+    pub fn send_upstream(&self, command: GatewayCommand) {
+        if self.upstream.send(command).is_err() {
+            warn!("no gateway connection is open to send a plugin's command to Discord");
+        }
     }
 
     pub fn publish(&self, events: Vec<Dispatch>) {

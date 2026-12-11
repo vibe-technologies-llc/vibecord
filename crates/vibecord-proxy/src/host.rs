@@ -62,9 +62,19 @@ impl EffectSink for NoEffects {
     }
 }
 
-pub type BackgroundFetch = (&'static str, Vec<Fetch>);
+#[derive(Debug)]
+pub enum BackgroundWork {
+    Fetch {
+        plugin: &'static str,
+        fetches: Vec<Fetch>,
+    },
+    Gateway {
+        plugin: &'static str,
+        command: GatewayCommand,
+    },
+}
 
-type BackgroundRoute = Arc<std::sync::OnceLock<mpsc::Sender<BackgroundFetch>>>;
+type BackgroundRoute = Arc<std::sync::OnceLock<mpsc::Sender<BackgroundWork>>>;
 
 struct Slot {
     sink: Arc<dyn EffectSink>,
@@ -90,17 +100,17 @@ impl Slot {
         }
     }
 
-    fn fetch_in_background(&self, fetches: Vec<Fetch>) {
+    fn to_background(&self, work: BackgroundWork) {
         let Some(route) = self.background.get() else {
             debug!(
                 plugin = self.meta.id,
-                "no background fetcher; dropping a plugin's fetches"
+                "no background route; dropping a plugin's fetches or gateway command"
             );
             return;
         };
 
-        if let Err(error) = route.try_send((self.meta.id, fetches)) {
-            warn!(plugin = self.meta.id, %error, "the background fetch queue is full or closed; dropping a plugin's fetches");
+        if let Err(error) = route.try_send(work) {
+            warn!(plugin = self.meta.id, %error, "the background queue is full or closed; dropping a plugin's fetches or gateway command");
         }
     }
 
@@ -127,7 +137,14 @@ impl Slot {
             Ok((value, effects)) => {
                 for effect in effects {
                     match effect {
-                        Effect::Fetch(fetches) => self.fetch_in_background(fetches),
+                        Effect::Fetch(fetches) => self.to_background(BackgroundWork::Fetch {
+                            plugin: self.meta.id,
+                            fetches,
+                        }),
+                        Effect::Gateway(command) => self.to_background(BackgroundWork::Gateway {
+                            plugin: self.meta.id,
+                            command,
+                        }),
                         other => self.sink.emit(self.meta, other),
                     }
                 }
@@ -331,7 +348,7 @@ impl PluginHost {
         })
     }
 
-    pub fn route_background_fetches(&self, route: mpsc::Sender<BackgroundFetch>) -> bool {
+    pub fn route_background_work(&self, route: mpsc::Sender<BackgroundWork>) -> bool {
         self.background.set(route).is_ok()
     }
 

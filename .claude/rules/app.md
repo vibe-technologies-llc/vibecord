@@ -91,7 +91,9 @@ like a command's. There is no interaction to borrow a session from, so Discord f
 headers of the last API request Phoenix sent with an `Authorization` header (`Shared::
 latest_session`, recorded by the exchange after the header hooks); before the first one they
 fail with `NoDiscordSession`. There is a single round: a plugin wanting another queues a new
-effect from `on_background_fetched`.
+effect from `on_background_fetched`. `Effect::Gateway(command)` takes the same queue and is
+sent upstream by every open bridge (`proxy-gateway.md`); with none open it is dropped with a
+warning.
 
 ## The panel (`panel.rs`)
 

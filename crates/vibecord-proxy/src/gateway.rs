@@ -11,7 +11,7 @@ use tokio_tungstenite::{
     tungstenite::{Message, protocol::Role},
 };
 use tracing::{debug, warn};
-use vibecord_plugin_api::{Dispatch, Opcode};
+use vibecord_plugin_api::{Dispatch, GatewayCommand, Opcode};
 use vibecord_surface::{Surface, TransportCompression};
 
 use crate::{
@@ -228,19 +228,95 @@ where
     Ok(())
 }
 
-async fn next_injection(feed: &mut Receiver<Vec<Dispatch>>) -> Option<Vec<Dispatch>> {
+async fn next_from<T: Clone>(feed: &mut Receiver<T>) -> Option<T> {
     loop {
         match feed.recv().await {
-            Ok(events) => return Some(events),
+            Ok(item) => return Some(item),
             Err(RecvError::Lagged(skipped)) => {
                 warn!(
                     skipped,
-                    "dropped vibecord replies the client was too slow to take"
+                    "dropped vibecord replies or plugin commands the bridge was too slow to take"
                 );
             }
             Err(RecvError::Closed) => return None,
         }
     }
+}
+
+fn opens_session(op: Option<u64>) -> bool {
+    op.is_some_and(|op| op == u64::from(Opcode::IDENTIFY.0) || op == u64::from(Opcode::RESUME.0))
+}
+
+fn op_of(frame: &Value) -> Option<u64> {
+    frame.get("op").and_then(Value::as_u64)
+}
+
+fn client_opens_session(message: &Message, encoding: GatewayEncoding) -> bool {
+    match (message, encoding) {
+        (Message::Text(text), _) => {
+            opens_session(json_frame(text.as_str()).as_ref().and_then(op_of))
+        }
+        (Message::Binary(bytes), GatewayEncoding::Etf) => {
+            opens_session(decode_etf(bytes).ok().and_then(|(frame, _)| op_of(&frame)))
+        }
+        _ => false,
+    }
+}
+
+async fn forward_outbound<U>(
+    server: &mut WebSocketStream<U>,
+    shared: &Shared,
+    message: Message,
+    encoding: GatewayEncoding,
+) -> Result<(), ProxyError>
+where
+    U: AsyncRead + AsyncWrite + Unpin,
+{
+    match message {
+        Message::Text(text) => match shared.plugins.outbound(text.as_str()) {
+            Outbound::Unchanged => server.send(Message::Text(text)).await?,
+            Outbound::Rewritten(text) => server.send(Message::text(text)).await?,
+            Outbound::Drop => {}
+        },
+        Message::Binary(bytes) if encoding == GatewayEncoding::Etf => {
+            if let Some(message) = outbound_etf(shared, &bytes) {
+                server.send(message).await?;
+            }
+        }
+        other => server.send(other).await?,
+    }
+
+    Ok(())
+}
+
+async fn send_command<U>(
+    server: &mut WebSocketStream<U>,
+    shared: &Shared,
+    command: GatewayCommand,
+    encoding: GatewayEncoding,
+    etf_keys: EtfKeys,
+) -> Result<(), ProxyError>
+where
+    U: AsyncRead + AsyncWrite + Unpin,
+{
+    let text = json!({ "op": command.op.0, "d": command.data }).to_string();
+    let text = match shared.plugins.outbound(&text) {
+        Outbound::Unchanged => text,
+        Outbound::Rewritten(rewritten) => rewritten,
+        Outbound::Drop => return Ok(()),
+    };
+
+    let message = match encoding {
+        GatewayEncoding::Json => Message::text(text),
+        GatewayEncoding::Etf => match json_frame(&text) {
+            Some(frame) => Message::binary(encode_etf(&frame, etf_keys)),
+            None => return Ok(()),
+        },
+    };
+
+    server.send(message).await?;
+
+    Ok(())
 }
 
 pub async fn bridge<D, U>(
@@ -262,11 +338,16 @@ where
     let mut wire_bytes = 0_usize;
     let mut payload_bytes = 0_usize;
     let mut feed = shared.app.subscribe();
+    let mut commands = shared.app.subscribe_upstream();
+    let mut identified = false;
     let mut etf_keys = EtfKeys::Atom;
 
     loop {
         tokio::select! {
-            Some(events) = next_injection(&mut feed) => {
+            Some(command) = next_from(&mut commands), if identified => {
+                send_command(&mut server, &shared, command, encoding, etf_keys).await?;
+            },
+            Some(events) = next_from(&mut feed) => {
                 let keys = (encoding == GatewayEncoding::Etf).then_some(etf_keys);
 
                 inject(&mut client, &mut encoder, &shared, events, keys).await?;
@@ -329,17 +410,13 @@ where
             frame = client.next() => match frame {
                 None => break,
                 Some(frame) => match frame? {
-                    Message::Text(text) => match shared.plugins.outbound(text.as_str()) {
-                        Outbound::Unchanged => server.send(Message::Text(text)).await?,
-                        Outbound::Rewritten(text) => server.send(Message::text(text)).await?,
-                        Outbound::Drop => {}
-                    },
-                    Message::Binary(bytes) if encoding == GatewayEncoding::Etf => {
-                        if let Some(message) = outbound_etf(&shared, &bytes) {
-                            server.send(message).await?;
-                        }
+                    message if !identified && client_opens_session(&message, encoding) => {
+                        identified = true;
+                        forward_outbound(&mut server, &shared, message, encoding).await?;
                     }
-                    Message::Binary(bytes) => server.send(Message::Binary(bytes)).await?,
+                    message @ (Message::Text(_) | Message::Binary(_)) => {
+                        forward_outbound(&mut server, &shared, message, encoding).await?;
+                    }
                     Message::Close(close) => {
                         debug!(?close, "client closed the gateway connection");
                         let _ = server.send(Message::Close(close)).await;

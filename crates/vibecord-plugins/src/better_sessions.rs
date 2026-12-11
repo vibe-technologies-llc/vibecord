@@ -365,7 +365,7 @@ mod tests {
             .iter()
             .filter_map(|effect| match effect {
                 Effect::Notify(notice) => Some(notice.body.as_str()),
-                Effect::Save(_) | Effect::Fetch(_) => None,
+                Effect::Save(_) | Effect::Fetch(_) | Effect::Gateway(_) => None,
             })
             .collect()
     }

@@ -37,7 +37,7 @@ pub use self::{
     etf::{EtfError, EtfKeys, decode_etf, encode_etf},
     gateway::{GatewayEncoding, GatewayPlan, PassthroughReason},
     host::{
-        BackgroundFetch, ControlError, EffectSink, HostedPlugin, Inbound, NoEffects, Outbound,
+        BackgroundWork, ControlError, EffectSink, HostedPlugin, Inbound, NoEffects, Outbound,
         PluginHost, PluginState,
     },
     upstream::{Resolver, Upstream},
@@ -73,8 +73,8 @@ impl Proxy {
 
         let (background_route, background_requests) = mpsc::channel(background::QUEUE_DEPTH);
 
-        if !plugins.route_background_fetches(background_route) {
-            debug!("this plugin host already routes its background fetches elsewhere");
+        if !plugins.route_background_work(background_route) {
+            debug!("this plugin host already routes its background work elsewhere");
         }
 
         let shared = Arc::new(Shared {

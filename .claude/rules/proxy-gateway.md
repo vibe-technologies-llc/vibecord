@@ -48,3 +48,10 @@ string; Phoenix speaks JSON, so no client has been seen relying on either.
 Frames go through `PluginHost::inbound` and `outbound` (`plugin-host.md`) one by one, so a
 replacement or dropped event never reorders the rest. Between them the bridge writes the
 dispatches the vibecord application publishes (`app.md`), with the last real sequence number.
+
+Upstream, every bridge also subscribes to the application's command feed
+(`App::send_upstream`, fed by plugins' `Effect::Gateway`) and sends each command as
+`{"op", "d"}` through `outbound`, so other plugins rewrite it as they would the client's own
+(an ETF bridge encodes it with the key style last seen upstream). It does so only once the
+client has sent its IDENTIFY or RESUME on that connection; commands arriving earlier wait in
+the feed, so nothing reaches Discord before the session is open.

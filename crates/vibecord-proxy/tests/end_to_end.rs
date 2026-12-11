@@ -157,16 +157,21 @@ async fn upstream_service(
                 gateway.send(frame(payload)).await.unwrap();
             }
 
-            let identify = match gateway.next().await {
-                Some(Ok(Message::Text(text))) => serde_json::from_str(text.as_str()).ok(),
-                Some(Ok(Message::Binary(bytes))) => decode_etf(&bytes).ok().map(|(value, _)| value),
-                _ => None,
-            };
+            let mut sequence = 3;
 
-            if let Some(identify) = identify {
-                let echo = json!({ "op": 0, "t": "ECHO", "s": 3, "d": identify });
+            while let Some(Ok(message)) = gateway.next().await {
+                let received = match message {
+                    Message::Text(text) => serde_json::from_str(text.as_str()).ok(),
+                    Message::Binary(bytes) => decode_etf(&bytes).ok().map(|(value, _)| value),
+                    _ => None,
+                };
 
-                gateway.send(frame(echo)).await.unwrap();
+                if let Some(received) = received {
+                    let echo = json!({ "op": 0, "t": "ECHO", "s": sequence, "d": received });
+
+                    sequence += 1;
+                    gateway.send(frame(echo)).await.unwrap();
+                }
             }
         });
 
@@ -354,6 +359,11 @@ impl Plugin for BackgroundFetching {
             .and_then(Fetched::response)
             .and_then(|response| response.json())
             .unwrap_or_default();
+
+        self.effects.push(Effect::Gateway(GatewayCommand {
+            op: Opcode::PRESENCE_UPDATE,
+            data: json!({ "status": "injected", "since": 0, "activities": [], "afk": false }),
+        }));
 
         vec![Dispatch::new(
             "BACKGROUND_GREETING",
@@ -987,7 +997,7 @@ async fn header_case_is_preserved_both_ways() {
 }
 
 #[tokio::test]
-async fn background_fetches_answer_with_dispatches_over_the_gateway() {
+async fn background_fetches_answer_with_dispatches_and_commands_over_the_gateway() {
     let upstream = fake_discord().await;
     let (proxy, authority) = start_proxy(&upstream).await;
 
@@ -1000,6 +1010,15 @@ async fn background_fetches_answer_with_dispatches_over_the_gateway() {
     assert_eq!(next_text(&mut gateway).await["t"], json!("MESSAGE_CREATE"));
     assert_eq!(next_text(&mut gateway).await["s"], json!(2));
 
+    let identify = json!({ "op": 2, "d": { "token": "t", "properties": {} } });
+
+    gateway
+        .send(Message::Text(identify.to_string().into()))
+        .await
+        .unwrap();
+
+    assert_eq!(next_text(&mut gateway).await["t"], json!("ECHO"));
+
     let presence = json!({ "op": 3, "d": { "status": "background", "since": 0, "activities": [], "afk": false } });
 
     gateway
@@ -1008,7 +1027,11 @@ async fn background_fetches_answer_with_dispatches_over_the_gateway() {
         .unwrap();
 
     let pushed = next_text(&mut gateway).await;
+    let echoed = next_text(&mut gateway).await;
 
     assert_eq!(pushed["t"], json!("BACKGROUND_GREETING"));
     assert_eq!(pushed["d"]["greeting"], json!("hello"));
+    assert_eq!(echoed["t"], json!("ECHO"));
+    assert_eq!(echoed["d"]["op"], json!(3));
+    assert_eq!(echoed["d"]["d"]["status"], json!("injected"));
 }

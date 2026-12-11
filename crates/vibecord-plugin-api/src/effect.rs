@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::Fetch;
+use crate::{Fetch, GatewayCommand};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
@@ -22,4 +22,5 @@ pub enum Effect {
     Notify(Notice),
     Save(Value),
     Fetch(Vec<Fetch>),
+    Gateway(GatewayCommand),
 }
