@@ -322,7 +322,17 @@ UI checks happen in the user's test server only (never in their DMs).
   and click it with Always Trust off, then on (the switch on the vibecord page takes effect
   within two seconds). **Done when** the warning shows with the plugin off and the link opens
   straight away with it on; if the warning still shows, find what else `getOnClick`
-  (`ops-chat/src/masked_links.rs`) consults and record it in `inject.md`.
+  (`ops-chat/src/masked_links.rs`) consults and record it in `inject.md`. With `domain` off,
+  the warning shows again while the plugin is on.
+
+- [S] **Always Trust on a real download link.** The `download-trust` hook installs on
+  2.0.101321 at the suspicious download check (`0x16c826a0`, `vibecord hooks` shows it on and
+  Phoenix boots with it), but no flagged link has been opened with it in place. In the test
+  channel, post `https://example.org/setup.exe` and click it with Always Trust off, then on,
+  then on with `file` off. **Done when** the potentially dangerous download warning shows with
+  the plugin off or `file` off, and the link goes straight to the browser with both on; if it
+  still shows, find which caller of the check (`0xfd61259`, `0xfd61a15`, `0x11e988bd` in
+  2.0.101321) decides on its own and record it in `inject.md`.
 
 - [S] **Replace Google Search on the real menu.** The link shape and the `open-link` path are
   read from the binary and tested on strings, but **Search with Google** has not been clicked

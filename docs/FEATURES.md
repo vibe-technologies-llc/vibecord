@@ -71,11 +71,6 @@
   take the confirm path directly while the plugin is on. **Done when** a message pins without
   a prompt with the plugin on, the prompt is back with it off, and `vibecord hooks` shows the
   hook on.
-- [S] **Always Trust's download warning.** Vencord's AlwaysTrust also skips the suspicious
-  file warning, which Phoenix has as `link_warnings::SuspiciousDownloadDialog`. Find the
-  decision to show it and give Always Trust `links` and `files` settings (both on by default,
-  so configs without them keep today's behaviour). **Done when** a download Phoenix flags
-  opens without the dialog while `files` is on.
 - [L] **GPUI theming and message decorations.** The vibecord page shows a hook can run inside
   a render path and build native elements (`hooks/settings_view.rs`). Draw decorations the wire
   cannot express and read Discord's design tokens, confirming each struct layout live before

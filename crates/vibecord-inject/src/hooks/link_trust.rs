@@ -19,6 +19,7 @@ const CALL_LEN: usize = 5;
 const SEARCH_RADIUS: usize = 0x10000;
 const GETTER_LEA_WITHIN: usize = 0x20;
 const ALWAYS_TRUST: &str = "always-trust";
+const DOMAIN_SETTING: &str = "domain";
 
 static TRUST_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
@@ -73,7 +74,7 @@ pub fn trust_check(image: &MainImage) -> Located {
 }
 
 fn trusts_everything() -> bool {
-    catch_unwind(|| plugin_switches::is_on(ALWAYS_TRUST)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_switched_on(ALWAYS_TRUST, DOMAIN_SETTING)).unwrap_or(false)
 }
 
 extern "C" fn trust_detour(store: *const c_void, url: *const u8, len: usize) -> bool {

@@ -268,10 +268,11 @@ until the original returns, which is enough because the opener copies what it sp
 
 ## Plugin switches in hooks (`hooks/plugin_switches.rs`)
 
-A hook that acts only while a plugin is on (a plugin with no wire hooks, such as Always Trust)
-asks `plugin_switches::is_on(id)`, which never blocks: it answers from the last list of
-running plugins (on and not faulted) and, when that is older than two seconds, refreshes it on
-a background thread through the control socket. The settings page feeds it too: every listing
+A hook that acts only while a plugin and one of its `bool` settings are on (a plugin with no
+wire hooks, such as Always Trust) asks `plugin_switches::is_switched_on(id, key)`, which never
+blocks: it answers from the last list of running plugins (on and not faulted) with the `bool`
+settings each has on and, when that is older than two seconds, refreshes it on a background
+thread through the control socket. The settings page feeds it too: every listing
 it fetches and every plugin its switches change, so a click on the page applies at once. Before
 the first answer arrives, every plugin counts as off, and a failed refresh keeps the last list.
 
@@ -286,8 +287,24 @@ within its first 0x20 bytes, then the one function near it with the prologue
 `41 56 53 48 83 ec ? 48 89 d3 49 89 f6 48 89 fe 48 8d 7c 24 ? e8` whose call goes to that
 getter (one match in the whole 2.0.101321 binary, `0x14b8ce7e`). The sibling `0x14b8cc68` checks
 non-web schemes against another list and is left alone. The check is pure (it reads the list,
-looks the host up and drops both), so while Always Trust is on the detour returns `true`
-without calling it; otherwise it calls the original. The RPC link handler asks the same check.
+looks the host up and drops both), so while Always Trust and its `domain` setting are on the
+detour returns `true` without calling it; otherwise it calls the original. The RPC link handler
+asks the same check.
+
+## Trusting every download (`hooks/download_trust.rs`)
+
+Phoenix decides whether a link gets `link_warnings::SuspiciousDownloadDialog` in one function of
+`markup/src/suspicious_download.rs`, `(out, url, len) -> out`: it parses the URL, lets GitHub's
+`/releases/download/`, `/archive/refs/`, `/raw/` and `/user-attachments/` paths through, and
+checks the file's extension against its list (`7z`, `rar`, `cab`, `iso`, `lnk`, `scr`, `hta` and
+more). Every path that finds nothing writes `usize::MAX` into the first word of `out`
+(`mov qword ptr [rbx], -1`); a flagged link gets the extension there instead. `download-trust`
+finds it from its one panic `Location`, the data word pair `{ptr, len}` whose string ends with
+`crates/markup/src/suspicious_download.rs`. It walks back from the `lea` of that `Location` to the
+prologue `push rbp … push rbx; sub rsp, imm32; mov rcx, rdx; mov rdx, rsi; mov rbx, rdi` and takes
+it only when the code between holds that `-1` write (`0x16c826a0` in 2.0.101321, called from
+three sites). While Always Trust and its `file` setting are on, the detour writes `usize::MAX`
+itself and returns `out` without calling the check; otherwise it calls the original.
 
 ## What a real hook attaches to
 

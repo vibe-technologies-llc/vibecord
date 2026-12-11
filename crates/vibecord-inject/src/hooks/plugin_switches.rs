@@ -5,15 +5,22 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use serde_json::Value;
 use tracing::warn;
-use vibecord_control::{Client, PluginView};
+use vibecord_control::{Client, PluginView, SettingKindView};
 
 const FRESH_FOR: Duration = Duration::from_secs(2);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 const REFRESH_THREAD: &str = "vibecord-switches";
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Running {
+    id: String,
+    switched_on: Vec<String>,
+}
+
 struct Known {
-    on: Vec<String>,
+    on: Vec<Running>,
     fetched: Instant,
 }
 
@@ -24,20 +31,33 @@ fn running(plugin: &PluginView) -> bool {
     plugin.enabled && !plugin.faulted
 }
 
-fn running_ids(plugins: &[PluginView]) -> Vec<String> {
+fn summarise(plugin: &PluginView) -> Running {
+    let switched_on = plugin
+        .settings
+        .iter()
+        .filter(|setting| {
+            setting.kind == SettingKindView::Bool && setting.value == Value::Bool(true)
+        })
+        .map(|setting| setting.key.clone())
+        .collect();
+
+    Running {
+        id: plugin.id.clone(),
+        switched_on,
+    }
+}
+
+fn running_plugins(plugins: &[PluginView]) -> Vec<Running> {
     plugins
         .iter()
         .filter(|plugin| running(plugin))
-        .map(|plugin| plugin.id.clone())
+        .map(summarise)
         .collect()
 }
 
-pub fn is_on(plugin: &str) -> bool {
-    let (on, stale) = match KNOWN.lock().as_ref() {
-        Some(known) => (
-            known.on.iter().any(|id| id == plugin),
-            known.fetched.elapsed() >= FRESH_FOR,
-        ),
+fn ask(question: impl FnOnce(&[Running]) -> bool) -> bool {
+    let (answer, stale) = match KNOWN.lock().as_ref() {
+        Some(known) => (question(&known.on), known.fetched.elapsed() >= FRESH_FOR),
         None => (false, true),
     };
 
@@ -45,12 +65,20 @@ pub fn is_on(plugin: &str) -> bool {
         refresh_in_background();
     }
 
-    on
+    answer
+}
+
+pub fn is_switched_on(plugin: &str, setting: &str) -> bool {
+    ask(|on| {
+        on.iter().any(|running| {
+            running.id == plugin && running.switched_on.iter().any(|key| key == setting)
+        })
+    })
 }
 
 pub fn learn(plugins: &[PluginView]) {
     *KNOWN.lock() = Some(Known {
-        on: running_ids(plugins),
+        on: running_plugins(plugins),
         fetched: Instant::now(),
     });
 }
@@ -62,9 +90,9 @@ pub fn learn_one(plugin: &PluginView) {
         return;
     };
 
-    known.on.retain(|id| *id != plugin.id);
+    known.on.retain(|running| running.id != plugin.id);
     if running(plugin) {
-        known.on.push(plugin.id.clone());
+        known.on.push(summarise(plugin));
     }
 }
 
@@ -105,6 +133,9 @@ fn refresh() {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+    use vibecord_control::SettingView;
+
     use super::*;
 
     fn plugin(id: &str, enabled: bool, faulted: bool) -> PluginView {
@@ -118,6 +149,15 @@ mod tests {
         }
     }
 
+    fn setting(key: &str, kind: SettingKindView, value: Value) -> SettingView {
+        SettingView {
+            key: key.into(),
+            description: String::new(),
+            kind,
+            value,
+        }
+    }
+
     #[test]
     fn only_plugins_that_are_on_and_did_not_fault_count() {
         let plugins = [
@@ -126,6 +166,26 @@ mod tests {
             plugin("message-logger", true, true),
         ];
 
-        assert_eq!(running_ids(&plugins), ["always-trust"]);
+        let ids: Vec<String> = running_plugins(&plugins)
+            .into_iter()
+            .map(|running| running.id)
+            .collect();
+
+        assert_eq!(ids, ["always-trust"]);
+    }
+
+    #[test]
+    fn only_boolean_settings_that_are_on_are_kept() {
+        let mut always_trust = plugin("always-trust", true, false);
+
+        always_trust.settings = vec![
+            setting("domain", SettingKindView::Bool, json!(true)),
+            setting("file", SettingKindView::Bool, json!(false)),
+            setting("note", SettingKindView::Text, json!("true")),
+        ];
+
+        let running = summarise(&always_trust);
+
+        assert_eq!(running.switched_on, ["domain"]);
     }
 }

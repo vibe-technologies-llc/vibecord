@@ -1,3 +1,4 @@
+mod download_trust;
 mod flex_style;
 mod link_trust;
 mod open_link;
@@ -21,5 +22,6 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(open_link::OpenLink),
         Box::new(page_links::PageLinks),
         Box::new(link_trust::LinkTrust),
+        Box::new(download_trust::DownloadTrust),
     ]
 }
