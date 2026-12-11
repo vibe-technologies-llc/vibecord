@@ -34,6 +34,19 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   (`app.md`). `on_message_command` gets a `MessageInvocation` with the target message as
   Discord has it (`None` once deleted) and returns a `CommandReply`: ephemeral markdown, plus
   dispatches to push to the client (MessageLogger's **Remove Deleted** sends `MESSAGE_DELETE`).
+- **Slash commands:** `PluginMeta::chat_commands` lists `ChatCommand`s with their `ChatOption`s
+  (`Text`, `Integer`, `Bool`, `Choice`); names follow Discord's rules (lowercase, digits, `-`,
+  `_`, at most 32) and must not collide with each other or `vibecord`, which a `lib.rs` test
+  checks. `on_chat_command` gets a `ChatInvocation` and reads options with `text`, `integer`
+  and `bool`.
+- **Requests of its own:** since hooks cannot do I/O, a command hook that needs the network
+  returns `CommandReply::fetching(vec![Fetch::discord(..) | Fetch::web(..)])`, each `tagged` so
+  the result can be found again. The client shows the command as thinking; `on_fetched` then
+  gets the same `Invocation` and the `Fetched` results (`Fetched::tagged`, `response()`,
+  `FetchResponse::json`/`text`) and returns the answer, or more fetches (`app.md` has the
+  limits). Discord fetches carry the user's session; web fetches carry nothing of it, so a
+  plugin that sends message text to a third party is off by default and names the service in
+  its description.
 - **Time:** `HookContext::now` is the moment the host called the hook; tests use
   `testing::NOW`. `Timestamp::markdown` renders Discord's `<t:…>` markup, which the client shows
   in the user's own time zone.

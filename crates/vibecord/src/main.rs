@@ -108,6 +108,10 @@ fn list_plugins(paths: &Paths) -> Result<(), config::ConfigError> {
         for command in meta.message_commands {
             println!("      Apps ▸ {}: {}", command.name, command.description);
         }
+
+        for command in meta.chat_commands {
+            println!("      /{}: {}", command.name, command.description);
+        }
     }
 
     println!(

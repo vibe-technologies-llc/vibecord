@@ -17,6 +17,7 @@ static META: PluginMeta = PluginMeta {
     authors: &["vibecord"],
     enabled_by_default: true,
     message_commands: &[],
+    chat_commands: &[],
     settings: &[SettingSpec {
         key: "fields",
         description: "Comma-separated property names that flag client mods; each is forced to false wherever it appears.",

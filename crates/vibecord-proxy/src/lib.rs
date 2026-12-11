@@ -5,6 +5,7 @@ mod control;
 mod crypto;
 mod error;
 mod exchange;
+mod fetch;
 mod gateway;
 mod host;
 mod signing;
@@ -22,8 +23,8 @@ use vibecord_surface::Surface;
 
 pub use self::{
     app::{
-        APPLICATION_ID, App, Interaction, SessionOnlySettings, SettingsChange, SettingsStore,
-        StoreError,
+        APPLICATION_ID, Answer, App, Interaction, Pending, SessionOnlySettings, SettingsChange,
+        SettingsStore, StoreError,
     },
     authority::{AuthorityError, CertificateAuthority},
     codec::{GatewayEncoder, ZlibInflater},

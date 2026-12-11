@@ -95,14 +95,6 @@
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.
 
-- [M] **Requests a plugin makes itself.** Plugins can only rewrite or answer the traffic that
-  passes them; several entries below need to fetch something of their own (a CDN file, a
-  translation, an `ack-bulk`). Give the plugin API a way to ask the proxy for an outbound
-  request and get the result back asynchronously, with interactions answered as deferred until
-  it arrives, requests to Discord sent with the session's own headers, and anything else sent
-  without them. Plugins declare only message commands today; add chat-input commands to
-  `PluginMeta` here too. **Done when** a test plugin's message command answers from a
-  fake-upstream fetch in `tests/end_to_end.rs`.
 - [S] **Hide quests.** After Equicord's Questify. Phoenix carries the quest UI (`/quests`
   routes, orbs, account-panel and member-list promos). From a `VIBECORD_LOG` run, list the quest
   routes it calls, answer them locally with empty results, and record them in
@@ -116,30 +108,30 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   and compare it with each READY. **Done when** a removal made from another client while
   Phoenix runs, and one made while it is closed, each produce a notification naming who or
   what.
-- [M: blocked Requests a plugin makes itself] **Keep MessageLogger's log across launches.**
-  After Equicord's MessageLoggerEnhanced. Save deleted and edited messages to a versioned store
-  in the data directory, with the images of deleted messages, and list a channel's log from a
-  slash command. Find out first whether the CDN still serves an attachment just after its
-  message is deleted; if it does not, images are saved when they arrive, behind a size cap.
-  **Done when** a message deleted before a relaunch is still listed after it, with its image.
-- [M: blocked Requests a plugin makes itself] **Mark everything read.** After Equicord's
-  ReadAllNotificationsButton. A slash command builds `POST read-states/ack-bulk` (Phoenix uses
-  the route) from the read states in READY and each channel's last message id. **Done when**
-  running it clears every unread badge and the badges stay clear after a relaunch.
-- [M: blocked Requests a plugin makes itself] **Translate.** After Equicord's Translate. An
-  **Apps ▸ Translate** command answers with the message translated into the chosen language.
-  The text goes to a third-party service, so the plugin is off by default and its description
-  names the service. **Done when** a message in another language comes back translated in the
-  client.
+- [M] **Keep MessageLogger's log across launches.** After Equicord's MessageLoggerEnhanced. Save
+  deleted and edited messages to a versioned store in the data directory, with the images of
+  deleted messages, and list a channel's log from a slash command. Find out first whether the
+  CDN still serves an attachment just after its message is deleted; if it does not, images are
+  saved when they arrive, behind a size cap; that needs fetches from `on_dispatch`, which only
+  command hooks can ask for today (`.claude/rules/app.md`). **Done when** a message deleted before a relaunch
+  is still listed after it, with its image.
+- [M] **Mark everything read.** After Equicord's ReadAllNotificationsButton. A slash command
+  builds `POST read-states/ack-bulk` (Phoenix uses the route) from the read states in READY and
+  each channel's last message id. **Done when** running it clears every unread badge and the
+  badges stay clear after a relaunch.
+- [M] **Translate.** After Equicord's Translate. An **Apps ▸ Translate** command answers with
+  the message translated into the chosen language. The text goes to a third-party service, so
+  the plugin is off by default and its description names the service. **Done when** a message in
+  another language comes back translated in the client.
 - [S] **Convert units.** After Equicord's UnitConverter. An **Apps ▸ Convert Units** command
   finds lengths, weights, temperatures and volumes in a message and answers with them in the
   user's system (metric or imperial). The parser is pure and unit-tested. **Done when** a
   message with imperial units comes back converted in the client.
-- [M: blocked Requests a plugin makes itself] **Media links and file contents.** After
-  Equicord's CopyStickerLinks, VoiceDownload and CopyFileContents. An **Apps ▸ Media** command
-  answers with the direct CDN links of a message's attachments, stickers and voice message, and
-  the contents of small text attachments in code blocks. **Done when** each kind of media in a
-  test message yields a working link and a text file shows its contents.
+- [M] **Media links and file contents.** After Equicord's CopyStickerLinks, VoiceDownload and
+  CopyFileContents. An **Apps ▸ Media** command answers with the direct CDN links of a message's
+  attachments, stickers and voice message, and the contents of small text attachments in code
+  blocks. **Done when** each kind of media in a test message yields a working link and a text
+  file shows its contents.
 - [M] **Original-quality images.** After Equicord's FixImagesQuality. Phoenix loads images from
   `media.discordapp.net` with resize parameters. Confirm the URL shape it asks for, then
   intercept the media proxy host (a surface entry and a name constraint, only while the plugin

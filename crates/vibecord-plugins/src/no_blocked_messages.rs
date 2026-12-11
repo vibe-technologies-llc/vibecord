@@ -7,6 +7,7 @@ static META: PluginMeta = PluginMeta {
     authors: &["vibecord"],
     enabled_by_default: false,
     message_commands: &[],
+    chat_commands: &[],
     settings: &[],
 };
 

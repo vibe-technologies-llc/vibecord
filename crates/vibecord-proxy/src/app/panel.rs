@@ -422,6 +422,7 @@ mod tests {
         authors: &[],
         enabled_by_default: true,
         message_commands: &[],
+        chat_commands: &[],
         settings: &[
             SettingSpec {
                 key: "log_edits",

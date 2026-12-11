@@ -36,6 +36,16 @@ UI checks happen in the user's test server only (never in their DMs).
   application did not respond", a panel change lands in `config.toml`, and nothing for the
   vibecord application id reaches Discord.
 
+- [S: blocked Mark everything read] **Plugin slash commands and deferred answers in the real
+  client.** Plugins can declare slash commands and answer from requests of their own
+  (`.claude/rules/app.md`, `fetch.rs`); the end-to-end test drives both against the fake
+  upstream, but Phoenix has not yet drawn a plugin's slash command or a loading message
+  (`flags` 192) that a later `MESSAGE_UPDATE` fills in. Once the first built-in plugin with a
+  slash command that fetches lands, run it in the test channel. **Done when** the command shows
+  in the picker with its options, the reply shows as thinking and is then replaced by the
+  answer, and nothing for the vibecord application id reaches Discord; anything Phoenix needed
+  that the fake upstream did not is recorded in `app.md`.
+
 ## In-client injection
 
 - [S] **The vibecord settings row on a staff account.** With staff experiments on, Phoenix shows

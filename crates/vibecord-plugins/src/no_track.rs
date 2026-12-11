@@ -14,6 +14,7 @@ static META: PluginMeta = PluginMeta {
     authors: &["vibecord"],
     enabled_by_default: true,
     message_commands: &[],
+    chat_commands: &[],
     settings: &[SettingSpec {
         key: "block_crash_reports",
         description: "Also swallow Sentry crash and error reports.",

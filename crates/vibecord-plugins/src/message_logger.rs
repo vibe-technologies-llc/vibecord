@@ -33,6 +33,7 @@ static META: PluginMeta = PluginMeta {
             description: "Removes a deleted message that MessageLogger kept in view.",
         },
     ],
+    chat_commands: &[],
     settings: &[
         SettingSpec {
             key: "log_deletes",

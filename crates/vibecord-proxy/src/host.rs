@@ -10,9 +10,10 @@ use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use tracing::{error, warn};
 use vibecord_plugin_api::{
-    CommandReply, Dispatch, DispatchFlow, GatewayCommand, HookContext, MessageCommand,
-    MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead,
-    RestRequest, RestResponse, SendFlow, Session, SettingValue, SettingsError,
+    ChatInvocation, CommandReply, Dispatch, DispatchFlow, Fetched, GatewayCommand, HookContext,
+    Invocation, MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings,
+    RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow, Session, SettingValue,
+    SettingsError,
 };
 
 pub struct HostedPlugin {
@@ -243,6 +244,35 @@ impl PluginHost {
         })
     }
 
+    pub fn run_chat_command(
+        &self,
+        plugin: &str,
+        invocation: &ChatInvocation<'_>,
+    ) -> Option<CommandReply> {
+        let slot = self.slot(plugin).ok().filter(|slot| slot.is_active())?;
+        let session = self.session.read();
+        let context = HookContext::new(&session);
+
+        slot.call("on_chat_command", None, |plugin| {
+            Some(plugin.on_chat_command(context, invocation))
+        })
+    }
+
+    pub fn run_fetched(
+        &self,
+        plugin: &str,
+        invocation: Invocation<'_>,
+        fetched: &[Fetched],
+    ) -> Option<CommandReply> {
+        let slot = self.slot(plugin).ok().filter(|slot| slot.is_active())?;
+        let session = self.session.read();
+        let context = HookContext::new(&session);
+
+        slot.call("on_fetched", None, |plugin| {
+            Some(plugin.on_fetched(context, invocation, fetched))
+        })
+    }
+
     fn wanting<'a>(
         &'a self,
         hook: &'static str,
@@ -460,6 +490,7 @@ mod tests {
         enabled_by_default: true,
         settings: &[],
         message_commands: &[],
+        chat_commands: &[],
     };
 
     struct Panicky;

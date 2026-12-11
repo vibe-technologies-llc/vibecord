@@ -24,7 +24,11 @@ use vibecord_plugin_api::{
     RequestFlow, RequestHead, RestRequest, RestResponse, Snowflake, SyntheticResponse, Timestamp,
 };
 
-use crate::{App, GatewayPlan, Interaction, PassthroughReason, ProxyError, Shared, gateway};
+use crate::{
+    App, GatewayPlan, Interaction, PassthroughReason, ProxyError, Shared,
+    fetch::{DiscordSession, Fetcher, session_headers},
+    gateway,
+};
 
 type ProxyBody = BoxBody<Bytes, hyper::Error>;
 
@@ -265,17 +269,29 @@ impl Connection {
             "answering a vibecord interaction locally"
         );
 
-        let events = self.shared.app.respond(
+        let answer = self.shared.app.respond(
             interaction,
             target.as_ref(),
             &self.shared.plugins,
             Timestamp::now(),
         );
         let shared = Arc::clone(&self.shared);
+        let session = DiscordSession::from_request(head, headers);
 
         tokio::spawn(async move {
             sleep(REPLY_DELAY).await;
-            shared.app.publish(events);
+            shared.app.publish(answer.events);
+
+            let fetcher = Fetcher::new(Arc::clone(&shared), session);
+            let mut pending = answer.pending;
+
+            while let Some(mut waiting) = pending {
+                let fetched = fetcher.run_all(waiting.take_fetches()).await;
+                let next = shared.app.resume(waiting, fetched, &shared.plugins);
+
+                shared.app.publish(next.events);
+                pending = next.pending;
+            }
         });
 
         status_only(StatusCode::NO_CONTENT)
@@ -306,15 +322,7 @@ impl Connection {
             .body(full(Bytes::new()))
             .ok()?;
 
-        for (name, value) in headers {
-            if name != header::CONTENT_TYPE
-                && name != header::CONTENT_LENGTH
-                && name != header::TRANSFER_ENCODING
-            {
-                request.headers_mut().append(name, value.clone());
-            }
-        }
-
+        *request.headers_mut() = session_headers(headers);
         request.headers_mut().insert(
             header::ACCEPT_ENCODING,
             HeaderValue::from_static("identity"),

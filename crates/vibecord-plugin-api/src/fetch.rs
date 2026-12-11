@@ -1,0 +1,103 @@
+use http::Method;
+use serde_json::Value;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FetchTarget {
+    Discord { route: String },
+    Web { url: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fetch {
+    pub tag: String,
+    pub method: Method,
+    pub target: FetchTarget,
+    pub body: Option<Value>,
+}
+
+impl Fetch {
+    pub fn discord(method: Method, route: impl Into<String>) -> Self {
+        Self {
+            tag: String::new(),
+            method,
+            target: FetchTarget::Discord {
+                route: route.into(),
+            },
+            body: None,
+        }
+    }
+
+    pub fn web(method: Method, url: impl Into<String>) -> Self {
+        Self {
+            tag: String::new(),
+            method,
+            target: FetchTarget::Web { url: url.into() },
+            body: None,
+        }
+    }
+
+    pub fn tagged(mut self, tag: impl Into<String>) -> Self {
+        self.tag = tag.into();
+        self
+    }
+
+    pub fn json(mut self, body: Value) -> Self {
+        self.body = Some(body);
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FetchResponse {
+    pub status: u16,
+    pub content_type: Option<String>,
+    pub body: Vec<u8>,
+}
+
+impl FetchResponse {
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    pub fn json(&self) -> Option<Value> {
+        serde_json::from_slice(&self.body).ok()
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        std::str::from_utf8(&self.body).ok()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FetchError {
+    #[error("`{url}` is not an https URL vibecord can fetch")]
+    InvalidUrl { url: String },
+    #[error("`{route}` is not a Discord API route")]
+    InvalidRoute { route: String },
+    #[error("no Discord session is known to send this request with")]
+    NoDiscordSession,
+    #[error("connecting to {host} failed")]
+    Connect { host: String },
+    #[error("the HTTP exchange with {host} failed")]
+    Exchange { host: String },
+    #[error("{host} did not answer in time")]
+    TimedOut { host: String },
+    #[error("the answer from {host} is larger than {limit} bytes")]
+    TooLarge { host: String, limit: usize },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fetched {
+    pub fetch: Fetch,
+    pub result: Result<FetchResponse, FetchError>,
+}
+
+impl Fetched {
+    pub fn tagged<'a>(fetched: &'a [Self], tag: &str) -> Option<&'a Self> {
+        fetched.iter().find(|item| item.fetch.tag == tag)
+    }
+
+    pub fn response(&self) -> Option<&FetchResponse> {
+        self.result.as_ref().ok()
+    }
+}

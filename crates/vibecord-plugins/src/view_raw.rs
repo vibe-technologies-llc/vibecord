@@ -27,6 +27,7 @@ static META: PluginMeta = PluginMeta {
             description: "Shows the message object Discord sent.",
         },
     ],
+    chat_commands: &[],
 };
 
 pub struct ViewRaw;

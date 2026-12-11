@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use serde_json::json;
-use vibecord_plugin_api::{CommandReply, HookContext, Plugin, PluginSettings, SettingSpec};
+use vibecord_plugin_api::{
+    ChatCommand, ChatOption, ChatOptionKind, CommandReply, FetchResponse, HookContext, Plugin,
+    PluginSettings, SettingSpec,
+};
 
 use super::*;
 use crate::HostedPlugin;
@@ -33,6 +36,7 @@ static ECHO: PluginMeta = PluginMeta {
         name: "Echo It",
         description: "Echoes the message.",
     }],
+    chat_commands: &[],
 };
 
 struct Echo;
@@ -133,16 +137,18 @@ fn command_index_gains_the_app_and_its_commands() {
 fn settings_command_opens_an_ephemeral_panel() {
     let (app, host, _) = fixture();
 
-    let events = app.respond(
-        &Interaction::ChatCommand {
-            origin: origin(),
-            name: "vibecord".into(),
-            options: vec![("plugin".into(), json!("echo"))],
-        },
-        None,
-        &host,
-        NOW,
-    );
+    let events = app
+        .respond(
+            &Interaction::ChatCommand {
+                origin: origin(),
+                name: "vibecord".into(),
+                options: vec![("plugin".into(), json!("echo"))],
+            },
+            None,
+            &host,
+            NOW,
+        )
+        .events;
 
     assert_eq!(
         names(&events),
@@ -168,17 +174,19 @@ fn settings_command_opens_an_ephemeral_panel() {
 fn panel_buttons_change_and_save_settings() {
     let (app, host, recorder) = fixture();
 
-    let events = app.respond(
-        &Interaction::Component {
-            origin: origin(),
-            message_id: Snowflake(70),
-            custom_id: "vibecord:flip:echo:loud".into(),
-            values: Vec::new(),
-        },
-        None,
-        &host,
-        NOW,
-    );
+    let events = app
+        .respond(
+            &Interaction::Component {
+                origin: origin(),
+                message_id: Snowflake(70),
+                custom_id: "vibecord:flip:echo:loud".into(),
+                values: Vec::new(),
+            },
+            None,
+            &host,
+            NOW,
+        )
+        .events;
 
     assert_eq!(
         names(&events),
@@ -223,17 +231,19 @@ fn panel_buttons_change_and_save_settings() {
 fn edit_values_round_trips_through_a_modal() {
     let (app, host, recorder) = fixture();
 
-    let events = app.respond(
-        &Interaction::Component {
-            origin: origin(),
-            message_id: Snowflake(70),
-            custom_id: "vibecord:edit:echo".into(),
-            values: Vec::new(),
-        },
-        None,
-        &host,
-        NOW,
-    );
+    let events = app
+        .respond(
+            &Interaction::Component {
+                origin: origin(),
+                message_id: Snowflake(70),
+                custom_id: "vibecord:edit:echo".into(),
+                values: Vec::new(),
+            },
+            None,
+            &host,
+            NOW,
+        )
+        .events;
 
     assert_eq!(
         names(&events),
@@ -244,16 +254,18 @@ fn edit_values_round_trips_through_a_modal() {
 
     assert_eq!(custom_id, "vibecord:save:echo:70");
 
-    let events = app.respond(
-        &Interaction::ModalSubmit {
-            origin: origin(),
-            custom_id: custom_id.clone(),
-            fields: vec![("size".into(), "500".into())],
-        },
-        None,
-        &host,
-        NOW,
-    );
+    let events = app
+        .respond(
+            &Interaction::ModalSubmit {
+                origin: origin(),
+                custom_id: custom_id.clone(),
+                fields: vec![("size".into(), "500".into())],
+            },
+            None,
+            &host,
+            NOW,
+        )
+        .events;
 
     assert_eq!(events[2].data["id"], json!("70"));
     assert!(
@@ -296,12 +308,14 @@ fn message_commands_reach_their_plugin() {
         Some((Snowflake(5), Snowflake(99)))
     );
 
-    let events = app.respond(
-        &interaction,
-        Some(&json!({ "id": "99", "content": "hi" })),
-        &host,
-        NOW,
-    );
+    let events = app
+        .respond(
+            &interaction,
+            Some(&json!({ "id": "99", "content": "hi" })),
+            &host,
+            NOW,
+        )
+        .events;
 
     assert_eq!(
         names(&events),
@@ -318,12 +332,240 @@ fn message_commands_reach_their_plugin() {
 
     host.set_enabled("echo", false).unwrap();
 
-    let events = app.respond(&interaction, None, &host, NOW);
+    let events = app.respond(&interaction, None, &host, NOW).events;
 
     assert!(
         events[2].data["content"]
             .as_str()
             .unwrap()
             .starts_with("No running plugin offers")
+    );
+}
+
+static LOOKUP: PluginMeta = PluginMeta {
+    id: "lookup",
+    name: "Lookup",
+    description: "Answers after fetching.",
+    authors: &[],
+    enabled_by_default: true,
+    settings: &[],
+    message_commands: &[],
+    chat_commands: &[ChatCommand {
+        name: "lookup",
+        description: "Look something up.",
+        options: &[
+            ChatOption {
+                name: "query",
+                description: "What to look up.",
+                kind: ChatOptionKind::Text,
+                required: true,
+            },
+            ChatOption {
+                name: "source",
+                description: "Where to look.",
+                kind: ChatOptionKind::Choice {
+                    options: &["web", "discord"],
+                },
+                required: false,
+            },
+        ],
+    }],
+};
+
+struct Lookup;
+
+impl Plugin for Lookup {
+    fn meta(&self) -> &'static PluginMeta {
+        &LOOKUP
+    }
+
+    fn on_chat_command(
+        &mut self,
+        _context: HookContext<'_>,
+        invocation: &ChatInvocation<'_>,
+    ) -> CommandReply {
+        let query = invocation.text("query").unwrap_or_default();
+
+        CommandReply::fetching(vec![
+            Fetch::web(http::Method::GET, format!("https://example.com/?q={query}")).tagged("web"),
+        ])
+    }
+
+    fn on_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        invocation: Invocation<'_>,
+        fetched: &[Fetched],
+    ) -> CommandReply {
+        match Fetched::tagged(fetched, "web").and_then(Fetched::response) {
+            Some(response) if response.text() == Some("again") => {
+                CommandReply::fetching(vec![Fetch::web(http::Method::GET, "https://example.com/")])
+            }
+            Some(response) => CommandReply::text(format!(
+                "{} in {}: {}",
+                invocation.command(),
+                invocation.channel_id(),
+                response.text().unwrap_or_default()
+            )),
+            None => CommandReply::text("failed"),
+        }
+    }
+}
+
+fn lookup_fixture() -> (App, PluginHost) {
+    let host = PluginHost::new(vec![HostedPlugin {
+        plugin: Box::new(Lookup),
+        settings: PluginSettings::defaults(LOOKUP.settings),
+        enabled: true,
+    }]);
+
+    (App::new(Box::new(SessionOnlySettings)), host)
+}
+
+fn lookup() -> Interaction {
+    Interaction::ChatCommand {
+        origin: origin(),
+        name: "lookup".into(),
+        options: vec![("query".into(), json!("cats"))],
+    }
+}
+
+fn answered(fetch: Fetch, body: &str) -> Fetched {
+    Fetched {
+        fetch,
+        result: Ok(FetchResponse {
+            status: 200,
+            content_type: Some("text/plain".into()),
+            body: body.as_bytes().to_vec(),
+        }),
+    }
+}
+
+#[test]
+fn chat_commands_are_listed_with_their_options() {
+    let (app, host) = lookup_fixture();
+    let mut index = json!({});
+
+    app.extend_index(&mut index, &host);
+
+    let command = &index["application_commands"][1];
+
+    assert_eq!(command["name"], json!("lookup"));
+    assert_eq!(command["type"], json!(1));
+    assert_eq!(command["id"], json!((APPLICATION_ID.0 + 1_000).to_string()));
+    assert_eq!(command["description"], json!("Look something up."));
+    assert_eq!(command["options"][0]["type"], json!(3));
+    assert_eq!(command["options"][0]["required"], json!(true));
+    assert_eq!(
+        command["options"][1]["choices"][1]["value"],
+        json!("discord")
+    );
+
+    host.set_enabled("lookup", false).unwrap();
+
+    let mut index = json!({});
+
+    app.extend_index(&mut index, &host);
+
+    assert_eq!(index["application_commands"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_fetching_command_shows_loading_then_edits_in_the_answer() {
+    let (app, host) = lookup_fixture();
+
+    let answer = app.respond(&lookup(), None, &host, NOW);
+
+    assert_eq!(
+        names(&answer.events),
+        vec![
+            "INTERACTION_CREATE",
+            "INTERACTION_SUCCESS",
+            "MESSAGE_CREATE"
+        ]
+    );
+
+    let loading = &answer.events[2].data;
+
+    assert_eq!(loading["flags"], json!(64 | 128));
+    assert_eq!(loading["content"], json!(""));
+    assert_eq!(loading["type"], json!(20));
+
+    let mut pending = answer.pending.unwrap();
+
+    let fetches = pending.take_fetches();
+
+    assert_eq!(
+        fetches[0].target,
+        vibecord_plugin_api::FetchTarget::Web {
+            url: "https://example.com/?q=cats".into()
+        }
+    );
+
+    let fetched = vec![answered(fetches[0].clone(), "purr")];
+    let done = app.resume(pending, fetched, &host);
+
+    assert!(done.pending.is_none());
+    assert_eq!(names(&done.events), vec!["MESSAGE_UPDATE"]);
+    assert_eq!(done.events[0].data["id"], loading["id"]);
+    assert_eq!(done.events[0].data["flags"], json!(64));
+    assert_eq!(done.events[0].data["content"], json!("lookup in 5: purr"));
+}
+
+#[test]
+fn fetch_rounds_are_capped_and_a_stopped_plugin_still_answers() {
+    let (app, host) = lookup_fixture();
+
+    let mut pending = app.respond(&lookup(), None, &host, NOW).pending.unwrap();
+    let mut rounds = 0;
+
+    let last = loop {
+        let fetch = pending.take_fetches().remove(0).tagged("web");
+        let answer = app.resume(pending, vec![answered(fetch, "again")], &host);
+
+        rounds += 1;
+
+        match answer.pending {
+            Some(next) => pending = next,
+            None => break answer,
+        }
+    };
+
+    assert_eq!(rounds, MAX_FETCH_ROUNDS);
+    assert!(
+        last.events[0].data["content"]
+            .as_str()
+            .unwrap()
+            .contains("more than 4 rounds")
+    );
+
+    let mut pending = app.respond(&lookup(), None, &host, NOW).pending.unwrap();
+
+    let fetch = pending.take_fetches().remove(0);
+
+    host.set_enabled("lookup", false).unwrap();
+
+    let stopped = app.resume(pending, vec![answered(fetch, "purr")], &host);
+
+    assert_eq!(
+        stopped.events[0].data["content"],
+        json!("Lookup stopped before it could answer.")
+    );
+}
+
+#[test]
+fn unknown_chat_commands_answer_with_a_hint() {
+    let (app, host) = lookup_fixture();
+
+    host.set_enabled("lookup", false).unwrap();
+
+    let answer = app.respond(&lookup(), None, &host, NOW);
+
+    assert!(answer.pending.is_none());
+    assert!(
+        answer.events[2].data["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("No running plugin offers `/lookup`")
     );
 }

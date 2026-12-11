@@ -13,8 +13,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::broadcast;
 use tracing::warn;
 use vibecord_plugin_api::{
-    Dispatch, MessageCommand, MessageInvocation, PluginMeta, RequestHead, Session, SettingKind,
-    SettingValue, Snowflake, Timestamp,
+    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Dispatch, Fetch,
+    Fetched, Invocation, MessageCommand, MessageInvocation, PluginMeta, RequestHead, Session,
+    SettingKind, SettingValue, Snowflake, Timestamp,
 };
 
 use self::panel::{Action, Modal, Panel};
@@ -30,6 +31,8 @@ pub const SETTINGS_COMMAND: &str = "vibecord";
 
 const SETTINGS_COMMAND_ID: Snowflake = Snowflake(APPLICATION_ID.0 + 1);
 const FIRST_MESSAGE_COMMAND_ID: u64 = APPLICATION_ID.0 + 2;
+const FIRST_CHAT_COMMAND_ID: u64 = APPLICATION_ID.0 + 1_000;
+const MAX_FETCH_ROUNDS: u8 = 4;
 const PLUGIN_OPTION: &str = "plugin";
 const MAX_OPTION_CHOICES: usize = 25;
 const MAX_CONTENT: usize = 4000;
@@ -38,11 +41,14 @@ const FEED_CAPACITY: usize = 64;
 const CHAT_INPUT: u64 = 1;
 const MESSAGE_TARGET: u64 = 3;
 const STRING_OPTION: u64 = 3;
+const INTEGER_OPTION: u64 = 4;
+const BOOLEAN_OPTION: u64 = 5;
 const USER_INSTALL: u64 = 1;
 const ALL_CONTEXTS: [u64; 3] = [0, 1, 2];
 const CHAT_INPUT_MESSAGE: u64 = 20;
 const CONTEXT_MENU_MESSAGE: u64 = 23;
 const EPHEMERAL: u64 = 1 << 6;
+const LOADING: u64 = 1 << 7;
 const APPLICATION_COMMAND_INTERACTION: u64 = 2;
 
 const COMMAND_INDEX_ROUTE: &[&str] = &["users", "@me", "application-command-index"];
@@ -101,6 +107,13 @@ impl App {
         {
             push(object, "application_commands", message_command(id, command));
         }
+
+        for (id, _, command) in chat_catalog(&plugins)
+            .into_iter()
+            .filter(|(_, state, _)| state.enabled && !state.faulted)
+        {
+            push(object, "application_commands", chat_command(id, command));
+        }
     }
 
     pub fn message_target(interaction: &Interaction) -> Option<(Snowflake, Snowflake)> {
@@ -118,7 +131,7 @@ impl App {
         target: Option<&Value>,
         host: &PluginHost,
         now: Timestamp,
-    ) -> Vec<Dispatch> {
+    ) -> Answer {
         let reply = Reply {
             id: self.mint(now),
             origin: interaction.origin().clone(),
@@ -127,85 +140,102 @@ impl App {
         };
 
         match interaction {
-            Interaction::ChatCommand { name, options, .. } => {
-                let panel = if name == SETTINGS_COMMAND {
-                    let plugins = host.plugins();
-                    let chosen = options
-                        .iter()
-                        .find(|(option, _)| option == PLUGIN_OPTION)
-                        .and_then(|(_, value)| value.as_str());
+            Interaction::ChatCommand { name, options, .. } if name == SETTINGS_COMMAND => {
+                let plugins = host.plugins();
+                let chosen = options
+                    .iter()
+                    .find(|(option, _)| option == PLUGIN_OPTION)
+                    .and_then(|(_, value)| value.as_str());
 
+                let panel =
                     match chosen.and_then(|id| plugins.iter().find(|state| state.meta.id == id)) {
                         Some(state) => panel::plugin(state, &plugins, None),
                         None => panel::overview(&plugins, None),
-                    }
-                } else {
-                    Panel {
-                        content: format!("vibecord has no `/{name}` command."),
-                        components: Vec::new(),
-                    }
-                };
+                    };
 
-                reply.created(self.mint(now), CHAT_INPUT_MESSAGE, name, CHAT_INPUT, panel)
+                Answer::now(reply.created(
+                    self.mint(now),
+                    CHAT_INPUT_MESSAGE,
+                    name,
+                    CHAT_INPUT,
+                    panel,
+                ))
+            }
+            Interaction::ChatCommand { name, options, .. } => {
+                let shape = Shape {
+                    message_type: CHAT_INPUT_MESSAGE,
+                    command: name.clone(),
+                    command_type: CHAT_INPUT,
+                };
+                let plugins = host.plugins();
+                let found = chat_catalog(&plugins)
+                    .into_iter()
+                    .find(|(_, state, command)| command.name == name && state.enabled);
+
+                match found {
+                    Some((_, state, _)) => {
+                        let call = Call::Chat {
+                            command: name.clone(),
+                            channel_id: reply.origin.channel_id,
+                            guild_id: reply.origin.guild_id,
+                            options: options.clone(),
+                        };
+
+                        self.run_command(reply, shape, state.meta, call, host, now)
+                    }
+                    None => self.answered(
+                        reply,
+                        shape,
+                        format!(
+                            "No running plugin offers `/{name}`; turn its plugin on with `/vibecord`."
+                        ),
+                        Vec::new(),
+                        now,
+                    ),
+                }
             }
             Interaction::MessageCommand {
                 name, target: id, ..
             } => {
+                let shape = Shape {
+                    message_type: CONTEXT_MENU_MESSAGE,
+                    command: name.clone(),
+                    command_type: MESSAGE_TARGET,
+                };
                 let plugins = host.plugins();
                 let found = catalog(&plugins)
                     .into_iter()
                     .find(|(_, state, command)| command.name == name && state.enabled);
 
-                let (content, dispatches) = match found {
+                match found {
                     Some((_, state, _)) => {
-                        let invocation = MessageInvocation {
-                            command: name,
+                        let call = Call::Message {
+                            command: name.clone(),
                             message_id: *id,
                             channel_id: reply.origin.channel_id,
                             guild_id: reply.origin.guild_id,
-                            message: target,
+                            message: target.cloned(),
                         };
 
-                        match host.run_message_command(state.meta.id, &invocation) {
-                            Some(result) if result.content.is_empty() => (
-                                "Nothing to show for this message.".to_owned(),
-                                result.dispatches,
-                            ),
-                            Some(result) => (result.content, result.dispatches),
-                            None => (
-                                format!("{} is not running, so it cannot answer.", state.meta.name),
-                                Vec::new(),
-                            ),
-                        }
+                        self.run_command(reply, shape, state.meta, call, host, now)
                     }
-                    None => (
+                    None => self.answered(
+                        reply,
+                        shape,
                         format!(
                             "No running plugin offers “{name}”; turn its plugin on with `/vibecord`."
                         ),
                         Vec::new(),
+                        now,
                     ),
-                };
-
-                let mut events = reply.created(
-                    self.mint(now),
-                    CONTEXT_MENU_MESSAGE,
-                    name,
-                    MESSAGE_TARGET,
-                    Panel {
-                        content: panel::clip(&content, MAX_CONTENT),
-                        components: Vec::new(),
-                    },
-                );
-
-                events.extend(dispatches);
-                events
+                }
             }
             Interaction::Component {
                 message_id,
                 custom_id,
                 values,
                 ..
-            } => match Action::parse(custom_id, values) {
+            } => Answer::now(match Action::parse(custom_id, values) {
                 Some(Action::Edit { plugin }) => match host
                     .plugin(&plugin)
                     .ok()
@@ -216,10 +246,10 @@ impl App {
                 },
                 Some(action) => reply.updated(*message_id, self.act(host, action)),
                 None => reply.updated(*message_id, panel::overview(&host.plugins(), None)),
-            },
+            }),
             Interaction::ModalSubmit {
                 custom_id, fields, ..
-            } => match Action::parse(custom_id, &[]) {
+            } => Answer::now(match Action::parse(custom_id, &[]) {
                 Some(Action::Save { plugin, panel }) => {
                     reply.updated(panel, self.save_fields(host, &plugin, fields))
                 }
@@ -230,8 +260,117 @@ impl App {
                     CHAT_INPUT,
                     panel::overview(&host.plugins(), Some("That form is out of date.")),
                 ),
-            },
+            }),
         }
+    }
+
+    pub fn resume(&self, pending: Pending, fetched: Vec<Fetched>, host: &PluginHost) -> Answer {
+        let Pending {
+            plugin,
+            call,
+            followup,
+            round,
+            ..
+        } = pending;
+
+        let result = host.run_fetched(plugin.id, call.invocation(), &fetched);
+
+        match result {
+            Some(result) if result.is_deferred() && round < MAX_FETCH_ROUNDS => Answer {
+                events: result.dispatches,
+                pending: Some(Pending {
+                    plugin,
+                    call,
+                    followup,
+                    round: round + 1,
+                    fetches: result.fetches,
+                }),
+            },
+            Some(result) if result.is_deferred() => followup.finish(
+                format!(
+                    "{} asked for more than {MAX_FETCH_ROUNDS} rounds of requests and was stopped.",
+                    plugin.name
+                ),
+                result.dispatches,
+            ),
+            Some(result) => followup.finish(or_nothing(result.content), result.dispatches),
+            None => followup.finish(
+                format!("{} stopped before it could answer.", plugin.name),
+                Vec::new(),
+            ),
+        }
+    }
+
+    fn run_command(
+        &self,
+        reply: Reply,
+        shape: Shape,
+        plugin: &'static PluginMeta,
+        call: Call,
+        host: &PluginHost,
+        now: Timestamp,
+    ) -> Answer {
+        match call.run(host, plugin.id) {
+            Some(result) if result.is_deferred() => {
+                let message_id = self.mint(now);
+                let mut events = reply.loading(message_id, &shape);
+
+                events.extend(result.dispatches);
+
+                Answer {
+                    events,
+                    pending: Some(Pending {
+                        plugin,
+                        call,
+                        followup: Followup {
+                            reply,
+                            message_id,
+                            shape,
+                        },
+                        round: 1,
+                        fetches: result.fetches,
+                    }),
+                }
+            }
+            Some(result) => self.answered(
+                reply,
+                shape,
+                or_nothing(result.content),
+                result.dispatches,
+                now,
+            ),
+            None => self.answered(
+                reply,
+                shape,
+                format!("{} is not running, so it cannot answer.", plugin.name),
+                Vec::new(),
+                now,
+            ),
+        }
+    }
+
+    fn answered(
+        &self,
+        reply: Reply,
+        shape: Shape,
+        content: String,
+        dispatches: Vec<Dispatch>,
+        now: Timestamp,
+    ) -> Answer {
+        let mut events = reply.created(
+            self.mint(now),
+            shape.message_type,
+            &shape.command,
+            shape.command_type,
+            Panel {
+                content: panel::clip(&content, MAX_CONTENT),
+                components: Vec::new(),
+            },
+        );
+
+        events.extend(dispatches);
+
+        Answer::now(events)
     }
 
     fn act(&self, host: &PluginHost, action: Action) -> Panel {
@@ -408,6 +547,125 @@ pub(crate) fn describe(error: &(dyn Error + 'static)) -> String {
     text
 }
 
+pub struct Answer {
+    pub events: Vec<Dispatch>,
+    pub pending: Option<Pending>,
+}
+
+impl Answer {
+    fn now(events: Vec<Dispatch>) -> Self {
+        Self {
+            events,
+            pending: None,
+        }
+    }
+}
+
+pub struct Pending {
+    plugin: &'static PluginMeta,
+    call: Call,
+    followup: Followup,
+    round: u8,
+    fetches: Vec<Fetch>,
+}
+
+impl Pending {
+    pub fn take_fetches(&mut self) -> Vec<Fetch> {
+        std::mem::take(&mut self.fetches)
+    }
+}
+
+enum Call {
+    Message {
+        command: String,
+        message_id: Snowflake,
+        channel_id: Snowflake,
+        guild_id: Option<Snowflake>,
+        message: Option<Value>,
+    },
+    Chat {
+        command: String,
+        channel_id: Snowflake,
+        guild_id: Option<Snowflake>,
+        options: Vec<(String, Value)>,
+    },
+}
+
+impl Call {
+    fn invocation(&self) -> Invocation<'_> {
+        match self {
+            Self::Message {
+                command,
+                message_id,
+                channel_id,
+                guild_id,
+                message,
+            } => Invocation::Message(MessageInvocation {
+                command,
+                message_id: *message_id,
+                channel_id: *channel_id,
+                guild_id: *guild_id,
+                message: message.as_ref(),
+            }),
+            Self::Chat {
+                command,
+                channel_id,
+                guild_id,
+                options,
+            } => Invocation::Chat(ChatInvocation {
+                command,
+                channel_id: *channel_id,
+                guild_id: *guild_id,
+                options,
+            }),
+        }
+    }
+
+    fn run(&self, host: &PluginHost, plugin: &str) -> Option<CommandReply> {
+        match self.invocation() {
+            Invocation::Message(invocation) => host.run_message_command(plugin, &invocation),
+            Invocation::Chat(invocation) => host.run_chat_command(plugin, &invocation),
+        }
+    }
+}
+
+struct Shape {
+    message_type: u64,
+    command: String,
+    command_type: u64,
+}
+
+struct Followup {
+    reply: Reply,
+    message_id: Snowflake,
+    shape: Shape,
+}
+
+impl Followup {
+    fn finish(self, content: String, dispatches: Vec<Dispatch>) -> Answer {
+        let mut events = vec![self.reply.edited(
+            self.message_id,
+            &self.shape,
+            Panel {
+                content: panel::clip(&content, MAX_CONTENT),
+                components: Vec::new(),
+            },
+        )];
+
+        events.extend(dispatches);
+
+        Answer::now(events)
+    }
+}
+
+fn or_nothing(content: String) -> String {
+    if content.is_empty() {
+        "Nothing to show for this message.".to_owned()
+    } else {
+        content
+    }
+}
+
 struct Reply {
     id: Snowflake,
     origin: Origin,
@@ -460,6 +718,38 @@ impl Reply {
         message["timestamp"] = Value::String(rfc3339(message_id.created_at()));
         events.push(Dispatch::new("MESSAGE_UPDATE", None, message));
         events
+    }
+
+    fn loading(&self, message_id: Snowflake, shape: &Shape) -> Vec<Dispatch> {
+        let mut events = self.acknowledged();
+        let mut message = self.message(
+            message_id,
+            shape.message_type,
+            &shape.command,
+            shape.command_type,
+            Panel {
+                content: String::new(),
+                components: Vec::new(),
+            },
+        );
+
+        message["timestamp"] = Value::String(rfc3339(self.now));
+        message["flags"] = json!(EPHEMERAL | LOADING);
+        events.push(Dispatch::new("MESSAGE_CREATE", None, message));
+        events
+    }
+
+    fn edited(&self, message_id: Snowflake, shape: &Shape, panel: Panel) -> Dispatch {
+        let mut message = self.message(
+            message_id,
+            shape.message_type,
+            &shape.command,
+            shape.command_type,
+            panel,
+        );
+
+        message["timestamp"] = Value::String(rfc3339(message_id.created_at()));
+        Dispatch::new("MESSAGE_UPDATE", None, message)
     }
 
     fn modal(&self, modal: Modal) -> Vec<Dispatch> {
@@ -601,6 +891,39 @@ fn message_command(id: Snowflake, command: &MessageCommand) -> Value {
     command_base(id, MESSAGE_TARGET, command.name)
 }
 
+fn chat_command(id: Snowflake, command: &ChatCommand) -> Value {
+    let mut entry = command_base(id, CHAT_INPUT, command.name);
+
+    entry["description"] = json!(command.description);
+    entry["options"] = command.options.iter().map(chat_option).collect();
+    entry
+}
+
+fn chat_option(option: &ChatOption) -> Value {
+    let kind = match option.kind {
+        ChatOptionKind::Text | ChatOptionKind::Choice { .. } => STRING_OPTION,
+        ChatOptionKind::Integer => INTEGER_OPTION,
+        ChatOptionKind::Bool => BOOLEAN_OPTION,
+    };
+
+    let mut entry = json!({
+        "type": kind,
+        "name": option.name,
+        "description": option.description,
+        "required": option.required,
+    });
+
+    if let ChatOptionKind::Choice { options } = option.kind {
+        entry["choices"] = options
+            .iter()
+            .take(MAX_OPTION_CHOICES)
+            .map(|choice| json!({ "name": choice, "value": choice }))
+            .collect();
+    }
+
+    entry
+}
+
 fn catalog(plugins: &[PluginState]) -> Vec<(Snowflake, &PluginState, &'static MessageCommand)> {
     let mut next = FIRST_MESSAGE_COMMAND_ID;
     let mut entries = Vec::new();
@@ -609,6 +932,22 @@ fn catalog(plugins: &[PluginState]) -> Vec<(Snowflake, &PluginState, &'static Me
         let meta: &'static PluginMeta = state.meta;
 
         for command in meta.message_commands {
+            entries.push((Snowflake(next), state, command));
+            next += 1;
+        }
+    }
+
+    entries
+}
+
+fn chat_catalog(plugins: &[PluginState]) -> Vec<(Snowflake, &PluginState, &'static ChatCommand)> {
+    let mut next = FIRST_CHAT_COMMAND_ID;
+    let mut entries = Vec::new();
+
+    for state in plugins {
+        let meta: &'static PluginMeta = state.meta;
+
+        for command in meta.chat_commands {
             entries.push((Snowflake(next), state, command));
             next += 1;
         }

@@ -1,9 +1,9 @@
 use http::HeaderMap;
 
 use crate::{
-    CommandReply, Dispatch, GatewayCommand, MessageCommand, MessageInvocation, Opcode, RequestHead,
-    RestRequest, RestResponse, Session, SettingSpec, SyntheticResponse, Timestamp,
-    settings::PluginSettings,
+    ChatCommand, ChatInvocation, CommandReply, Dispatch, Fetched, GatewayCommand, Invocation,
+    MessageCommand, MessageInvocation, Opcode, RequestHead, RestRequest, RestResponse, Session,
+    SettingSpec, SyntheticResponse, Timestamp, settings::PluginSettings,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -15,6 +15,7 @@ pub struct PluginMeta {
     pub enabled_by_default: bool,
     pub settings: &'static [SettingSpec],
     pub message_commands: &'static [MessageCommand],
+    pub chat_commands: &'static [ChatCommand],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,6 +109,23 @@ pub trait Plugin: Send + 'static {
         &mut self,
         _context: HookContext<'_>,
         _invocation: &MessageInvocation<'_>,
+    ) -> CommandReply {
+        CommandReply::default()
+    }
+
+    fn on_chat_command(
+        &mut self,
+        _context: HookContext<'_>,
+        _invocation: &ChatInvocation<'_>,
+    ) -> CommandReply {
+        CommandReply::default()
+    }
+
+    fn on_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        _invocation: Invocation<'_>,
+        _fetched: &[Fetched],
     ) -> CommandReply {
         CommandReply::default()
     }

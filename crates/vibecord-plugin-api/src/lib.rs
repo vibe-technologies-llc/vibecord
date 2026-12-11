@@ -1,4 +1,5 @@
 mod command;
+mod fetch;
 mod gateway;
 mod plugin;
 mod rest;
@@ -7,7 +8,11 @@ mod settings;
 mod snowflake;
 mod time;
 
-pub use command::{CommandReply, MessageCommand, MessageInvocation};
+pub use command::{
+    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Invocation,
+    MessageCommand, MessageInvocation,
+};
+pub use fetch::{Fetch, FetchError, FetchResponse, FetchTarget, Fetched};
 pub use gateway::{Dispatch, GatewayCommand, Opcode};
 pub use plugin::{DispatchFlow, HookContext, Plugin, PluginMeta, RequestFlow, SendFlow};
 pub use rest::{RequestHead, RestRequest, RestResponse, SyntheticResponse};

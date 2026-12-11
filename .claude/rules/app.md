@@ -2,6 +2,7 @@
 paths:
   - crates/vibecord-proxy/src/app/**
   - crates/vibecord-proxy/src/exchange.rs
+  - crates/vibecord-proxy/src/fetch.rs
   - crates/vibecord-proxy/src/gateway.rs
   - crates/vibecord/src/settings_file.rs
 ---
@@ -18,17 +19,20 @@ reach, such as a top-level entry in the settings sidebar.
 ## Identity
 
 `APPLICATION_ID` is a fixed synthetic snowflake (minted for 2026-12-11), its bot user has the same
-id, `/vibecord` is `APPLICATION_ID + 1`, and message commands follow from `+ 2` in `builtin()`
-order across every plugin, whether on or off, so ids stay stable while plugins are toggled.
+id, `/vibecord` is `APPLICATION_ID + 1`, message commands follow from `+ 2` and plugins' chat
+commands from `+ 1000`, each in `builtin()` order across every plugin, whether on or off, so ids
+stay stable while plugins are toggled.
 Every command is `integration_types: [1]` (user install) and `contexts: [0, 1, 2]`.
 
 ## Listing (`App::extend_index`)
 
 Phoenix fetches `GET /users/@me/application-command-index` when the composer opens the command
 picker (observed live, December 2026). The exchange buffers that response and appends the
-application and its commands: `/vibecord` with a `plugin` choice per plugin, plus one type-3
-command per `MessageCommand` of each running plugin. These show under **Apps ▸** in the message
-context menu. Upstream's `version` is kept.
+application and its commands: `/vibecord` with a `plugin` choice per plugin, one type-3
+command per `MessageCommand` of each running plugin, which show under **Apps ▸** in the message
+context menu, and one type-1 command per `ChatCommand` of each running plugin, its options mapped
+to string (3), integer (4) and boolean (5) options, a `Choice` becoming a string option with
+choices. Upstream's `version` is kept.
 
 ## Answering (`App::recognise`, `App::respond`)
 
@@ -42,6 +46,8 @@ byte for byte, and plugins' request hooks do not see interactions.
 |---|---|
 | `/vibecord` (type 2, command type 1) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_CREATE` (type 20, ephemeral) |
 | Apps ▸ command (type 2, command type 3) | the same with message type 23, then any `CommandReply::dispatches` |
+| A plugin's slash command (type 2, command type 1) | the same as `/vibecord`, then any `CommandReply::dispatches` |
+| A command whose reply has `fetches` | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_CREATE` with `flags` 192 (ephemeral and loading, empty content); later a `MESSAGE_UPDATE` of that message with `flags` 64 and the answer |
 | Button or select (type 3) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_UPDATE` of the panel |
 | **Edit values** button | `INTERACTION_CREATE`, `INTERACTION_MODAL_CREATE` |
 | Modal submit (type 5) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_UPDATE` of the panel named in the modal's `custom_id` |
@@ -55,6 +61,27 @@ Every bridge subscribes to the feed and writes injected dispatches through its e
 `s` set to the highest sequence the host has seen (`PluginHost::last_sequence`), so a resume
 after an injection never skips a real event. With no gateway open the reply is dropped with a
 warning.
+
+## Requests a plugin makes (`fetch.rs`)
+
+A command hook that needs something from the network returns `CommandReply::fetching(..)`. The
+answer is then deferred the way a bot's is: `App::respond` returns an `Answer` whose `Pending`
+holds the owned invocation and the fetches; the exchange's reply task publishes the loading
+message, runs every fetch of the round concurrently through `Fetcher`, and hands the `Fetched`
+results (each tagged as the plugin asked) to `App::resume`, which calls `on_fetched`. A reply
+with more fetches starts another round, up to `MAX_FETCH_ROUNDS` (4); the last reply edits the
+loading message. A plugin turned off meanwhile answers that it stopped.
+
+- `FetchTarget::Discord { route }` goes to the host and `/api/v<n>` prefix of the interaction
+  request, with that request's headers (`session_headers` drops the body and transfer ones) and
+  then the header hooks, as Phoenix itself would send it.
+- `FetchTarget::Web { url }` takes only `https://host/path` with no port or user info, and
+  carries nothing of the session: its only headers are `Host`, `User-Agent: vibecord/<version>`,
+  `Accept-Encoding: identity` and the JSON body's type and length.
+- Each fetch opens its own connection through `Upstream` (webpki roots; the fixed resolver in
+  tests sends it to the fake upstream), times out after 20 s and refuses bodies over 8 MiB. A
+  failure reaches the plugin as a `FetchError` variant; the underlying error is logged at debug.
+- Responses do not pass the response hooks, and the requests are not seen by request hooks.
 
 ## The panel (`panel.rs`)
 

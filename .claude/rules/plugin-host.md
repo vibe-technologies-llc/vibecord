@@ -14,8 +14,12 @@ active slots are asked `wants_*` or run hooks.
   flag; `update_setting` validates one value with `PluginSettings::update` and calls `configure`
   again with the result. Both fail with `ControlError`. The `/vibecord` panel drives them
   (`app.md`).
-- **Message commands.** `message_commands()` lists the `MessageCommand`s of active plugins and
-  `run_message_command` calls `on_message_command` under the same panic isolation.
+- **Commands.** `message_commands()` lists the `MessageCommand`s of active plugins;
+  `run_message_command`, `run_chat_command` and `run_fetched` call `on_message_command`,
+  `on_chat_command` and `on_fetched` under the same panic isolation, and return `None` when the
+  plugin is off or faulted. The host never fetches anything itself: the app and the exchange run
+  a plugin's requests between those calls (`app.md`), so no plugin mutex is held while one is in
+  flight.
 - **Sequence.** `inbound` records the highest gateway `s` it has seen (`last_sequence`), which
   injected dispatches reuse.
 

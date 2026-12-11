@@ -62,6 +62,38 @@ mod tests {
     }
 
     #[test]
+    fn chat_commands_have_discord_names_and_do_not_collide() {
+        let plugins = builtin(&Surface::default());
+        let mut names = HashSet::from(["vibecord"]);
+
+        for command in plugins
+            .iter()
+            .flat_map(|plugin| plugin.meta().chat_commands)
+        {
+            assert!((1..=32).contains(&command.name.len()), "{}", command.name);
+            assert!(
+                command.name.bytes().all(|byte| byte.is_ascii_lowercase()
+                    || byte.is_ascii_digit()
+                    || byte == b'-'
+                    || byte == b'_'),
+                "{}",
+                command.name
+            );
+            assert!((1..=100).contains(&command.description.len()));
+            assert!(
+                names.insert(command.name),
+                "{} is declared twice",
+                command.name
+            );
+
+            for option in command.options {
+                assert!((1..=32).contains(&option.name.len()), "{}", option.name);
+                assert!((1..=100).contains(&option.description.len()));
+            }
+        }
+    }
+
+    #[test]
     fn every_plugin_accepts_its_default_settings() {
         for mut plugin in builtin(&Surface::default()) {
             let settings = vibecord_plugin_api::PluginSettings::defaults(plugin.meta().settings);

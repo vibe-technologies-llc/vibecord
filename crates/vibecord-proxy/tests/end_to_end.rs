@@ -23,7 +23,10 @@ use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{Message, handshake::derive_accept_key, protocol::Role},
 };
-use vibecord_plugin_api::{Plugin, PluginSettings};
+use vibecord_plugin_api::{
+    CommandReply, Fetch, Fetched, HookContext, Invocation, MessageCommand, MessageInvocation,
+    Plugin, PluginMeta, PluginSettings,
+};
 use vibecord_proxy::{
     APPLICATION_ID, CertificateAuthority, GatewayEncoder, HostedPlugin, PluginHost, Proxy,
     Resolver, SessionOnlySettings, Upstream,
@@ -50,6 +53,7 @@ impl FakeTls {
         let authority = CertificateAuthority::ephemeral(vec![
             "discord.com".into(),
             "gateway.discord.gg".into(),
+            "fetch.example".into(),
         ])
         .unwrap();
         let mut roots = RootCertStore::empty();
@@ -173,6 +177,9 @@ async fn upstream_service(
     let body = request.into_body().collect().await.unwrap().to_bytes();
 
     let response = match path.as_str() {
+        "/greeting" => {
+            json!({ "greeting": "hello", "super_properties": super_properties })
+        }
         "/api/v9/users/@me" => {
             json!({ "id": "3", "username": "tester", "super_properties": super_properties })
         }
@@ -212,6 +219,71 @@ fn upload_slots(request: &Value) -> Value {
         .collect();
 
     json!({ "attachments": slots })
+}
+
+static FETCHING: PluginMeta = PluginMeta {
+    id: "fetching",
+    name: "Fetching",
+    description: "Answers its command from requests of its own.",
+    authors: &[],
+    enabled_by_default: true,
+    settings: &[],
+    message_commands: &[MessageCommand {
+        name: "Fetch It",
+        description: "Fetches a greeting and the current user.",
+    }],
+    chat_commands: &[],
+};
+
+struct Fetching;
+
+impl Plugin for Fetching {
+    fn meta(&self) -> &'static PluginMeta {
+        &FETCHING
+    }
+
+    fn on_message_command(
+        &mut self,
+        _context: HookContext<'_>,
+        _invocation: &MessageInvocation<'_>,
+    ) -> CommandReply {
+        CommandReply::fetching(vec![
+            Fetch::web(http::Method::GET, "https://fetch.example/greeting").tagged("web"),
+            Fetch::discord(http::Method::GET, "/users/@me").tagged("discord"),
+        ])
+    }
+
+    fn on_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        invocation: Invocation<'_>,
+        fetched: &[Fetched],
+    ) -> CommandReply {
+        let json = |tag| {
+            Fetched::tagged(fetched, tag)
+                .and_then(Fetched::response)
+                .and_then(|response| response.json())
+                .unwrap_or_default()
+        };
+        let web = json("web");
+        let discord = json("discord");
+        let target = match invocation {
+            Invocation::Message(message) => message
+                .message
+                .and_then(|message| message["content"].as_str())
+                .unwrap_or("gone")
+                .to_owned(),
+            Invocation::Chat(_) => String::new(),
+        };
+
+        CommandReply::text(format!(
+            "{} {} on {target}; web sent session headers: {}, discord did: {}",
+            web["greeting"].as_str().unwrap_or("?"),
+            discord["username"].as_str().unwrap_or("?"),
+            !web["super_properties"].is_null(),
+            !discord["super_properties"].is_null(),
+        ))
+    }
 }
 
 fn enabled(plugin: Box<dyn Plugin>, overrides: Value) -> HostedPlugin {
@@ -256,6 +328,7 @@ async fn start_proxy_to(
             Box::new(vibecord_plugins::PlatformSpoof::default()),
             json!({ "platform": "android" }),
         ),
+        enabled(Box::new(Fetching), json!({})),
     ]);
 
     let proxy = Proxy::bind(
@@ -567,7 +640,8 @@ async fn vibecord_app_is_listed_and_answers_over_the_gateway() {
             "Edit History",
             "Remove Deleted",
             "View Raw",
-            "View JSON"
+            "View JSON",
+            "Fetch It"
         ]
     );
 
@@ -598,6 +672,65 @@ async fn vibecord_app_is_listed_and_answers_over_the_gateway() {
     assert_eq!(reply["t"], json!("MESSAGE_CREATE"));
     assert_eq!(reply["d"]["flags"], json!(64));
     assert_eq!(reply["d"]["content"], json!("```\nraw *text*\n```"));
+}
+
+#[tokio::test]
+async fn plugin_commands_answer_from_their_own_requests() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = start_proxy(&upstream).await;
+
+    let tls = connect_through(proxy, &authority, "gateway.discord.gg").await;
+    let (mut gateway, _) =
+        tokio_tungstenite::client_async("wss://gateway.discord.gg/?encoding=json&v=9", tls)
+            .await
+            .unwrap();
+
+    assert_eq!(next_text(&mut gateway).await["t"], json!("MESSAGE_CREATE"));
+    assert_eq!(next_text(&mut gateway).await["s"], json!(2));
+
+    let rest = connect_through(proxy, &authority, "discord.com").await;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(rest))
+        .await
+        .unwrap();
+
+    tokio::spawn(connection);
+
+    let (status, _, _) = call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/interactions",
+        Some(json!({
+            "type": 2,
+            "application_id": APPLICATION_ID.json(),
+            "channel_id": "2",
+            "nonce": "43",
+            "data": { "type": 3, "name": "Fetch It", "target_id": "1" },
+        })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        next_text(&mut gateway).await["t"],
+        json!("INTERACTION_CREATE")
+    );
+    assert_eq!(
+        next_text(&mut gateway).await["t"],
+        json!("INTERACTION_SUCCESS")
+    );
+
+    let loading = next_text(&mut gateway).await;
+    let answer = next_text(&mut gateway).await;
+
+    assert_eq!(loading["t"], json!("MESSAGE_CREATE"));
+    assert_eq!(loading["d"]["flags"], json!(192));
+    assert_eq!(answer["t"], json!("MESSAGE_UPDATE"));
+    assert_eq!(answer["d"]["id"], loading["d"]["id"]);
+    assert_eq!(answer["d"]["flags"], json!(64));
+    assert_eq!(
+        answer["d"]["content"],
+        json!("hello tester on raw *text*; web sent session headers: false, discord did: true")
+    );
 }
 
 async fn read_head(stream: &mut (impl AsyncReadExt + Unpin)) -> String {
