@@ -73,6 +73,12 @@ UI checks happen in the user's test server only (never in their DMs).
   chosen status, and the log shows the op 3 Phoenix sent (the automatic idle's shape goes into
   `surface.md`).
 
+- [S] **Show Me Your Name in the real client.** Tested on events and pages shaped like the web
+  client's. With it on, open a test-server channel where someone has a nickname and a DM with
+  someone who has a display name. **Done when** their messages show `Nickname (username)` and
+  `Display (username)`, history loaded by scrolling does too, and what else picked up the pair
+  (member list, DM list, profile) is recorded in `.claude/rules/builtin-plugins.md`.
+
 ## vibecord application
 
 - [M] **`/vibecord` panel and Apps entries in the real client.** Phoenix fetched

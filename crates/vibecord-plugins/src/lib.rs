@@ -30,6 +30,7 @@ mod reverse_image_search;
 mod routes;
 mod send_timestamps;
 mod server_info;
+mod show_me_your_name;
 mod silent_messages;
 mod silent_typing;
 mod spotify_share_commands;
@@ -58,9 +59,10 @@ pub use self::{
     original_images::OriginalImages, pause_invites_forever::PauseInvitesForever,
     platform_spoof::PlatformSpoof, read_all::ReadAll, relationship_notifier::RelationshipNotifier,
     reverse_image_search::ReverseImageSearch, send_timestamps::SendTimestamps,
-    server_info::ServerInfo, silent_messages::SilentMessages, silent_typing::SilentTyping,
-    spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace, translate::Translate,
-    unindent::Unindent, unit_converter::UnitConverter, view_icons::ViewIcons, view_raw::ViewRaw,
+    server_info::ServerInfo, show_me_your_name::ShowMeYourName, silent_messages::SilentMessages,
+    silent_typing::SilentTyping, spotify_share_commands::SpotifyShareCommands,
+    text_replace::TextReplace, translate::Translate, unindent::Unindent,
+    unit_converter::UnitConverter, view_icons::ViewIcons, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -103,6 +105,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ServerInfo),
         Box::new(PauseInvitesForever),
         Box::new(CustomIdle::default()),
+        Box::new(ShowMeYourName::default()),
     ]
 }
 
