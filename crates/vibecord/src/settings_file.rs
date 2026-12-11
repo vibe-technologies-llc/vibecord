@@ -8,7 +8,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 use vibecord_plugin_api::SettingValue;
 use vibecord_proxy::{SettingsChange, SettingsStore, StoreError};
 
-use crate::config::{CURRENT_VERSION, ENABLED_KEY, INJECT_KEY, PLUGINS_KEY, VERSION_KEY};
+use crate::config::{self, CURRENT_VERSION, ENABLED_KEY, INJECT_KEY, PLUGINS_KEY, VERSION_KEY};
 
 const TEMPORARY_SUFFIX: &str = "vibecord-saving";
 
@@ -100,12 +100,22 @@ fn updated_document(
                 (left.get() != VERSION_KEY).cmp(&(right.get() != VERSION_KEY))
             });
         }
-        Some(found) if found != CURRENT_VERSION => {
+        Some(found)
+            if found > CURRENT_VERSION || !config::migrate(document.as_table_mut(), found) =>
+        {
             return Err(SaveError::OtherVersion {
                 path: path.to_owned(),
                 found,
                 current: CURRENT_VERSION,
             });
+        }
+        Some(found) if found < CURRENT_VERSION => {
+            if let Some(version) = document.get_mut(VERSION_KEY).and_then(Item::as_value_mut) {
+                let decor = version.decor().clone();
+
+                *version = toml_edit::Value::from(CURRENT_VERSION);
+                *version.decor_mut() = decor;
+            }
         }
         Some(_) => {}
     }
@@ -185,13 +195,13 @@ mod tests {
     #[test]
     fn the_inject_switch_lands_in_its_own_section_and_keeps_comments() {
         let written = update(
-            "version = 1\n\n# mine\n[inject]\nenabled = true\n\n[plugins.silent-typing]\nenabled = true\n",
+            "version = 2\n\n# mine\n[inject]\nenabled = true\n\n[plugins.silent-typing]\nenabled = true\n",
             SettingsChange::Inject { enabled: false },
         );
 
         assert_eq!(
             written,
-            "version = 1\n\n# mine\n[inject]\nenabled = false\n\n[plugins.silent-typing]\nenabled = true\n"
+            "version = 2\n\n# mine\n[inject]\nenabled = false\n\n[plugins.silent-typing]\nenabled = true\n"
         );
         assert!(
             !Config::parse(Path::new("config.toml"), &written)
@@ -202,7 +212,7 @@ mod tests {
 
         let fresh = update("", SettingsChange::Inject { enabled: false });
 
-        assert_eq!(fresh, "version = 1\n\n[inject]\nenabled = false\n");
+        assert_eq!(fresh, "version = 2\n\n[inject]\nenabled = false\n");
     }
 
     #[test]
@@ -217,7 +227,7 @@ mod tests {
 
         assert_eq!(
             written,
-            "version = 1\n\n[plugins.silent-typing]\nenabled = true\n"
+            "version = 2\n\n[plugins.silent-typing]\nenabled = true\n"
         );
 
         let config = Config::parse(Path::new("config.toml"), &written).unwrap();
@@ -230,7 +240,7 @@ mod tests {
 
     #[test]
     fn keeps_comments_and_other_sections() {
-        let original = "# my setup\nversion = 1\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\n";
+        let original = "# my setup\nversion = 2\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\n";
 
         let written = update(
             original,
@@ -243,7 +253,7 @@ mod tests {
 
         assert_eq!(
             written,
-            "# my setup\nversion = 1\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\ndeleted_style = \"subtext\"\n"
+            "# my setup\nversion = 2\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\ndeleted_style = \"subtext\"\n"
         );
 
         let rewritten = update(
@@ -260,6 +270,25 @@ mod tests {
     }
 
     #[test]
+    fn an_older_file_is_upgraded_in_place_before_the_change() {
+        let written = update(
+            "# mine\nversion = 1\n\n[plugins.message-logger]\nignore_self = false # log me\n",
+            SettingsChange::Value {
+                plugin: "message-logger",
+                key: "cache_size",
+                value: &SettingValue::Integer(900),
+            },
+        );
+
+        assert!(written.starts_with("# mine\nversion = 2\n"));
+        assert!(!written.contains("ignore_self"));
+        assert!(written.contains("ignore_own_edits = false"));
+        assert!(written.contains("ignore_own_deletes = false"));
+        assert!(written.contains("cache_size = 900"));
+        assert!(Config::parse(Path::new("config.toml"), &written).is_ok());
+    }
+
+    #[test]
     fn refuses_other_versions_and_misshapen_tables() {
         let change = SettingsChange::Enabled {
             plugin: "no-track",
@@ -267,8 +296,12 @@ mod tests {
         };
 
         assert!(matches!(
-            updated_document(Path::new("c.toml"), "version = 2\n", change),
-            Err(SaveError::OtherVersion { found: 2, .. })
+            updated_document(Path::new("c.toml"), "version = 3\n", change),
+            Err(SaveError::OtherVersion { found: 3, .. })
+        ));
+        assert!(matches!(
+            updated_document(Path::new("c.toml"), "version = 0\n", change),
+            Err(SaveError::OtherVersion { found: 0, .. })
         ));
         assert!(matches!(
             updated_document(Path::new("c.toml"), "plugins = 3\n", change),

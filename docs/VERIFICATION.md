@@ -10,7 +10,7 @@ UI checks happen in the user's test server only (never in their DMs).
   message shows its earlier versions as faint subtext marked `(edited)`, and the `red` style's
   `ansi` block renders coloured. Not yet seen: the `faint` default for deletions and an edit of
   the user's own message. **Done when** a deleted message shows as faint lines ending in
-  `(deleted)` with no code block, editing one of the user's own messages (with `ignore_self` off)
+  `(deleted)` with no code block, editing one of the user's own messages (with `ignore_own_edits` off)
   starts the edit box from its own text, and what Phoenix drew is recorded in
   `.claude/rules/builtin-plugins.md`.
 

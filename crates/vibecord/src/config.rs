@@ -10,14 +10,50 @@ use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError};
 use vibecord_proxy::HostedPlugin;
 use vibecord_surface::SurfaceOverrides;
 
-pub const CURRENT_VERSION: i64 = 1;
+pub const CURRENT_VERSION: i64 = 2;
 
-const MIGRATIONS: &[fn(&mut toml::Table)] = &[];
+const MIGRATIONS: &[fn(&mut toml_edit::Table)] = &[split_own_message_logging];
+
+const MESSAGE_LOGGER: &str = "message-logger";
+const RETIRED_IGNORE_SELF: &str = "ignore_self";
+const OWN_LOGGING_KEYS: [&str; 2] = ["ignore_own_edits", "ignore_own_deletes"];
 
 pub const VERSION_KEY: &str = "version";
 pub const PLUGINS_KEY: &str = "plugins";
 pub const ENABLED_KEY: &str = "enabled";
 pub const INJECT_KEY: &str = "inject";
+
+pub fn migrate(table: &mut toml_edit::Table, found: i64) -> bool {
+    let Ok(first_step) = usize::try_from(found - 1) else {
+        return false;
+    };
+
+    for step in MIGRATIONS.iter().skip(first_step) {
+        step(table);
+    }
+
+    true
+}
+
+fn split_own_message_logging(table: &mut toml_edit::Table) {
+    let Some(logger) = table
+        .get_mut(PLUGINS_KEY)
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(|plugins| plugins.get_mut(MESSAGE_LOGGER))
+        .and_then(toml_edit::Item::as_table_like_mut)
+    else {
+        return;
+    };
+    let Some(ignore_self) = logger.remove(RETIRED_IGNORE_SELF) else {
+        return;
+    };
+
+    for key in OWN_LOGGING_KEYS {
+        if !logger.contains_key(key) {
+            logger.insert(key, ignore_self.clone());
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -28,6 +64,12 @@ pub enum ConfigError {
         source: io::Error,
     },
     #[error("{path} is not valid TOML")]
+    Syntax {
+        path: PathBuf,
+        #[source]
+        source: toml_edit::TomlError,
+    },
+    #[error("{path} does not have the shape of a vibecord config")]
     Parse {
         path: PathBuf,
         #[source]
@@ -110,11 +152,15 @@ impl Config {
             source,
         };
 
-        let mut table: toml::Table = toml::from_str(text).map_err(parse_error)?;
+        let mut document: toml_edit::DocumentMut =
+            text.parse().map_err(|source| ConfigError::Syntax {
+                path: path.to_owned(),
+                source,
+            })?;
 
-        let found = table
+        let found = document
             .get(VERSION_KEY)
-            .and_then(toml::Value::as_integer)
+            .and_then(toml_edit::Item::as_integer)
             .unwrap_or(CURRENT_VERSION);
 
         if found > CURRENT_VERSION {
@@ -125,20 +171,16 @@ impl Config {
             });
         }
 
-        let Ok(first_step) = usize::try_from(found - 1) else {
+        if !migrate(document.as_table_mut(), found) {
             return Err(ConfigError::InvalidVersion {
                 path: path.to_owned(),
                 found,
             });
-        };
-
-        for migrate in MIGRATIONS.iter().skip(first_step) {
-            migrate(&mut table);
         }
 
-        table.insert(VERSION_KEY.into(), toml::Value::Integer(CURRENT_VERSION));
+        document.insert(VERSION_KEY, toml_edit::value(CURRENT_VERSION));
 
-        toml::Value::Table(table).try_into().map_err(parse_error)
+        toml::from_str(&document.to_string()).map_err(parse_error)
     }
 
     pub fn is_enabled(&self, plugin: &dyn Plugin) -> Result<bool, ConfigError> {
@@ -258,6 +300,36 @@ mod tests {
                 "media-links"
             ]
         );
+    }
+
+    #[test]
+    fn version_one_splits_message_loggers_own_message_switch() {
+        let config = parse(
+            r#"
+            version = 1
+
+            [plugins.message-logger]
+            ignore_self = false
+            "#,
+        )
+        .unwrap();
+        let logger = &config.plugins["message-logger"];
+
+        assert_eq!(config.version, CURRENT_VERSION);
+        assert!(logger.get("ignore_self").is_none());
+        assert_eq!(logger["ignore_own_edits"], toml::Value::Boolean(false));
+        assert_eq!(logger["ignore_own_deletes"], toml::Value::Boolean(false));
+
+        let untouched = parse(
+            "version = 1\n[plugins.message-logger]\nignore_own_edits = true\nignore_self = false\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            untouched.plugins["message-logger"]["ignore_own_edits"],
+            toml::Value::Boolean(true)
+        );
+        assert!(enabled(&config).is_ok());
     }
 
     #[test]

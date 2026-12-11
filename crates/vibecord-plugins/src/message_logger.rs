@@ -63,8 +63,13 @@ static META: PluginMeta = PluginMeta {
             kind: SettingKind::Bool { default: false },
         },
         SettingSpec {
-            key: "ignore_self",
-            description: "Do not log your own messages.",
+            key: "ignore_own_edits",
+            description: "Do not log edits to your own messages.",
+            kind: SettingKind::Bool { default: true },
+        },
+        SettingSpec {
+            key: "ignore_own_deletes",
+            description: "Let your own messages go when you delete them.",
             kind: SettingKind::Bool { default: true },
         },
         SettingSpec {
@@ -207,7 +212,8 @@ pub struct MessageLogger {
     log_deletes: bool,
     log_edits: bool,
     ignore_bots: bool,
-    ignore_self: bool,
+    ignore_own_edits: bool,
+    ignore_own_deletes: bool,
     capacity: usize,
     deleted_style: DeletedStyle,
     deleted_marker: String,
@@ -226,7 +232,8 @@ impl Default for MessageLogger {
             log_deletes: true,
             log_edits: true,
             ignore_bots: false,
-            ignore_self: true,
+            ignore_own_edits: true,
+            ignore_own_deletes: true,
             capacity: 0,
             deleted_style: DeletedStyle::Faint,
             deleted_marker: String::new(),
@@ -264,6 +271,16 @@ impl MessageLogger {
             "version": LOG_VERSION,
             "log": self.log.iter().map(Logged::to_json).collect::<Vec<_>>(),
         })));
+    }
+
+    fn forget_logged(&mut self, id: Snowflake) {
+        let before = self.log.len();
+
+        self.log.retain(|logged| logged.id != id);
+
+        if self.log.len() != before {
+            self.save_log();
+        }
     }
 
     fn trim_log(&mut self) -> bool {
@@ -377,7 +394,8 @@ impl MessageLogger {
             .and_then(|author| author.get("bot"))
             .and_then(Value::as_bool)
             == Some(true);
-        (self.ignore_bots && is_bot) || (self.ignore_self && Self::is_own(context, message))
+        (self.ignore_bots && is_bot)
+            || (self.ignore_own_edits && self.ignore_own_deletes && Self::is_own(context, message))
     }
 
     fn remember(&mut self, id: Snowflake, message: Value) {
@@ -525,7 +543,11 @@ impl MessageLogger {
             return DispatchFlow::Forward;
         };
 
-        let log_edits = self.log_edits;
+        let is_own = self
+            .messages
+            .get(&id)
+            .is_some_and(|remembered| Self::is_own(context, &remembered.message));
+        let log_edits = self.log_edits && !(is_own && self.ignore_own_edits);
 
         let Some(remembered) = self.messages.get_mut(&id) else {
             return DispatchFlow::Forward;
@@ -574,14 +596,22 @@ impl MessageLogger {
 
     fn tombstone(
         &mut self,
+        context: HookContext<'_>,
         id: Snowflake,
         seq: Option<u64>,
         location: &Value,
-        now: Timestamp,
     ) -> Option<Dispatch> {
+        let now = context.now;
         let remembered = self.messages.get(&id)?;
 
         if remembered.deleted_at.is_some() {
+            return None;
+        }
+
+        if self.ignore_own_deletes && Self::is_own(context, &remembered.message) {
+            self.messages.remove(&id);
+            self.arrival.retain(|kept| *kept != id);
+            self.forget_logged(id);
             return None;
         }
 
@@ -607,7 +637,7 @@ impl MessageLogger {
 
     fn on_delete(&mut self, context: HookContext<'_>, event: &Dispatch) -> DispatchFlow {
         let tombstone = Snowflake::field(&event.data, "id")
-            .and_then(|id| self.tombstone(id, event.seq, &event.data, context.now));
+            .and_then(|id| self.tombstone(context, id, event.seq, &event.data));
 
         match tombstone {
             Some(update) => DispatchFlow::Replace(vec![update]),
@@ -629,7 +659,7 @@ impl MessageLogger {
         let mut forgotten = Vec::new();
 
         for id in ids {
-            match self.tombstone(id, event.seq, &event.data, context.now) {
+            match self.tombstone(context, id, event.seq, &event.data) {
                 Some(update) => replacements.push(update),
                 None => forgotten.push(id.json()),
             }
@@ -715,10 +745,7 @@ impl MessageLogger {
             );
         }
 
-        if logged.is_some() {
-            self.log.retain(|logged| logged.id != id);
-            self.save_log();
-        }
+        self.forget_logged(id);
 
         let mut location = json!({ "id": id.json(), "channel_id": invocation.channel_id.json() });
 
@@ -940,7 +967,8 @@ impl Plugin for MessageLogger {
         self.log_deletes = settings.bool("log_deletes");
         self.log_edits = settings.bool("log_edits");
         self.ignore_bots = settings.bool("ignore_bots");
-        self.ignore_self = settings.bool("ignore_self");
+        self.ignore_own_edits = settings.bool("ignore_own_edits");
+        self.ignore_own_deletes = settings.bool("ignore_own_deletes");
         self.capacity = usize::try_from(settings.integer("cache_size")).unwrap_or(usize::MAX);
         self.deleted_style = match settings.text("deleted_style") {
             SUBTEXT_STYLE => DeletedStyle::Subtext,
@@ -1320,12 +1348,59 @@ mod tests {
     }
 
     #[test]
+    fn own_edits_can_be_logged_while_own_deletions_go() {
+        let session = Session {
+            user_id: Some(Snowflake(9)),
+            ..Session::default()
+        };
+        let mut plugin = configured(
+            MessageLogger::default(),
+            json!({ "ignore_own_edits": false }),
+        );
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
+        plugin.on_dispatch(context(&session), &mut edit("1", "second"));
+
+        assert_eq!(saved(&mut plugin).unwrap()["log"][0]["id"], json!("1"));
+        assert_eq!(
+            plugin.on_dispatch(context(&session), &mut delete("1")),
+            DispatchFlow::Forward
+        );
+        assert!(!plugin.messages.contains_key(&Snowflake(1)));
+        assert_eq!(saved(&mut plugin).unwrap()["log"], json!([]));
+    }
+
+    #[test]
+    fn own_deletions_can_be_kept_while_own_edits_go_unlogged() {
+        let session = Session {
+            user_id: Some(Snowflake(9)),
+            ..Session::default()
+        };
+        let mut plugin = configured(
+            MessageLogger::default(),
+            json!({ "ignore_own_deletes": false }),
+        );
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
+        plugin.on_dispatch(context(&session), &mut edit("1", "second"));
+
+        assert!(plugin.messages[&Snowflake(1)].history.is_empty());
+
+        let events = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
+
+        assert_eq!(events[0].data["content"], json!("-# second (deleted)"));
+    }
+
+    #[test]
     fn own_edits_never_reach_the_text_the_edit_box_starts_from() {
         let session = Session {
             user_id: Some(Snowflake(9)),
             ..Session::default()
         };
-        let mut plugin = configured(MessageLogger::default(), json!({ "ignore_self": false }));
+        let mut plugin = configured(
+            MessageLogger::default(),
+            json!({ "ignore_own_edits": false, "ignore_own_deletes": false }),
+        );
 
         plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
 

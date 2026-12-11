@@ -96,8 +96,8 @@ Changes go through `App::set_enabled` / `App::set_value`, which the control sock
 (`control.md`): `PluginHost::set_enabled` / `update_setting` (validated, then the plugin is
 `configure`d again) and then the `SettingsStore` the CLI passes to `Proxy::bind`:
 `ConfigFileSettings` edits `config.toml` with `toml_edit`, so comments and layout survive, writes
-through a sibling file and a rename, adds `version` to a new file and refuses a file at another
-config version rather than mix shapes (`config.md`). A failed save keeps the change for the
+through a sibling file and a rename, adds `version` to a new file, migrates an older one in place and refuses
+a newer one rather than mix shapes (`config.md`). A failed save keeps the change for the
 session and says so on the panel. Tests use `SessionOnlySettings`.
 
 A plugin turned on mid-session only sees traffic from then on; anything it rewrites at login

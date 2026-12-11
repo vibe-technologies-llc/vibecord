@@ -14,7 +14,7 @@ S=$(mktemp -d)
 mkdir -p "$S/fake-phoenix/bin" "$S/config/vibecord" "$S/data"
 cp /usr/bin/curl "$S/fake-phoenix/bin/curl"
 cat > "$S/config/vibecord/config.toml" <<TOML
-version = 1
+version = 2
 [phoenix]
 executable = "$S/fake-phoenix/bin/curl"
 args = ["-sS", "-v", "-o", "/dev/null", "https://discord.com/api/v9/gateway",

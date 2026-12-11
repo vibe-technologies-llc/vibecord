@@ -7,15 +7,18 @@ paths:
 
 `~/.config/vibecord/config.toml` carries `version`. A missing file means defaults; nothing is written unasked.
 
-- `Config::parse` reads the raw TOML table, refuses a `version` newer than `CURRENT_VERSION`, then applies
-  `MIGRATIONS[found - 1..]` in order (entry `n - 1` turns a version-`n` table into version `n + 1`), stamps the
-  current version and only then deserialises. A file without `version` counts as the current version.
+- `Config::parse` reads the file as a `toml_edit` document, refuses a `version` newer than `CURRENT_VERSION`, then
+  `config::migrate` applies `MIGRATIONS[found - 1..]` in order (entry `n - 1` turns a version-`n` table into version
+  `n + 1`), stamps the current version and only then deserialises. A file without `version` counts as the current
+  version. Migrations work on `toml_edit::Table` so the settings writer can run the same ones in place.
+- Version 2 (Message Logger's `ignore_self` became `ignore_own_edits` and `ignore_own_deletes`, both taking its
+  value unless already set) is the first migration.
 - A change to the stored shape (renamed section, renamed or removed plugin id or setting, changed meaning) bumps
   `CURRENT_VERSION` and adds a migration tested against the older shape. Existing files must keep loading.
 - vibecord writes the file only when the user changes something on the `/vibecord` panel or
   through the control socket (`settings_file.rs`, `app.md`, `control.md`): one key under `[plugins.<id>]`, or `enabled` under `[inject]` for the page's in-client
-  switch, comments and layout kept, and
-  never into a file at another version.
+  switch, comments and layout kept. A file at an older version is migrated in place first (its `version`
+  rewritten where it stands, comments kept); one newer than this build, or below 1, is refused.
 - Every plugin is hosted, on or off; a turned-off plugin whose settings are invalid only warns and
   starts from its defaults if turned on, so a typo in an unused table never stops a launch.
 - Sections are strict (`deny_unknown_fields`) and plugin settings are validated against their specs, so typos are
