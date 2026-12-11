@@ -111,6 +111,7 @@ const GIF_NEEDLES: &[&[u8]] = &[
     b"/gifs/select",
     b"media_format",
 ];
+const REPLY_NEEDLES: &[&[u8]] = &[b"REPLY_QUOTE_MESSAGE_NOT_LOADED", b"referenced_message"];
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
@@ -178,6 +179,7 @@ fn probe_binary(
     needles.extend(STREAM_PREVIEW_NEEDLES);
     needles.extend(AGE_GATE_NEEDLES);
     needles.extend(GIF_NEEDLES);
+    needles.extend(REPLY_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -422,6 +424,20 @@ fn probe_binary(
             "gifs",
             Verdict::Warn,
             "client no longer mentions its /gifs routes or media_format; GIF Provider Switcher may stop filling the GIF picker",
+        )
+    });
+
+    findings.push(if REPLY_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "replies",
+            Verdict::Pass,
+            "client shows a reply's referenced_message and says when it could not be loaded, which Valid Reply fills in",
+        )
+    } else {
+        Finding::new(
+            "replies",
+            Verdict::Warn,
+            "client no longer mentions REPLY_QUOTE_MESSAGE_NOT_LOADED or referenced_message; Valid Reply may stop helping",
         )
     });
 
@@ -818,6 +834,7 @@ mod tests {
             STREAM_PREVIEW_NEEDLES,
             AGE_GATE_NEEDLES,
             GIF_NEEDLES,
+            REPLY_NEEDLES,
             &fixed,
             &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE],
         ];
@@ -857,5 +874,6 @@ mod tests {
         );
         assert!(findings.iter().any(|finding| finding.probe == "age-gate"));
         assert!(findings.iter().any(|finding| finding.probe == "gifs"));
+        assert!(findings.iter().any(|finding| finding.probe == "replies"));
     }
 }

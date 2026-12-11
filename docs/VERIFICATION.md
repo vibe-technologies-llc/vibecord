@@ -99,6 +99,12 @@ UI checks happen in the user's test server only (never in their DMs).
   waving answers with the chosen sticker, and with an id Discord refuses the wave fails
   visibly rather than silently.
 
+- [S] **Valid Reply in the real client.** Phoenix shows "Message could not be loaded", but which
+  of its loads leave `referenced_message` out has not been seen. Needs a reply whose referenced
+  message Phoenix does not load (an old reply, or one reached through search or pins). **Done
+  when** the proxy log shows the fetch and the reply then shows its quote, or the entry records
+  that Phoenix never receives such a reply and the plugin is retired.
+
 - [S] **GIF Provider Switcher in the real client.** The routes are read from the binary and
   the answers built in Discord's web shape; Phoenix's own parsing of them is unseen. **Done
   when** with `provider = "tenor"` and then `"giphy"` the picker's trending page, a search and

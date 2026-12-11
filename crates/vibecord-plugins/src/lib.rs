@@ -71,6 +71,7 @@ mod translate;
 mod unindent;
 mod unit_converter;
 mod unsuppress_embeds;
+mod valid_reply;
 mod view_icons;
 mod view_raw;
 mod who_reacted;
@@ -109,7 +110,7 @@ pub use self::{
     silent_messages::SilentMessages, silent_typing::SilentTyping,
     spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace, translate::Translate,
     unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
-    view_icons::ViewIcons, view_raw::ViewRaw, who_reacted::WhoReacted,
+    valid_reply::ValidReply, view_icons::ViewIcons, view_raw::ViewRaw, who_reacted::WhoReacted,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -181,6 +182,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(NoScreensharePreview),
         Box::new(NsfwGateBypass),
         Box::new(GifProviderSwitcher::default()),
+        Box::new(ValidReply::default()),
     ]
 }
 
