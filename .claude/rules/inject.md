@@ -157,9 +157,21 @@ assumed.
      A plugin with settings ends its description with a **Settings** link; a faulted one starts
      with "Stopped after a fault this session."
 - Clicking **Settings** opens that plugin's own view: a `<Name> settings` heading, its switch
-  row (whose description names the settings still changed with `/vibecord` and links **Back to
-  all plugins**), then a switch row per `bool` setting, shown whether or not the plugin is on.
-  A changed search query closes the view.
+  row (whose description names the `text` settings still changed with `/vibecord` and links
+  **Back to all plugins**), then its settings in declared order, shown whether or not the plugin
+  is on. A `bool` is a switch row. A `choice` is one switch row per option (`<Setting>: <option>`,
+  on for the chosen one); turning one on sends it with `SetValue`, and turning the chosen one off
+  sends nothing, so the redraw leaves it on (`ValueTarget { send_when: true }`). An `integer` is a
+  row labelled `<Setting>: <value>` whose description gives the range and page links
+  `https://vibecord.invalid/set/<plugin>/<key>/<value>` (`PageLink::SetNumber`, followed by
+  `follow` and redrawn by `page-links`): two steps down and two up, the small one 10^(digits of
+  the span − 3) and the large ten times that, clamped to the range and labelled by the real
+  change (`−600` when 1000 would pass the floor), plus `Default: <n>` when the value differs. Its
+  switch is on while the value differs from the default, and turning it off sends the default
+  (`send_when: false`). Phoenix keeps a rich text by its message key, so a number row's keys
+  carry the value; with the same key its links stayed those of the first value drawn. Seen live
+  on Message Logger's view: steps, the default link and the option switches land in
+  `config.toml` and redraw at once.
 - **Grid rows.** A grid row is a `div` with only the first column style, which is
   `display: flex` and leaves the default row direction. Each cell is a plugin's row element
   styled `overflow_hidden` (so its automatic minimum width is zero, since GPUI text reports its

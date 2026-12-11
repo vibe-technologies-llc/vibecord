@@ -95,7 +95,7 @@ pub struct SettingView {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SettingKindView {
     Bool,
-    Integer { min: i64, max: i64 },
+    Integer { min: i64, max: i64, default: i64 },
     Text,
     Choice { options: Vec<String> },
 }

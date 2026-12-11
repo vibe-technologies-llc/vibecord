@@ -313,7 +313,9 @@ fn view(state: &PluginState) -> PluginView {
 fn kind_view(kind: &SettingKind) -> SettingKindView {
     match *kind {
         SettingKind::Bool { .. } => SettingKindView::Bool,
-        SettingKind::Integer { min, max, .. } => SettingKindView::Integer { min, max },
+        SettingKind::Integer { default, min, max } => {
+            SettingKindView::Integer { min, max, default }
+        }
         SettingKind::Text { .. } => SettingKindView::Text,
         SettingKind::Choice { options, .. } => SettingKindView::Choice {
             options: options.iter().map(|option| (*option).to_owned()).collect(),

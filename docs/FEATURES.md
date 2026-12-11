@@ -2,14 +2,14 @@
 
 ## In-client integration
 
-- [L] **Plugin settings on the vibecord page.** A plugin's **Settings** link opens a view with
-  its `bool` settings as switch rows (`.claude/rules/inject.md`); its `integer { min, max }`,
-  `text` and `choice { options }` settings are still edited on the `/vibecord` panel. Add a select and a text field built from
-  Phoenix's own GPUI functions, found with `vibecord-xref` from a settings page that draws each
-  one, with their change handlers swapped for vibecord's the way `on_click`'s slot is, sending
-  `Request::SetValue`. **Done when** every setting of
-  every plugin can be changed on the vibecord page, the change lands in `config.toml`, takes
-  effect in the running session, and shows after a relaunch.
+- [M] **Text settings on the vibecord page.** A plugin's view draws `bool`, `choice` and
+  `integer` settings (`.claude/rules/inject.md`), but `text` settings (Message Logger's
+  `deleted_marker`, ReviewDB's `service_url`, Music Rich Presence's `username`) are still edited
+  on the `/vibecord` panel. Add a text field built from Phoenix's own GPUI input, found with
+  `vibecord-xref` from a settings page that edits text (a profile's display name), with its
+  change handler sending `Request::SetValue` when editing ends. **Done when** every text setting
+  can be changed on the vibecord page, the change lands in `config.toml`, takes effect in the
+  running session and shows after a relaunch.
 - [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
   Equicord's AnonymiseFileNames does, drawn with Phoenix's own icon-button functions found from

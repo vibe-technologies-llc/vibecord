@@ -22,7 +22,7 @@ use vibecord_control::{
 use super::{
     flex_style::{self, CellSetters},
     page_model::{
-        self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, PageLink, SETTINGS_ARGUMENT,
+        self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, NumberRow, PageLink, SETTINGS_ARGUMENT,
     },
     plugin_switches,
 };
@@ -599,9 +599,25 @@ static SETTING_VTABLE: ToggleVtable = ToggleVtable {
     call: flip_setting,
 };
 
+static VALUE_VTABLE: ToggleVtable = ToggleVtable {
+    drop_in_place: keep,
+    size: size_of::<usize>(),
+    align: align_of::<usize>(),
+    call_once: pick_value,
+    call_mut: pick_value,
+    call: pick_value,
+};
+
 struct SettingTarget {
     plugin: String,
     key: String,
+}
+
+struct ValueTarget {
+    plugin: String,
+    key: String,
+    value: Value,
+    send_when: bool,
 }
 
 struct RowText {
@@ -724,6 +740,52 @@ impl RowSpec {
             description_key: message_key(&plugin.id, &format!("{part}_DESCRIPTION")),
             description: page_model::rich_escape(&setting.description),
             links: Vec::new(),
+        }
+    }
+}
+
+impl RowSpec {
+    fn option(plugin: &PluginView, setting: &SettingView, option: &str) -> Self {
+        let part = format!("{}_{}", setting_part(&setting.key), setting_part(option));
+
+        Self {
+            cache_key: format!("{}/{}/{option}", plugin.id, setting.key),
+            switch_id: format!("vibecord-switch-{}-{}-{option}", plugin.id, setting.key),
+            row_id: format!("vibecord-setting-{}-{}-{option}", plugin.id, setting.key),
+            name_key: message_key(&plugin.id, &format!("{part}_NAME")),
+            name: page_model::option_label(setting, option),
+            description_key: message_key(&plugin.id, &format!("{part}_DESCRIPTION")),
+            description: page_model::rich_escape(&setting.description),
+            links: Vec::new(),
+        }
+    }
+
+    fn number(plugin: &PluginView, setting: &SettingView, row: NumberRow) -> Self {
+        let value = setting.value.as_i64().unwrap_or_default();
+        let part = format!("{}_{}", setting_part(&setting.key), value.unsigned_abs());
+
+        Self {
+            cache_key: format!("{}/{}", plugin.id, setting.key),
+            switch_id: format!("vibecord-switch-{}-{}", plugin.id, setting.key),
+            row_id: format!("vibecord-setting-{}-{}", plugin.id, setting.key),
+            name_key: message_key(&plugin.id, &format!("{part}_NAME")),
+            name: row.label,
+            description_key: message_key(&plugin.id, &format!("{part}_DESCRIPTION")),
+            description: row.description,
+            links: row
+                .links
+                .into_iter()
+                .map(|link| {
+                    let url = PageLink::SetNumber {
+                        plugin: plugin.id.clone(),
+                        key: setting.key.clone(),
+                        value: link.value,
+                    }
+                    .url();
+
+                    (link.argument, url)
+                })
+                .collect(),
         }
     }
 }
@@ -853,6 +915,7 @@ pub fn follow(url: &str) -> bool {
                 open_path(&about.data_dir);
             }
         }
+        PageLink::SetNumber { plugin, key, value } => send_value(&plugin, &key, Value::from(value)),
     }
 
     true
@@ -869,19 +932,30 @@ fn setting_row(plugin: &PluginView, setting: &SettingView) -> &'static RowText {
     })
 }
 
+fn value_row(
+    spec: RowSpec,
+    plugin: &PluginView,
+    key: &str,
+    value: Value,
+    send_when: bool,
+) -> &'static RowText {
+    row_text(spec, || {
+        let target = Box::leak(Box::new(ValueTarget {
+            plugin: plugin.id.clone(),
+            key: key.to_owned(),
+            value,
+            send_when,
+        }));
+
+        target as *const ValueTarget as usize
+    })
+}
+
 pub fn switch_settings(plugin: &PluginView) -> impl Iterator<Item = (&SettingView, bool)> {
     plugin
         .settings
         .iter()
         .filter(|_| plugin.enabled)
-        .filter(|setting| setting.kind == SettingKindView::Bool)
-        .filter_map(|setting| Some((setting, setting.value.as_bool()?)))
-}
-
-pub fn bool_settings(plugin: &PluginView) -> impl Iterator<Item = (&SettingView, bool)> {
-    plugin
-        .settings
-        .iter()
         .filter(|setting| setting.kind == SettingKindView::Bool)
         .filter_map(|setting| Some((setting, setting.value.as_bool()?)))
 }
@@ -1099,29 +1173,48 @@ fn replace_plugin(view: PluginView) {
     }
 }
 
-fn set_setting(target: &SettingTarget, checked: bool) {
+fn send_value(plugin: &str, key: &str, value: Value) {
     let answer = Client::from_env(CONTROL_TIMEOUT).and_then(|mut client| {
         client.send(&Request::SetValue {
-            plugin: target.plugin.clone(),
-            key: target.key.clone(),
-            value: Value::Bool(checked),
+            plugin: plugin.to_owned(),
+            key: key.to_owned(),
+            value,
         })
     });
 
     match answer {
         Ok(Response::Changed { plugin, .. }) => replace_plugin(plugin),
         Ok(other) => warn!(
-            plugin = target.plugin,
-            key = target.key,
+            plugin,
+            key,
             answer = other.name(),
             "the control socket refused a setting change"
         ),
         Err(error) => warn!(
-            plugin = target.plugin,
-            key = target.key,
+            plugin,
+            key,
             %error,
             "changing a setting from the vibecord page failed"
         ),
+    }
+}
+
+fn set_setting(target: &SettingTarget, checked: bool) {
+    send_value(&target.plugin, &target.key, Value::Bool(checked));
+}
+
+extern "C-unwind" fn pick_value(
+    target: *const usize,
+    checked: u8,
+    _window: *mut c_void,
+    _cx: *mut c_void,
+) {
+    let target = unsafe { &*(*target as *const ValueTarget) };
+
+    if (checked != 0) == target.send_when {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            send_value(&target.plugin, &target.key, target.value.clone())
+        }));
     }
 }
 
@@ -1434,6 +1527,39 @@ impl Page {
         }
     }
 
+    fn add_setting(&mut self, plugin: &PluginView, setting: &SettingView) {
+        match &setting.kind {
+            SettingKindView::Bool => {
+                if let Some(checked) = setting.value.as_bool() {
+                    self.add_row(checked, setting_row(plugin, setting), &SETTING_VTABLE);
+                }
+            }
+            SettingKindView::Choice { options } => {
+                for option in options {
+                    let spec = RowSpec::option(plugin, setting, option);
+                    let value = Value::String(option.clone());
+                    let checked = setting.value == value;
+
+                    let text = value_row(spec, plugin, &setting.key, value, true);
+
+                    self.add_row(checked, text, &VALUE_VTABLE);
+                }
+            }
+            SettingKindView::Integer { default, .. } => {
+                let Some(row) = page_model::number_row(setting, links_ready()) else {
+                    return;
+                };
+                let checked = setting.value.as_i64() != Some(*default);
+
+                let spec = RowSpec::number(plugin, setting, row);
+                let text = value_row(spec, plugin, &setting.key, Value::from(*default), false);
+
+                self.add_row(checked, text, &VALUE_VTABLE);
+            }
+            SettingKindView::Text => {}
+        }
+    }
+
     fn finish(mut self, out: *mut u8) {
         function::<Restyle>(self.kit.into_any)(out, self.column.at());
     }
@@ -1565,8 +1691,8 @@ fn draw_opened(page: &mut Page, heading: Heading, index: usize, plugin: &PluginV
     page.add_heading(heading, &settings_heading(plugin));
     page.add_row(plugin.enabled, opened_row(index, plugin), &TOGGLE_VTABLE);
 
-    for (setting, checked) in bool_settings(plugin) {
-        page.add_row(checked, setting_row(plugin, setting), &SETTING_VTABLE);
+    for setting in &plugin.settings {
+        page.add_setting(plugin, setting);
     }
 }
 
@@ -1814,7 +1940,11 @@ mod tests {
                 setting("log_deletes", SettingKindView::Bool, Value::Bool(true)),
                 setting(
                     "cache_size",
-                    SettingKindView::Integer { min: 1, max: 10 },
+                    SettingKindView::Integer {
+                        min: 1,
+                        max: 10,
+                        default: 5,
+                    },
                     Value::from(5),
                 ),
                 setting("ignore_bots", SettingKindView::Bool, Value::Bool(false)),

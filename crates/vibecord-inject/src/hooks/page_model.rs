@@ -1,15 +1,22 @@
-use vibecord_control::{AboutView, PluginView, SettingKindView, setting_label};
+use vibecord_control::{AboutView, PluginView, SettingKindView, SettingView, setting_label};
 
 pub const LINK_ORIGIN: &str = "https://vibecord.invalid/";
 pub const SETTINGS_ARGUMENT: &str = "settingsUrl";
 pub const BACK_ARGUMENT: &str = "backUrl";
 pub const CONFIG_ARGUMENT: &str = "configUrl";
 pub const DATA_ARGUMENT: &str = "dataUrl";
+pub const DOWN_MORE_ARGUMENT: &str = "downMoreUrl";
+pub const DOWN_ARGUMENT: &str = "downUrl";
+pub const UP_ARGUMENT: &str = "upUrl";
+pub const UP_MORE_ARGUMENT: &str = "upMoreUrl";
+pub const RESET_ARGUMENT: &str = "resetUrl";
 
 const PLUGINS_PATH: &str = "plugins";
 const PLUGIN_PATH: &str = "plugin/";
 const CONFIG_PATH: &str = "open/config";
 const DATA_PATH: &str = "open/data";
+const SET_PATH: &str = "set/";
+const MINUS: char = '\u{2212}';
 const FAULTED_NOTE: &str = "Stopped after a fault this session.";
 const INJECT_DESCRIPTION: &str = "Draws this page and vibecord's other hooks inside Discord. A change applies at the next launch; once it is off, this page stays away until enabled is set back to true under [inject] in config.toml.";
 
@@ -19,6 +26,15 @@ pub enum PageLink {
     Plugin(String),
     OpenConfig,
     OpenData,
+    SetNumber {
+        plugin: String,
+        key: String,
+        value: i64,
+    },
+}
+
+fn path_segment(text: &str) -> Option<&str> {
+    (!text.is_empty()).then_some(text)
 }
 
 impl PageLink {
@@ -29,11 +45,30 @@ impl PageLink {
             PLUGINS_PATH => Some(Self::Plugins),
             CONFIG_PATH => Some(Self::OpenConfig),
             DATA_PATH => Some(Self::OpenData),
-            _ => path
-                .strip_prefix(PLUGIN_PATH)
-                .filter(|id| !id.is_empty() && !id.contains('/'))
-                .map(|id| Self::Plugin(id.to_owned())),
+            _ => {
+                if let Some(target) = path.strip_prefix(SET_PATH) {
+                    return Self::parse_set(target);
+                }
+
+                path.strip_prefix(PLUGIN_PATH)
+                    .filter(|id| !id.is_empty() && !id.contains('/'))
+                    .map(|id| Self::Plugin(id.to_owned()))
+            }
         }
+    }
+
+    fn parse_set(target: &str) -> Option<Self> {
+        let mut parts = target.split('/');
+
+        let plugin = path_segment(parts.next()?)?;
+        let key = path_segment(parts.next()?)?;
+        let value = parts.next()?.parse().ok()?;
+
+        parts.next().is_none().then(|| Self::SetNumber {
+            plugin: plugin.to_owned(),
+            key: key.to_owned(),
+            value,
+        })
     }
 
     pub fn url(&self) -> String {
@@ -42,6 +77,7 @@ impl PageLink {
             Self::Plugin(id) => format!("{PLUGIN_PATH}{id}"),
             Self::OpenConfig => CONFIG_PATH.to_owned(),
             Self::OpenData => DATA_PATH.to_owned(),
+            Self::SetNumber { plugin, key, value } => format!("{SET_PATH}{plugin}/{key}/{value}"),
         };
 
         format!("{LINK_ORIGIN}{path}")
@@ -80,7 +116,7 @@ pub fn elsewhere(plugin: &PluginView) -> Vec<String> {
     plugin
         .settings
         .iter()
-        .filter(|setting| setting.kind != SettingKindView::Bool)
+        .filter(|setting| setting.kind == SettingKindView::Text)
         .map(|setting| setting_label(&setting.key))
         .collect()
 }
@@ -112,6 +148,90 @@ pub fn open_description(plugin: &PluginView, linked: bool) -> String {
     }
 
     parts.join(" ")
+}
+
+pub fn steps(min: i64, max: i64) -> [i64; 2] {
+    let span = max.saturating_sub(min).max(1);
+    let small = 10_i64.pow(span.ilog10().saturating_sub(2));
+
+    [small, small.saturating_mul(10)]
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumberLink {
+    pub argument: &'static str,
+    pub value: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumberRow {
+    pub label: String,
+    pub description: String,
+    pub links: Vec<NumberLink>,
+}
+
+pub fn number_row(setting: &SettingView, linked: bool) -> Option<NumberRow> {
+    let SettingKindView::Integer { min, max, default } = setting.kind else {
+        return None;
+    };
+    let value = setting.value.as_i64()?;
+
+    let [small, large] = steps(min, max);
+
+    let wanted = [
+        (DOWN_MORE_ARGUMENT, value.saturating_sub(large)),
+        (DOWN_ARGUMENT, value.saturating_sub(small)),
+        (UP_ARGUMENT, value.saturating_add(small)),
+        (UP_MORE_ARGUMENT, value.saturating_add(large)),
+    ];
+
+    let mut links: Vec<NumberLink> = Vec::new();
+    let mut labels = Vec::new();
+
+    for (argument, target) in wanted {
+        let target = target.clamp(min, max);
+
+        if !linked || target == value || links.iter().any(|link| link.value == target) {
+            continue;
+        }
+
+        let change = target - value;
+        let label = if change < 0 {
+            format!("{MINUS}{}", change.unsigned_abs())
+        } else {
+            format!("+{change}")
+        };
+
+        links.push(NumberLink {
+            argument,
+            value: target,
+        });
+        labels.push(link(&label, argument));
+    }
+
+    if linked && default != value && (min..=max).contains(&default) {
+        links.push(NumberLink {
+            argument: RESET_ARGUMENT,
+            value: default,
+        });
+        labels.push(link(&format!("Default: {default}"), RESET_ARGUMENT));
+    }
+
+    let mut description = format!("{} From {min} to {max}.", rich_escape(&setting.description));
+
+    if !labels.is_empty() {
+        description = format!("{description} {}", labels.join(" · "));
+    }
+
+    Some(NumberRow {
+        label: format!("{}: {value}", setting_label(&setting.key)),
+        description,
+        links,
+    })
+}
+
+pub fn option_label(setting: &SettingView, option: &str) -> String {
+    format!("{}: {option}", setting_label(&setting.key))
 }
 
 pub fn inject_description(linked: bool) -> String {
@@ -221,21 +341,35 @@ mod tests {
     fn the_open_view_names_the_settings_kept_on_the_panel_and_links_back() {
         let one = plugin(&[
             ("log_deletes", SettingKindView::Bool),
-            ("cache_size", SettingKindView::Integer { min: 1, max: 9 }),
+            (
+                "cache_size",
+                SettingKindView::Integer {
+                    min: 1,
+                    max: 9,
+                    default: 5,
+                },
+            ),
         ]);
         let three = plugin(&[
-            ("cache_size", SettingKindView::Integer { min: 1, max: 9 }),
+            (
+                "cache_size",
+                SettingKindView::Integer {
+                    min: 1,
+                    max: 9,
+                    default: 5,
+                },
+            ),
             ("deleted_style", SettingKindView::Choice { options: vec![] }),
             ("deleted_marker", SettingKindView::Text),
         ]);
 
         assert_eq!(
             open_description(&one, true),
-            "Keeps (deleted) messages. Cache size is changed with /vibecord. [Back to all plugins]({backUrl})"
+            "Keeps (deleted) messages. [Back to all plugins]({backUrl})"
         );
         assert_eq!(
             open_description(&three, false),
-            "Keeps (deleted) messages. Cache size, Deleted style and Deleted marker are changed with /vibecord."
+            "Keeps (deleted) messages. Deleted marker is changed with /vibecord."
         );
     }
 
@@ -263,5 +397,79 @@ mod tests {
             "vibecord · 1 of 2 plugins on · Message Logger stopped after a fault"
         );
         assert!(card_description(&plugins[0], false).starts_with(FAULTED_NOTE));
+    }
+
+    fn number(value: i64, min: i64, max: i64, default: i64) -> SettingView {
+        SettingView {
+            key: "image_storage_mb".into(),
+            description: "How much to keep.".into(),
+            kind: SettingKindView::Integer { min, max, default },
+            value: Value::from(value),
+        }
+    }
+
+    #[test]
+    fn steps_follow_the_range() {
+        assert_eq!(steps(16, 8192), [10, 100]);
+        assert_eq!(steps(0, 500), [1, 10]);
+        assert_eq!(steps(1, 9), [1, 10]);
+        assert_eq!(steps(5, 5), [1, 10]);
+    }
+
+    #[test]
+    fn a_number_row_steps_within_its_range_and_resets_to_its_default() {
+        let row = number_row(&number(256, 16, 8192, 256), true).unwrap();
+
+        assert_eq!(row.label, "Image storage mb: 256");
+        assert_eq!(
+            row.description,
+            "How much to keep. From 16 to 8192. [\u{2212}100]({downMoreUrl}) · [\u{2212}10]({downUrl}) · [+10]({upUrl}) · [+100]({upMoreUrl})"
+        );
+        assert_eq!(
+            row.links.iter().map(|link| link.value).collect::<Vec<_>>(),
+            [156, 246, 266, 356]
+        );
+
+        let near_the_floor = number_row(&number(20, 16, 8192, 256), true).unwrap();
+
+        assert_eq!(
+            near_the_floor
+                .links
+                .iter()
+                .map(|link| (link.argument, link.value))
+                .collect::<Vec<_>>(),
+            [
+                (DOWN_MORE_ARGUMENT, 16),
+                (UP_ARGUMENT, 30),
+                (UP_MORE_ARGUMENT, 120),
+                (RESET_ARGUMENT, 256),
+            ]
+        );
+        assert!(near_the_floor.description.ends_with(
+            "[\u{2212}4]({downMoreUrl}) · [+10]({upUrl}) · [+100]({upMoreUrl}) · [Default: 256]({resetUrl})"
+        ));
+    }
+
+    #[test]
+    fn a_number_row_without_links_only_states_the_range() {
+        let row = number_row(&number(3, 1, 9, 5), false).unwrap();
+
+        assert_eq!(row.description, "How much to keep. From 1 to 9.");
+        assert!(row.links.is_empty());
+    }
+
+    #[test]
+    fn set_links_round_trip_and_refuse_malformed_paths() {
+        let link = PageLink::SetNumber {
+            plugin: "message-logger".into(),
+            key: "log_size".into(),
+            value: -3,
+        };
+
+        assert_eq!(PageLink::parse(&link.url()), Some(link));
+        assert_eq!(PageLink::parse(&format!("{LINK_ORIGIN}set/a/b")), None);
+        assert_eq!(PageLink::parse(&format!("{LINK_ORIGIN}set/a/b/x")), None);
+        assert_eq!(PageLink::parse(&format!("{LINK_ORIGIN}set//b/1")), None);
+        assert_eq!(PageLink::parse(&format!("{LINK_ORIGIN}set/a/b/1/2")), None);
     }
 }
