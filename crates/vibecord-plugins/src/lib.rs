@@ -30,6 +30,7 @@ mod platform_spoof;
 mod read_all;
 mod relationship_notifier;
 mod reverse_image_search;
+mod review_db;
 mod routes;
 mod send_timestamps;
 mod server_info;
@@ -63,7 +64,7 @@ pub use self::{
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
     original_images::OriginalImages, pause_invites_forever::PauseInvitesForever,
     platform_spoof::PlatformSpoof, read_all::ReadAll, relationship_notifier::RelationshipNotifier,
-    reverse_image_search::ReverseImageSearch, send_timestamps::SendTimestamps,
+    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, send_timestamps::SendTimestamps,
     server_info::ServerInfo, show_me_your_name::ShowMeYourName, silent_messages::SilentMessages,
     silent_typing::SilentTyping, spotify_share_commands::SpotifyShareCommands,
     text_replace::TextReplace, translate::Translate, unindent::Unindent,
@@ -116,6 +117,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(CopyEmojiMarkdown::new(surface)),
         Box::new(HideAttachments::default()),
         Box::new(FriendsSince),
+        Box::new(ReviewDb::default()),
     ]
 }
 
