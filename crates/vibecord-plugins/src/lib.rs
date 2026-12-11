@@ -26,6 +26,7 @@ mod no_track;
 mod normalize_message_links;
 mod open_in_app;
 mod original_images;
+mod override_forum_defaults;
 mod pause_invites_forever;
 mod platform_spoof;
 mod read_all;
@@ -64,10 +65,11 @@ pub use self::{
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, no_blocked_messages::NoBlockedMessages,
     no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
-    original_images::OriginalImages, pause_invites_forever::PauseInvitesForever,
-    platform_spoof::PlatformSpoof, read_all::ReadAll, relationship_notifier::RelationshipNotifier,
-    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, send_timestamps::SendTimestamps,
-    server_info::ServerInfo, show_me_your_name::ShowMeYourName, silent_messages::SilentMessages,
+    original_images::OriginalImages, override_forum_defaults::OverrideForumDefaults,
+    pause_invites_forever::PauseInvitesForever, platform_spoof::PlatformSpoof, read_all::ReadAll,
+    relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
+    review_db::ReviewDb, send_timestamps::SendTimestamps, server_info::ServerInfo,
+    show_me_your_name::ShowMeYourName, silent_messages::SilentMessages,
     silent_typing::SilentTyping, spotify_share_commands::SpotifyShareCommands,
     text_replace::TextReplace, translate::Translate, unindent::Unindent,
     unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds, view_icons::ViewIcons,
@@ -122,6 +124,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ReviewDb::default()),
         Box::new(WhoReacted),
         Box::new(MoreKaomoji),
+        Box::new(OverrideForumDefaults::default()),
     ]
 }
 

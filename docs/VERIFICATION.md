@@ -79,6 +79,12 @@ UI checks happen in the user's test server only (never in their DMs).
   `Display (username)`, history loaded by scrolling does too, and what else picked up the pair
   (member list, DM list, profile) is recorded in `.claude/rules/builtin-plugins.md`.
 
+- [S] **Override Forum Defaults in the real client.** Tested on READY and channel events shaped
+  like the web client's; whether Phoenix's READY carries guild channels or its local cache
+  supplies them is not known. With the plugin on, launch and open a forum in the test server
+  whose server default is gallery. **Done when** it opens as a list sorted by date posted, and
+  a forum created during the run does too.
+
 ## vibecord application
 
 - [M] **`/vibecord` panel and Apps entries in the real client.** Phoenix fetched
