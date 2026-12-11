@@ -150,7 +150,8 @@ UI checks happen in the user's test server only (never in their DMs).
   `/server-reviews`; **Apps ▸ Who Reacted** on a message with a unicode and a custom reaction;
   `/smug` with a message; **Apps ▸ Clone Emojis** on a message with another server's emojis;
   **Apps ▸ Permissions** on the alt's message in a channel with overwrites and in a thread;
-  **Apps ▸ Mutual Group DMs** and **Apps ▸ Connections** on the alt's message; `/sessions`, then `/session-name` on one (the startup notice of Better Sessions needs a new
+  **Apps ▸ Mutual Group DMs**, **Apps ▸ Connections** and **Apps ▸ User Link** on the alt's
+  message; `/sessions`, then `/session-name` on one (the startup notice of Better Sessions needs a new
   login on the user's account, an account action to ask the user for).
   **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
