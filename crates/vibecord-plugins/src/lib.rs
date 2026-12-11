@@ -10,6 +10,7 @@ mod hide_quests;
 mod markdown;
 mod media_links;
 mod message_logger;
+mod message_tags;
 mod no_blocked_messages;
 mod no_profile_themes;
 mod no_reply_mention;
@@ -42,8 +43,9 @@ pub use self::{
     anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, experiments::Experiments,
     fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
     hide_client_mods::HideClientMods, hide_quests::HideQuests, media_links::MediaLinks,
-    message_logger::MessageLogger, no_blocked_messages::NoBlockedMessages,
-    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
+    message_logger::MessageLogger, message_tags::MessageTags,
+    no_blocked_messages::NoBlockedMessages, no_profile_themes::NoProfileThemes,
+    no_reply_mention::NoReplyMention, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
     original_images::OriginalImages, platform_spoof::PlatformSpoof, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
@@ -84,6 +86,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(FriendInvites::new(surface)),
         Box::new(TextReplace::default()),
         Box::new(SendTimestamps::new()),
+        Box::new(MessageTags::default()),
     ]
 }
 
