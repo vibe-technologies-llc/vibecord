@@ -45,6 +45,7 @@ mod unit_converter;
 mod unsuppress_embeds;
 mod view_icons;
 mod view_raw;
+mod who_reacted;
 
 #[cfg(test)]
 mod testing;
@@ -69,7 +70,7 @@ pub use self::{
     silent_typing::SilentTyping, spotify_share_commands::SpotifyShareCommands,
     text_replace::TextReplace, translate::Translate, unindent::Unindent,
     unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds, view_icons::ViewIcons,
-    view_raw::ViewRaw,
+    view_raw::ViewRaw, who_reacted::WhoReacted,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -118,6 +119,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(HideAttachments::default()),
         Box::new(FriendsSince),
         Box::new(ReviewDb::default()),
+        Box::new(WhoReacted),
     ]
 }
 

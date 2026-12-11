@@ -79,7 +79,8 @@
   message shows as faint text in Discord's danger colour, keeping its markdown, tinted by an
   in-client hook, with no code block.
 - [L: blocked GPUI theming and message decorations] **Who reacted.** After Equicord's
-  WhoReacted. Draw the avatars of the first few reactors beside each reaction, clickable to
+  WhoReacted. The Who Reacted plugin lists reactors under **Apps ▸** today; this entry is the
+  drawn version, built into that plugin. Draw the avatars of the first few reactors beside each reaction, clickable to
   their profile. Reactors come from `MESSAGE_REACTION_ADD`/`REMOVE` while vibecord runs, and for
   older reactions from the reactions route (`/reactions/`) Phoenix's own reactor list uses,
   fetched once per message on first draw and capped so it never floods Discord. **Done when**
