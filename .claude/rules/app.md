@@ -88,7 +88,10 @@ loading message. A plugin turned off meanwhile answers that it stopped.
 Rendering is pure: `overview` and `plugin` build the content and at most five action rows; a
 `custom_id` is `vibecord:<verb>[:plugin[:key]]` and `Action::parse` reads it back, so the panel
 keeps no state of its own. Bools are toggle buttons, choices are selects, integers and text go
-through the **Edit values** modal. What does not fit in five rows is named as config-only.
+through the **Edit values** modal, five to a modal: a plugin with more gets one button per page
+(`vibecord:edit:<plugin>:<page>`, at most three pages, a bare `edit:<plugin>` meaning page 0),
+and saving reads the inputs by key whatever the page. What does not fit in five rows or three
+pages is named as config-only.
 
 ## Saving
 

@@ -8,6 +8,7 @@ const PREFIX: &str = "vibecord";
 const MAX_ROWS: usize = 5;
 const BUTTONS_PER_ROW: usize = 5;
 const MAX_MODAL_INPUTS: usize = 5;
+const MAX_EDIT_PAGES: usize = 3;
 const MAX_SELECT_OPTIONS: usize = 25;
 const LABEL_LIMIT: usize = 80;
 const MODAL_LABEL_LIMIT: usize = 45;
@@ -47,6 +48,7 @@ pub enum Action {
     },
     Edit {
         plugin: String,
+        page: usize,
     },
     Save {
         plugin: String,
@@ -83,7 +85,10 @@ impl Action {
                 key: owned()?,
                 value: values.first()?.clone(),
             }),
-            "edit" => Some(Self::Edit { plugin: owned()? }),
+            "edit" => Some(Self::Edit {
+                plugin: owned()?,
+                page: owned().and_then(|page| page.parse().ok()).unwrap_or(0),
+            }),
             "save" => Some(Self::Save {
                 plugin: owned()?,
                 panel: owned()?.parse().ok()?,
@@ -175,6 +180,10 @@ pub fn plugin(state: &PluginState, plugins: &[PluginState], notice: Option<&str>
         }
     }
 
+    if edit_pages(meta.settings) * MAX_MODAL_INPUTS < typed_count(meta.settings) {
+        dropped = true;
+    }
+
     if dropped {
         lines
             .push("-# Some settings do not fit on this panel; set them in config.toml.".to_owned());
@@ -188,12 +197,19 @@ pub fn plugin(state: &PluginState, plugins: &[PluginState], notice: Option<&str>
     }
 }
 
-pub fn editor(state: &PluginState, panel: Snowflake) -> Option<Modal> {
+pub fn editor(state: &PluginState, panel: Snowflake, page: usize) -> Option<Modal> {
     let meta = state.meta;
+    let pages = edit_pages(meta.settings);
+
+    if page >= pages {
+        return None;
+    }
+
     let inputs: Vec<Value> = meta
         .settings
         .iter()
         .filter(|spec| is_typed_in(spec))
+        .skip(page * MAX_MODAL_INPUTS)
         .take(MAX_MODAL_INPUTS)
         .map(|spec| {
             let current = match state.settings.get(spec.key) {
@@ -227,7 +243,14 @@ pub fn editor(state: &PluginState, panel: Snowflake) -> Option<Modal> {
 
     (!inputs.is_empty()).then(|| Modal {
         custom_id: format!("{PREFIX}:save:{}:{panel}", meta.id),
-        title: clip(&format!("{} settings", meta.name), MODAL_LABEL_LIMIT),
+        title: clip(
+            &if pages > 1 {
+                format!("{} settings {}/{pages}", meta.name, page + 1)
+            } else {
+                format!("{} settings", meta.name)
+            },
+            MODAL_LABEL_LIMIT,
+        ),
         components: inputs,
     })
 }
@@ -240,6 +263,16 @@ pub fn typed_value(spec: &SettingSpec, raw: &str) -> Value {
             .map_or_else(|_| Value::String(raw.to_owned()), Value::from),
         _ => Value::String(raw.to_owned()),
     }
+}
+
+fn typed_count(settings: &[SettingSpec]) -> usize {
+    settings.iter().filter(|spec| is_typed_in(spec)).count()
+}
+
+fn edit_pages(settings: &[SettingSpec]) -> usize {
+    typed_count(settings)
+        .div_ceil(MAX_MODAL_INPUTS)
+        .min(MAX_EDIT_PAGES)
 }
 
 fn is_typed_in(spec: &SettingSpec) -> bool {
@@ -322,12 +355,20 @@ fn actions(state: &PluginState) -> Value {
         button(format!("{PREFIX}:enable:{id}:on"), "Turn on", SUCCESS)
     }];
 
-    if state.meta.settings.iter().any(is_typed_in) {
-        buttons.push(button(
+    match edit_pages(state.meta.settings) {
+        0 => {}
+        1 => buttons.push(button(
             format!("{PREFIX}:edit:{id}"),
             "Edit values",
             PRIMARY,
-        ));
+        )),
+        pages => buttons.extend((0..pages).map(|page| {
+            button(
+                format!("{PREFIX}:edit:{id}:{page}"),
+                &format!("Edit values {}", page + 1),
+                PRIMARY,
+            )
+        })),
     }
 
     buttons.push(button(format!("{PREFIX}:home"), "All plugins", SECONDARY));
@@ -457,6 +498,33 @@ mod tests {
         }
     }
 
+    const fn text(key: &'static str) -> SettingSpec {
+        SettingSpec {
+            key,
+            description: "Text.",
+            kind: SettingKind::Text { default: "" },
+        }
+    }
+
+    static WORDY: PluginMeta = PluginMeta {
+        id: "wordy",
+        name: "Wordy",
+        description: "Has many words.",
+        authors: &[],
+        enabled_by_default: true,
+        message_commands: &[],
+        chat_commands: &[],
+        settings: &[
+            text("a"),
+            text("b"),
+            text("c"),
+            text("d"),
+            text("e"),
+            text("f"),
+            text("g"),
+        ],
+    };
+
     fn custom_ids(panel: &Panel) -> Vec<String> {
         panel
             .components
@@ -546,7 +614,9 @@ mod tests {
 
     #[test]
     fn editor_holds_typed_settings_only() {
-        let modal = editor(&state(true), Snowflake(9)).unwrap();
+        let modal = editor(&state(true), Snowflake(9), 0).unwrap();
+
+        assert_eq!(editor(&state(true), Snowflake(9), 1), None);
 
         assert_eq!(modal.custom_id, "vibecord:save:sample:9");
         assert_eq!(modal.components.len(), 1);
@@ -558,6 +628,54 @@ mod tests {
         assert_eq!(
             modal.components[0]["components"][0]["label"],
             json!("Cache size (1–100)")
+        );
+    }
+
+    #[test]
+    fn many_typed_settings_are_edited_page_by_page() {
+        let wordy = PluginState {
+            meta: &WORDY,
+            enabled: true,
+            faulted: false,
+            settings: PluginSettings::defaults(WORDY.settings),
+        };
+        let states = [wordy.clone()];
+
+        let panel = plugin(&wordy, &states, None);
+        let second = editor(&wordy, Snowflake(9), 1).unwrap();
+        let keys: Vec<&Value> = second
+            .components
+            .iter()
+            .map(|row| &row["components"][0]["custom_id"])
+            .collect();
+
+        assert_eq!(
+            custom_ids(&panel),
+            vec![
+                "vibecord:open",
+                "vibecord:enable:wordy:off",
+                "vibecord:edit:wordy:0",
+                "vibecord:edit:wordy:1",
+                "vibecord:home",
+            ]
+        );
+        assert!(!panel.content.contains("do not fit"));
+        assert_eq!(editor(&wordy, Snowflake(9), 0).unwrap().components.len(), 5);
+        assert_eq!(keys, [&json!("f"), &json!("g")]);
+        assert_eq!(second.title, "Wordy settings 2/2");
+        assert_eq!(
+            Action::parse("vibecord:edit:wordy:1", &[]),
+            Some(Action::Edit {
+                plugin: "wordy".into(),
+                page: 1
+            })
+        );
+        assert_eq!(
+            Action::parse("vibecord:edit:wordy", &[]),
+            Some(Action::Edit {
+                plugin: "wordy".into(),
+                page: 0
+            })
         );
     }
 

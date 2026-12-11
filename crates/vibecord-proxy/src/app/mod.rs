@@ -236,10 +236,10 @@ impl App {
                 values,
                 ..
             } => Answer::now(match Action::parse(custom_id, values) {
-                Some(Action::Edit { plugin }) => match host
+                Some(Action::Edit { plugin, page }) => match host
                     .plugin(&plugin)
                     .ok()
-                    .and_then(|state| panel::editor(&state, *message_id))
+                    .and_then(|state| panel::editor(&state, *message_id, page))
                 {
                     Some(modal) => reply.modal(modal),
                     None => reply.updated(*message_id, self.act(host, Action::Open { plugin })),

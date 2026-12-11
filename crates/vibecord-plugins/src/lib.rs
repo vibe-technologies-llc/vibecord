@@ -1,5 +1,6 @@
 mod anonymise_file_names;
 mod clear_urls;
+mod custom_rpc;
 mod encoding;
 mod experiments;
 mod fake_nitro;
@@ -41,12 +42,12 @@ use vibecord_plugin_api::Plugin;
 use vibecord_surface::Surface;
 
 pub use self::{
-    anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, experiments::Experiments,
-    fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
-    hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
-    media_links::MediaLinks, message_logger::MessageLogger, message_tags::MessageTags,
-    no_blocked_messages::NoBlockedMessages, no_profile_themes::NoProfileThemes,
-    no_reply_mention::NoReplyMention, no_track::NoTrack,
+    anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, custom_rpc::CustomRpc,
+    experiments::Experiments, fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes,
+    friend_invites::FriendInvites, hide_client_mods::HideClientMods, hide_quests::HideQuests,
+    i_love_spam::ILoveSpam, media_links::MediaLinks, message_logger::MessageLogger,
+    message_tags::MessageTags, no_blocked_messages::NoBlockedMessages,
+    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
     original_images::OriginalImages, platform_spoof::PlatformSpoof, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
@@ -89,6 +90,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(SendTimestamps::new()),
         Box::new(MessageTags::default()),
         Box::new(ILoveSpam),
+        Box::new(CustomRpc::default()),
     ]
 }
 
