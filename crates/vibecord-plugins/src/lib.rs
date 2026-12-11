@@ -1,4 +1,5 @@
 mod anonymise_file_names;
+mod automod_context;
 mod avatar;
 mod background;
 mod better_sessions;
@@ -72,9 +73,10 @@ use vibecord_plugin_api::Plugin;
 use vibecord_surface::Surface;
 
 pub use self::{
-    anonymise_file_names::AnonymiseFileNames, better_sessions::BetterSessions, blur_nsfw::BlurNsfw,
-    clear_urls::ClearUrls, copy_emoji_markdown::CopyEmojiMarkdown, copy_user_urls::CopyUserUrls,
-    custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow, experiments::Experiments,
+    anonymise_file_names::AnonymiseFileNames, automod_context::AutomodContext,
+    better_sessions::BetterSessions, blur_nsfw::BlurNsfw, clear_urls::ClearUrls,
+    copy_emoji_markdown::CopyEmojiMarkdown, copy_user_urls::CopyUserUrls, custom_idle::CustomIdle,
+    custom_rpc::CustomRpc, dearrow::Dearrow, experiments::Experiments,
     expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
     fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
     friends_since::FriendsSince, hide_attachments::HideAttachments,
@@ -158,6 +160,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(LastFmRichPresence::default()),
         Box::new(ShowConnections),
         Box::new(CopyUserUrls::new(surface)),
+        Box::new(AutomodContext::new(surface)),
     ]
 }
 

@@ -151,7 +151,7 @@ UI checks happen in the user's test server only (never in their DMs).
   `/smug` with a message; **Apps ▸ Clone Emojis** on a message with another server's emojis;
   **Apps ▸ Permissions** on the alt's message in a channel with overwrites and in a thread;
   **Apps ▸ Mutual Group DMs**, **Apps ▸ Connections** and **Apps ▸ User Link** on the alt's
-  message; `/sessions`, then `/session-name` on one (the startup notice of Better Sessions needs a new
+  message; **Apps ▸ AutoMod Context** on an AutoMod alert in the test server's alert channel; `/sessions`, then `/session-name` on one (the startup notice of Better Sessions needs a new
   login on the user's account, an account action to ask the user for).
   **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
