@@ -13,6 +13,7 @@ http.workspace = true
 jiff.workspace = true
 png.workspace = true
 regex.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 vibecord-plugin-api.workspace = true
 vibecord-surface.workspace = true

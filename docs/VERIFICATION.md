@@ -99,6 +99,12 @@ UI checks happen in the user's test server only (never in their DMs).
   waving answers with the chosen sticker, and with an id Discord refuses the wave fails
   visibly rather than silently.
 
+- [M] **USRBG in the real client.** The banner route is read from the binary and the made-up
+  hash's acceptance by Phoenix is unseen. Needs the plugin on before a launch (the CDN is
+  intercepted from then) and a user with a USRBG banner (the alt can request one, an account
+  action) or any listed id. **Done when** that user's profile shows the USRBG banner, a user
+  with a Nitro banner keeps it with `nitro_first`, and avatars and emojis still load.
+
 - [S] **Valid User in the real client.** Phoenix's `unknown-user` placeholder is read from the
   binary; whether it learns users from a message's `mentions` for mentions in embeds is
   unseen. Needs a bot message whose embed mentions someone the client has not seen (a

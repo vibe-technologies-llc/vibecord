@@ -94,6 +94,9 @@ name constraints.
   `media_format` (the binary also names `tinywebp`, which Linux clients ask for on the web), and
   its strings call the picker's provider Klipy (`static.klipy.com`); not yet seen on the wire.
   GIF Provider Switcher answers them (the `gifs` doctor probe).
+- Profile banners load from the CDN as `banners/<user>/<hash>.png?size=` (the strings sit
+  beside `avatars/` and `.png?size=`), as on the web; not yet seen on the wire. USRBG answers
+  them (the `banners` doctor probe).
 - Screen shares: the binary builds `/streams/<stream key>/preview` beside
   `voice/stream_preview_image.rs` (and `/preview?version=` to fetch others'), the web client's
   thumbnail upload route; not yet seen on the wire. No Screenshare Preview answers the `POST`

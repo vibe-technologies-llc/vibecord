@@ -612,16 +612,24 @@ fn status_only(status: StatusCode) -> Response<ProxyBody> {
 fn synthetic(synthetic: SyntheticResponse) -> Response<ProxyBody> {
     let status = StatusCode::from_u16(synthetic.status).unwrap_or(StatusCode::OK);
 
-    let Some(body) = synthetic.body else {
-        return status_only(status);
+    let (bytes, content_type) = match (synthetic.body, synthetic.raw) {
+        (Some(body), _) => (
+            Bytes::from(body.to_string()),
+            HeaderValue::from_static(JSON),
+        ),
+        (None, Some(raw)) => match HeaderValue::from_str(&raw.content_type) {
+            Ok(content_type) => (Bytes::from(raw.data), content_type),
+            Err(_) => return status_only(StatusCode::BAD_GATEWAY),
+        },
+        (None, None) => return status_only(status),
     };
 
-    let mut response = Response::new(full(Bytes::from(body.to_string())));
+    let mut response = Response::new(full(bytes));
 
     *response.status_mut() = status;
     response
         .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(JSON));
+        .insert(header::CONTENT_TYPE, content_type);
     response
 }
 

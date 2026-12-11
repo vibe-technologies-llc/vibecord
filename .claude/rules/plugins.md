@@ -70,7 +70,8 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   fetches with that request's own headers) and hands the results to `on_request_fetched`, which
   returns `Respond`, `Forward` (the later plugins then run and the request goes on) or more
   fetches, up to four rounds of at most eight. Fail open: when the fetches fail, forward rather
-  than answer with an error. GIF Provider Switcher answers the GIF picker this way.
+  than answer with an error. GIF Provider Switcher answers the GIF picker this way, and USRBG
+  answers image requests with `SyntheticResponse::bytes(status, content_type, data)`.
 - **Effects:** hooks cannot do I/O, so a plugin queues `Effect`s instead and hands them over in
   `take_effects`, which the host calls after every hook: `Effect::Notify(Notice)` shows a desktop
   notification, `Effect::Save(Value)` replaces the plugin's saved document, and

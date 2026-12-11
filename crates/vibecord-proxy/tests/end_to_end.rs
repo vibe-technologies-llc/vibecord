@@ -418,8 +418,16 @@ impl Plugin for Answering {
     }
 
     fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
-        if request.head.query_value("q").as_deref() == Some("pass") {
-            return RequestFlow::Forward;
+        match request.head.query_value("q").as_deref() {
+            Some("pass") => return RequestFlow::Forward,
+            Some("bytes") => {
+                return RequestFlow::Respond(SyntheticResponse::bytes(
+                    200,
+                    "image/png",
+                    vec![0x89, b'P', b'N', b'G'],
+                ));
+            }
+            _ => {}
         }
 
         RequestFlow::Fetch(vec![
@@ -1145,8 +1153,19 @@ async fn request_hooks_answer_from_their_own_requests() {
     )
     .await;
 
+    let (_, image_headers, image) = call(
+        &mut sender,
+        http::Method::GET,
+        "/api/v9/gifs/search?q=bytes",
+        None,
+    )
+    .await;
+
     let answered: Value = serde_json::from_slice(&answered).unwrap();
     let passed: Value = serde_json::from_slice(&passed).unwrap();
+
+    assert_eq!(image_headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(&image[..], &[0x89, b'P', b'N', b'G']);
 
     assert_eq!(answered_status, StatusCode::OK);
     assert_eq!(

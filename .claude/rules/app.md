@@ -86,7 +86,7 @@ loading message. A plugin turned off meanwhile answers that it stopped.
 - A body is JSON (`Fetch::json`) or raw bytes with their content type (`Fetch::bytes`, for an
   image upload or a multipart form the plugin builds); setting one clears the other.
 - Each fetch opens its own connection through `Upstream` (webpki roots; the fixed resolver in
-  tests sends it to the fake upstream), times out after 20 s and refuses bodies over 8 MiB. A
+  tests sends it to the fake upstream), times out after 20 s and refuses bodies over 16 MiB. A
   failure reaches the plugin as a `FetchError` variant; the underlying error is logged at debug.
 - Responses do not pass the response hooks, and the requests are not seen by request hooks.
 

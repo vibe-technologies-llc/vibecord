@@ -1,6 +1,8 @@
 use http::Method;
 use serde_json::Value;
 
+use crate::RawBody;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestHead {
     pub method: Method,
@@ -122,6 +124,7 @@ pub struct RestResponse {
 pub struct SyntheticResponse {
     pub status: u16,
     pub body: Option<Value>,
+    pub raw: Option<RawBody>,
 }
 
 impl SyntheticResponse {
@@ -129,6 +132,7 @@ impl SyntheticResponse {
         Self {
             status: 204,
             body: None,
+            raw: None,
         }
     }
 
@@ -136,6 +140,18 @@ impl SyntheticResponse {
         Self {
             status,
             body: Some(body),
+            raw: None,
+        }
+    }
+
+    pub fn bytes(status: u16, content_type: impl Into<String>, data: Vec<u8>) -> Self {
+        Self {
+            status,
+            body: None,
+            raw: Some(RawBody {
+                content_type: content_type.into(),
+                data,
+            }),
         }
     }
 }

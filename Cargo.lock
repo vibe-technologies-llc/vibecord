@@ -1536,6 +1536,7 @@ dependencies = [
  "jiff",
  "png",
  "regex",
+ "serde",
  "serde_json",
  "vibecord-plugin-api",
  "vibecord-surface",

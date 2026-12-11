@@ -29,7 +29,9 @@ paths:
 - A response body is buffered only when a plugin `wants_response`; the request then asks upstream
   for `accept-encoding: identity`. Unchanged bodies are forwarded byte for byte; rewritten ones
   get a fresh `content-length`.
-- `RequestFlow::Respond` answers without opening anything upstream. `RequestFlow::Fetch` holds
+- `RequestFlow::Respond` answers without opening anything upstream, with a JSON body or the raw
+  bytes and content type of `SyntheticResponse::bytes` (a content type that is not a valid header
+  value turns into a `502`). `RequestFlow::Fetch` holds
   the request while `Connection::settle` (`exchange.rs`) runs the plugin's fetches through `Fetcher` (Discord
   fetches carry that request's headers after the header hooks), at most four rounds
   (`MAX_REQUEST_ROUNDS`) of eight (`MAX_FETCHES_PER_ROUND`, shared with background work), and
