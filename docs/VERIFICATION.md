@@ -54,6 +54,16 @@ UI checks happen in the user's test server only (never in their DMs).
   message arrives rewritten as its row in `.claude/rules/builtin-plugins.md` says, and editing
   it afterwards starts from the rewritten text.
 
+- [M] **Message Link Embeds and background fetches in the real client.** Background fetches
+  (`Effect::Fetch`, `.claude/rules/app.md`) are tested end to end against the fake upstream
+  only, and whether Phoenix draws a `rich` embed with an author icon and image pushed in a
+  `MESSAGE_UPDATE` has not been seen. With the plugin on and
+  `VIBECORD_LOG=info,vibecord_proxy=debug`, post a link to an older message with an image in the
+  test channel, then relaunch and scroll back to it. **Done when** the preview (author name and
+  avatar, text, image) appears under the link within a second or two both times, the log shows
+  the background fetch using the client's session, and a link into a channel the account cannot
+  see shows nothing.
+
 - [S] **iLoveSpam in the real client.** Tested on events and pages shaped like the web
   client's; which flag Phoenix reads is inferred from its flag names (`.claude/rules/surface.md`).
   Needs a channel with a message from an account Discord flags as a likely spammer, which the

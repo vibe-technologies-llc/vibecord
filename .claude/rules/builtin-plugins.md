@@ -58,6 +58,7 @@ depends on in Discord's wire format:
 | More Kaomoji (`more-kaomoji`) | off | `/dissatisfaction`, `/smug`, `/happy`, `/crying`, `/angry`, `/anger`, `/joy`, `/blush`, `/confused`, `/sleeping`, `/laughing`, a Discord fetch | Each posts the optional `message` followed by its kaomoji (the face alone without one) as the user through the fetcher; the table in `KAOMOJI` and the command list are checked against each other by a test |
 | Override Forum Defaults (`override-forum-defaults`) | off | READY, `GUILD_CREATE`, `CHANNEL_CREATE`/`CHANNEL_UPDATE` | Sets `default_forum_layout` (list 1, gallery 2) and `default_sort_order` (recent activity 0, date posted 1) on every forum (type 15) and media (16) channel in READY `guilds[].channels`, `GUILD_CREATE` `channels` and channel events; `keep` leaves one alone, and with both on `keep` it watches nothing. Channels the client already has keep their defaults until it is sent them again |
 | Expression Cloner (`expression-cloner`) | off | Apps ▸ Clone Emojis, web and Discord fetches | In a server, downloads the message's first five custom emojis from the surface's `cdn` (web fetches, no session), then `POST`s each that fits Discord's 256 KiB to `/guilds/<id>/emojis` as a base64 data URI under its own name, and reports each upload or Discord's `message` for a refusal. Stickers need a multipart upload the fetcher cannot send, so they are left out |
+| Message Link Embeds (`message-link-embeds`) | off | `MESSAGE_CREATE`/`MESSAGE_UPDATE`, `GET channels/*/messages` responses (`in_history`), background Discord fetches | After Vencord's MessageLinkEmbeds: finds up to five message links per message (`/channels/<guild or @me>/<channel>/<message>` on the surface's `link_hosts`, not inside `<…>`) and fetches each linked message once with `GET /channels/<c>/messages?around=<m>&limit=1` as an `Effect::Fetch`, at most ten per loaded page. Each result becomes a `rich` embed (author name and avatar linking to the message, text cut at 1000 characters, attachment names, the first image, the timestamp) appended after Discord's own embeds; the linking messages get a `MESSAGE_UPDATE` with it at once and every later event or page carries it. A refusal (403, 404, no such message) is remembered and shows nothing; 429, server errors and failed connections are tried again the next time the link is seen. `ignored_ids` skips links whose server or channel, linking message's server, channel or author, or linked author is listed. Remembers 500 linking messages and 500 linked ones |
 
 ## Conventions
 
@@ -69,7 +70,8 @@ depends on in Discord's wire format:
   `routes::is_telemetry`. A new shared route goes in
   `routes.rs`, not into a second plugin's constants.
 - Custom emojis written in or reacted to a message are read by `emoji::emojis` (Copy Emoji
-  Markdown, Expression Cloner).
+  Markdown, Expression Cloner); avatar and other CDN image links are built by `avatar.rs`
+  (View Icons, Message Link Embeds).
 - Markdown helpers shared by plugins (code blocks with broken fences, subtext lines, readable
   mentions) live in `markdown.rs`; `encoding::percent_encode` builds query values for links and
   web fetches.

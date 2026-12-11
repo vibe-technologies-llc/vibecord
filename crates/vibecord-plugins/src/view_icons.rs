@@ -6,14 +6,13 @@ use vibecord_plugin_api::{
 };
 use vibecord_surface::{MediaHosts, Surface};
 
+use crate::avatar;
+
 const VIEW_ICONS: &str = "View Icons";
 const SERVER_ICONS: &str = "server-icons";
 const PROFILE_TAG: &str = "profile";
 const GUILD_TAG: &str = "guild";
 const FULL_SIZE: u32 = 4096;
-const ANIMATED_PREFIX: &str = "a_";
-const NEW_USERNAME_AVATARS: u64 = 6;
-const LEGACY_AVATARS: u64 = 5;
 const UNAVAILABLE: &str =
     "Discord no longer has this message (it was deleted, or fetching it failed).";
 
@@ -51,31 +50,7 @@ impl ViewIcons {
     }
 
     fn image(&self, path: &str, hash: &str) -> String {
-        let extension = if hash.starts_with(ANIMATED_PREFIX) {
-            "gif"
-        } else {
-            "png"
-        };
-
-        format!(
-            "https://{}/{path}/{hash}.{extension}?size={FULL_SIZE}",
-            self.media.cdn
-        )
-    }
-
-    fn default_avatar(&self, user: &Value, id: Snowflake) -> String {
-        let legacy = user
-            .get("discriminator")
-            .and_then(Value::as_str)
-            .and_then(|discriminator| discriminator.parse::<u64>().ok())
-            .filter(|discriminator| *discriminator != 0);
-
-        let index = match legacy {
-            Some(discriminator) => discriminator % LEGACY_AVATARS,
-            None => (id.0 >> 22) % NEW_USERNAME_AVATARS,
-        };
-
-        format!("https://{}/embed/avatars/{index}.png", self.media.cdn)
+        avatar::cdn_image(&self.media, path, hash, FULL_SIZE)
     }
 
     fn author_icons(
@@ -95,10 +70,7 @@ impl ViewIcons {
             .or_else(|| text(Some(user), "username"))
             .unwrap_or("Author");
 
-        let avatar = match text(Some(user), "avatar") {
-            Some(hash) => self.image(&format!("avatars/{id}"), hash),
-            None => self.default_avatar(user, id),
-        };
+        let avatar = avatar::user_avatar(&self.media, user, id, FULL_SIZE);
         let mut links = vec![format!("[Avatar](<{avatar}>)")];
 
         if let Some(hash) = text(Some(user), "banner") {
