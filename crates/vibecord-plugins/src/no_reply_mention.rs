@@ -5,7 +5,7 @@ use crate::routes;
 
 static META: PluginMeta = PluginMeta {
     id: "no-reply-mention",
-    name: "NoReplyMention",
+    name: "No Reply Mention",
     description: "Turns off the reply ping by default when replying to a message.",
     authors: &["vibecord"],
     enabled_by_default: false,

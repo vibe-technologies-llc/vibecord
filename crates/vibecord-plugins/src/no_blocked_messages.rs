@@ -2,7 +2,7 @@ use vibecord_plugin_api::{Dispatch, DispatchFlow, HookContext, Plugin, PluginMet
 
 static META: PluginMeta = PluginMeta {
     id: "no-blocked-messages",
-    name: "NoBlockedMessages",
+    name: "No Blocked Messages",
     description: "Hides messages from blocked users entirely instead of collapsing them.",
     authors: &["vibecord"],
     enabled_by_default: false,

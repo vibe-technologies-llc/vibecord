@@ -16,7 +16,7 @@ const ISSUED_CAPACITY: usize = 64;
 
 static META: PluginMeta = PluginMeta {
     id: "anonymise-file-names",
-    name: "AnonymiseFileNames",
+    name: "Anonymise File Names",
     description: "Replaces the names of files you upload with random or timestamp names.",
     authors: &["vibecord"],
     enabled_by_default: false,

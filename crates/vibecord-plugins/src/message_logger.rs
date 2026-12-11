@@ -11,6 +11,7 @@ use crate::markdown;
 
 const EDIT_HISTORY: &str = "Edit History";
 const REMOVE_DELETED: &str = "Remove Deleted";
+const FAINT_STYLE: &str = "faint";
 const RED_STYLE: &str = "red";
 const SUBTEXT_STYLE: &str = "subtext";
 const SUBTEXT_MARK: &str = "-# ";
@@ -24,23 +25,23 @@ const LOG_VERSION: u64 = 1;
 
 static META: PluginMeta = PluginMeta {
     id: "message-logger",
-    name: "MessageLogger",
+    name: "Message Logger",
     description: "Keeps deleted messages visible in red and shows the earlier text of edited ones above them, faint.",
     authors: &["vibecord"],
     enabled_by_default: true,
     message_commands: &[
         MessageCommand {
             name: EDIT_HISTORY,
-            description: "Lists every version of the message MessageLogger saw.",
+            description: "Lists every version of the message Message Logger saw.",
         },
         MessageCommand {
             name: REMOVE_DELETED,
-            description: "Removes a deleted message that MessageLogger kept in view.",
+            description: "Removes a deleted message that Message Logger kept in view.",
         },
     ],
     chat_commands: &[ChatCommand {
         name: MESSAGE_LOG,
-        description: "List the deleted and edited messages MessageLogger saved for this channel",
+        description: "List the deleted and edited messages Message Logger saved for this channel",
         options: &[],
     }],
     settings: &[
@@ -84,10 +85,10 @@ static META: PluginMeta = PluginMeta {
         },
         SettingSpec {
             key: "deleted_style",
-            description: "How a deleted message is drawn: red text, or unchanged with a note under it.",
+            description: "How a deleted message is drawn: a faint line marked (deleted) like an earlier version of an edited one, red text in a code block, or unchanged with a note under it.",
             kind: SettingKind::Choice {
-                default: RED_STYLE,
-                options: &[RED_STYLE, SUBTEXT_STYLE],
+                default: FAINT_STYLE,
+                options: &[FAINT_STYLE, RED_STYLE, SUBTEXT_STYLE],
             },
         },
         SettingSpec {
@@ -112,6 +113,7 @@ static META: PluginMeta = PluginMeta {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DeletedStyle {
+    Faint,
     Red,
     Subtext,
 }
@@ -218,7 +220,7 @@ impl Default for MessageLogger {
             ignore_bots: false,
             ignore_self: true,
             capacity: 0,
-            deleted_style: DeletedStyle::Red,
+            deleted_style: DeletedStyle::Faint,
             deleted_marker: String::new(),
             edited_prefix: String::new(),
             edited_suffix: String::new(),
@@ -353,7 +355,7 @@ impl MessageLogger {
             .collect();
 
         if entries.is_empty() {
-            return "MessageLogger has saved no deleted or edited messages for this channel."
+            return "Message Logger has saved no deleted or edited messages for this channel."
                 .to_owned();
         }
 
@@ -433,6 +435,7 @@ impl MessageLogger {
         let mut lines = self.earlier_versions(history);
 
         match self.deleted_style {
+            DeletedStyle::Faint => lines.extend(self.faint_deleted(content)),
             DeletedStyle::Red => {
                 let readable = if content.trim().is_empty() {
                     DELETED_NOTE.to_owned()
@@ -461,6 +464,21 @@ impl MessageLogger {
         }
 
         lines.join("\n")
+    }
+
+    fn faint_deleted(&self, content: &str) -> Option<String> {
+        let note = if self.deleted_marker.is_empty() {
+            DELETED_NOTE
+        } else {
+            ""
+        };
+
+        let marked: Vec<&str> = [content.trim_end(), note]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect();
+
+        Some(markdown::subtext(&marked.join(" "))).filter(|text| !text.is_empty())
     }
 
     fn is_own(context: HookContext<'_>, message: &Value) -> bool {
@@ -620,7 +638,7 @@ impl MessageLogger {
 
     fn history_report(&self, id: Snowflake) -> String {
         let Some(remembered) = self.messages.get(&id) else {
-            return "MessageLogger has not seen this message change since Discord started."
+            return "Message Logger has not seen this message change since Discord started."
                 .to_owned();
         };
 
@@ -645,7 +663,7 @@ impl MessageLogger {
         }
 
         if remembered.history.is_empty() && remembered.deleted_at.is_none() {
-            sections.push("-# Not edited while MessageLogger watched.".to_owned());
+            sections.push("-# Not edited while Message Logger watched.".to_owned());
         }
 
         sections.join("\n")
@@ -723,7 +741,8 @@ impl Plugin for MessageLogger {
         self.capacity = usize::try_from(settings.integer("cache_size")).unwrap_or(usize::MAX);
         self.deleted_style = match settings.text("deleted_style") {
             SUBTEXT_STYLE => DeletedStyle::Subtext,
-            _ => DeletedStyle::Red,
+            RED_STYLE => DeletedStyle::Red,
+            _ => DeletedStyle::Faint,
         };
         self.deleted_marker = without_subtext_mark(settings.text("deleted_marker"));
         self.edited_prefix = without_subtext_mark(settings.text("edited_prefix"));
@@ -830,6 +849,10 @@ mod tests {
         configured(MessageLogger::default(), json!({}))
     }
 
+    fn red_logger() -> MessageLogger {
+        configured(MessageLogger::default(), json!({ "deleted_style": "red" }))
+    }
+
     fn replaced(flow: DispatchFlow) -> Vec<Dispatch> {
         match flow {
             DispatchFlow::Replace(events) => events,
@@ -855,7 +878,7 @@ mod tests {
     #[test]
     fn deleted_message_turns_fully_red() {
         let session = Session::default();
-        let mut plugin = logger();
+        let mut plugin = red_logger();
 
         plugin.on_dispatch(context(&session), &mut created("1", "9", "hello\nworld"));
 
@@ -869,6 +892,28 @@ mod tests {
             json!("```ansi\n\u{1b}[31mhello\u{1b}[0m\n\u{1b}[31mworld\u{1b}[0m\n```")
         );
         assert_eq!(events[0].data["channel_id"], json!("50"));
+    }
+
+    #[test]
+    fn a_deleted_message_is_drawn_faint_like_an_earlier_version() {
+        let session = Session::default();
+        let mut plugin = logger();
+        let mut marked = configured(
+            MessageLogger::default(),
+            json!({ "deleted_marker": "gone" }),
+        );
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "**hey**"));
+        marked.on_dispatch(context(&session), &mut created("1", "9", "**hey**"));
+
+        let events = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
+        let marked_events = replaced(marked.on_dispatch(context(&session), &mut delete("1")));
+
+        assert_eq!(events[0].data["content"], json!("-# **hey** (deleted)"));
+        assert_eq!(
+            marked_events[0].data["content"],
+            json!(format!("-# **hey**\n-# gone · {STAMP}"))
+        );
     }
 
     #[test]
@@ -892,7 +937,7 @@ mod tests {
     #[test]
     fn red_text_shows_names_instead_of_raw_mentions() {
         let session = Session::default();
-        let mut plugin = logger();
+        let mut plugin = red_logger();
         let mut message = created("1", "9", "hi <@5> ```x``` <:wave:7>");
 
         message.data["mentions"] = json!([{ "id": "5", "username": "kim" }]);
@@ -942,9 +987,7 @@ mod tests {
 
         assert_eq!(
             events[0].data["content"],
-            json!(
-                "-# first (edited)\n-# second (edited)\n```ansi\n\u{1b}[31mthird\u{1b}[0m\n\u{1b}[31mline\u{1b}[0m\n```"
-            )
+            json!("-# first (edited)\n-# second (edited)\n-# third\n-# line (deleted)")
         );
     }
 
@@ -1035,7 +1078,7 @@ mod tests {
     #[test]
     fn a_deleted_message_without_text_still_shows_it_was_deleted() {
         let session = Session::default();
-        let mut red = logger();
+        let mut red = red_logger();
         let mut subtext = configured(
             MessageLogger::default(),
             json!({ "deleted_style": "subtext" }),
@@ -1107,7 +1150,7 @@ mod tests {
         assert!(
             invoke(&mut plugin, EDIT_HISTORY, 404)
                 .content
-                .starts_with("MessageLogger has not seen")
+                .starts_with("Message Logger has not seen")
         );
     }
 
@@ -1207,7 +1250,7 @@ mod tests {
         );
         assert_eq!(
             message_log(&mut relaunched, 51),
-            "MessageLogger has saved no deleted or edited messages for this channel."
+            "Message Logger has saved no deleted or edited messages for this channel."
         );
     }
 

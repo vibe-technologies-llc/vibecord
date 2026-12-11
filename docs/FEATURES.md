@@ -19,7 +19,7 @@
   its search index at `UserSettings + 0x140` and the matcher closure it passes) and answer the
   borrowed page as a result whenever `listed` finds a plugin for the query. **Done when**
   typing a plugin's name that also matches Phoenix pages lists the vibecord row with them.
-- [L] **Keep a file's own name from the composer.** AnonymiseFileNames renames every upload while
+- [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
   Equicord's AnonymiseFileNames does, drawn with Phoenix's own icon-button functions found from
   the tile's remove handler (`REMOVE_ATTACHMENT` and the attachment-utilities strings are the
@@ -31,6 +31,16 @@
   `anonymise_by_default` setting (default on) so the toggle can opt files in instead. **Done
   when** a file toggled off in the composer arrives in the test channel under its own name while
   the other files of the same message are anonymised, and `vibecord hooks` shows the hook on.
+- [M] **A Read All button in the server list.** After Vencord's ReadAllNotificationsButton.
+  Read All works only through `/read-all` today; the user wants a button at the top of the
+  server list, under the Home (Discord logo) button, that marks everything read when clicked.
+  Find the guild rail's render from its anchors (the Home button's translation key and the
+  `guilds` sidebar source paths, `phoenix-hook-dev` skill), add a native button drawn the way
+  the rail draws its own entries, and send the click over the control socket as a
+  plugin-addressed request that runs Read All's `ack-bulk` the way `/read-all` does (needs
+  fetches outside a command, `.claude/rules/app.md`). The button shows only while Read All is
+  on. **Done when** clicking the button clears every unread badge, the badges stay clear after
+  a relaunch, and `vibecord hooks` shows the hook on.
 - [M] **Open the GIF picker on favourites.** After Equicord's BetterGifPicker. Phoenix's
   picker (`gif-picker-page`) opens on its trending and category view; open it on the
   favourites category instead, found from the picker's category keys
@@ -62,11 +72,13 @@
   prompt, and turning the setting off brings the prompt back.
 - [L] **GPUI theming and message decorations.** The vibecord page shows a hook can run inside
   a render path and build native elements (`hooks/settings_view.rs`). Draw decorations the wire
-  cannot express (MessageLogger's red is an `ansi` code block today, so deleted text loses its
-  formatting) and read Discord's design tokens, confirming each struct layout live before
-  relying on it and keeping layouts out of fixed offsets (`.claude/rules/inject.md`). **Done
-  when** a deleted message keeps its markdown and is tinted with Discord's danger colour by an
-  in-client hook.
+  cannot express and read Discord's design tokens, confirming each struct layout live before
+  relying on it and keeping layouts out of fixed offsets (`.claude/rules/inject.md`). The user
+  wants Message Logger's deletions drawn like its faint earlier versions but red: Discord
+  markdown has no red outside an `ansi` code block, so the `faint` default is grey today and the
+  `red` style is a boxed code block that loses the text's formatting. **Done when** a deleted
+  message shows as faint text in Discord's danger colour, keeping its markdown, tinted by an
+  in-client hook, with no code block.
 - [L: blocked GPUI theming and message decorations] **Who reacted.** After Equicord's
   WhoReacted. Draw the avatars of the first few reactors beside each reaction, clickable to
   their profile. Reactors come from `MESSAGE_REACTION_ADD`/`REMOVE` while vibecord runs, and for
@@ -95,10 +107,10 @@
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.
 
-- [M] **Images in MessageLogger's log.** Deleted and edited messages now survive a relaunch
+- [M] **Images in Message Logger's log.** Deleted and edited messages now survive a relaunch
   as text and attachment names (`/message-log`, `.claude/rules/builtin-plugins.md`), but not
   their images. Find out first whether the CDN still serves an attachment just after its message
-  is deleted. If it does, a `/message-log` entry can link it and MediaLinks-style fetches show
+  is deleted. If it does, a `/message-log` entry can link it and Media Links-style fetches show
   it; if not, images are saved when they arrive, behind a size cap, which needs fetches from
   `on_dispatch` (only command hooks can ask for them today, `.claude/rules/app.md`) and a file
   per image beside the plugin's saved document rather than inside it. **Done when** a message

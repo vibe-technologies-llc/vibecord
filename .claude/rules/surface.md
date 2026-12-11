@@ -32,13 +32,13 @@ name constraints.
 - Through vibecord the client logs in, takes READY through the bridge and decodes the raw-block `zstd-stream` it
   writes (first live run, December 2026). Its gateway upgrade sends `Origin: https://discord.com` and a Chrome/Electron
   `User-Agent`; Cloudflare refuses the same request with a lowercase `origin` (`proxy-rest.md`).
-- REST at startup is all `GET` plus `POST /api/v9/science` (JSON), which NoTrack answers locally. The
+- REST at startup is all `GET` plus `POST /api/v9/science` (JSON), which No Track answers locally. The
   `clips/autoclips/game-capabilities` calls return `401` with or without vibecord.
 - API host `discord.com`, gateway `gateway.discord.gg`, QR login `remote-auth-gateway.discord.gg` (deliberately not
   bridged), crash reports to `*.ingest.us.sentry.io`.
 - The startup log (`~/.config/discord/phoenix/logs/libdiscord.log`, `"message":"endpoints"`) prints the hosts it uses.
   Super properties (`X-Super-Properties` header, base64 JSON, and the IDENTIFY `properties`) carry
-  `has_client_mods`; analytics events carry `uses_client_mods`. HideClientMods forces both to `false` and the
+  `has_client_mods`; analytics events carry `uses_client_mods`. Hide Client Mods forces both to `false` and the
   `mod-flag` doctor probe warns if the client stops mentioning them.
 - Typing `/` in the composer fetches `GET /api/v9/users/@me/application-command-index`
   (`applications`, `application_commands`, `version`) and lists user-installed apps' commands
@@ -57,11 +57,11 @@ name constraints.
 - Attachment and embed images load from the media proxy (`media.discordapp.net`) with
   `width=`, `&height=` and `format=webp` appended (read from the binary next to
   `crates/channels/src/new_message.rs`, not yet seen on the wire); avatars, emojis and stickers
-  use `?size=` on the CDN instead. OriginalImages relies on it (the `images` doctor probe).
+  use `?size=` on the CDN instead. Original Images relies on it (the `images` doctor probe).
 - Read states: the binary has `/read-states/ack-bulk` (`libdiscord/crates/http/src/routes/read_states.rs`)
   and handles `MESSAGE_ACK` and `CHANNEL_UNREAD_UPDATE`, but also keeps read states in its local
   store (`read_state_version`, `read_state_resync_version`), so READY's `read_state` may be
-  partial. ReadAll's body is the web client's shape (`read_states[{channel_id, message_id,
+  partial. Read All's body is the web client's shape (`read_states[{channel_id, message_id,
   read_state_type}]`), not yet seen on the wire.
 - Quests (read from the binary's `libdiscord/crates/http/src/routes/quests.rs` strings):
   `GET /quests/@me` (`quests`, `excluded_quests`, `quest_enrollment_blocked_until`,
@@ -69,9 +69,9 @@ name constraints.
   (`decisions`, `batch_ttl_seconds`, with `num_decisions_requested`, `visible_guild_ids`,
   `client_ad_session_id` named next to it), `/quests/decision`, `/quests/preview`, and per-quest `/quests/{id}/enroll`, `/video-progress`, `/console/stop`,
   `/claim-reward`; gateway `QUESTS_USER_STATUS_UPDATE`, `QUESTS_USER_COMPLETION_UPDATE`,
-  `QUEST_PREVIEW_UPDATE`. HideQuests answers all of them; the `quests` doctor probe watches them.
-  Seen on the wire with HideQuests off (December 2026): `GET /quests/earned-decision` and `GET
-  /quests/get-decisions` at startup (a `GET`, not the `POST` the strings suggested, so HideQuests
+  `QUEST_PREVIEW_UPDATE`. Hide Quests answers all of them; the `quests` doctor probe watches them.
+  Seen on the wire with Hide Quests off (December 2026): `GET /quests/earned-decision` and `GET
+  /quests/get-decisions` at startup (a `GET`, not the `POST` the strings suggested, so Hide Quests
   answers both methods), `GET /quests/decision`, and `GET /quests/@me` with
   `users/@me/achievements/unread-state` and `users/@me/virtual-currency/balance` when the Quests
   home opens.

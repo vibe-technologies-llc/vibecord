@@ -254,7 +254,7 @@ fn probe_binary(
     });
 
     findings.push(if has(ANSI_NEEDLE) {
-        Finding::new("ansi", Verdict::Pass, "client carries ANSI colours for code blocks, so MessageLogger can draw deleted messages red")
+        Finding::new("ansi", Verdict::Pass, "client carries ANSI colours for code blocks, so Message Logger can draw deleted messages red")
     } else {
         Finding::new(
             "ansi",
@@ -267,13 +267,13 @@ fn probe_binary(
         Finding::new(
             "upload",
             Verdict::Pass,
-            "client uploads files through upload URLs and sends messages with files as JSON, so message plugins and AnonymiseFileNames see them",
+            "client uploads files through upload URLs and sends messages with files as JSON, so message plugins and Anonymise File Names see them",
         )
     } else {
         Finding::new(
             "upload",
             Verdict::Warn,
-            "client no longer mentions upload_url and uploaded_filename; it may send messages with files as multipart, which plugins skip, so AnonymiseFileNames would leave names untouched",
+            "client no longer mentions upload_url and uploaded_filename; it may send messages with files as multipart, which plugins skip, so Anonymise File Names would leave names untouched",
         )
     });
 
@@ -281,13 +281,13 @@ fn probe_binary(
         Finding::new(
             "images",
             Verdict::Pass,
-            "client asks the media proxy for resized webp copies, which OriginalImages turns into full-size requests",
+            "client asks the media proxy for resized webp copies, which Original Images turns into full-size requests",
         )
     } else {
         Finding::new(
             "images",
             Verdict::Warn,
-            "client no longer mentions `&height=` and `format=webp`; it may size images another way, and OriginalImages may leave them resized",
+            "client no longer mentions `&height=` and `format=webp`; it may size images another way, and Original Images may leave them resized",
         )
     });
 
@@ -315,14 +315,14 @@ fn probe_binary(
         Finding::new(
             "quests",
             Verdict::Pass,
-            "client fetches quests from the routes and fields HideQuests answers",
+            "client fetches quests from the routes and fields Hide Quests answers",
         )
     } else {
         Finding::new(
             "quests",
             Verdict::Warn,
             format!(
-                "client no longer mentions {}; quests may come from elsewhere now, and HideQuests may let them show",
+                "client no longer mentions {}; quests may come from elsewhere now, and Hide Quests may let them show",
                 missing_quests.join(", ")
             ),
         )

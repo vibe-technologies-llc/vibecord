@@ -652,7 +652,7 @@ mod tests {
             frame["d"]["content"]
                 .as_str()
                 .unwrap()
-                .starts_with("```ansi\n\u{1b}[31mhey\u{1b}[0m\n```")
+                .starts_with("-# hey (deleted)")
         );
     }
 

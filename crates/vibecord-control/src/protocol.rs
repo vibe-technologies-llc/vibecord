@@ -133,7 +133,7 @@ mod tests {
         let response = Response::Changed {
             plugin: PluginView {
                 id: "silent-typing".to_owned(),
-                name: "SilentTyping".to_owned(),
+                name: "Silent Typing".to_owned(),
                 description: "Hides typing".to_owned(),
                 enabled: true,
                 faulted: false,

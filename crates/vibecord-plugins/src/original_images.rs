@@ -9,7 +9,7 @@ const IMAGE_ROUTES: &[&str] = &["/attachments/", "/ephemeral-attachments/", "/ex
 
 static META: PluginMeta = PluginMeta {
     id: "original-images",
-    name: "OriginalImages",
+    name: "Original Images",
     description: "Loads images in chat at their original resolution instead of the resized copies the client asks for. Every image then passes through vibecord; takes effect at the next launch.",
     authors: &["vibecord"],
     enabled_by_default: false,

@@ -1299,7 +1299,7 @@ mod tests {
 
         PluginView {
             id: "message-logger".into(),
-            name: "MessageLogger".into(),
+            name: "Message Logger".into(),
             description: "Keeps deleted messages".into(),
             enabled,
             faulted: false,
@@ -1412,7 +1412,7 @@ mod tests {
     fn listing_sorts_by_name_and_keeps_each_plugins_own_index() {
         let plugins = vec![
             plugin_with(true),
-            named("hide-quests", "HideQuests", false),
+            named("hide-quests", "Hide Quests", false),
             named("anonymise", "anonymiseFileNames", true),
         ];
 
@@ -1425,15 +1425,18 @@ mod tests {
             shown,
             [
                 (2, "anonymiseFileNames"),
-                (1, "HideQuests"),
-                (0, "MessageLogger")
+                (1, "Hide Quests"),
+                (0, "Message Logger")
             ]
         );
     }
 
     #[test]
     fn a_search_matches_names_descriptions_and_settings() {
-        let plugins = vec![plugin_with(true), named("hide-quests", "HideQuests", false)];
+        let plugins = vec![
+            plugin_with(true),
+            named("hide-quests", "Hide Quests", false),
+        ];
 
         let by_name = listed(&plugins, "  QUESTS ");
         let by_setting = listed(&plugins, "bots");
@@ -1456,7 +1459,10 @@ mod tests {
 
     #[test]
     fn the_plugins_heading_counts_or_echoes_the_search() {
-        let plugins = vec![plugin_with(true), named("hide-quests", "HideQuests", false)];
+        let plugins = vec![
+            plugin_with(true),
+            named("hide-quests", "Hide Quests", false),
+        ];
 
         assert_eq!(plugins_heading(&plugins, 2, ""), "Plugins · 1 of 2 on");
         assert_eq!(plugins_heading(&plugins, 0, "zz"), "No plugins match “zz”");

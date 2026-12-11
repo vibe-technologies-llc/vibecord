@@ -25,7 +25,7 @@ cargo build --workspace
 XDG_CONFIG_HOME="$S/config" XDG_DATA_HOME="$S/data" ./target/debug/vibecord run 2>&1 | grep -E 'issuer:|science='
 ```
 
-Expect `issuer: CN=vibecord local interception authority` for `discord.com` and `science=204` (NoTrack answered
+Expect `issuer: CN=vibecord local interception authority` for `discord.com` and `science=204` (No Track answered
 locally). Hosts outside the surface keep their real issuer. The sandboxed XDG directories keep the user's real
 authority key and config untouched.
 

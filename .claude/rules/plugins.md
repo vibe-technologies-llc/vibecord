@@ -19,7 +19,7 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   reaching Discord.
 - **Request targets:** `on_request_target` may rewrite a request's `path` and `query` (never its
   host) before anything else sees it; the exchange sends the rewritten URI upstream.
-  OriginalImages drops resize parameters this way.
+  Original Images drops resize parameters this way.
 - **Links:** `on_open_link` gets a link Phoenix is about to open (a click on a message link,
   through the in-client `open-link` hook and the control socket) and may replace it, for example
   with an app's own URI. It runs only while the injection layer is on.
@@ -33,12 +33,12 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
 - **Panics are contained:** the host catches them, disables that plugin for the session and keeps traffic flowing.
 - **Session:** `HookContext::session` is a read-only `Session` that the host updates from `READY`, guild, channel,
   emoji, sticker, relationship and user events before plugins run, so it reflects the real account even when a plugin
-  rewrites those events for the client (FakeNitro's premium spoof relies on this).
+  rewrites those events for the client (Fake Nitro's premium spoof relies on this).
 - **Hosts come from the surface.** `builtin(&Surface)` hands each plugin the `Surface` at
   construction; a plugin that matches or writes a Discord or third-party host takes it from there
   (`Surface::is_crash_report`, `Surface::media`), never from a constant in its own module, so a
   host change is a `[surface]` override instead of a rebuild.
-  The web hosts a plugin is about rather than talks to (OpenInApp's music and game stores) are
+  The web hosts a plugin is about rather than talks to (Open In App's music and game stores) are
   that plugin's own data, not Phoenix knowledge, and stay in its module.
 - **Routes:** `RequestHead::matches(&Method, &["channels", "*", "messages"])` matches the API route with the
   `/api/v<n>` prefix stripped; `crates/vibecord-plugins/src/routes.rs` collects shared route predicates.
@@ -46,7 +46,7 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   characters); the vibecord application shows them under **Apps ▸** on every message
   (`app.md`). `on_message_command` gets a `MessageInvocation` with the target message as
   Discord has it (`None` once deleted) and returns a `CommandReply`: ephemeral markdown, plus
-  dispatches to push to the client (MessageLogger's **Remove Deleted** sends `MESSAGE_DELETE`).
+  dispatches to push to the client (Message Logger's **Remove Deleted** sends `MESSAGE_DELETE`).
 - **Slash commands:** `PluginMeta::chat_commands` lists `ChatCommand`s with their `ChatOption`s
   (`Text`, `Integer`, `Bool`, `Choice`); names follow Discord's rules (lowercase, digits, `-`,
   `_`, at most 32) and must not collide with each other or `vibecord`, which a `lib.rs` test

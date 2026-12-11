@@ -33,7 +33,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
 
 static META: PluginMeta = PluginMeta {
     id: "media-links",
-    name: "MediaLinks",
+    name: "Media Links",
     description: "Adds Media to the Apps menu: direct links to a message's attachments, stickers and voice message, and the contents of small text files.",
     authors: &["vibecord"],
     enabled_by_default: true,

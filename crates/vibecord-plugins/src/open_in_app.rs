@@ -32,7 +32,7 @@ const APPLE_MUSIC_KINDS: &[&str] = &["album", "artist", "playlist", "song", "cur
 
 static META: PluginMeta = PluginMeta {
     id: "open-in-app",
-    name: "OpenInApp",
+    name: "Open In App",
     description: "Opens Spotify, Steam, Epic Games, Tidal and Apple Music links in their own apps instead of the browser. Needs the injection layer, and the app installed with its link scheme registered.",
     authors: &["vibecord"],
     enabled_by_default: false,

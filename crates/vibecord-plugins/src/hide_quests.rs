@@ -15,7 +15,7 @@ const QUEST_DISPATCHES: &[&str] = &[
 
 static META: PluginMeta = PluginMeta {
     id: "hide-quests",
-    name: "HideQuests",
+    name: "Hide Quests",
     description: "Answers Discord's quest requests locally with nothing, so no quest or orb promo shows and none of them reach Discord.",
     authors: &["vibecord"],
     enabled_by_default: false,

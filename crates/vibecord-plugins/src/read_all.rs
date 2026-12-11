@@ -25,7 +25,7 @@ const WATCHED: &[&str] = &[
 
 static META: PluginMeta = PluginMeta {
     id: "read-all",
-    name: "ReadAll",
+    name: "Read All",
     description: "Adds /read-all, which marks every unread channel and DM as read. Needs a Discord restart after turning it on, since it learns read states at login.",
     authors: &["vibecord"],
     enabled_by_default: false,
@@ -251,7 +251,7 @@ impl Plugin for ReadAll {
     ) -> CommandReply {
         if !self.seen_ready {
             return CommandReply::text(
-                "ReadAll has not seen this session's login yet; restart Discord with it on.",
+                "Read All has not seen this session's login yet; restart Discord with it on.",
             );
         }
 
@@ -486,7 +486,7 @@ mod tests {
         assert!(
             command(&mut plugin)
                 .content
-                .starts_with("ReadAll has not seen")
+                .starts_with("Read All has not seen")
         );
 
         dispatch(

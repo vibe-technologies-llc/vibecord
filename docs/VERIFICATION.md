@@ -6,16 +6,15 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## Network layer
 
-- [S] **MessageLogger in the real client.** Phoenix logs in through the proxy and decodes the
-  bridged `zstd-stream` (`.claude/rules/surface.md`), but no message has yet been edited or
-  deleted in a channel it showed during a vibecord run. Watch one of each happen. **Done when**
-  an edited message shows its earlier versions as faint subtext above it marked `(edited)`, a
-  deleted one shows fully red (the `ansi` block renders coloured, not as escape codes), editing
-  one of the user's own messages (with `ignore_self` off) starts the edit box from its own text, and
-  what Phoenix drew is recorded in `.claude/rules/builtin-plugins.md`; if `ansi` blocks do not
-  colour, `deleted_style` defaults to `subtext` instead.
+- [S] **Message Logger's faint deletions and own edits in the real client.** Seen live: an edited
+  message shows its earlier versions as faint subtext marked `(edited)`, and the `red` style's
+  `ansi` block renders coloured. Not yet seen: the `faint` default for deletions and an edit of
+  the user's own message. **Done when** a deleted message shows as faint lines ending in
+  `(deleted)` with no code block, editing one of the user's own messages (with `ignore_self` off)
+  starts the edit box from its own text, and what Phoenix drew is recorded in
+  `.claude/rules/builtin-plugins.md`.
 
-- [S] **AnonymiseFileNames on a real upload.** Phoenix's binary points to the upload-URL flow
+- [S] **Anonymise File Names on a real upload.** Phoenix's binary points to the upload-URL flow
   for files (`.claude/rules/surface.md`), and the plugin now renames them in
   `POST channels/*/attachments` and the message send that follows, but no file has been sent
   during a vibecord run. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, have the
@@ -24,7 +23,7 @@ UI checks happen in the user's test server only (never in their DMs).
   surface note drops "not yet seen on the wire"; if Phoenix sent multipart instead, the multipart
   parsing goes back into `BUGS.md`.
 
-- [S] **HideQuests in the real client.** HideQuests answers the quest routes Phoenix's binary
+- [S] **Hide Quests in the real client.** Hide Quests answers the quest routes Phoenix's binary
   names (`.claude/rules/surface.md`) without Discord, and the `live-check` skill's curl run gets
   the empty `/quests/@me` back through the real launch path. Phoenix's quest requests have been
   seen with the plugin off (`surface.md`), never answered by it. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, launch and open the
@@ -46,21 +45,21 @@ UI checks happen in the user's test server only (never in their DMs).
   application did not respond", a panel change lands in `config.toml`, and nothing for the
   vibecord application id reaches Discord.
 
-- [S] **Convert Units in the real client.** UnitConverter answers **Apps ▸ Convert Units**
+- [S] **Convert Units in the real client.** Unit Converter answers **Apps ▸ Convert Units**
   (`.claude/rules/builtin-plugins.md`), tested on its parser and through the plugin hook only.
   In the test channel, post a message with imperial units (`5'11", 3 miles, 72°F, 16 fl oz`)
   and run the command on it, then once more with `system = "imperial"` on a metric message.
   **Done when** each reply lists the conversions in the client, and a message without
   convertible units says so.
 
-- [S] **MessageLogger's saved log in the real client.** The log is saved through the effect
+- [S] **Message Logger's saved log in the real client.** The log is saved through the effect
   queue and restored at launch (`.claude/rules/builtin-plugins.md`), tested in the plugin and on
   the queue only. In the test channel, edit and delete a message during a vibecord run, relaunch,
   and run `/message-log` there. **Done when** both show with their text, earlier versions and
   times, `~/.local/share/vibecord/plugins/message-logger.json` holds them, and a busy channel
   with many edits does not slow the client.
 
-- [M] **RelationshipNotifier in the real client.** Tested on READY and events shaped like
+- [M] **Relationship Notifier in the real client.** Tested on READY and events shaped like
   Discord's and on the effect queue, but Phoenix's own READY (which may carry guilds or
   relationships differently, given its local cache) and a desktop notification have not been
   seen. With the plugin on, launch once so it saves a snapshot, then from another client (the
@@ -69,7 +68,7 @@ UI checks happen in the user's test server only (never in their DMs).
   notification naming who or what, the user's own removals show none, and a plain relaunch with
   nothing changed shows none either (no false "no longer in" from a partial READY).
 
-- [S] **OriginalImages in the real client.** With the plugin on, the media proxy is
+- [S] **Original Images in the real client.** With the plugin on, the media proxy is
   intercepted and resized attachment requests lose `width`/`height` (`.claude/rules/surface.md`).
   The `live-check` skill's curl run confirms the launch adds `media.discordapp.net` to the
   interception (vibecord's issuer, the request reaching Discord); the rewrite is tested against
@@ -79,7 +78,7 @@ UI checks happen in the user's test server only (never in their DMs).
   shows at its original resolution when opened, chat scrolling stays smooth, and the request shape
   in `surface.md` drops "not yet seen on the wire".
 
-- [S] **MediaLinks in the real client.** **Apps ▸ Media** is tested on message objects shaped
+- [S] **Media Links in the real client.** **Apps ▸ Media** is tested on message objects shaped
   like Discord's, never on one Phoenix fetched. In the test channel, post an image, a small
   `.txt` or `.rs` file, a sticker and a voice message, and run it on each. **Done when** every
   link opens the file, the sticker link shows the sticker, the voice message is labelled with
@@ -93,12 +92,12 @@ UI checks happen in the user's test server only (never in their DMs).
   request to `translate.googleapis.com` and none for the vibecord application to Discord. This
   is also the first live run of a deferred answer (the next entry covers slash commands).
 
-- [M] **ReadAll and plugin slash commands in the real client.** Plugins can declare slash
+- [M] **Read All and plugin slash commands in the real client.** Plugins can declare slash
   commands and answer from requests of their own (`.claude/rules/app.md`, `fetch.rs`), and
-  ReadAll's `/read-all` is the first built-in that does both, but Phoenix has not yet drawn a
+  Read All's `/read-all` is the first built-in that does both, but Phoenix has not yet drawn a
   plugin's slash command, a loading message (`flags` 192) that a later `MESSAGE_UPDATE` fills
   in, or an `ack-bulk` sent this way (`.claude/rules/surface.md` on its partial READY). With
-  ReadAll on and `VIBECORD_LOG=info,vibecord_proxy=debug`, relaunch, leave some channels unread,
+  Read All on and `VIBECORD_LOG=info,vibecord_proxy=debug`, relaunch, leave some channels unread,
   and run `/read-all` in the test channel. **Done when** the command shows in the picker, the
   reply shows as thinking and then counts the channels, every unread badge clears and stays
   clear after a relaunch, and nothing for the vibecord application id reaches Discord. If
@@ -126,11 +125,11 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client injection
 
-- [S] **OpenInApp on a real link.** The `open-link` hook installs on 2.0.101321 (`vibecord
+- [S] **Open In App on a real link.** The `open-link` hook installs on 2.0.101321 (`vibecord
   hooks` shows it on, and Phoenix boots with it), and the rewrite runs through the control
   socket in tests, but no link has been clicked with it in place. Spotify is not installed on
   the user's machine and Steam is (`steam.desktop` handles `steam://`), so test with Steam: turn
-  OpenInApp on, post `https://store.steampowered.com/app/620/` in the test channel and click it,
+  Open In App on, post `https://store.steampowered.com/app/620/` in the test channel and click it,
   then click a link to any other site. **Done when** the Steam link opens in the Steam client,
   the other link opens in the browser, and a message link click is confirmed to reach the
   opener (if it does not, find the path it takes and record it in `inject.md`).

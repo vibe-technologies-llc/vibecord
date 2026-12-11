@@ -24,14 +24,14 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `preload` | The client is not setuid/setgid, so the loader honours `LD_PRELOAD` |
 | `dns` | It imports `getaddrinfo` and `connect` from libc; warns if it also carries `hickory-proto` |
 | `trust` | It mentions `SSL_CERT_FILE`, so the per-launch bundle is read |
-| `mod-flag` | It still names the fields HideClientMods scrubs (taken from that plugin's configured `fields`) |
+| `mod-flag` | It still names the fields Hide Client Mods scrubs (taken from that plugin's configured `fields`) |
 | `gateway` | It mentions at least one of the surface's gateway compressions |
 | `app` | It mentions `/application-command-index`, `INTERACTION_SUCCESS` and `INTERACTION_MODAL_CREATE`, which the vibecord application relies on (`app.md`); warns otherwise |
 | `upload` | It mentions `upload_url` and `uploaded_filename`, so messages with files are sent as JSON after an upload-URL request; warns that multipart sends would skip plugins otherwise |
-| `images` | It mentions `&height=` and `format=webp`, the resize parameters OriginalImages removes from media-proxy requests; warns that images may stay resized otherwise |
-| `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields HideQuests answers; warns that quests may show otherwise |
+| `images` | It mentions `&height=` and `format=webp`, the resize parameters Original Images removes from media-proxy requests; warns that images may stay resized otherwise |
+| `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields Hide Quests answers; warns that quests may show otherwise |
 | `hand-off` | It mentions `app.port` and `bad token`, the single-instance listener a later `vibecord run` hands its `discord://` link to (`launch.md`); warns that such links may be dropped otherwise |
-| `ansi` | It carries the `ansi-red` theme colour that draws MessageLogger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |
+| `ansi` | It carries the `ansi-red` theme colour that draws Message Logger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |
 | `menu-entry` | The `discord.desktop` that `vibecord install` writes: passes when absent or when it points at an installed copy that exists, fails when that copy is gone, warns when a file vibecord did not write holds the name |
 | `autostart` | Phoenix's start-at-login entry (`launch.md`): passes when absent, when it starts the installed vibecord, or when vibecord is not installed; warns when it starts Discord without an installed vibecord (until the next launch), when it points at a vibecord copy that is gone, or when another `.desktop` in the autostart directory starts a `discord` program |
 | `inject`, `hook` | With `[inject]` on: the last launch's status report, and one warning per hook that did not install |

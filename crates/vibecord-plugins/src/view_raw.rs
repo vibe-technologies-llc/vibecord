@@ -12,7 +12,7 @@ const UNAVAILABLE: &str =
 
 static META: PluginMeta = PluginMeta {
     id: "view-raw",
-    name: "ViewRaw",
+    name: "View Raw",
     description: "Adds View Raw and View JSON to the Apps menu of every message.",
     authors: &["vibecord"],
     enabled_by_default: true,

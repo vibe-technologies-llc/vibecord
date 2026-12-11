@@ -19,9 +19,9 @@ Linux only for now.
 
 ## Plugins
 
-Built in: NoTrack, HideQuests, HideClientMods, SilentTyping, MessageLogger, NoBlockedMessages,
-NoReplyMention, ClearURLs, FakeNitro, AnonymiseFileNames, PlatformSpoof, Experiments, ViewRaw,
-UnitConverter, Translate, MediaLinks, OriginalImages, RelationshipNotifier, ReadAll and OpenInApp.
+Built in: No Track, Hide Quests, Hide Client Mods, Silent Typing, Message Logger, No Blocked Messages,
+No Reply Mention, Clear URLs, Fake Nitro, Anonymise File Names, Platform Spoof, Experiments, View Raw,
+Unit Converter, Translate, Media Links, Original Images, Relationship Notifier, Read All and Open In App.
 
 Turn them on and off from the vibecord page in Discord's settings, the `/vibecord` command, or
 `~/.config/vibecord/config.toml`. `vibecord plugins` lists each one with its state and settings.

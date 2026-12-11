@@ -11,7 +11,7 @@ const NITRO_PREMIUM_TYPE: u64 = 2;
 
 static META: PluginMeta = PluginMeta {
     id: "fake-nitro",
-    name: "FakeNitro",
+    name: "Fake Nitro",
     description: "Sends emojis and stickers you cannot use as links, and lets the client offer Nitro-only pickers.",
     authors: &["vibecord"],
     enabled_by_default: false,

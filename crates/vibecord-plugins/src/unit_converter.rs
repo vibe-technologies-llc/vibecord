@@ -13,7 +13,7 @@ const UNAVAILABLE: &str =
 
 static META: PluginMeta = PluginMeta {
     id: "unit-converter",
-    name: "UnitConverter",
+    name: "Unit Converter",
     description: "Adds Convert Units to the Apps menu: lengths, weights, temperatures and volumes in your system.",
     authors: &["vibecord"],
     enabled_by_default: true,

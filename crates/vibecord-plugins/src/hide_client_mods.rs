@@ -12,7 +12,7 @@ const SUPER_PROPERTIES_HEADER: &str = "x-super-properties";
 
 static META: PluginMeta = PluginMeta {
     id: "hide-client-mods",
-    name: "HideClientMods",
+    name: "Hide Client Mods",
     description: "Reports to Discord that no client mods are in use, in super properties, the gateway handshake and analytics.",
     authors: &["vibecord"],
     enabled_by_default: true,

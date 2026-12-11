@@ -37,7 +37,7 @@ const WATCHED: &[&str] = &[
 
 static META: PluginMeta = PluginMeta {
     id: "relationship-notifier",
-    name: "RelationshipNotifier",
+    name: "Relationship Notifier",
     description: "Shows a desktop notification when a friend removes you, a friend request is cancelled, or you are removed from a server or group, including while Discord was closed.",
     authors: &["vibecord"],
     enabled_by_default: false,

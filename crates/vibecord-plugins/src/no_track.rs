@@ -9,7 +9,7 @@ use crate::routes;
 
 static META: PluginMeta = PluginMeta {
     id: "no-track",
-    name: "NoTrack",
+    name: "No Track",
     description: "Answers analytics, metrics and crash-report uploads locally so they never leave the machine.",
     authors: &["vibecord"],
     enabled_by_default: true,

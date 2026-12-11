@@ -6,7 +6,7 @@ use vibecord_plugin_api::{
 
 static META: PluginMeta = PluginMeta {
     id: "platform-spoof",
-    name: "PlatformSpoof",
+    name: "Platform Spoof",
     description: "Reports a different platform when connecting, changing the device indicator others see.",
     authors: &["vibecord"],
     enabled_by_default: false,
