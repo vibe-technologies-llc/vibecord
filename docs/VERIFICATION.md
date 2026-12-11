@@ -101,7 +101,8 @@ UI checks happen in the user's test server only (never in their DMs).
   the account; `/server-info`; `/pause-invites` then `/resume-invites` in the test server
   (an invite from the alt fails in between); **Apps ▸ Unsuppress Embeds** on a message whose
   link preview was removed; **Apps ▸ Emoji Markdown** on a message with custom emojis and
-  reactions. **Done when** each answers in the client as its row in
+  reactions; **Apps ▸ Hide Attachments** on a message with an image, a relaunch, and again to
+  show it. **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
 
 - [S] **Convert Units in the real client.** Unit Converter answers **Apps ▸ Convert Units**
