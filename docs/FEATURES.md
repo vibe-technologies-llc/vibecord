@@ -8,31 +8,149 @@
   repaint (moving the pointer off it usually triggers one). Find a callable redraw: an
   out-of-line `Window::refresh` or `App::refresh_windows`, or a Phoenix function that only
   notifies the `UserSettings` view, found from a string anchor; failing that, read the
-  `UserSettings` entity id from the builder's `Context` and copy the inlined notify path.
-  **Done when** clicking a switch on the vibecord page flips it at once, with the pointer left
-  where it is.
-- [L] **Plugin settings on the vibecord page.** The page lists every plugin with a native
-  switch row; its settings are still edited on the `/vibecord` panel. Add a native row per
-  setting from `PluginView::settings` (`kind` gives `bool`, `integer { min, max }`, `text`,
-  `choice { options }`): a switch row for `bool` the way plugins get one today, and a select
-  and a text field built from Phoenix's own GPUI functions, found with `vibecord-xref` from a
-  settings page that draws each one, with their change handlers swapped for vibecord's the way
-  `on_click`'s slot is. A change goes through
+  `UserSettings` entity id from the builder's `Context` and copy the inlined notify path. Prefer
+  a route that can notify any view, since every later in-client control (settings rows, the
+  composer's file-name toggle) needs the same. **Done when** clicking a switch on the vibecord
+  page flips it at once, with the pointer left where it is.
+- [L: blocked Redraw the vibecord page after a change] **Plugin settings on the vibecord
+  page.** The page lists every plugin with a native switch row; its settings are still edited
+  on the `/vibecord` panel. Add a native row per setting from `PluginView::settings` (`kind`
+  gives `bool`, `integer { min, max }`, `text`, `choice { options }`): a switch row for `bool`
+  the way plugins get one today, and a select and a text field built from Phoenix's own GPUI
+  functions, found with `vibecord-xref` from a settings page that draws each one, with their
+  change handlers swapped for vibecord's the way `on_click`'s slot is. A change goes through
   `Request::SetValue`. A faulted plugin should say so on its row. **Done when** every setting
   of every plugin can be changed on the vibecord page, the change lands in `config.toml`, takes
   effect in the running session, and shows after a relaunch.
+- [L: blocked Redraw the vibecord page after a change] **Keep a file's own name from the
+  composer.** AnonymiseFileNames renames every upload while it is on. Add a toggle next to the
+  remove (X) button on each attachment tile in the composer, as Equicord's AnonymiseFileNames
+  does, drawn with Phoenix's own icon-button functions found from the tile's remove handler
+  (`REMOVE_ATTACHMENT` and the attachment-utilities strings are the first anchors to try).
+  The click goes over the control socket as a plugin-addressed request (a new
+  `Request` variant routed to a new `Plugin` hook, so later in-client controls reuse it) naming
+  the file by `filename` and `file_size`, which is what `POST channels/*/attachments` carries
+  in `files[]`; the plugin leaves a marked file's name alone in that request and the send that
+  follows, and forgets the mark once used or after a few minutes. Add an
+  `anonymise_by_default` setting (default on) so the toggle can opt files in instead. **Done
+  when** a file toggled off in the composer arrives in the test channel under its own name
+  while the other files of the same message are anonymised, and `vibecord hooks` shows the hook
+  on.
 - [M] **Top-level entries in the message context menu.** Plugins' message commands reach Phoenix
   only under **Apps ▸** today. Put them at the top level of the message menu (anchor
   `discord-desktop-chat/src/chat/context_menu.rs`) the way the settings row was added: borrow an
   existing item or provider rather than extend an enum, and prefer string anchors over byte
   patterns. **Done when** each running plugin's message commands appear at the top level of the
   menu and run, and `vibecord hooks` shows the hook on.
+- [M] **Open links in their own apps.** After Equicord's OpenInApp. Phoenix opens links through
+  the OpenURI portal with an `xdg-open` fallback (`the OpenURI portal` in its error strings), so
+  hook the function that hands a URL to them, found from that string, and rewrite Spotify,
+  Steam, Epic, Tidal and Apple Music web links to their app URIs before they leave. The rewrite
+  is a pure, unit-tested function; a plugin with one `bool` per service owns the settings and
+  the hook reads them over the control socket. **Done when** clicking an `open.spotify.com`
+  track link in Phoenix opens it in the Spotify app, and a link to any other site still opens
+  in the browser.
+- [M] **Skip the link and pin confirmations.** After Equicord's AlwaysTrust and
+  BypassPinPrompt. Phoenix asks before following a masked link
+  (`MASKED_LINK_ALERT_V2_WARNING_WEBSITE`) and before pinning (`PIN_MESSAGE_BODY`). Hook the
+  decision to show each prompt, found from those keys, and take the confirm path directly,
+  each behind its own setting. **Done when** a masked link opens and a message pins without a
+  prompt, and turning the setting off brings the prompt back.
 - [L] **GPUI theming and message decorations.** The vibecord page shows a hook can run inside
   a render path and build native elements (`hooks/settings_view.rs`). Draw decorations the wire
   cannot express (MessageLogger's red is an `ansi` code block today, so deleted text loses its
   formatting) and read Discord's design tokens, confirming each struct layout live before
-  relying on it and keeping layouts out of fixed offsets (`.claude/rules/inject.md`). **Done when** a deleted message keeps its markdown
-  and is tinted with Discord's danger colour by an in-client hook.
+  relying on it and keeping layouts out of fixed offsets (`.claude/rules/inject.md`). **Done
+  when** a deleted message keeps its markdown and is tinted with Discord's danger colour by an
+  in-client hook.
+- [L: blocked GPUI theming and message decorations] **Platform and latency badges.** After
+  Equicord's PlatformIndicators and MessageLatency. The data is on the wire: `client_status`
+  in `PRESENCE_UPDATE` and READY presences gives each user's desktop, mobile and web state, and
+  the proxy can time each `MESSAGE_CREATE` against its snowflake more exactly than the client.
+  A plugin keeps both and serves them over the control socket; the decoration draws a platform
+  icon by the author's name and a latency mark when a message arrived late. **Done when**
+  messages and the member list show each author's platforms and a delayed message shows its
+  delay.
+- [L: blocked GPUI theming and message decorations] **Typing in the channel list.** After
+  Equicord's TypingIndicator. `TYPING_START` dispatches name the channel and user; draw a
+  typing mark on each channel row someone is typing in, muted channels excluded by a setting.
+  **Done when** a channel other than the open one shows the mark while someone types there.
+- [L: blocked GPUI theming and message decorations] **Member counts.** After Equicord's
+  MemberCount. Online and total counts come from `GUILD_MEMBER_LIST_UPDATE` and the guild's
+  `approximate_member_count`; show both at the top of the member list. **Done when** the member
+  list of a guild shows its online and total counts and they follow joins and leaves.
+
+## Plugins
+
+Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.
+
+- [M] **Requests a plugin makes itself.** Plugins can only rewrite or answer the traffic that
+  passes them; several entries below need to fetch something of their own (a CDN file, a
+  translation, an `ack-bulk`). Give the plugin API a way to ask the proxy for an outbound
+  request and get the result back asynchronously, with interactions answered as deferred until
+  it arrives, requests to Discord sent with the session's own headers, and anything else sent
+  without them. Plugins declare only message commands today; add chat-input commands to
+  `PluginMeta` here too. **Done when** a test plugin's message command answers from a
+  fake-upstream fetch in `tests/end_to_end.rs`.
+- [S] **Hide quests.** After Equicord's Questify. Phoenix carries the quest UI (`/quests`
+  routes, orbs, account-panel and member-list promos). From a `VIBECORD_LOG` run, list the quest
+  routes it calls, answer them locally with empty results, and record them in
+  `.claude/rules/surface.md`. **Done when** no quest promo shows in the account panel or member
+  list and no quest request reaches Discord.
+- [M] **RelationshipNotifier.** Tell the user when a friend removes them, a friend request is
+  cancelled, they are removed from a guild or a group DM: `RELATIONSHIP_REMOVE`,
+  `GUILD_DELETE` without `unavailable`, and `CHANNEL_RECIPIENT_REMOVE` for the current user.
+  Notify through the desktop's `org.freedesktop.Notifications` (pure-Rust D-Bus). For removals
+  while offline, keep a versioned snapshot of friends, guilds and groups in the data directory
+  and compare it with each READY. **Done when** a removal made from another client while
+  Phoenix runs, and one made while it is closed, each produce a notification naming who or
+  what.
+- [M: blocked Requests a plugin makes itself] **Keep MessageLogger's log across launches.**
+  After Equicord's MessageLoggerEnhanced. Save deleted and edited messages to a versioned store
+  in the data directory, with the images of deleted messages, and list a channel's log from a
+  slash command. Find out first whether the CDN still serves an attachment just after its
+  message is deleted; if it does not, images are saved when they arrive, behind a size cap.
+  **Done when** a message deleted before a relaunch is still listed after it, with its image.
+- [M: blocked Requests a plugin makes itself] **Mark everything read.** After Equicord's
+  ReadAllNotificationsButton. A slash command builds `POST read-states/ack-bulk` (Phoenix uses
+  the route) from the read states in READY and each channel's last message id. **Done when**
+  running it clears every unread badge and the badges stay clear after a relaunch.
+- [M: blocked Requests a plugin makes itself] **Translate.** After Equicord's Translate. An
+  **Apps ▸ Translate** command answers with the message translated into the chosen language.
+  The text goes to a third-party service, so the plugin is off by default and its description
+  names the service. **Done when** a message in another language comes back translated in the
+  client.
+- [S] **Convert units.** After Equicord's UnitConverter. An **Apps ▸ Convert Units** command
+  finds lengths, weights, temperatures and volumes in a message and answers with them in the
+  user's system (metric or imperial). The parser is pure and unit-tested. **Done when** a
+  message with imperial units comes back converted in the client.
+- [M: blocked Requests a plugin makes itself] **Media links and file contents.** After
+  Equicord's CopyStickerLinks, VoiceDownload and CopyFileContents. An **Apps ▸ Media** command
+  answers with the direct CDN links of a message's attachments, stickers and voice message, and
+  the contents of small text attachments in code blocks. **Done when** each kind of media in a
+  test message yields a working link and a text file shows its contents.
+- [M] **Original-quality images.** After Equicord's FixImagesQuality. Phoenix loads images from
+  `media.discordapp.net` with resize parameters. Confirm the URL shape it asks for, then
+  intercept the media proxy host (a surface entry and a name constraint, only while the plugin
+  is on, since every image then passes the proxy) and drop the resize parameters, with a
+  `doctor` probe for the shape. **Done when** an image in chat loads at its original resolution.
+- [M: blocked decision] **Show hidden channels.** After Equicord's ShowHiddenChannels. Guild
+  channels the account cannot view still arrive in READY with their overwrites. Showing them
+  means rewriting `permission_overwrites` in what the client sees, and the client would then
+  request messages, acks and typing for those channels, which Discord can notice as a stream of
+  `403`s. Recommendation: rewrite only `VIEW_CHANNEL`, answer every request for a hidden channel
+  locally (its messages with one placeholder showing the topic and who can see it), and let
+  none of them reach Discord. The user rules on whether to build it. **Done when** the ruling is
+  recorded and, if accepted, hidden channels show with a lock and opening one sends nothing to
+  Discord.
+- [M: blocked decision] **Spotify without Premium.** After Equicord's SpotifyCrack. Phoenix
+  talks to `https://api.spotify.com/v1` and Spotify's dealer itself. Unlocking listen-along and
+  stopping the pause when you speak means intercepting `api.spotify.com`, which widens the
+  authority's name constraints beyond Discord for the first time. Recommendation: accept, with
+  the host and its constraint added only while the plugin is on. The user rules; the work then
+  starts by recording which Spotify calls Phoenix makes. **Done when** the ruling is recorded
+  and, if accepted, listen-along works on a free Spotify account and speaking in voice no
+  longer pauses Spotify.
 
 ## Platforms
 
