@@ -19,6 +19,7 @@ mod platform_spoof;
 mod read_all;
 mod relationship_notifier;
 mod routes;
+mod silent_messages;
 mod silent_typing;
 mod translate;
 mod unindent;
@@ -39,8 +40,9 @@ pub use self::{
     no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_track::NoTrack,
     normalize_message_links::NormalizeMessageLinks, open_in_app::OpenInApp,
     original_images::OriginalImages, platform_spoof::PlatformSpoof, read_all::ReadAll,
-    relationship_notifier::RelationshipNotifier, silent_typing::SilentTyping, translate::Translate,
-    unindent::Unindent, unit_converter::UnitConverter, view_raw::ViewRaw,
+    relationship_notifier::RelationshipNotifier, silent_messages::SilentMessages,
+    silent_typing::SilentTyping, translate::Translate, unindent::Unindent,
+    unit_converter::UnitConverter, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -69,6 +71,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(FakeProfileThemes),
         Box::new(Unindent),
         Box::new(NormalizeMessageLinks::new(surface)),
+        Box::new(SilentMessages::default()),
     ]
 }
 

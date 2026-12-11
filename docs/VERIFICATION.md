@@ -43,10 +43,12 @@ UI checks happen in the user's test server only (never in their DMs).
   keeps its theme in the profile editor, the bio's hidden colours draw as a theme on a
   profile without Nitro, and the surface note drops "not yet seen on the wire".
 
-- [S] **Message rewrites of the Vencord parity plugins.** Unindent and Normalize Message
-  Links rewrite the content of sends and edits, tested on request bodies only. In the test channel, with each plugin on,
+- [S] **Message rewrites of the Vencord parity plugins.** Unindent, Normalize Message
+  Links and Silent Messages rewrite sends (and the first two edits), tested on request bodies
+  only. In the test channel, with each plugin on,
   send a message it should change: an indented code block for Unindent, a
-  `canary.discord.com/channels/…` link for Normalize Message Links. **Done when** each
+  `canary.discord.com/channels/…` link for Normalize Message Links, any message for Silent
+  Messages (it shows the silent bell and pings nobody). **Done when** each
   message arrives rewritten as its row in `.claude/rules/builtin-plugins.md` says, and editing
   it afterwards starts from the rewritten text.
 

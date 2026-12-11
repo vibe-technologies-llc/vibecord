@@ -34,6 +34,7 @@ depends on in Discord's wire format:
 | Fake Profile Themes (`fake-profile-themes`) | off | `GET users/*/profile` responses, `/profile-theme` | Vencord's encoding: `[#primary,#accent]` written as Unicode tag characters (`U+E0000` + ASCII, invisible) anywhere in a bio. Reads the tag characters of `user_profile.bio` and `guild_member_profile.bio` and, where that section has no `theme_colors` of its own, sets them from the two hex colours. `/profile-theme primary accent` answers with the hidden text in a code block to paste into the bio |
 | Unindent (`unindent`) | off | `on_request` | In sent and edited message content, takes every fenced code block that has a newline after its opening fence, turns its tabs into four spaces and removes the spaces all its non-blank lines share. Received messages stay as written |
 | Normalize Message Links (`normalize-message-links`) | off | `on_request` | In sent and edited content, an `http(s)://` link whose host is one of the surface's `link_hosts.aliases` (PTB, Canary, `discordapp.com`) and whose path starts with `/channels/` gets `https://<link_hosts.canonical>` instead |
+| Silent Messages (`silent-messages`) | off | `on_request` | After Vencord's SilentMessageToggle, whose chat-bar button becomes the plugin's own switch: sets `SUPPRESS_NOTIFICATIONS` (`1 << 12`) in `flags` of every message send, keeping the other flags; with `in_direct_messages` off, only in channels `Session` knows to belong to a guild |
 
 ## Conventions
 
