@@ -46,14 +46,6 @@
   existing item or provider rather than extend an enum, and prefer string anchors over byte
   patterns. **Done when** each running plugin's message commands appear at the top level of the
   menu and run, and `vibecord hooks` shows the hook on.
-- [M] **Open links in their own apps.** After Equicord's OpenInApp. Phoenix opens links through
-  the OpenURI portal with an `xdg-open` fallback (`the OpenURI portal` in its error strings), so
-  hook the function that hands a URL to them, found from that string, and rewrite Spotify,
-  Steam, Epic, Tidal and Apple Music web links to their app URIs before they leave. The rewrite
-  is a pure, unit-tested function; a plugin with one `bool` per service owns the settings and
-  the hook reads them over the control socket. **Done when** clicking an `open.spotify.com`
-  track link in Phoenix opens it in the Spotify app, and a link to any other site still opens
-  in the browser.
 - [M] **Skip the link and pin confirmations.** After Equicord's AlwaysTrust and
   BypassPinPrompt. Phoenix asks before following a masked link
   (`MASKED_LINK_ALERT_V2_WARNING_WEBSITE`) and before pinning (`PIN_MESSAGE_BODY`). Hook the

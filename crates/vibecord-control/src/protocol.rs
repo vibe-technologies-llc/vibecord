@@ -17,6 +17,9 @@ pub enum Request {
         key: String,
         value: Value,
     },
+    OpenLink {
+        url: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -24,6 +27,7 @@ pub enum Request {
 pub enum Response {
     Plugins { plugins: Vec<PluginView> },
     Changed { plugin: PluginView, saved: Saved },
+    Link { url: String },
     Refused { refusal: Refusal },
 }
 
@@ -104,6 +108,13 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"op":"list"}"#).unwrap(),
             Request::List
+        );
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"op":"open_link","url":"https://a.example/"}"#)
+                .unwrap(),
+            Request::OpenLink {
+                url: "https://a.example/".to_owned()
+            }
         );
     }
 

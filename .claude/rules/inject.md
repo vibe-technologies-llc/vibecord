@@ -143,6 +143,20 @@ description; a toggle lands in `config.toml` and survives a relaunch. The staff 
 borrowed, Phoenix Dev left alone) is covered by `borrows_the_first_candidate_phoenix_hides` and
 waits on a live check (`docs/VERIFICATION.md`).
 
+## Opening links (`hooks/open_link.rs`)
+
+Phoenix opens every link through one opener, a zero-sized closure kept as an
+`Rc<dyn Fn>`, whose body is the only code referencing `the OpenURI portal didn't open a link`
+(twice). It takes `(closure, url, url_len, token, token_len)` in `rdi`..`r8`, where `token` is
+an optional `XDG_ACTIVATION_TOKEN` (null when absent), with no stack arguments. It checks the
+scheme, then tries the opener commands (`xdg-open`, `gio`, `open`) and the OpenURI portal.
+`open-link` finds it from that string and walks back to its prologue, which saves the four
+argument registers and passes `(url, url_len)` straight to the scheme check; that prologue is
+unique across the whole 2.0.101321 binary. The detour asks the plugins over the control socket
+(`open_link`, 250 ms timeout) and calls the original with their link, or with Phoenix's own
+when the socket fails, the link is not UTF-8 or no plugin changed it. The replacement lives
+until the original returns, which is enough because the opener copies what it spawns.
+
 ## What a real hook attaches to
 
 Two facts from the earlier live runs steer the targets:

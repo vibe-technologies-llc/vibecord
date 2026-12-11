@@ -108,6 +108,15 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client injection
 
+- [S] **OpenInApp on a real link.** The `open-link` hook installs on 2.0.101321 (`vibecord
+  hooks` shows it on, and Phoenix boots with it), and the rewrite runs through the control
+  socket in tests, but no link has been clicked with it in place. Spotify is not installed on
+  the user's machine and Steam is (`steam.desktop` handles `steam://`), so test with Steam: turn
+  OpenInApp on, post `https://store.steampowered.com/app/620/` in the test channel and click it,
+  then click a link to any other site. **Done when** the Steam link opens in the Steam client,
+  the other link opens in the browser, and a message link click is confirmed to reach the
+  opener (if it does not, find the path it takes and record it in `inject.md`).
+
 - [S] **The vibecord settings row on a staff account.** With staff experiments on, Phoenix shows
   Phoenix Dev with its own body, so vibecord must borrow Party Mode instead
   (`.claude/rules/inject.md`). On the user's laptop, launch through vibecord and open settings.

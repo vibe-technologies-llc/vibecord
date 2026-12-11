@@ -487,6 +487,20 @@ impl PluginHost {
         (&head.path, &head.query) != (&before.0, &before.1)
     }
 
+    pub fn open_link(&self, url: &str) -> String {
+        let mut link = url.to_owned();
+
+        for slot in self.slots.iter().filter(|slot| slot.is_active()) {
+            let session = self.session.read();
+
+            slot.call("on_open_link", (), |plugin| {
+                plugin.on_open_link(HookContext::new(&session), &mut link)
+            });
+        }
+
+        link
+    }
+
     pub fn request_headers(&self, head: &RequestHead, headers: &mut HeaderMap) {
         let session = self.session.read();
         let context = HookContext::new(&session);

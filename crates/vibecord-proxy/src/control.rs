@@ -194,6 +194,11 @@ pub(crate) fn answer(shared: &Shared, request: Request) -> Response {
         Request::SetValue { plugin, key, value } => {
             shared.app.set_value(host, &plugin, &key, &value)
         }
+        Request::OpenLink { url } => {
+            return Response::Link {
+                url: host.open_link(&url),
+            };
+        }
     };
 
     match changed {

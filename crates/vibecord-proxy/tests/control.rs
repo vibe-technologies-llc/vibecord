@@ -93,6 +93,7 @@ async fn start(path: &Path, store: RecordingStore) {
         hosted(Box::new(vibecord_plugins::SilentTyping), true),
         hosted(Box::new(vibecord_plugins::MessageLogger::default()), false),
         hosted(Box::new(vibecord_plugins::PlatformSpoof::default()), false),
+        hosted(Box::new(vibecord_plugins::OpenInApp::default()), true),
     ]);
 
     let proxy = Proxy::bind(
@@ -149,7 +150,15 @@ async fn lists_every_plugin_with_its_settings() {
         .find(|setting| setting.key == "platform")
         .unwrap();
 
-    assert_eq!(ids, ["silent-typing", "message-logger", "platform-spoof"]);
+    assert_eq!(
+        ids,
+        [
+            "silent-typing",
+            "message-logger",
+            "platform-spoof",
+            "open-in-app"
+        ]
+    );
     assert!(plugins[0].enabled);
     assert!(!plugins[1].enabled);
     assert!(matches!(
@@ -303,6 +312,29 @@ async fn answers_malformed_lines_and_keeps_the_socket_private() {
         }
     ));
     assert_eq!(mode, 0o600);
+}
+
+#[tokio::test]
+async fn links_are_handed_to_the_plugins_before_they_open() {
+    let socket = Socket::new("open-link");
+
+    start(&socket.path, RecordingStore::default()).await;
+
+    let mut client = client(&socket.path).await;
+
+    let (spotify, other) = tokio::task::spawn_blocking(move || {
+        let spotify = client
+            .open_link("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=x")
+            .unwrap();
+        let other = client.open_link("https://example.com/a?b").unwrap();
+
+        (spotify, other)
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(spotify, "spotify:track:4cOdK2wGLETKBW3PvgPWqT");
+    assert_eq!(other, "https://example.com/a?b");
 }
 
 #[tokio::test]

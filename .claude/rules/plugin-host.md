@@ -43,4 +43,7 @@ active slots are asked `wants_*` or run hooks.
   each plugin is asked `wants_request_target` with the target as the plugins before it left it.
   `request_headers`, `request` and `response` run the interested plugins in order. In
   `request` the first `RequestFlow::Respond` answers locally and later plugins do not see it.
+- **Links.** `open_link` hands a link Phoenix is about to open to every active plugin in order,
+  each seeing what the one before it left, and returns the result. It has no `wants_*` gate: it
+  runs once per click, never on traffic.
 - `enabled()` lists the active plugins, which is what the launch log prints.

@@ -20,6 +20,9 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
 - **Request targets:** `on_request_target` may rewrite a request's `path` and `query` (never its
   host) before anything else sees it; the exchange sends the rewritten URI upstream.
   OriginalImages drops resize parameters this way.
+- **Links:** `on_open_link` gets a link Phoenix is about to open (a click on a message link,
+  through the in-client `open-link` hook and the control socket) and may replace it, for example
+  with an app's own URI. It runs only while the injection layer is on.
 - **Hosts of its own:** a plugin that needs a host intercepted that the surface does not
   intercept returns it, taken from the surface, from `intercept_hosts`. The launch adds the hosts
   of the plugins that are on to the surface before it builds the authority and the shim's host
@@ -35,6 +38,8 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   construction; a plugin that matches or writes a Discord or third-party host takes it from there
   (`Surface::is_crash_report`, `Surface::media`), never from a constant in its own module, so a
   host change is a `[surface]` override instead of a rebuild.
+  The web hosts a plugin is about rather than talks to (OpenInApp's music and game stores) are
+  that plugin's own data, not Phoenix knowledge, and stay in its module.
 - **Routes:** `RequestHead::matches(&Method, &["channels", "*", "messages"])` matches the API route with the
   `/api/v<n>` prefix stripped; `crates/vibecord-plugins/src/routes.rs` collects shared route predicates.
 - **Context-menu entries:** `PluginMeta::message_commands` lists `MessageCommand`s (name ≤ 32

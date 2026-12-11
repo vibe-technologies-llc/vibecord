@@ -110,6 +110,20 @@ impl Client {
             }),
         }
     }
+
+    pub fn open_link(&mut self, url: &str) -> Result<String, ClientError> {
+        let request = Request::OpenLink {
+            url: url.to_owned(),
+        };
+
+        match self.send(&request)? {
+            Response::Link { url } => Ok(url),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "open_link",
+                response: other.name(),
+            }),
+        }
+    }
 }
 
 impl Response {
@@ -117,6 +131,7 @@ impl Response {
         match self {
             Self::Plugins { .. } => "plugins",
             Self::Changed { .. } => "changed",
+            Self::Link { .. } => "link",
             Self::Refused { .. } => "refused",
         }
     }

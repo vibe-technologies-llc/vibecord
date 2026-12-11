@@ -146,4 +146,6 @@ pub trait Plugin: Send + 'static {
     ) -> CommandReply {
         CommandReply::default()
     }
+
+    fn on_open_link(&mut self, _context: HookContext<'_>, _link: &mut String) {}
 }

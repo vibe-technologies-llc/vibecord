@@ -16,7 +16,8 @@ permissions keep other users out.
 
 One JSON object per line each way, one response per request, requests answered in order on a
 connection that stays open. `Request` is tagged by `op`: `list`, `set_enabled { plugin,
-enabled }`, `set_value { plugin, key, value }`. `Response` is tagged by `result`:
+enabled }`, `set_value { plugin, key, value }`, `open_link { url }`. `Response` is tagged by
+`result`:
 
 - `plugins { plugins }` answers `list`: every plugin in `builtin()` order as a `PluginView` (id,
   name, description, `enabled`, `faulted`, and each setting's key, description, `kind` and current
@@ -26,6 +27,8 @@ enabled }`, `set_value { plugin, key, value }`. `Response` is tagged by `result`
 - `changed { plugin, saved }` answers a change with the plugin's new state. `saved` is
   `to_config`, or `session_only { detail }` when the store refused: the change holds for the
   session, as on the panel.
+- `link { url }` answers `open_link` with the link to open: what the plugins made of it
+  (`PluginHost::open_link`), or the same link when none changed it.
 - `refused { refusal }`: `unknown_plugin`, `invalid_value { plugin, key, detail }` (the
   `SettingsError` text), `malformed_request`, `request_too_long` (lines are capped at `MAX_LINE`,
   64 KiB, and the connection closes after an over-long one).
@@ -39,9 +42,11 @@ with no async runtime; `Client::from_env` reads `VIBECORD_CONTROL_SOCKET`.
 
 `Proxy::bind_control(path)` creates the parent directory `0700`, removes a stale socket left by
 a crashed run (but refuses to delete anything that is not a socket), binds, and sets the socket
-`0600`. `ControlServer::run` serves each connection on its own task. `answer` maps a request onto
+`0600`. `ControlServer::run` serves each connection on its own task. `answer` maps a change onto
 `App::set_enabled` / `App::set_value`, the same path the `/vibecord` panel takes, so changes are
-validated, `configure`d and saved to `config.toml` through the one `SettingsStore`.
+validated, `configure`d and saved to `config.toml` through the one `SettingsStore`, and
+`open_link` onto `PluginHost::open_link`.
 
 `tests/control.rs` drives a real proxy through `Client`: listing, changes and their saves,
-refusals, a failing store, a malformed line, the socket's mode, and stale-socket replacement.
+refusals, a failing store, link rewriting, a malformed line, the socket's mode, and
+stale-socket replacement.
