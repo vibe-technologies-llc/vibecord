@@ -95,11 +95,6 @@
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.
 
-- [S] **Hide quests.** After Equicord's Questify. Phoenix carries the quest UI (`/quests`
-  routes, orbs, account-panel and member-list promos). From a `VIBECORD_LOG` run, list the quest
-  routes it calls, answer them locally with empty results, and record them in
-  `.claude/rules/surface.md`. **Done when** no quest promo shows in the account panel or member
-  list and no quest request reaches Discord.
 - [M] **RelationshipNotifier.** Tell the user when a friend removes them, a friend request is
   cancelled, they are removed from a guild or a group DM: `RELATIONSHIP_REMOVE`,
   `GUILD_DELETE` without `unavailable`, and `CHANNEL_RECIPIENT_REMOVE` for the current user.

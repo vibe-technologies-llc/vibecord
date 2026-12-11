@@ -23,6 +23,14 @@ UI checks happen in the user's test server only (never in their DMs).
   surface note drops "not yet seen on the wire"; if Phoenix sent multipart instead, the multipart
   parsing goes back into `BUGS.md`.
 
+- [S] **HideQuests in the real client.** HideQuests answers the quest routes Phoenix's binary
+  names (`.claude/rules/surface.md`) without Discord, but no quest traffic has been seen on the
+  wire. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, launch and open the
+  places quests show (account panel, member list, the Quests home). **Done when** no quest or
+  orb promo shows, the log lists no `/quests` request forwarded upstream, the client raises no
+  error over the empty answers, and any quest route or event the log shows that `surface.md`
+  lacks is added there and to the plugin.
+
 ## vibecord application
 
 - [M] **`/vibecord` panel and Apps entries in the real client.** Phoenix fetched

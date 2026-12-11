@@ -53,6 +53,14 @@ name constraints.
   `num_upload_attempts`; its one `multipart/form-data` builder sits with the feedback-report
   `files[`/`logs[` parts), not yet seen on the wire (`docs/VERIFICATION.md`). The `upload` doctor
   probe watches it.
+- Quests (read from the binary's `libdiscord/crates/http/src/routes/quests.rs` strings, not yet
+  seen on the wire): `GET /quests/@me` (`quests`, `excluded_quests`,
+  `quest_enrollment_blocked_until`, `quest_access_suspended_until`), `GET /quests/@me/claimed`,
+  `POST /quests/get-decisions` (`decisions`, `batch_ttl_seconds`, with `num_decisions_requested`,
+  `visible_guild_ids`, `client_ad_session_id` in the request), `/quests/decision`,
+  `/quests/preview`, and per-quest `/quests/{id}/enroll`, `/video-progress`, `/console/stop`,
+  `/claim-reward`; gateway `QUESTS_USER_STATUS_UPDATE`, `QUESTS_USER_COMPLETION_UPDATE`,
+  `QUEST_PREVIEW_UPDATE`. HideQuests answers all of them; the `quests` doctor probe watches them.
 - Install layout: `phoenix-<version>/{Discord, discord-packaging.json, bin/discord-phoenix, lib/discord-phoenix/}`.
   `discord-packaging.json` names the launcher in `runtime_executable`; `phoenix.rs` prefers it and falls back to
   `Discord` then `bin/discord-phoenix`. The newest version directory wins, compared numerically.

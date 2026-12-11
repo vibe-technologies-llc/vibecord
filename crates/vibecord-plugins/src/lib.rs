@@ -3,6 +3,7 @@ mod clear_urls;
 mod experiments;
 mod fake_nitro;
 mod hide_client_mods;
+mod hide_quests;
 mod markdown;
 mod message_logger;
 mod no_blocked_messages;
@@ -22,15 +23,16 @@ use vibecord_surface::Surface;
 
 pub use self::{
     anonymise_file_names::AnonymiseFileNames, clear_urls::ClearUrls, experiments::Experiments,
-    fake_nitro::FakeNitro, hide_client_mods::HideClientMods, message_logger::MessageLogger,
-    no_blocked_messages::NoBlockedMessages, no_reply_mention::NoReplyMention, no_track::NoTrack,
-    platform_spoof::PlatformSpoof, silent_typing::SilentTyping, unit_converter::UnitConverter,
-    view_raw::ViewRaw,
+    fake_nitro::FakeNitro, hide_client_mods::HideClientMods, hide_quests::HideQuests,
+    message_logger::MessageLogger, no_blocked_messages::NoBlockedMessages,
+    no_reply_mention::NoReplyMention, no_track::NoTrack, platform_spoof::PlatformSpoof,
+    silent_typing::SilentTyping, unit_converter::UnitConverter, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
     vec![
         Box::new(NoTrack::new(surface)),
+        Box::new(HideQuests),
         Box::new(HideClientMods::default()),
         Box::new(SilentTyping),
         Box::new(MessageLogger::default()),

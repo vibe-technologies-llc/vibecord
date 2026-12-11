@@ -97,6 +97,12 @@ const APP_NEEDLES: &[&[u8]] = &[
 ];
 const ANSI_NEEDLE: &[u8] = b"ansi-red";
 const UPLOAD_NEEDLES: &[&[u8]] = &[b"upload_url", b"uploaded_filename"];
+const QUEST_NEEDLES: &[&[u8]] = &[
+    b"/quests/@me",
+    b"/quests/get-decisions",
+    b"excluded_quests",
+    b"batch_ttl_seconds",
+];
 
 fn probe_binary(
     binary: &Path,
@@ -144,6 +150,7 @@ fn probe_binary(
     needles.extend(APP_NEEDLES);
     needles.push(ANSI_NEEDLE);
     needles.extend(UPLOAD_NEEDLES);
+    needles.extend(QUEST_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -262,6 +269,29 @@ fn probe_binary(
             "upload",
             Verdict::Warn,
             "client no longer mentions upload_url and uploaded_filename; it may send messages with files as multipart, which plugins skip, so AnonymiseFileNames would leave names untouched",
+        )
+    });
+
+    let missing_quests: Vec<String> = QUEST_NEEDLES
+        .iter()
+        .filter(|needle| !has(needle))
+        .map(|needle| String::from_utf8_lossy(needle).into_owned())
+        .collect();
+
+    findings.push(if missing_quests.is_empty() {
+        Finding::new(
+            "quests",
+            Verdict::Pass,
+            "client fetches quests from the routes and fields HideQuests answers",
+        )
+    } else {
+        Finding::new(
+            "quests",
+            Verdict::Warn,
+            format!(
+                "client no longer mentions {}; quests may come from elsewhere now, and HideQuests may let them show",
+                missing_quests.join(", ")
+            ),
         )
     });
 
