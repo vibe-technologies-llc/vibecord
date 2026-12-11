@@ -114,11 +114,6 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   builds `POST read-states/ack-bulk` (Phoenix uses the route) from the read states in READY and
   each channel's last message id. **Done when** running it clears every unread badge and the
   badges stay clear after a relaunch.
-- [M] **Media links and file contents.** After Equicord's CopyStickerLinks, VoiceDownload and
-  CopyFileContents. An **Apps ▸ Media** command answers with the direct CDN links of a message's
-  attachments, stickers and voice message, and the contents of small text attachments in code
-  blocks. **Done when** each kind of media in a test message yields a working link and a text
-  file shows its contents.
 - [M] **Original-quality images.** After Equicord's FixImagesQuality. Phoenix loads images from
   `media.discordapp.net` with resize parameters. Confirm the URL shape it asks for, then
   intercept the media proxy host (a surface entry and a name constraint, only while the plugin

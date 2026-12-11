@@ -51,6 +51,12 @@ UI checks happen in the user's test server only (never in their DMs).
   **Done when** each reply lists the conversions in the client, and a message without
   convertible units says so.
 
+- [S] **MediaLinks in the real client.** **Apps ▸ Media** is tested on message objects shaped
+  like Discord's, never on one Phoenix fetched. In the test channel, post an image, a small
+  `.txt` or `.rs` file, a sticker and a voice message, and run it on each. **Done when** every
+  link opens the file, the sticker link shows the sticker, the voice message is labelled with
+  its length, and the text file's contents show in a code block.
+
 - [S] **Translate in the real client.** Translate answers **Apps ▸ Translate** from a web fetch
   to Google Translate (`.claude/rules/builtin-plugins.md`), tested with canned answers only; the
   endpoint's shape is the one Equicord's Translate reads. With the plugin on, run it on a

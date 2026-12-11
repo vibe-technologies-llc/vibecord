@@ -253,7 +253,8 @@ mod tests {
                 "message-logger",
                 "clear-urls",
                 "view-raw",
-                "unit-converter"
+                "unit-converter",
+                "media-links"
             ]
         );
     }
@@ -293,7 +294,8 @@ mod tests {
                 "clear-urls",
                 "fake-nitro",
                 "view-raw",
-                "unit-converter"
+                "unit-converter",
+                "media-links"
             ]
         );
         assert_eq!(enabled[3].settings.integer("emoji_size"), 96);
