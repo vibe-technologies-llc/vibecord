@@ -101,6 +101,7 @@ const UPLOAD_NEEDLES: &[&[u8]] = &[b"upload_url", b"uploaded_filename"];
 const IMAGE_NEEDLES: &[&[u8]] = &[b"&height=", b"format=webp"];
 const PROFILE_NEEDLES: &[&[u8]] = &[b"with_mutual_guilds", b"theme_colors", b"profile_effect"];
 const SPAMMER_NEEDLE: &[u8] = b"JUMP_REJECTED_SPAM_TITLE";
+const SILENT_NEEDLE: &[u8] = b"SUPPRESS_NOTIFICATIONS";
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
@@ -160,6 +161,7 @@ fn probe_binary(
     needles.extend(HAND_OFF_NEEDLES);
     needles.extend(PROFILE_NEEDLES);
     needles.push(SPAMMER_NEEDLE);
+    needles.push(SILENT_NEEDLE);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -320,6 +322,20 @@ fn probe_binary(
             "spammers",
             Verdict::Warn,
             "client no longer mentions JUMP_REJECTED_SPAM_TITLE; it may hide likely spammers another way, and iLoveSpam may stop working",
+        )
+    });
+
+    findings.push(if has(SILENT_NEEDLE) {
+        Finding::new(
+            "silent",
+            Verdict::Pass,
+            "client knows the SUPPRESS_NOTIFICATIONS message flag, which Silent Messages sets on sends and One Ping Per DM on received DMs",
+        )
+    } else {
+        Finding::new(
+            "silent",
+            Verdict::Warn,
+            "client no longer mentions SUPPRESS_NOTIFICATIONS; Silent Messages and One Ping Per DM may stop silencing messages",
         )
     });
 
@@ -712,7 +728,7 @@ mod tests {
             HAND_OFF_NEEDLES,
             PROFILE_NEEDLES,
             &fixed,
-            &[ANSI_NEEDLE, SPAMMER_NEEDLE],
+            &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE],
         ];
 
         for needle in groups.iter().flat_map(|group| group.iter()) {
@@ -740,5 +756,6 @@ mod tests {
 
         assert!(failing.is_empty(), "{failing:?}");
         assert!(findings.iter().any(|finding| finding.probe == "spammers"));
+        assert!(findings.iter().any(|finding| finding.probe == "silent"));
     }
 }

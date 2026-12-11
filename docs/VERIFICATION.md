@@ -72,6 +72,12 @@ UI checks happen in the user's test server only (never in their DMs).
   plugin on. **Done when** the server shows muted with only mentions notifying, as the defaults
   say, right after joining, and a relaunch leaves other servers' settings unchanged.
 
+- [S] **One Ping Per DM in the real client.** Tested on events shaped like the web client's;
+  whether Phoenix skips the notification sound and desktop notice for a received message with
+  `SUPPRESS_NOTIFICATIONS` has not been seen. Needs the alt to send three DMs in a row while the
+  user's DM with it is not open. **Done when** only the first plays a sound and shows a notice,
+  all three are unread, and after opening the DM the next one notifies again.
+
 - [S] **iLoveSpam in the real client.** Tested on events and pages shaped like the web
   client's; which flag Phoenix reads is inferred from its flag names (`.claude/rules/surface.md`).
   Needs a channel with a message from an account Discord flags as a likely spammer, which the
