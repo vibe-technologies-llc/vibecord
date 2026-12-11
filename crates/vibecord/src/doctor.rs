@@ -104,6 +104,13 @@ const SPAMMER_NEEDLE: &[u8] = b"JUMP_REJECTED_SPAM_TITLE";
 const SILENT_NEEDLE: &[u8] = b"SUPPRESS_NOTIFICATIONS";
 const SPOILER_NEEDLES: &[&[u8]] = &[b"SPOILER_", b"IS_SPOILER"];
 const GREET_NEEDLES: &[&[u8]] = &[b"/greet", b"sticker_ids"];
+const GIF_NEEDLES: &[&[u8]] = &[
+    b"/gifs/search",
+    b"/gifs/suggest",
+    b"trending-gifs",
+    b"/gifs/select",
+    b"media_format",
+];
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
@@ -170,6 +177,7 @@ fn probe_binary(
     needles.extend(GREET_NEEDLES);
     needles.extend(STREAM_PREVIEW_NEEDLES);
     needles.extend(AGE_GATE_NEEDLES);
+    needles.extend(GIF_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -400,6 +408,20 @@ fn probe_binary(
             "age-gate",
             Verdict::Warn,
             "client no longer mentions nsfw_allowed or age_verification_status; NSFW Gate Bypass may stop opening age-restricted channels",
+        )
+    });
+
+    findings.push(if GIF_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "gifs",
+            Verdict::Pass,
+            "client fills its GIF picker from /gifs/search, /gifs/suggest, /gifs/trending and trending-gifs, which GIF Provider Switcher answers",
+        )
+    } else {
+        Finding::new(
+            "gifs",
+            Verdict::Warn,
+            "client no longer mentions its /gifs routes or media_format; GIF Provider Switcher may stop filling the GIF picker",
         )
     });
 
@@ -795,6 +817,7 @@ mod tests {
             GREET_NEEDLES,
             STREAM_PREVIEW_NEEDLES,
             AGE_GATE_NEEDLES,
+            GIF_NEEDLES,
             &fixed,
             &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE],
         ];
@@ -833,5 +856,6 @@ mod tests {
                 .any(|finding| finding.probe == "screen-share")
         );
         assert!(findings.iter().any(|finding| finding.probe == "age-gate"));
+        assert!(findings.iter().any(|finding| finding.probe == "gifs"));
     }
 }

@@ -2,7 +2,7 @@ use http::HeaderMap;
 use serde_json::Value;
 
 use crate::{
-    ChatCommand, ChatInvocation, CommandReply, Dispatch, Effect, Fetched, GatewayCommand,
+    ChatCommand, ChatInvocation, CommandReply, Dispatch, Effect, Fetch, Fetched, GatewayCommand,
     Invocation, MessageCommand, MessageInvocation, Opcode, RequestHead, RestRequest, RestResponse,
     Session, SettingSpec, SyntheticResponse, Timestamp, settings::PluginSettings,
 };
@@ -36,6 +36,7 @@ pub enum SendFlow {
 pub enum RequestFlow {
     Forward,
     Respond(SyntheticResponse),
+    Fetch(Vec<Fetch>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +108,15 @@ pub trait Plugin: Send + 'static {
     }
 
     fn on_request(&mut self, _context: HookContext<'_>, _request: &mut RestRequest) -> RequestFlow {
+        RequestFlow::Forward
+    }
+
+    fn on_request_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        _request: &mut RestRequest,
+        _fetched: &[Fetched],
+    ) -> RequestFlow {
         RequestFlow::Forward
     }
 

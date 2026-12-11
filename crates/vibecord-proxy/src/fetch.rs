@@ -13,6 +13,7 @@ use vibecord_plugin_api::{Fetch, FetchError, FetchResponse, FetchTarget, Fetched
 
 use crate::Shared;
 
+pub(crate) const MAX_FETCHES_PER_ROUND: usize = 8;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const FETCH_BODY_LIMIT: usize = 8 * 1024 * 1024;
 const USER_AGENT: &str = concat!("vibecord/", env!("CARGO_PKG_VERSION"));

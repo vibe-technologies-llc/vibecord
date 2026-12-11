@@ -98,6 +98,12 @@ UI checks happen in the user's test server only (never in their DMs).
   waving answers with the chosen sticker, and with an id Discord refuses the wave fails
   visibly rather than silently.
 
+- [S] **GIF Provider Switcher in the real client.** The routes are read from the binary and
+  the answers built in Discord's web shape; Phoenix's own parsing of them is unseen. **Done
+  when** with `provider = "tenor"` and then `"giphy"` the picker's trending page, a search and
+  its suggestions show the provider's GIFs, picking one sends it, and with a wrong key the
+  picker still shows Discord's own results.
+
 - [S] **NSFW Gate Bypass in the real client.** The fields are read from the binary, not seen
   on the wire. Needs an account whose READY says `nsfw_allowed: false` (or none) and an
   age-restricted channel in the test server. **Done when** the channel opens without the age

@@ -4,20 +4,23 @@ use tokio::sync::{Semaphore, mpsc};
 use tracing::{debug, warn};
 use vibecord_plugin_api::Fetch;
 
-use crate::{Shared, fetch::Fetcher, host::BackgroundWork};
+use crate::{
+    Shared,
+    fetch::{Fetcher, MAX_FETCHES_PER_ROUND},
+    host::BackgroundWork,
+};
 
 pub(crate) const QUEUE_DEPTH: usize = 64;
-const MAX_FETCHES_PER_REQUEST: usize = 8;
 const CONCURRENT_REQUESTS: usize = 4;
 
 async fn fetch(shared: Arc<Shared>, plugin: &'static str, mut fetches: Vec<Fetch>) {
-    if fetches.len() > MAX_FETCHES_PER_REQUEST {
+    if fetches.len() > MAX_FETCHES_PER_ROUND {
         warn!(
             plugin,
             asked = fetches.len(),
             "a plugin asked for too many background fetches; the rest are dropped"
         );
-        fetches.truncate(MAX_FETCHES_PER_REQUEST);
+        fetches.truncate(MAX_FETCHES_PER_ROUND);
     }
 
     let session = shared.latest_session.lock().clone();

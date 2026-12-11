@@ -65,6 +65,12 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
   limits). Discord fetches carry the user's session; web fetches carry nothing of it, so a
   plugin that sends message text to a third party is off by default and names the service in
   its description.
+- **Answering a request from requests of its own:** `on_request` may return
+  `RequestFlow::Fetch(fetches)`; the client's request waits while the exchange runs them (Discord
+  fetches with that request's own headers) and hands the results to `on_request_fetched`, which
+  returns `Respond`, `Forward` (the later plugins then run and the request goes on) or more
+  fetches, up to four rounds of at most eight. Fail open: when the fetches fail, forward rather
+  than answer with an error. GIF Provider Switcher answers the GIF picker this way.
 - **Effects:** hooks cannot do I/O, so a plugin queues `Effect`s instead and hands them over in
   `take_effects`, which the host calls after every hook: `Effect::Notify(Notice)` shows a desktop
   notification, `Effect::Save(Value)` replaces the plugin's saved document, and

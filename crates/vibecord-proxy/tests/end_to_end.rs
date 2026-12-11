@@ -25,7 +25,8 @@ use tokio_tungstenite::{
 };
 use vibecord_plugin_api::{
     CommandReply, Dispatch, Effect, Fetch, Fetched, GatewayCommand, HookContext, Invocation,
-    MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow,
+    MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings, RequestFlow,
+    RequestHead, RestRequest, SendFlow, SyntheticResponse,
 };
 use vibecord_proxy::{
     APPLICATION_ID, CertificateAuthority, EtfKeys, GatewayEncoder, HostedPlugin, PluginHost, Proxy,
@@ -385,6 +386,63 @@ impl Plugin for BackgroundFetching {
     }
 }
 
+static ANSWERING: PluginMeta = PluginMeta {
+    id: "answering-test",
+    name: "Answering Test",
+    description: "Answers GIF searches from requests of its own.",
+    authors: &[],
+    enabled_by_default: true,
+    settings: &[],
+    message_commands: &[],
+    chat_commands: &[],
+};
+
+struct Answering;
+
+impl Plugin for Answering {
+    fn meta(&self) -> &'static PluginMeta {
+        &ANSWERING
+    }
+
+    fn wants_request(&self, head: &RequestHead) -> bool {
+        head.matches(&http::Method::GET, &["gifs", "search"])
+    }
+
+    fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
+        if request.head.query_value("q").as_deref() == Some("pass") {
+            return RequestFlow::Forward;
+        }
+
+        RequestFlow::Fetch(vec![
+            Fetch::web(http::Method::GET, "https://fetch.example/greeting").tagged("web"),
+            Fetch::discord(http::Method::GET, "/users/@me").tagged("discord"),
+        ])
+    }
+
+    fn on_request_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        request: &mut RestRequest,
+        fetched: &[Fetched],
+    ) -> RequestFlow {
+        let json = |tag| {
+            Fetched::tagged(fetched, tag)
+                .and_then(Fetched::response)
+                .and_then(|response| response.json())
+                .unwrap_or_default()
+        };
+
+        RequestFlow::Respond(SyntheticResponse::json(
+            200,
+            json!({
+                "q": request.head.query_value("q"),
+                "greeting": json("web")["greeting"],
+                "username": json("discord")["username"],
+            }),
+        ))
+    }
+}
+
 fn enabled(plugin: Box<dyn Plugin>, overrides: Value) -> HostedPlugin {
     let raw = overrides.as_object().cloned().unwrap_or_default();
 
@@ -432,6 +490,7 @@ async fn start_proxy_to(
         ),
         enabled(Box::new(Fetching), json!({})),
         enabled(Box::new(BackgroundFetching::default()), json!({})),
+        enabled(Box::new(Answering), json!({})),
         enabled(
             Box::new(vibecord_plugins::OriginalImages::new(&Surface::default())),
             json!({}),
@@ -1048,4 +1107,42 @@ async fn background_fetches_answer_with_dispatches_and_commands_over_the_gateway
     assert_eq!(echoed["t"], json!("ECHO"));
     assert_eq!(echoed["d"]["op"], json!(3));
     assert_eq!(echoed["d"]["d"]["status"], json!("injected"));
+}
+
+#[tokio::test]
+async fn request_hooks_answer_from_their_own_requests() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = start_proxy(&upstream).await;
+
+    let rest = connect_through(proxy, &authority, "discord.com").await;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(rest))
+        .await
+        .unwrap();
+
+    tokio::spawn(connection);
+
+    let (answered_status, _, answered) = call(
+        &mut sender,
+        http::Method::GET,
+        "/api/v9/gifs/search?q=cute+cats&media_format=tinywebp",
+        None,
+    )
+    .await;
+    let (_, _, passed) = call(
+        &mut sender,
+        http::Method::GET,
+        "/api/v9/gifs/search?q=pass",
+        None,
+    )
+    .await;
+
+    let answered: Value = serde_json::from_slice(&answered).unwrap();
+    let passed: Value = serde_json::from_slice(&passed).unwrap();
+
+    assert_eq!(answered_status, StatusCode::OK);
+    assert_eq!(
+        answered,
+        json!({ "q": "cute cats", "greeting": "hello", "username": "tester" })
+    );
+    assert_eq!(passed, json!({ "unexpected": "/api/v9/gifs/search" }));
 }

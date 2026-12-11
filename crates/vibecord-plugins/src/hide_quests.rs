@@ -104,7 +104,7 @@ mod tests {
 
         match HideQuests.on_request(context(&session), &mut request) {
             RequestFlow::Respond(response) => response,
-            RequestFlow::Forward => panic!("{path} reached Discord"),
+            RequestFlow::Forward | RequestFlow::Fetch(_) => panic!("{path} reached Discord"),
         }
     }
 

@@ -51,6 +51,11 @@ active slots are asked `wants_*` or run hooks.
   events through the remaining plugins and they keep the original sequence number.
 - **Outbound.** `outbound` forces `compress: false` in IDENTIFY, because the bridge owns
   compression, then runs command hooks in order; the first `SendFlow::Drop` swallows the command.
+- **Requests answered after fetching.** `request` returns a `RequestStep`: `Forward`,
+  `Respond`, or `Fetch { plugin, fetches }` when a plugin's `on_request` asked for requests.
+  The exchange runs them and calls `request_fetched(plugin, ..)`, which hands the results to
+  that plugin's `on_request_fetched` and, when it forwards (or is off or faulted by then),
+  continues with the plugins after it; `request_after` skips the plugin when its rounds run out.
 - **REST.** `request_target` runs first and reports whether a plugin rewrote the path or query;
   each plugin is asked `wants_request_target` with the target as the plugins before it left it.
   `request_headers`, `request` and `response` run the interested plugins in order. In

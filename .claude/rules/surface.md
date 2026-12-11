@@ -89,6 +89,11 @@ name constraints.
 - Age gate: the user object's field list carries `nsfw_allowed` and `age_verification_status`
   beside the `AGE_GATE_NSFW_*` screens, as on the web, where 3 means a verified adult; not yet
   seen on the wire. NSFW Gate Bypass sets both (the `age-gate` doctor probe).
+- GIF picker: `libdiscord/crates/http/src/routes/gifs.rs` builds `/gifs/search`,
+  `/gifs/suggest`, `/gifs/trending`, `/gifs/trending-gifs` and `/gifs/select` with
+  `media_format` (the binary also names `tinywebp`, which Linux clients ask for on the web), and
+  its strings call the picker's provider Klipy (`static.klipy.com`); not yet seen on the wire.
+  GIF Provider Switcher answers them (the `gifs` doctor probe).
 - Screen shares: the binary builds `/streams/<stream key>/preview` beside
   `voice/stream_preview_image.rs` (and `/preview?version=` to fetch others'), the web client's
   thumbnail upload route; not yet seen on the wire. No Screenshare Preview answers the `POST`

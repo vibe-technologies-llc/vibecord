@@ -21,13 +21,14 @@ use tokio::{net::TcpStream, sync::Mutex, time::sleep};
 use tokio_rustls::LazyConfigAcceptor;
 use tracing::{debug, warn};
 use vibecord_plugin_api::{
-    RequestFlow, RequestHead, RestRequest, RestResponse, Snowflake, SyntheticResponse, Timestamp,
+    RequestHead, RestRequest, RestResponse, Snowflake, SyntheticResponse, Timestamp,
 };
 
 use crate::{
     App, GatewayPlan, Interaction, PassthroughReason, ProxyError, Shared,
-    fetch::{DiscordSession, Fetcher, session_headers},
+    fetch::{DiscordSession, Fetcher, MAX_FETCHES_PER_ROUND, session_headers},
     gateway,
+    host::RequestStep,
 };
 
 type ProxyBody = BoxBody<Bytes, hyper::Error>;
@@ -37,6 +38,7 @@ const JSON: &str = "application/json";
 const INTERACTION_ROUTE_SUFFIX: &str = "/interactions";
 const TARGET_FETCH_WINDOW: u8 = 3;
 const REPLY_DELAY: Duration = Duration::from_millis(60);
+const MAX_REQUEST_ROUNDS: u8 = 4;
 
 pub async fn serve(stream: TcpStream, shared: Arc<Shared>) -> Result<(), ProxyError> {
     let _ = stream.set_nodelay(true);
@@ -378,20 +380,65 @@ impl Connection {
             .find(|candidate| Snowflake::field(candidate, "id") == Some(message))
     }
 
+    async fn settle(
+        &self,
+        request: &mut RestRequest,
+        session: Option<DiscordSession>,
+    ) -> Option<SyntheticResponse> {
+        let plugins = &self.shared.plugins;
+        let mut step = plugins.request(request);
+        let mut rounds = 0;
+
+        loop {
+            match step {
+                RequestStep::Forward => return None,
+                RequestStep::Respond(response) => return Some(response),
+                RequestStep::Fetch { plugin, .. } if rounds == MAX_REQUEST_ROUNDS => {
+                    warn!(
+                        plugin,
+                        "a plugin asked for more than {MAX_REQUEST_ROUNDS} rounds of requests to answer one; passing it on"
+                    );
+                    step = plugins.request_after(plugin, request);
+                }
+                RequestStep::Fetch {
+                    plugin,
+                    mut fetches,
+                } => {
+                    rounds += 1;
+
+                    if fetches.len() > MAX_FETCHES_PER_ROUND {
+                        warn!(
+                            plugin,
+                            asked = fetches.len(),
+                            "a plugin asked for too many fetches to answer a request; the rest are dropped"
+                        );
+                        fetches.truncate(MAX_FETCHES_PER_ROUND);
+                    }
+
+                    let fetched = Fetcher::new(Arc::clone(&self.shared), session.clone())
+                        .run_all(fetches)
+                        .await;
+
+                    step = plugins.request_fetched(plugin, request, &fetched);
+                }
+            }
+        }
+    }
+
     async fn run_request_hooks(
         &self,
         parts: &mut request::Parts,
         body: Incoming,
         head: RequestHead,
     ) -> Result<Hooked, ProxyError> {
-        let plugins = &self.shared.plugins;
+        let session = DiscordSession::from_request(&head, &parts.headers);
 
         if !is_json(&parts.headers) {
             let mut request = RestRequest { head, body: None };
 
-            return Ok(match plugins.request(&mut request) {
-                RequestFlow::Forward => Hooked::Forward(body.boxed()),
-                RequestFlow::Respond(response) => Hooked::Respond(synthetic(response)),
+            return Ok(match self.settle(&mut request, session).await {
+                None => Hooked::Forward(body.boxed()),
+                Some(response) => Hooked::Respond(synthetic(response)),
             });
         }
 
@@ -407,7 +454,7 @@ impl Connection {
             body: original.clone(),
         };
 
-        if let RequestFlow::Respond(response) = plugins.request(&mut request) {
+        if let Some(response) = self.settle(&mut request, session).await {
             return Ok(Hooked::Respond(synthetic(response)));
         }
 

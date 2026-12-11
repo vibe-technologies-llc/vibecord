@@ -46,6 +46,15 @@ impl RequestHead {
         })
     }
 
+    pub fn query_value(&self, name: &str) -> Option<String> {
+        self.query
+            .as_deref()?
+            .split('&')
+            .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
+            .find(|(key, _)| percent_decode(key) == name)
+            .map(|(_, value)| percent_decode(value))
+    }
+
     pub fn host_is_or_under(&self, domain: &str) -> bool {
         self.host == domain
             || self
@@ -53,6 +62,48 @@ impl RequestHead {
                 .strip_suffix(domain)
                 .is_some_and(|prefix| prefix.ends_with('.'))
     }
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    char::from(byte)
+        .to_digit(16)
+        .and_then(|digit| u8::try_from(digit).ok())
+}
+
+fn escaped_byte(bytes: &[u8], percent: usize) -> Option<u8> {
+    if bytes[percent] != b'%' {
+        return None;
+    }
+
+    let high = hex_value(*bytes.get(percent + 1)?)?;
+    let low = hex_value(*bytes.get(percent + 2)?)?;
+
+    Some(high << 4 | low)
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+
+    while index < bytes.len() {
+        match escaped_byte(bytes, index) {
+            Some(byte) => {
+                decoded.push(byte);
+                index += 3;
+            }
+            None => {
+                decoded.push(if bytes[index] == b'+' {
+                    b' '
+                } else {
+                    bytes[index]
+                });
+                index += 1;
+            }
+        }
+    }
+
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +170,23 @@ mod tests {
         assert_eq!(head(Method::GET, "/api/vx/users").api_route(), None);
         assert_eq!(head(Method::GET, "/apix/users").api_route(), None);
         assert_eq!(head(Method::GET, "/assets/app.js").api_route(), None);
+    }
+
+    #[test]
+    fn query_values_are_found_by_name_and_decoded() {
+        let mut search = head(Method::GET, "/api/v9/gifs/search");
+
+        search.query = Some("q=cute+cats%21&media_format=tinywebp&empty&bad=%zz%2".into());
+
+        assert_eq!(search.query_value("q").as_deref(), Some("cute cats!"));
+        assert_eq!(
+            search.query_value("media_format").as_deref(),
+            Some("tinywebp")
+        );
+        assert_eq!(search.query_value("empty").as_deref(), Some(""));
+        assert_eq!(search.query_value("bad").as_deref(), Some("%zz%2"));
+        assert_eq!(search.query_value("locale"), None);
+        assert_eq!(head(Method::GET, "/").query_value("q"), None);
     }
 
     #[test]

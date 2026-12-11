@@ -29,7 +29,12 @@ paths:
 - A response body is buffered only when a plugin `wants_response`; the request then asks upstream
   for `accept-encoding: identity`. Unchanged bodies are forwarded byte for byte; rewritten ones
   get a fresh `content-length`.
-- `RequestFlow::Respond` answers without opening anything upstream.
+- `RequestFlow::Respond` answers without opening anything upstream. `RequestFlow::Fetch` holds
+  the request while `Connection::settle` (`exchange.rs`) runs the plugin's fetches through `Fetcher` (Discord
+  fetches carry that request's headers after the header hooks), at most four rounds
+  (`MAX_REQUEST_ROUNDS`) of eight (`MAX_FETCHES_PER_ROUND`, shared with background work), and
+  then forwards or answers as `on_request_fetched` decides; `request_hooks_answer_from_their_own_requests`
+  covers it.
 - Two routes belong to the vibecord application (`app.md`): the user command-index response is
   always buffered and extended, and `POST /interactions` is always buffered so interactions with
   vibecord are answered locally; other interactions are forwarded byte for byte.

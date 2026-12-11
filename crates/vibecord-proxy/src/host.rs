@@ -17,8 +17,18 @@ use vibecord_plugin_api::{
     ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched, GatewayCommand,
     HookContext, Invocation, MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta,
     PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow, Session,
-    SettingValue, SettingsError,
+    SettingValue, SettingsError, SyntheticResponse,
 };
+
+#[derive(Debug, PartialEq)]
+pub enum RequestStep {
+    Forward,
+    Respond(SyntheticResponse),
+    Fetch {
+        plugin: &'static str,
+        fetches: Vec<Fetch>,
+    },
+}
 
 pub struct HostedPlugin {
     pub plugin: Box<dyn Plugin>,
@@ -637,22 +647,79 @@ impl PluginHost {
             .is_some()
     }
 
-    pub fn request(&self, request: &mut RestRequest) -> RequestFlow {
+    pub fn request(&self, request: &mut RestRequest) -> RequestStep {
+        self.request_from(0, request)
+    }
+
+    pub fn request_fetched(
+        &self,
+        plugin: &str,
+        request: &mut RestRequest,
+        fetched: &[Fetched],
+    ) -> RequestStep {
+        let Some(index) = self.slots.iter().position(|slot| slot.meta.id == plugin) else {
+            return self.request_from(self.slots.len(), request);
+        };
+        let slot = &self.slots[index];
+
+        if slot.is_active() {
+            let session = self.session.read();
+            let context = HookContext::new(&session);
+
+            let flow = slot.call("on_request_fetched", RequestFlow::Forward, |plugin| {
+                plugin.on_request_fetched(context, request, fetched)
+            });
+
+            if let Some(step) = Self::stop_at(slot, flow) {
+                return step;
+            }
+        }
+
+        self.request_from(index + 1, request)
+    }
+
+    pub fn request_after(&self, plugin: &str, request: &mut RestRequest) -> RequestStep {
+        let next = self
+            .slots
+            .iter()
+            .position(|slot| slot.meta.id == plugin)
+            .map_or(self.slots.len(), |index| index + 1);
+
+        self.request_from(next, request)
+    }
+
+    fn stop_at(slot: &Slot, flow: RequestFlow) -> Option<RequestStep> {
+        match flow {
+            RequestFlow::Forward => None,
+            RequestFlow::Respond(response) => Some(RequestStep::Respond(response)),
+            RequestFlow::Fetch(fetches) => Some(RequestStep::Fetch {
+                plugin: slot.meta.id,
+                fetches,
+            }),
+        }
+    }
+
+    fn request_from(&self, start: usize, request: &mut RestRequest) -> RequestStep {
         let session = self.session.read();
         let context = HookContext::new(&session);
         let head = request.head.clone();
 
-        for slot in self.wanting("wants_request", |plugin| plugin.wants_request(&head)) {
-            if let RequestFlow::Respond(response) =
-                slot.call("on_request", RequestFlow::Forward, |plugin| {
-                    plugin.on_request(context, request)
-                })
-            {
-                return RequestFlow::Respond(response);
+        let wanting = self.slots.iter().skip(start).filter(|slot| {
+            slot.is_active()
+                && slot.call("wants_request", false, |plugin| plugin.wants_request(&head))
+        });
+
+        for slot in wanting {
+            let flow = slot.call("on_request", RequestFlow::Forward, |plugin| {
+                plugin.on_request(context, request)
+            });
+
+            if let Some(step) = Self::stop_at(slot, flow) {
+                return step;
             }
         }
 
-        RequestFlow::Forward
+        RequestStep::Forward
     }
 
     pub fn wants_response(&self, head: &RequestHead) -> bool {
@@ -869,7 +936,7 @@ mod tests {
         assert!(host.wants_request(&head));
         assert_eq!(
             host.request(&mut RestRequest { head, body: None }),
-            RequestFlow::Respond(SyntheticResponse::no_content())
+            RequestStep::Respond(SyntheticResponse::no_content())
         );
     }
 
