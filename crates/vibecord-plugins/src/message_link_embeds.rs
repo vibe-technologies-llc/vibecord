@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use http::Method;
 use serde_json::{Value, json};
@@ -8,7 +8,7 @@ use vibecord_plugin_api::{
 };
 use vibecord_surface::{MediaHosts, Surface};
 
-use crate::{avatar, routes};
+use crate::{avatar, background, bounded::Bounded, routes};
 
 const SCHEMES: &[&str] = &["https://", "http://"];
 const CHANNELS_PATH: &str = "/channels/";
@@ -16,12 +16,9 @@ const DIRECT_MESSAGES: &str = "@me";
 const SUPPRESSED_LINK_OPENER: &str = "<";
 const MAX_LINKS_PER_MESSAGE: usize = 5;
 const MAX_FETCHES_PER_PAGE: usize = 10;
-const FETCHES_PER_EFFECT: usize = 8;
-const MAX_REMEMBERED: usize = 500;
+const REMEMBERED: usize = 500;
 const DESCRIPTION_LIMIT: usize = 1000;
 const AVATAR_SIZE: u32 = 64;
-const TOO_MANY_REQUESTS: u16 = 429;
-const FIRST_SERVER_ERROR: u16 = 500;
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 
 static META: PluginMeta = PluginMeta {
@@ -82,48 +79,14 @@ struct Linking {
     links: Vec<Link>,
 }
 
-struct Bounded<T> {
-    entries: HashMap<Snowflake, T>,
-    order: VecDeque<Snowflake>,
-}
-
-impl<T> Default for Bounded<T> {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-            order: VecDeque::new(),
-        }
-    }
-}
-
-impl<T> Bounded<T> {
-    fn insert(&mut self, id: Snowflake, value: T) {
-        if self.entries.insert(id, value).is_none() {
-            self.order.push_back(id);
-        }
-
-        while self.order.len() > MAX_REMEMBERED {
-            if let Some(oldest) = self.order.pop_front() {
-                self.entries.remove(&oldest);
-            }
-        }
-    }
-
-    fn remove(&mut self, id: Snowflake) {
-        if self.entries.remove(&id).is_some() {
-            self.order.retain(|kept| *kept != id);
-        }
-    }
-}
-
 pub struct MessageLinkEmbeds {
     media: MediaHosts,
     canonical: String,
     hosts: Vec<String>,
     in_history: bool,
     ignored: HashSet<Snowflake>,
-    linking: Bounded<Linking>,
-    previews: Bounded<Option<Value>>,
+    linking: Bounded<Snowflake, Linking>,
+    previews: Bounded<Snowflake, Option<Value>>,
     requested: HashMap<Snowflake, Link>,
     effects: Vec<Effect>,
 }
@@ -218,15 +181,6 @@ fn description(message: &Value) -> String {
     lines.join("\n")
 }
 
-fn retry_later(fetched: &Fetched) -> bool {
-    match fetched.response() {
-        Some(response) => {
-            response.status == TOO_MANY_REQUESTS || response.status >= FIRST_SERVER_ERROR
-        }
-        None => true,
-    }
-}
-
 impl MessageLinkEmbeds {
     pub fn new(surface: &Surface) -> Self {
         let canonical = surface.links.canonical.to_ascii_lowercase();
@@ -246,8 +200,8 @@ impl MessageLinkEmbeds {
             hosts,
             in_history: true,
             ignored: HashSet::new(),
-            linking: Bounded::default(),
-            previews: Bounded::default(),
+            linking: Bounded::new(REMEMBERED),
+            previews: Bounded::new(REMEMBERED),
             requested: HashMap::new(),
             effects: Vec::new(),
         }
@@ -332,7 +286,7 @@ impl MessageLinkEmbeds {
         let id = Snowflake::field(message, "id")?;
 
         let Some(content) = message.get("content").and_then(Value::as_str) else {
-            let linking = self.linking.entries.get_mut(&id)?;
+            let linking = self.linking.get_mut(&id)?;
 
             if let (Some(stored), Some(update)) =
                 (linking.message.as_object_mut(), message.as_object())
@@ -348,7 +302,7 @@ impl MessageLinkEmbeds {
         let links = self.links(content);
 
         if links.is_empty() || self.is_ignored(message) {
-            self.linking.remove(id);
+            self.linking.remove(&id);
             return None;
         }
 
@@ -375,14 +329,14 @@ impl MessageLinkEmbeds {
     fn previews_for(&self, links: &[Link]) -> Vec<Value> {
         links
             .iter()
-            .filter_map(|link| self.previews.entries.get(&link.message))
+            .filter_map(|link| self.previews.get(&link.message))
             .flatten()
             .cloned()
             .collect()
     }
 
     fn decorate(&self, id: Snowflake, message: &mut Value) {
-        let Some(linking) = self.linking.entries.get(&id) else {
+        let Some(linking) = self.linking.get(&id) else {
             return;
         };
         let previews = self.previews_for(&linking.links);
@@ -397,7 +351,7 @@ impl MessageLinkEmbeds {
     }
 
     fn request(&mut self, id: Snowflake, budget: &mut usize) -> Vec<Fetch> {
-        let Some(linking) = self.linking.entries.get(&id) else {
+        let Some(linking) = self.linking.get(&id) else {
             return Vec::new();
         };
         let mut fetches = Vec::new();
@@ -407,8 +361,8 @@ impl MessageLinkEmbeds {
                 break;
             }
 
-            let known = self.previews.entries.contains_key(&link.message)
-                || self.requested.contains_key(&link.message);
+            let known =
+                self.previews.contains(&link.message) || self.requested.contains_key(&link.message);
 
             if !known {
                 self.requested.insert(link.message, *link);
@@ -418,12 +372,6 @@ impl MessageLinkEmbeds {
         }
 
         fetches
-    }
-
-    fn queue(&mut self, fetches: Vec<Fetch>) {
-        for chunk in fetches.chunks(FETCHES_PER_EFFECT) {
-            self.effects.push(Effect::Fetch(chunk.to_vec()));
-        }
     }
 
     fn preview(&self, link: &Link, message: &Value) -> Value {
@@ -469,7 +417,7 @@ impl MessageLinkEmbeds {
         let wanted: Snowflake = fetched.fetch.tag.parse().ok()?;
         let link = self.requested.remove(&wanted)?;
 
-        if retry_later(fetched) {
+        if background::retry_later(fetched) {
             return None;
         }
 
@@ -524,7 +472,7 @@ impl Plugin for MessageLinkEmbeds {
 
             let fetches = self.request(id, &mut budget);
 
-            self.queue(fetches);
+            background::queue(&mut self.effects, fetches);
         }
 
         DispatchFlow::Forward
@@ -553,7 +501,7 @@ impl Plugin for MessageLinkEmbeds {
             }
         }
 
-        self.queue(fetches);
+        background::queue(&mut self.effects, fetches);
     }
 
     fn on_background_fetched(
@@ -567,9 +515,7 @@ impl Plugin for MessageLinkEmbeds {
             .collect();
 
         self.linking
-            .order
-            .iter()
-            .filter_map(|id| self.linking.entries.get(id))
+            .values()
             .filter(|linking| {
                 linking
                     .links
