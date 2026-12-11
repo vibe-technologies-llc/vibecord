@@ -67,7 +67,8 @@ UI checks happen in the user's test server only (never in their DMs).
 
 - [S] **Vencord parity commands in the real client.** Each is tested through its plugin hook
   only. In the test channel, with each plugin on: **Apps ▸ Reverse Image Search** on a message
-  with an image and on one with an embed. **Done when** each answers in the client as its row in
+  with an image and on one with an embed; **Apps ▸ View Icons** on a message of someone with a
+  banner and a server avatar, and `/server-icons`. **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
 
 - [S] **Convert Units in the real client.** Unit Converter answers **Apps ▸ Convert Units**

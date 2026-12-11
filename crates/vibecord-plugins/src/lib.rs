@@ -26,6 +26,7 @@ mod silent_typing;
 mod translate;
 mod unindent;
 mod unit_converter;
+mod view_icons;
 mod view_raw;
 
 #[cfg(test)]
@@ -44,7 +45,7 @@ pub use self::{
     original_images::OriginalImages, platform_spoof::PlatformSpoof, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, reverse_image_search::ReverseImageSearch,
     silent_messages::SilentMessages, silent_typing::SilentTyping, translate::Translate,
-    unindent::Unindent, unit_converter::UnitConverter, view_raw::ViewRaw,
+    unindent::Unindent, unit_converter::UnitConverter, view_icons::ViewIcons, view_raw::ViewRaw,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -75,6 +76,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(NormalizeMessageLinks::new(surface)),
         Box::new(SilentMessages::default()),
         Box::new(ReverseImageSearch::default()),
+        Box::new(ViewIcons::new(surface)),
     ]
 }
 
