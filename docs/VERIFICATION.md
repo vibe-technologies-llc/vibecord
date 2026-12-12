@@ -21,9 +21,10 @@ UI checks happen in the user's test server only (never in their DMs).
   profiles beside the name but sitting high, and only after a hover; in chat, under the name with
   both `inline-block` and an `inline-flex` row, then beside the name inside a row with it but
   overlapping the time, which stays where the name alone ends, and only about ten seconds after
-  the channel opened. Chat now puts its icon row in front of the time (in the header's own item
-  wrapper, through the header container call) and asks again for an unknown author after a
-  second, and was seen live drawing the icons between the name and the time. The GPUI rows get
+  the channel opened, then left of the name in the header's first slot (the time still right of
+  it). Chat now puts its icon row in the header's first item, seen live right of the name and
+  before the time, and asks again for an unknown author after 100 ms; that icons wait for a
+  redraw is in `BUGS.md`. The GPUI rows get
   `items_center` and the hooks ask the plugin during the draw; all 27 hooks install on
   2.0.101321. With Platform Indicators on, in the test server, the
   user looks at someone online from a phone and a desktop. **Done when** the icons follow that

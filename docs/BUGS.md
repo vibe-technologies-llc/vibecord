@@ -36,6 +36,18 @@ Something built that was seen misbehaving in the real Phoenix client.
   row's paint for page 13. **Done when** the row on Party Mode's page shows the icon its role
   names, and `SPARE_KEYS` can put Party Mode back in any slot.
 
+- [L] **Chat platform icons wait for a redraw.** A message header is drawn once and redrawn only
+  when its own data changes (a hover, an edit, the author's member data), never on a presence
+  change, so icons for an author whose platforms or owner arrive after the draw show only at the
+  next hover, and for someone outside the loaded member list only after their profile is opened
+  (which loads their presence and member data). Seen live in the test server (December 2026).
+  Phoenix's member list redraws on presence because it reads the presence store during its
+  render; GPUI marks a view dirty when an entity it read is notified, so reading that store's
+  entity from the header detour (found through the member list's render) would make chat redraw
+  with it. Another way is a main-thread `Window::refresh` once an answer brings news for an
+  author drawn without icons. **Done when** an author's icons appear in chat within a second of
+  their status changing, without a hover.
+
 ## Network layer
 
 - [S] **An own deletion sometimes vanishes instead of drawing faint.** With Message Logger's

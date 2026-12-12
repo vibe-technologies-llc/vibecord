@@ -31,6 +31,7 @@ const SPILL_REACH: usize = 0x100;
 const CONTAINER_REACH: usize = 0x800;
 const CONTAINER_DECODE: usize = 0x100;
 const MESSAGE_SITES: usize = 2;
+const ITEMS_READ: usize = 4;
 const GPRS: usize = 16;
 const CALL_CLOBBERED: [usize; 9] = [0, 1, 2, 6, 7, 8, 9, 10, 11];
 const STRING_CLOBBERED: [usize; 3] = [1, 6, 7];
@@ -961,20 +962,18 @@ fn decorate(kit: &Kit, site: &Site, node: u64, theme: *const u8, frame: *const u
     }
 }
 
-fn icon_line(kit: &Kit, site: &MessageSite, time: u64, frame: *const u8) -> u64 {
-    let Some(member) = kit.sites[0] else {
-        return time;
-    };
+fn icon_item(kit: &Kit, site: &MessageSite, first: u64, frame: *const u8) -> Option<u64> {
+    let member = kit.sites[0]?;
 
     if !shows(Place::Messages) {
-        return time;
+        return None;
     }
 
     let message = unsafe { frame.add(site.message_slot).cast::<u64>().read_unaligned() };
     let platforms = owner_of(message).map_or(0, platforms_of);
 
     if platforms == 0 {
-        return time;
+        return None;
     }
 
     let calls = &member.crown;
@@ -995,12 +994,15 @@ fn icon_line(kit: &Kit, site: &MessageSite, time: u64, frame: *const u8) -> u64 
     let icons = append_icons(kit, &member, icons, platforms);
     let icons = append(icons, new());
 
-    let line = function::<NodeFn>(site.item_wrap)(icons);
-    let line = kit
+    let item = function::<NodeFn>(site.item_wrap)(icons);
+    let item = kit
         .row
-        .map_or(line, |[_, centre]| function::<NodeFn>(centre)(line));
+        .map_or(item, |[_, centre]| function::<NodeFn>(centre)(item));
 
-    append(line, time)
+    Some(match first {
+        0 => item,
+        tag => append(item, tag),
+    })
 }
 
 #[unsafe(naked)]
@@ -1061,9 +1063,21 @@ extern "C-unwind" fn container_detour(
         return name;
     };
 
-    let time = catch_unwind(AssertUnwindSafe(|| icon_line(kit, site, time, frame))).unwrap_or(time);
+    let mut replaced = [0_u64; ITEMS_READ];
+    unsafe {
+        std::ptr::copy_nonoverlapping(items.cast::<u64>(), replaced.as_mut_ptr(), ITEMS_READ)
+    };
 
-    function::<ContainerFn>(site.container)(time, name, items)
+    match catch_unwind(AssertUnwindSafe(|| {
+        icon_item(kit, site, replaced[0], frame)
+    })) {
+        Ok(Some(first)) => {
+            replaced[0] = first;
+
+            function::<ContainerFn>(site.container)(time, name, replaced.as_ptr().cast())
+        }
+        _ => function::<ContainerFn>(site.container)(time, name, items),
+    }
 }
 
 pub struct PlatformIcons<const INDEX: usize>;

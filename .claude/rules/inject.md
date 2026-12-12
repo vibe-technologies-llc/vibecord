@@ -673,16 +673,20 @@ name, &items) -> node` (`0xf5a5906` and `0xf5a5a60`, through their own GOT slots
 line node and appends the time node first and the name second, then the items (tags and a
 spacer), each wrapped by the header's item wrapper `(node) -> node` (`0xf5aaba6`: a new node
 styled `display: flex`, `align-items: baseline`, 22 px minimum height, holding the node; the time
-node is such a wrapper too). The time draws right of the name, so the hook leaves the name alone
-and puts the icons in front of the time: the container call is redirected to a naked stub (`mov
-rcx, [rsp]; lea r8, [rsp+8]; jmp container_detour`), and the detour hands the container, in
-place of the time, an item wrapper holding a row of the icons and then the time. The row is
-styled with the member list's name line setters, `display: flex` (`0x104a228b`, byte `0x277` =
-1) and `align-items: center` (`0x104a1fb2`, byte `0x279` = 4), spaced by that line's gap (`push
-4; pop rdi; call [spacing]`, `0x13f4bf17`, units to pixels, then the setter after it,
-`0x104962ae`, `(node, f32)`, writing both gap lengths; `line_gap`), with an empty node at each end
-so the gap also stands after the name and before the time; the wrapper gets `align-items: center`
-too. Everything is found from the header: the container call is the last slot call before the
+node is such a wrapper too). The time draws right of the name although it is appended first, and
+an item wrapper put in its place drew left of the name with the time still right of it (seen
+live, December 2026), so the time is placed by something of its own and the first slot is not
+where it draws. The items draw after the name. So the hook leaves the name and the time alone and
+puts the icons in the first item: the container call is redirected to a naked stub (`mov rcx,
+[rsp]; lea r8, [rsp+8]; jmp container_detour`), and the detour hands the container a copy of the
+items (three in the first copy, four in the second; four words are copied) whose first is an
+item wrapper holding a row of the icons and then the item that was there, if any (`0` is an empty
+item). The row is styled with the member list's name line setters, `display: flex`
+(`0x104a228b`, byte `0x277` = 1) and `align-items: center` (`0x104a1fb2`, byte `0x279` = 4),
+spaced by that line's gap (`push 4; pop rdi; call [spacing]`, `0x13f4bf17`, units to pixels,
+then the setter after it, `0x104962ae`, `(node, f32)`, writing both gap lengths; `line_gap`),
+with an empty node at each end so the gap also stands after the name and after the icons; the
+wrapper gets `align-items: center` too. Everything is found from the header: the container call is the last slot call before the
 `ret` after the `lea` whose target calls the function holding the `lea` of
 `display:inline;margin-inline-end:0.25rem` (its name styling), the item wrapper is the slot call
 just before it (checked by its first call making a wrapper whose first call is `new`), and the
@@ -713,8 +717,10 @@ looking for the expected addresses.
 Platforms and authors come from the plugin over the control socket (`hooks/platforms.rs`):
 `query` `platforms <epoch> <version> [ids…]` answers the users whose platforms changed and the
 author of each asked message id (up to 100 ids a question; one the plugin did not know is asked
-again after a second, since Phoenix draws messages from its local cache before their page
-reaches the plugin, and with ten seconds chat icons showed that late). Unlike the other hooks, these ask from the render itself: Phoenix
+again after 100 ms: Phoenix draws a channel from its local cache before the channel's page
+reaches the plugin, then draws it again when the page arrives a few hundred milliseconds later,
+and a draw inside the wait asks nothing; with ten seconds chat icons showed that late, and with
+one second only after a hover, seen live). Unlike the other hooks, these ask from the render itself: Phoenix
 redraws a row when it applies a presence change or a new message, and the plugin has seen that
 event before Phoenix has, so a question asked during that redraw gets it. With the answers fetched
 on a background thread at most once a second, rows drew from data older than the change and
