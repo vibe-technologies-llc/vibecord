@@ -455,12 +455,35 @@ the `RcBox` at (`mov [rbx+D], r15; lea rax, [vtable]; mov [rbx+D+8], rax`, 0x6b0
 button becomes an element with `into_any(out, &button, &Location)`, taken from the sticker
 button's builder (the slot call within four instructions of a `lea rdx` in the run after the
 `lea` of `STICKER_BUTTON_LABEL`; of its two sites the one that decodes is used). The detour
-builds `vibecord-silent-typing` with the `Keyboard` icon (368), variant 4, selected and tinted
-`0xf23f43ff` while Silent Typing is on and `0xb5bac1ff` while off, writes a leaked `RcBox` and a
+builds `vibecord-silent-typing` with variant 4, the `Keyboard` icon (368) tinted `0xb5bac1ff`
+while Silent Typing is off, and selected with vibecord's crossed keyboard
+(`vibecord/KeyboardSlash.svg`, `svg-assets` below) tinted `0xf23f43ff` while it is on (the
+plain keyboard when `svg-assets` did not install), writes a leaked `RcBox` and a
 static vtable into the click slot, and the click flips `silent-typing` with `set_enabled` and
 calls `Window::refresh` on the window it was given. Seen live in a preview drawn in the rail
 (the composer needs an open channel): the keyboard draws, and clicks turn the plugin on and off
-in `config.toml` with the icon changing colour.
+in `config.toml` with the icon changing between the grey keyboard and the red crossed one.
+
+The attach button's own colour is the theme's: the composer calls `theme(&App)` (`0x13314650`
+in 2.0.101321, through a GOT slot from about 5,000 sites), clones the tagged pointer at
+`theme+0x10` into its frame (`[rsp+0x128]` tag, `[rsp+0x130]` pointer), and before the colour
+call takes the pointer itself for tag 0, `+0x10` for tag 2 and `+0x70` otherwise, then reads
+`mov edx, [rax+0x6B0]`. The `children` detour gets no `cx`, so it keeps fixed colours
+(`docs/FEATURES.md`).
+
+## vibecord's own icons (`hooks/svg_assets.rs`)
+
+GPUI rasterises an SVG in a closure its sprite atlas calls, `render(out, &[owner, &params,
+&bytes])` (`0x140923f0` in 2.0.101321): with `bytes.ptr` set it renders those bytes, otherwise it
+gets the path with `params.path.as_str()` (the `call [slot]` after `mov rdi, rdx`) and loads it
+through the asset source's vtable (`call [reg+0x18]`, the result `-3` for an error and `-2` for
+none). `svg-assets` finds it from the `lea` of `can't render at a zero size` and its prologue
+(unique in the binary; the other `lea` of the message formats errors). For a path in its table
+(`vibecord/KeyboardSlash.svg`, the file under `crates/vibecord-inject/icons/`) the detour passes
+a copy of the arguments whose bytes point at the static SVG, so Phoenix's own renderer draws it
+as a mask tinted like any icon; every other path goes through untouched. The SVG is white on
+transparent with `mask` cut-outs, which Phoenix's renderer honours. `serving()` says whether it
+installed, so a caller falls back to one of Phoenix's icons otherwise.
 
 ## What a real hook attaches to
 

@@ -39,16 +39,17 @@
   (`GIF_PICKER_RESULT_TYPE_TRENDING_GIFS`, `FAVORITE_GIF_CATEGORIES_*`) and the state the picker
   starts with. A `keep_open` setting keeps the picker open after a GIF is sent. **Done when** the
   GIF picker opens straight on the favourites and `vibecord hooks` shows the hook on.
-- [S] **Cross out the Silent Typing keyboard.** The composer button (`silent-typing-button`)
-  draws Phoenix's `Keyboard` icon, red while the plugin is on and grey while off; the user asked
-  for Vencord's keyboard with a cross over it. Phoenix's icon list has no crossed keyboard (only
-  `Keyboard` 368 and `Slash` 566 in 2.0.101321), so draw `Slash` over the keyboard: find an
-  absolute-position or relative-offset style setter the way `flex_style.rs` finds its setters
-  (an icon badge on a guild or avatar draws one), and take the colours from the theme the row's
-  own buttons use (`[theme+0x6B0]`, reachable from the GIF button's builder, anchor
-  `gif-button-pulse-{}`) instead of the fixed `0xb5bac1ff` and `0xf23f43ff`. **Done when** the
-  button shows a crossed keyboard while Silent Typing is on and a plain one while off, in the
-  theme's colours.
+- [S] **Theme colours on the Silent Typing button.** The composer button draws its keyboard in
+  fixed colours (`0xb5bac1ff`, and `0xf23f43ff` crossed while Silent Typing is on), so a light
+  theme or a custom theme leaves it grey and red. The attach button beside it reads the theme
+  at `[theme+0x6B0]` from a pointer the composer keeps in its own frame
+  (`.claude/rules/inject.md`, the Silent Typing button), and the redirected `children` call is
+  made from that frame. Reach it either with a naked entry stub that passes the caller's stack
+  pointer to the detour (offsets read from the `mov rcx, [rsp+D]` and `mov edx, [rax+C]` before
+  the attach button's colour call), or by keeping `&App` from a detour that has one and calling
+  `theme(&App)`. The danger colour for the on state needs its field found the same way, from a
+  red icon or text Phoenix draws. **Done when** the button's keyboard follows Phoenix's own icon
+  colour in the dark and light themes, and the crossed one its danger colour.
 - [M] **Top-level entries in the message context menu.** Plugins' message commands reach Phoenix
   only under **Apps ▸** today. The user asked again (2026-12-12, with a screenshot of the menu
   of an edited message) for Message Logger's entries, removing an edit history or a kept

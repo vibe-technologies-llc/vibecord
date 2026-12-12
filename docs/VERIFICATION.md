@@ -19,7 +19,7 @@ UI checks happen in the user's test server only (never in their DMs).
 - [S] **The Silent Typing button in the composer.** `silent-typing-button` installs on
   2.0.101321 and its button was drawn and clicked live, but only as a temporary preview in the
   server rail, since the composer needs an open channel. There it showed the keyboard grey, a
-  click turned `silent-typing` on in `config.toml` and the icon red, and a second click turned it
+  click turned `silent-typing` on in `config.toml` and the icon to the red crossed keyboard, and a second click turned it
   off. With the user's OK, open their test channel. **Done when** the button sits in the
   composer's row with the gift, GIF, sticker and emoji buttons at their size and spacing, a click
   flips the plugin and the icon, and typing with it on sends no typing indicator (the proxy log

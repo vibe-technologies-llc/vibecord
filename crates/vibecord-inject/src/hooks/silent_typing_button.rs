@@ -17,6 +17,7 @@ use super::{
     settings_icon::{icon_index, icon_names},
     settings_page::settings_pages,
     settings_view::{self, MessageDefault, message_hash, static_default},
+    svg_assets,
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -467,7 +468,14 @@ fn build(button: &ComposerButton, out: *mut u8) {
     );
     function::<SizeFn>(kit.size)(first.at(), second.at(), scale * kit.button_size);
 
-    let icon = function::<IconPathFn>(kit.icon_path)(u32::from(button.icon));
+    let icon = if silent && svg_assets::serving() {
+        IconPath {
+            ptr: svg_assets::KEYBOARD_SLASH.as_ptr(),
+            len: svg_assets::KEYBOARD_SLASH.len(),
+        }
+    } else {
+        function::<IconPathFn>(kit.icon_path)(u32::from(button.icon))
+    };
 
     function::<MakeFn>(kit.svg)(svg.at(), kit.svg_location as *const c_void);
     function::<PathFn>(kit.path)(spare.at(), svg.at(), icon.ptr, icon.len);

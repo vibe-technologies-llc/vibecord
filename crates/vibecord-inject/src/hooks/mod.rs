@@ -13,12 +13,14 @@ mod settings_icon;
 mod settings_page;
 mod settings_view;
 mod silent_typing_button;
+mod svg_assets;
 mod system_badge;
 
 use crate::registry::Hook;
 
 pub fn builtin() -> Vec<Box<dyn Hook>> {
     vec![
+        Box::new(svg_assets::SvgAssets),
         Box::new(settings_page::SettingsTitle),
         Box::new(settings_page::SettingsBody::<0>),
         Box::new(settings_page::SettingsBody::<1>),
