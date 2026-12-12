@@ -47,6 +47,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(loading_quotes::LoadingQuotes),
         Box::new(primary_paste::PrimaryPaste),
         Box::new(call_timer::CallTimer),
+        Box::new(call_timer::Redraw),
         Box::new(read_all_button::ReadAllButton),
         Box::new(open_dm_bubble::OpenPlace),
         Box::new(open_dm_bubble::RailDmBubble),

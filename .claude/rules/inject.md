@@ -584,6 +584,15 @@ caller copies at once. When the call started comes from the plugin over the cont
 (`query`), refreshed on a background thread at most once a second, so the render thread never
 waits on the socket.
 
+`call-timer-redraw` hooks the status row and uses its native recompute path while a call timer
+is active. The lookup decorates that fresh text during the row render, so timed text does not
+enter Phoenix's status cache. The row queues one GPUI next-frame callback on the supplied
+window. Its layout, vector growth, allocator, frame scheduling and wake functions come from
+the instruction sequence in GPUI's animation-frame queue builder. The callback gets the live
+window from GPUI, compares the current call and displayed unit to the row's last draw, and uses
+`Window::refresh` when they change. It waits for a pending call query and stops when there is no
+timer or when a refresh no longer renders the row.
+
 ## The Read All button (`hooks/read_all_button.rs`)
 
 The guild rail draws each top item with `rail_item(out, …, window, cx)` (eight arguments, the

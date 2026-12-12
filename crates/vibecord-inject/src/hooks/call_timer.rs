@@ -1,10 +1,10 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ffi::c_void,
     panic::catch_unwind,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -22,6 +22,10 @@ use crate::{
     scan::Pattern,
 };
 
+mod frame;
+
+use frame::Frames;
+
 const VOICE_CONNECTED: &[u8] = b"CONNECTION_STATUS_VOICE_CONNECTED";
 const VIDEO_CONNECTED: &[u8] = b"CONNECTION_STATUS_VIDEO_CONNECTED";
 const STATUS_LOOKUP: &str = "48 8d 0d ? ? ? ? 4c 8b 3c c1 48 89 d7 ff 15 ? ? ? ? 49 89 c4 48 89 \
@@ -38,6 +42,14 @@ const FRESH_FOR: Duration = Duration::from_secs(1);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 const REFRESH_THREAD: &str = "vibecord-call-timer";
 const SEPARATOR: &str = " · ";
+const STATUS_ROW: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec 00 10 00 00 48 c7 04 24 00 00 00 00 \
+     48 81 ec a8 02 00 00 44 89 4c 24 0c 44 89 44 24 08 48 89 4c 24 10 49 89 d6 48 89 f5 49 89 fd \
+     48 8b 9c 24 e0 12 00 00 48 89 d7 ff 15 ? ? ? ? 48 89 44 24 18 4c 8b a4 24 f0 12 00 00 \
+     4c 8b bc 24 e8 12 00 00 8a 43 20 88 44 24 06 3c 02 75";
+const ROW_WINDOW_ARGS_AT: usize = 0xdb;
+const ROW_WINDOW_ARGS: &str = "48 8b b4 24 f8 12 00 00 4c 89 fa 4c 89 e1 4c 8b a4 24 00 13 00 00 \
+     4d 89 e0 ff 15";
+const RECOMPUTE_STATUS: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatusLookup {
@@ -59,6 +71,30 @@ struct Text {
 }
 
 type LookupFn = extern "C-unwind" fn(*const c_void, *const u8, usize, u64, u64) -> Text;
+type StatusRow = extern "C-unwind" fn(
+    *mut c_void,
+    *const c_void,
+    *const c_void,
+    *const c_void,
+    u32,
+    u32,
+    *const RowStatus,
+    *const u8,
+    usize,
+    *mut c_void,
+    *mut c_void,
+) -> *mut c_void;
+
+#[repr(C, align(16))]
+struct RowStatus {
+    cached: [u8; 32],
+    tag: u8,
+}
+
+static FRESH_STATUS: RowStatus = RowStatus {
+    cached: [0; 32],
+    tag: RECOMPUTE_STATUS,
+};
 
 struct Known {
     call: Option<Call>,
@@ -68,9 +104,12 @@ struct Known {
 static STATUS: OnceLock<StatusLookup> = OnceLock::new();
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
+static ROW_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static FRAMES: OnceLock<Frames> = OnceLock::new();
 
 thread_local! {
     static LABEL: RefCell<String> = const { RefCell::new(String::new()) };
+    static ROW_TIME: Cell<Option<(Call, i64)>> = const { Cell::new(None) };
 }
 
 fn read_word(image: &MainImage, address: usize) -> Option<usize> {
@@ -142,12 +181,20 @@ pub fn elapsed_label(elapsed: Duration, seconds: bool) -> String {
 }
 
 pub fn timed_label(status: &str, call: Call, now_millis: i64) -> String {
-    let elapsed = Duration::from_millis(now_millis.saturating_sub(call.started_at).max(0) as u64);
-
     format!(
         "{status}{SEPARATOR}{}",
-        elapsed_label(elapsed, call.seconds)
+        elapsed_label(call.elapsed(now_millis), call.seconds)
     )
+}
+
+impl Call {
+    fn elapsed(self, now: i64) -> Duration {
+        Duration::from_millis(now.saturating_sub(self.started_at).max(0) as u64)
+    }
+
+    fn display_tick(self, now: i64) -> u64 {
+        self.elapsed(now).as_secs() / if self.seconds { 1 } else { 60 }
+    }
 }
 
 pub fn read_call(answer: &Value) -> Option<Call> {
@@ -196,6 +243,10 @@ fn refresh_in_background() {
 }
 
 fn current_call() -> Option<Call> {
+    call_snapshot().0
+}
+
+fn call_snapshot() -> (Option<Call>, bool) {
     let known = KNOWN.lock();
 
     if known
@@ -205,7 +256,10 @@ fn current_call() -> Option<Call> {
         refresh_in_background();
     }
 
-    known.as_ref().and_then(|known| known.call)
+    (
+        known.as_ref().and_then(|known| known.call),
+        REFRESHING.load(Ordering::Acquire),
+    )
 }
 
 fn now_millis() -> i64 {
@@ -229,12 +283,16 @@ fn substitute(key: *const u8, key_len: usize, text: Text) -> Option<Text> {
         return None;
     }
 
-    let call = current_call()?;
+    let (call, now) = if ROW_ORIGINAL.load(Ordering::Acquire) == 0 {
+        (current_call()?, now_millis())
+    } else {
+        ROW_TIME.get()?
+    };
 
     let status = unsafe { std::slice::from_raw_parts(text.ptr, text.len) };
     let status = std::str::from_utf8(status).ok()?;
 
-    let label = timed_label(status, call, now_millis());
+    let label = timed_label(status, call, now);
 
     LABEL.with_borrow_mut(|kept| {
         *kept = label;
@@ -296,6 +354,142 @@ impl Hook for CallTimer {
         refresh_in_background();
 
         Ok(installed)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Tick {
+    shown: Option<(Call, u64)>,
+}
+
+impl Tick {
+    fn new(call: Option<Call>, now: i64) -> Self {
+        Self {
+            shown: call.map(|call| (call, call.display_tick(now))),
+        }
+    }
+
+    fn changed(self, next: Self) -> bool {
+        self.shown != next.shown
+    }
+
+    fn pending(self, fetching: bool) -> bool {
+        self.shown.is_some() || fetching
+    }
+}
+
+struct RowTime(Option<(Call, i64)>);
+
+impl Drop for RowTime {
+    fn drop(&mut self) {
+        ROW_TIME.set(self.0);
+    }
+}
+
+extern "C-unwind" fn row_detour(
+    out: *mut c_void,
+    model: *const c_void,
+    voice: *const c_void,
+    context: *const c_void,
+    flags: u32,
+    kind: u32,
+    status: *const RowStatus,
+    id: *const u8,
+    id_len: usize,
+    window: *mut c_void,
+    app: *mut c_void,
+) -> *mut c_void {
+    let original =
+        unsafe { std::mem::transmute::<usize, StatusRow>(ROW_ORIGINAL.load(Ordering::Acquire)) };
+    let (call, fetching) = call_snapshot();
+    let now = now_millis();
+
+    let tick = Tick::new(call, now);
+
+    let status = if call.is_some() {
+        &FRESH_STATUS
+    } else {
+        status
+    };
+    let rendered = {
+        let _previous = RowTime(ROW_TIME.replace(call.map(|call| (call, now))));
+
+        original(
+            out, model, voice, context, flags, kind, status, id, id_len, window, app,
+        )
+    };
+
+    if tick.pending(fetching)
+        && let Some(frames) = FRAMES.get()
+    {
+        let _ = catch_unwind(|| unsafe { frames.enqueue(window, tick) });
+    }
+
+    rendered
+}
+
+extern "C-unwind" fn redraw_tick(tick: *const Tick, window: *mut c_void, _app: *mut c_void) {
+    let _ = catch_unwind(|| {
+        let tick = unsafe { tick.read() };
+        let (call, fetching) = call_snapshot();
+        let next = Tick::new(call, now_millis());
+        let Some(frames) = FRAMES.get() else {
+            return;
+        };
+
+        if tick.changed(next) {
+            (frames.refresh)(window);
+        } else if next.pending(fetching) {
+            unsafe { frames.enqueue(window, next) };
+        }
+    });
+}
+
+pub struct Redraw;
+
+impl Hook for Redraw {
+    fn id(&self) -> &'static str {
+        "call-timer-redraw"
+    }
+
+    fn summary(&self) -> &'static str {
+        "refreshes the voice status row when the displayed call time changes"
+    }
+
+    fn locate(&self, image: &MainImage) -> Located {
+        let Some(frames) = Frames::resolve(image) else {
+            return Located::NotFound;
+        };
+        let Ok(row) = STATUS_ROW.parse::<Pattern>() else {
+            return Located::NotFound;
+        };
+        let start = match image.locate(&row) {
+            Located::At(start) => start,
+            other => return other,
+        };
+
+        let Ok(args) = ROW_WINDOW_ARGS.parse::<Pattern>() else {
+            return Located::NotFound;
+        };
+
+        if !image
+            .code(start + ROW_WINDOW_ARGS_AT, args.len())
+            .is_some_and(|code| args.find_all(code) == [0])
+        {
+            return Located::NotFound;
+        }
+
+        let _ = FRAMES.set(frames);
+
+        Located::At(start)
+    }
+
+    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+        unsafe {
+            InlineHook::install_with(target, row_detour as *const u8, |trampoline| {
+                ROW_ORIGINAL.store(trampoline as usize, Ordering::Release);
+            })
+        }
     }
 }
 
@@ -406,6 +600,29 @@ mod tests {
             elapsed_label(Duration::from_secs(3723), false),
             "1 h 02 min"
         );
+    }
+
+    #[test]
+    fn redraws_follow_the_displayed_unit_and_call_changes() {
+        let call = Call {
+            started_at: 10_250,
+            seconds: true,
+        };
+        let shown = Tick::new(Some(call), 10_250);
+        let minutes = Call {
+            seconds: false,
+            ..call
+        };
+        let minute_shown = Tick::new(Some(minutes), 10_250);
+
+        assert!(!shown.changed(Tick::new(Some(call), 11_249)));
+        assert!(shown.changed(Tick::new(Some(call), 11_250)));
+        assert!(shown.changed(Tick::new(Some(minutes), 10_250)));
+        assert!(!minute_shown.changed(Tick::new(Some(minutes), 70_249)));
+        assert!(minute_shown.changed(Tick::new(Some(minutes), 70_250)));
+        assert!(shown.changed(Tick::new(None, 11_250)));
+        assert!(!Tick::new(None, 11_250).pending(false));
+        assert!(Tick::new(None, 11_250).pending(true));
     }
 
     #[test]

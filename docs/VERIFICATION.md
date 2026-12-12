@@ -25,15 +25,13 @@ UI checks happen in the user's test server only (never in their DMs).
   another DM still shows its bubble, and with the plugin off the open DM's bubble pops in and out
   again.
 
-- [S] **Call Timer in a real call.** The `call-timer` hook installs on 2.0.101321 (`vibecord
-  hooks`), and the plugin and hook are tested apart, but no call has been made with it on. With
+- [S] **Call Timer in a real call.** Both Call Timer hooks install on 2.0.101321. With
+  a synthetic timer tick, Phoenix dispatched the callback and presented a new frame with the
+  pointer still. A real call remains to be checked. With
   Call Timer on, the user joins a voice channel. **Done when** the voice panel reads `Voice
   Connected · 0:05` and counts up while the pointer stays still, restarts from `0:00` after
-  moving to another channel, and goes away on leaving. If it does not tick on its own, the panel
-  caches its status (the status row copies a cached status unless a byte of its state is `2`,
-  `0xe529cfb` in 2.0.101321): time it with `eprintln!` markers in the detour, then try
-  `Window::refresh` (`inject.md`) on the window the panel draws into, and failing that notify
-  the panel's view, and record what Phoenix does in `inject.md`.
+  moving to another channel, and goes away on leaving. Check minute-only mode too. The
+  `call-timer-redraw` hook recomputes the row's text and queues refreshes through GPUI.
 
 - [S] **Platform icons beside the name in chat, the friends lists and profiles.** Seen live
   (December 2026): in the member list after names; on the Friends page, in the DM list and on

@@ -98,6 +98,12 @@ pub fn url_opener(image: &MainImage) -> Located {
     pick_opener(&candidates)
 }
 
+pub fn window_refresh(image: &MainImage) -> Located {
+    WINDOW_REFRESH
+        .parse::<Pattern>()
+        .map_or(Located::NotFound, |pattern| image.locate(&pattern))
+}
+
 fn page_link(url: *const u8, len: usize) -> bool {
     let bytes = unsafe { std::slice::from_raw_parts(url, len) };
 
@@ -134,12 +140,9 @@ impl Hook for PageLinks {
     }
 
     fn locate(&self, image: &MainImage) -> Located {
-        let refresh = WINDOW_REFRESH
-            .parse::<Pattern>()
-            .map_or(Located::NotFound, |pattern| image.locate(&pattern));
-
-        let Located::At(refresh) = refresh else {
-            return refresh;
+        let refresh = match window_refresh(image) {
+            Located::At(refresh) => refresh,
+            other => return other,
         };
 
         settings_view::install_refresh(refresh);
