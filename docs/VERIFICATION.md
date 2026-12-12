@@ -185,17 +185,12 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## vibecord application
 
-- [M] **`/vibecord` panel and Apps entries in the real client.** Phoenix fetched
-  `users/@me/application-command-index` live and its context menu has **Apps ▸**, but the
-  injected application has not been seen there yet (`.claude/rules/app.md`). Open the picker,
-  run `/vibecord`, use each control (plugin picker, on/off, a toggle, a choice, **Edit values**
-  and its modal), then **Apps ▸ View Raw**, **View JSON**, **Edit History** and **Remove
-  Deleted**. Record in `app.md` what Phoenix needed that the fake upstream did not (body
-  encoding of `POST /interactions`, fields it requires on the injected messages, whether it
-  sends a resolved message). **Done when** each one answers in the client without "The
-  application did not respond", a panel change lands in `config.toml`, and nothing for the
-  vibecord application id reaches Discord.
-
+- [S] **Edit History in the real client.** The `/vibecord` panel (plugin select, toggles, a
+  choice select, **Edit values** and its modal), **View Raw**, **View JSON** and **Remove From
+  Log** were seen answering in the test server (December 2026), every interaction answered
+  locally. **Apps ▸ Edit History** has not been run on a message with logged versions. Have the
+  alt edit a message twice (or set `ignore_own_edits` off and edit one), then run it. **Done
+  when** it lists the earlier texts with their times.
 - [S] **Vencord parity commands in the real client.** Each is tested through its plugin hook
   only. In the test channel, with each plugin on: **Apps ▸ Reverse Image Search** on a message
   with an image and on one with an embed; **Apps ▸ View Icons** on a message of someone with a
@@ -225,11 +220,6 @@ UI checks happen in the user's test server only (never in their DMs).
   `~/.local/share/vibecord/plugins/message-logger.json` held them. Not seen: a busy channel.
   **Done when** a channel with many edits and deletions scrolls and loads without a hitch with
   the plugin on.
-- [S] **Remove From Log in the real client.** Logged deletions and edits were seen in their
-  places after a relaunch in the test server (December 2026), but **Apps ▸ Remove From Log** has
-  not been run. Run it on a kept deletion and on an edited message. **Done when** the deletion
-  goes, the edited one keeps its current text only, and both stay that way after another
-  relaunch.
 - [M] **Relationship Notifier in the real client.** Tested on READY and events shaped like
   Discord's and on the effect queue. Phoenix's READY was seen live (all guilds and
   relationships, only part of `private_channels`, `surface.md`), after the user got false "no
