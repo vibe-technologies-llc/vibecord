@@ -18,17 +18,33 @@
   &builder, id, len)` gives it its id (`user-settings-search`), and `0x10828663` and
   `0x141ec200` turn it into the element (all called from the sidebar render `0xac9302a` after
   the `lea` of `user-settings-search`). GPUI here has no keyed-state helper, so the missing piece
-  is creating the entity. A live backtrace (a temporary pass-through detour on
-  `UserSettings::new`, `0x11c94e7c`, printing `_Unwind_Backtrace` return addresses; Phoenix's
-  `.eh_frame` unwinds it) gave the chain: `UserSettings::new` copies a 32-byte handle (entity id,
-  entity map pointer, type id) from its fourth argument to `+0x338`; its caller `0xabcd8bf` takes
-  it from a 0x1D0-byte state; `0xac92953` is GPUI's insertion of the `UserSettings` entity; and
-  `0xabd1075` builds that state while it leases the settings `HostState`
-  (`…::user::host::state::HostState`, the `call [0x188EDB18]` after the `lea` of its type
-  name). So the search field is made with `HostState` and kept in it, not created per page.
-  The next probe is the same backtrace on the functions behind `rich_text/state.rs`'s locations
-  (about forty, around `0x1329a000` and `0x131de000`) while settings open the first time, to
-  find `RichTextState::new` and the entity insertion that wraps it. **Done when** every text setting can be changed on the vibecord page, the change lands
+  is creating the entity, now mapped on 2.0.101321 (live backtraces from temporary
+  pass-through detours printing `_Unwind_Backtrace` return addresses, which Phoenix's
+  `.eh_frame` unwinds):
+  - **Creation.** Opening settings makes `HostState` (`0xabd23a5`, GPUI's `cx.new` for it),
+    which makes the search field with `0xabc58d3(out: *mut [u64; 4], app: &mut App, window:
+    &mut Window)`, a whole `cx.new(|cx| RichTextState::new(window, cx))`: it reserves a slot
+    (`0x11ee75ef`), builds a context, calls `0x13312ab0(&mut value, window, &cx)` (which is
+    `0x13312ad0(out, 0, window, cx)`) for the 0xE8-byte state, inserts it with `0x11ee6ce8`
+    (`EntityMap::insert`, 648 callers, boxing it with the `Any` vtable whose `type_id` is
+    `0x108ad43c`, `TypeId` `0x06237f22d4feac32_3d868b327a2af5bd` at `0x17747e0`) and returns the
+    32-byte handle (entity id, entity map pointer, type id). `HostState` keeps it, and
+    `UserSettings::new` (`0x11c94e7c`) copies it to `+0x338`. Calling `0xabc58d3` once per text
+    setting from the page builder (it has `App` and `Window`) and keeping the handles for the
+    page's lifetime is the creation step; find it from its call sites in `HostState`'s
+    constructor or from `0x13312ab0`, which is reached through a GOT slot.
+  - **Rendering**, in the sidebar render `0xac9302a`: `0x12a4d500(out, &handle)` makes the
+    0xF0-byte field builder, `0x10738ae3(out, &builder, id, len)` gives it its id, the sidebar
+    sets `builder[0xE4] = 1` and attaches a change handler with `0xaafc287(out, &builder, arc)`,
+    which stores an `Rc<dyn Fn(&self)>` at `+0xC0` (data) and `+0xC8` (vtable `0x17f27e50`,
+    whose call `0xac39ce3` only notifies `HostState`: the handler gets no text), then
+    `0x10828663(out, &div, &builder)` adds it to a `div` and `0x141ec200` makes the element.
+  - **Left:** reading the text back. The handler carries none, so either the field's text is
+    read from the `RichTextState` (the text-input renderers `0x12e281d0`, `0x12eefb90`,
+    `0x12efd6d0` downcast it by that `TypeId` and draw its text, which shows where it sits), or
+    the event `UserSettings` subscribes to (it keeps the query at `+0x188`) is found and
+    subscribed to the same way. Then send `Request::SetValue` a second after the last change.
+  **Done when** every text setting can be changed on the vibecord page, the change lands
   in `config.toml`, takes effect in the running session and shows after a relaunch.
 - [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
