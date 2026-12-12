@@ -363,13 +363,6 @@ UI checks happen in the user's test server only (never in their DMs).
   still shows, find which caller of the check (`0xfd61259`, `0xfd61a15`, `0x11e988bd` in
   2.0.101321) decides on its own and record it in `inject.md`.
 
-- [S] **No System Badge on the tray icon.** The launcher entry was checked live (`count 0`,
-  `count-visible false` with the plugin on), but whether Phoenix's tray icon draws a badge of
-  its own, and whether it goes through the same decision (its other caller is `0xc519f33` in
-  2.0.101321), was not looked at. With unread messages, turn the plugin on and watch the tray
-  icon. **Done when** the tray shows no badge with the plugin on, or the tray's own badge path
-  is found and filed as an entry in `FEATURES.md`.
-
 - [S] **Loading Quotes on the real connecting screen.** The `loading-quotes` hook installs on
   2.0.101321 at the loading line (`0x10c2f8e6`), but in the live launch Phoenix connected
   without drawing the connecting screen, so the detour never ran. Start Phoenix with the plugin

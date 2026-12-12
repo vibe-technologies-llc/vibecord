@@ -354,6 +354,10 @@ without calling the decision; otherwise it calls the original. The caller compar
 with the badge it sent last and sends only a change. Seen live: with the plugin off Phoenix
 sent `count 76`; after turning it on, an update went out with `count 0`, `count-visible false`
 (the first one still carried the count, before the switch cache refreshed when it went stale).
+The tray icon carries no badge of its own: Phoenix's `StatusNotifierItem` (`Title` "Discord", no
+icon names, no overlay or attention pixmap) is a fixed 24×24 `IconPixmap` of the plain logo,
+read unchanged over D-Bus with unread DMs and the plugin off. The decision's other caller
+(`0xc519f33`) builds a "Discord" label with a page name (`INTEGRATIONS`), not the tray.
 
 ## The loading screen's line (`hooks/loading_quotes.rs`)
 
