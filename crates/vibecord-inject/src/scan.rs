@@ -1,5 +1,7 @@
 use std::str::FromStr;
 
+use memchr::memmem::Finder;
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PatternError {
     #[error("pattern is empty")]
@@ -19,6 +21,31 @@ enum Nibble {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pattern {
     bytes: Vec<Nibble>,
+    anchor_at: usize,
+    anchor: Vec<u8>,
+}
+
+fn longest_fixed_run(bytes: &[Nibble]) -> (usize, Vec<u8>) {
+    let mut best: (usize, Vec<u8>) = (0, Vec::new());
+    let mut run: (usize, Vec<u8>) = (0, Vec::new());
+
+    for (index, nibble) in bytes.iter().enumerate() {
+        match nibble {
+            Nibble::Byte(value) => {
+                if run.1.is_empty() {
+                    run.0 = index;
+                }
+                run.1.push(*value);
+            }
+            Nibble::Any => run.1.clear(),
+        }
+
+        if run.1.len() > best.1.len() {
+            best = run.clone();
+        }
+    }
+
+    best
 }
 
 impl Pattern {
@@ -28,17 +55,6 @@ impl Pattern {
 
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
-    }
-
-    fn anchor(&self) -> (usize, u8) {
-        self.bytes
-            .iter()
-            .enumerate()
-            .find_map(|(index, nibble)| match nibble {
-                Nibble::Byte(value) => Some((index, *value)),
-                Nibble::Any => None,
-            })
-            .expect("a pattern always has at least one fixed byte")
     }
 
     fn matches_at(&self, haystack: &[u8]) -> bool {
@@ -51,25 +67,24 @@ impl Pattern {
             })
     }
 
-    pub fn find_from(&self, haystack: &[u8], start: usize) -> Option<usize> {
-        let (offset, first) = self.anchor();
+    fn next_match(&self, finder: &Finder, haystack: &[u8], start: usize) -> Option<usize> {
+        let mut cursor = start + self.anchor_at;
 
-        let mut cursor = start + offset;
+        while let Some(relative) = haystack.get(cursor..).and_then(|rest| finder.find(rest)) {
+            let begin = cursor + relative - self.anchor_at;
 
-        while let Some(relative) = memchr_from(haystack, cursor, first) {
-            let begin = relative - offset;
-
-            if relative >= offset
-                && begin + self.bytes.len() <= haystack.len()
-                && self.matches_at(&haystack[begin..])
-            {
+            if begin + self.bytes.len() <= haystack.len() && self.matches_at(&haystack[begin..]) {
                 return Some(begin);
             }
 
-            cursor = relative + 1;
+            cursor += relative + 1;
         }
 
         None
+    }
+
+    pub fn find_from(&self, haystack: &[u8], start: usize) -> Option<usize> {
+        self.next_match(&Finder::new(&self.anchor), haystack, start)
     }
 
     pub fn find_unique(&self, haystack: &[u8]) -> FindResult {
@@ -84,10 +99,12 @@ impl Pattern {
     }
 
     pub fn find_all(&self, haystack: &[u8]) -> Vec<usize> {
+        let finder = Finder::new(&self.anchor);
+
         let mut found = Vec::new();
         let mut from = 0;
 
-        while let Some(at) = self.find_from(haystack, from) {
+        while let Some(at) = self.next_match(&finder, haystack, from) {
             found.push(at);
             from = at + 1;
         }
@@ -101,14 +118,6 @@ pub enum FindResult {
     NotFound,
     Unique(usize),
     Ambiguous { first: usize, second: usize },
-}
-
-fn memchr_from(haystack: &[u8], from: usize, needle: u8) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .iter()
-        .position(|byte| *byte == needle)
-        .map(|index| from + index)
 }
 
 impl FromStr for Pattern {
@@ -140,7 +149,13 @@ impl FromStr for Pattern {
             return Err(PatternError::EdgeWildcard);
         }
 
-        Ok(Self { bytes })
+        let (anchor_at, anchor) = longest_fixed_run(&bytes);
+
+        Ok(Self {
+            bytes,
+            anchor_at,
+            anchor,
+        })
     }
 }
 
@@ -150,6 +165,21 @@ mod tests {
 
     fn pattern(text: &str) -> Pattern {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn the_longest_fixed_run_anchors_the_search() {
+        let parsed = pattern("53 ? 48 89 fb ? 41");
+
+        assert_eq!(parsed.anchor_at, 2);
+        assert_eq!(parsed.anchor, [0x48, 0x89, 0xfb]);
+        assert_eq!(
+            parsed.find_all(&[
+                0x53, 0, 0x48, 0x89, 0xfb, 0, 0x41, 0x53, 1, 0x48, 0x89, 0xfb, 2, 0x41
+            ]),
+            [0, 7]
+        );
+        assert_eq!(parsed.find_from(&[0x48, 0x89, 0xfb, 0, 0x41], 0), None);
     }
 
     #[test]

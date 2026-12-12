@@ -24,6 +24,10 @@ skips it with a warning.
 ## Engine pieces
 
 - `scan.rs`: `Pattern` (two-hex-digit bytes or `?`), `find_unique` (reports ambiguity), `find_all`.
+  A scan looks for the pattern's longest run of fixed bytes with `memchr::memmem` and checks the
+  whole pattern only there, since prologue bytes such as `53` or `41 56` occur millions of times
+  (a 13-byte pattern starting with `53` took 90 ms over the image on its first byte, 33 ms this
+  way).
 - `image.rs`: `MainImage::current` reads `/proc/self/maps`, keeps the running executable's `r-xp` ranges, and
   `locate` scans them, treating a pattern found in two places as ambiguous.
 - `hook.rs`: `Trampoline::build` steals ≥14 bytes of prologue, relocates them with `iced-x86`'s `BlockEncoder` (so
@@ -212,14 +216,31 @@ assumed.
   redraw (a pointer move), the switch restores the default, and the value shows after a
   relaunch.
 - **The text field** is a `RichTextState` entity (`mana-gpui`'s `rich_text`), kept one per
-  (plugin, setting) for the process (a new one if the page draws into another window) and never
-  dropped; the page reads its text on every draw, which a keystroke triggers because the field's
-  element reads the entity during the `UserSettings` render. A changed text is queued, and a
-  `vibecord-text-saver` thread sends `SetValue` once it has been unchanged for a second (one send
-  per setting, the latest text). Saving does not redraw (`Window::refresh` is main-thread only),
-  and the field keeps what was typed, since no setter for its text was found. Everything comes
-  from code found by anchors (2.0.101321 addresses in brackets):
-  - **Field element**, from the sidebar's search box, the `lea` of `user-settings-search` with a
+  (plugin, setting) for the process (a new one if the page draws into another window); the page
+  reads its text on every draw, which a keystroke triggers because the field's element reads the
+  entity during the `UserSettings` render. A changed text is queued, and a `vibecord-text-saver`
+  thread sends `SetValue` once it has been unchanged for a second (one send per setting, the
+  latest text). Saving does not redraw (`Window::refresh` is main-thread only). No setter for a
+  state's text was found, so a saved field is renewed instead: once its value is saved, and the
+  field still reads what was saved, the entry is forgotten and the next draw creates a fresh,
+  empty state; turning a text row's switch off (back to the default) forgets it too, with any
+  typing still waiting. Forgotten states are never dropped, since vibecord holds no destructor
+  for them; one leaks per save. Seen live on Message Logger's view: typing `xy` into Edited
+  prefix landed in `config.toml`, the row read `“xy”` and the field showed its placeholder again
+  on the next redraw. Everything comes from code found by anchors (2.0.101321 addresses in
+  brackets):
+  - **Plain field**, Phoenix's `TextInput` (`leyline::hosted::text_input`, the one Friend
+    Nickname and devtools fields use, no icon, 0x310 bytes): `TextInput::new(out, &handle)`
+    (`0x12a74a00`) is the one function matching `53 48 89 fb 48 81 c7 <imm32> ff 15` whose
+    immediate is the handle offset the text-input renderer loads into `esi` just before its
+    entity lookup (0x298) and whose slot call is the entity clone `SearchBar::new` calls first.
+    `Div::child<TextInput>(out, div, &input)` is the lowest of the identical 114-byte copies
+    (`41 56 53 48 83 ec 48 … 48 89 c2 ff 15`, `0xbb670c9`) whose callee, the `into_element`
+    (`0x12e9bcf0`), `lea`s the type name `leyline::hosted::text_input::TextInput` and stores
+    its length right after. The field needs no element id. The div then goes through the
+    search box's `element` conversion below. Without the plain field the search box is used.
+    (`VoidTextArea::new`, `0x12a4e920`, custom status's builder, is a different element.)
+  - **Search field** (the fallback), from the sidebar's search box, the `lea` of `user-settings-search` with a
     `call [slot]` ending right before it: that call is the builder `(out, &handle)`
     (`0x12a4d500`, the search-bar component, hence the magnifier), the first slot call after the
     `lea` is `with_id(out, &builder, id, len)`, the first `mov byte [reg+D], 1` after it is a

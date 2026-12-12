@@ -26,7 +26,7 @@ use super::{
         SETTINGS_ARGUMENT, TextRow,
     },
     plugin_switches,
-    text_field::{self, Handle, TextFieldKit},
+    text_field::{self, FieldKind, Handle, TextFieldKit},
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -1270,6 +1270,7 @@ extern "C-unwind" fn pick_value(
 
     if (checked != 0) == target.send_when {
         let _ = catch_unwind(AssertUnwindSafe(|| {
+            text_field::forget(&target.plugin, &target.key);
             send_value(&target.plugin, &target.key, target.value.clone())
         }));
     }
@@ -1643,20 +1644,18 @@ impl Page {
 
         self.add_row(checked, text, &VALUE_VTABLE);
 
-        let id = static_id(format!("vibecord-text-{}-{}", plugin.id, setting.key));
-
-        self.add_field(fields, id, &handle);
+        self.add_field(fields, plugin, setting, &handle);
     }
 
-    fn add_field(&mut self, fields: TextFieldKit, id: &'static str, handle: &Handle) {
+    fn add_field(
+        &mut self,
+        fields: TextFieldKit,
+        plugin: &PluginView,
+        setting: &SettingView,
+        handle: &Handle,
+    ) {
         let mut builder = Scratch::new();
-        let mut named = Scratch::new();
         let mut holder = Scratch::new();
-
-        function::<FieldBuilder>(fields.builder)(builder.at(), handle);
-        function::<FieldId>(fields.field.with_id)(named.at(), builder.at(), id.as_ptr(), id.len());
-
-        unsafe { named.at().add(fields.field.flag_at).write(1) };
 
         let mut div = self.empty_div();
 
@@ -1667,8 +1666,30 @@ impl Page {
             div = padded;
         }
 
-        function::<Combine>(fields.field.child)(holder.at(), div.at(), named.at());
-        function::<Restyle>(fields.field.element)(self.keyed.at(), holder.at());
+        match fields.field {
+            FieldKind::Plain(plain) => {
+                function::<FieldBuilder>(plain.new)(builder.at(), handle);
+                function::<Combine>(plain.child)(holder.at(), div.at(), builder.at());
+            }
+            FieldKind::Search(search) => {
+                let id = static_id(format!("vibecord-text-{}-{}", plugin.id, setting.key));
+                let mut named = Scratch::new();
+
+                function::<FieldBuilder>(search.builder)(builder.at(), handle);
+                function::<FieldId>(search.with_id)(
+                    named.at(),
+                    builder.at(),
+                    id.as_ptr(),
+                    id.len(),
+                );
+
+                unsafe { named.at().add(search.flag_at).write(1) };
+
+                function::<Combine>(search.child)(holder.at(), div.at(), named.at());
+            }
+        }
+
+        function::<Restyle>(fields.element)(self.keyed.at(), holder.at());
         function::<Combine>(self.kit.picks.child)(
             self.next.at(),
             self.column.at(),

@@ -17,9 +17,20 @@ use crate::{image::MainImage, scan::Pattern};
 
 pub const FIELD_ANCHOR: &[u8] = b"user-settings-search";
 pub const READER_ANCHOR: &[u8] = b"text-input";
+pub const PLAIN_TYPE_NAME: &[u8] = b"leyline::hosted::text_input::TextInput";
 
 const CREATOR_PATTERN: &str = "55 41 57 41 56 41 54 53 48 81 ec ? ? 00 00 49 89 d4 48 89 f3 49 89 \
      fe 48 ff 86 ? ? 00 00 4c 8d 7e 28 48 89 e7 4c 89 fe ff 15";
+const PLAIN_NEW_PATTERN: &str = "53 48 89 fb 48 81 c7 ? ? ? ? ff 15";
+const PLAIN_NEW_OFFSET_AT: usize = 7;
+const PLAIN_NEW_CALL_AT: usize = 11;
+const PLAIN_CHILD_PATTERN: &str = "41 56 53 48 83 ec 48 48 89 f3 49 89 fe 48 8d 05 ? ? ? ? 48 89 e7 \
+     48 89 d6 48 89 c2 ff 15";
+const PLAIN_CHILD_CALL_AT: usize = 0x1d;
+const INTO_ELEMENT_DECODE: usize = 0x80;
+const TYPE_NAME_LEN_WITHIN: usize = 3;
+const CLONE_CALL_DECODE: usize = 0x20;
+const HANDLE_LOAD_WITHIN: usize = 3;
 const SLOT_CALL_LEN: usize = 6;
 const FIELD_DECODE: usize = 0x200;
 const NEIGHBOURHOOD: usize = 1 << 20;
@@ -69,7 +80,28 @@ pub struct FieldCalls {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlainField {
+    pub new: usize,
+    pub child: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchField {
+    pub builder: usize,
+    pub with_id: usize,
+    pub flag_at: usize,
+    pub child: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    Plain(PlainField),
+    Search(SearchField),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reader {
+    pub handle_at: Option<usize>,
     pub entities_at: usize,
     pub lookup: usize,
     pub type_id_at: usize,
@@ -83,8 +115,8 @@ pub struct Reader {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextFieldKit {
     pub create: usize,
-    pub builder: usize,
-    pub field: FieldCalls,
+    pub field: FieldKind,
+    pub element: usize,
     pub with_placeholder: Option<usize>,
     pub reader: Reader,
 }
@@ -248,6 +280,24 @@ fn decrements_shared(instruction: &Instruction) -> bool {
         && instruction.op0_kind() == OpKind::Memory
 }
 
+fn loads_dword_into(instruction: &Instruction, register: Register) -> Option<usize> {
+    let loads = instruction.mnemonic() == Mnemonic::Mov
+        && sets(instruction, register)
+        && instruction.op1_kind() == OpKind::Memory
+        && !instruction.is_ip_rel_memory_operand()
+        && instruction.memory_index() == Register::None;
+
+    loads
+        .then(|| usize::try_from(instruction.memory_displacement64()).ok())
+        .flatten()
+}
+
+pub fn handle_load(instructions: &[Instruction], start: usize) -> Option<usize> {
+    instructions[start.saturating_sub(HANDLE_LOAD_WITHIN)..start]
+        .iter()
+        .find_map(|instruction| loads_dword_into(instruction, Register::ESI))
+}
+
 fn reader_from(
     instructions: &[Instruction],
     start: usize,
@@ -293,6 +343,7 @@ fn reader_from(
     let drop_slow = after_read[decrement..].iter().find_map(slot_call)?;
 
     Some(Reader {
+        handle_at: handle_load(instructions, start),
         entities_at,
         lookup: target(lookup)?,
         type_id_at,
@@ -311,6 +362,31 @@ pub fn pick_reader(
     (0..instructions.len())
         .filter(|&index| lea_from_register(&instructions[index]).is_some())
         .find_map(|index| reader_from(instructions, index, &target))
+}
+
+fn stores_immediate(instruction: &Instruction) -> Option<u64> {
+    let stores = instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Memory
+        && matches!(
+            instruction.op1_kind(),
+            OpKind::Immediate32to64 | OpKind::Immediate8to64 | OpKind::Immediate32
+        );
+
+    stores.then(|| instruction.immediate(1))
+}
+
+pub fn names_type(instructions: &[Instruction], names: &[usize], len: usize) -> bool {
+    instructions.iter().enumerate().any(|(index, instruction)| {
+        let points_at_name = instruction.mnemonic() == Mnemonic::Lea
+            && instruction.is_ip_rel_memory_operand()
+            && names.contains(&(instruction.ip_rel_memory_address() as usize));
+
+        points_at_name
+            && instructions[index + 1..]
+                .iter()
+                .take(TYPE_NAME_LEN_WITHIN)
+                .any(|next| stores_immediate(next) == Some(len as u64))
+    })
 }
 
 pub fn creator_type_id(instructions: &[Instruction]) -> Option<usize> {
@@ -529,18 +605,95 @@ fn resolve_with_placeholder(image: &MainImage, creator: usize) -> Option<usize> 
     pick_follower(&followers, plain)
 }
 
+fn call_target_at(image: &MainImage, at: usize) -> Option<usize> {
+    let call = decode(image.code(at, SLOT_CALL_LEN)?, at);
+
+    call.first()
+        .and_then(slot_call)
+        .and_then(|slot| read_usize(image, slot))
+        .filter(|address| image.is_code(*address))
+}
+
+fn resolve_plain_new(image: &MainImage, handle_at: usize, clone: usize) -> Option<usize> {
+    let pattern = PLAIN_NEW_PATTERN.parse::<Pattern>().ok()?;
+
+    let matching: Vec<usize> = image
+        .find_all(&pattern)
+        .into_iter()
+        .filter(|&new| {
+            let offset = image
+                .code(new + PLAIN_NEW_OFFSET_AT, size_of::<u32>())
+                .and_then(|bytes| bytes.try_into().ok())
+                .map(u32::from_le_bytes);
+
+            offset.is_some_and(|offset| offset as usize == handle_at)
+                && call_target_at(image, new + PLAIN_NEW_CALL_AT) == Some(clone)
+        })
+        .collect();
+
+    match matching[..] {
+        [only] => Some(only),
+        _ => None,
+    }
+}
+
+fn resolve_plain_child(image: &MainImage) -> Option<usize> {
+    let pattern = PLAIN_CHILD_PATTERN.parse::<Pattern>().ok()?;
+    let names = image.find_data(PLAIN_TYPE_NAME);
+
+    let mut verdicts: HashMap<usize, bool> = HashMap::new();
+
+    image.find_all(&pattern).into_iter().find(|&child| {
+        let Some(into_element) = call_target_at(image, child + PLAIN_CHILD_CALL_AT) else {
+            return false;
+        };
+
+        *verdicts.entry(into_element).or_insert_with(|| {
+            image
+                .code(into_element, INTO_ELEMENT_DECODE)
+                .is_some_and(|code| {
+                    names_type(&decode(code, into_element), &names, PLAIN_TYPE_NAME.len())
+                })
+        })
+    })
+}
+
+fn resolve_plain(image: &MainImage, reader: &Reader, search_builder: usize) -> Option<PlainField> {
+    let clone = decode(
+        image.code(search_builder, CLONE_CALL_DECODE)?,
+        search_builder,
+    )
+    .iter()
+    .find_map(slot_call)
+    .and_then(|slot| read_usize(image, slot))?;
+
+    Some(PlainField {
+        new: resolve_plain_new(image, reader.handle_at?, clone)?,
+        child: resolve_plain_child(image)?,
+    })
+}
+
 pub fn resolve(image: &MainImage) -> Option<TextFieldKit> {
     let sites = anchor_sites(image);
 
-    let (builder, field) = resolve_field(image, &sites.field)?;
+    let (builder, calls) = resolve_field(image, &sites.field)?;
     let reader = resolve_reader(image, &sites.reader)?;
 
     let create = resolve_creator(image, reader.type_id)?;
 
+    let search = SearchField {
+        builder,
+        with_id: calls.with_id,
+        flag_at: calls.flag_at,
+        child: calls.child,
+    };
+    let field =
+        resolve_plain(image, &reader, builder).map_or(FieldKind::Search(search), FieldKind::Plain);
+
     Some(TextFieldKit {
         create,
-        builder,
         field,
+        element: calls.element,
         with_placeholder: resolve_with_placeholder(image, create),
         reader,
     })
@@ -650,7 +803,7 @@ pub fn field(
     let mut fields = FIELDS.lock();
 
     let fields = fields.get_or_insert_with(HashMap::new);
-    let name = (plugin.to_owned(), key.to_owned());
+    let name = field_name(plugin, key);
 
     if let Some(known) = fields.get(&name)
         && known.window == window as usize
@@ -680,7 +833,7 @@ pub fn observe(plugin: &str, key: &str, text: String, save: Save) {
 
         match fields
             .as_mut()
-            .and_then(|fields| fields.get_mut(&(plugin.to_owned(), key.to_owned())))
+            .and_then(|fields| fields.get_mut(&field_name(plugin, key)))
         {
             Some(field) if field.seen != text => {
                 field.seen.clone_from(&text);
@@ -715,6 +868,38 @@ pub fn observe(plugin: &str, key: &str, text: String, save: Save) {
     });
 }
 
+fn field_name(plugin: &str, key: &str) -> (String, String) {
+    (plugin.to_owned(), key.to_owned())
+}
+
+pub fn forget(plugin: &str, key: &str) {
+    let name = field_name(plugin, key);
+
+    if let Some(fields) = FIELDS.lock().as_mut() {
+        fields.remove(&name);
+    }
+
+    TYPED
+        .lock()
+        .retain(|typed| typed.plugin != plugin || typed.key != key);
+}
+
+fn forget_saved(
+    fields: &mut HashMap<(String, String), Field>,
+    name: &(String, String),
+    saved: &str,
+) {
+    if fields.get(name).is_some_and(|field| field.seen == saved) {
+        fields.remove(name);
+    }
+}
+
+fn renew_saved(plugin: &str, key: &str, saved: &str) {
+    if let Some(fields) = FIELDS.lock().as_mut() {
+        forget_saved(fields, &field_name(plugin, key), saved);
+    }
+}
+
 pub fn remember(typed: &mut Vec<Typed>, latest: Typed) {
     typed.retain(|known| known.plugin != latest.plugin || known.key != latest.key);
     typed.push(latest);
@@ -737,7 +922,8 @@ fn save_settled(save: Save) {
         let ready = settled(&mut TYPED.lock(), Instant::now());
 
         for typed in ready {
-            save(&typed.plugin, &typed.key, typed.text);
+            save(&typed.plugin, &typed.key, typed.text.clone());
+            renew_saved(&typed.plugin, &typed.key, &typed.text);
         }
     }
 }
@@ -755,8 +941,8 @@ mod tests {
          48 8d 94 24 c0 12 00 00 4c 89 e6 ff 15 f3 a0 c6 0d 48 8d bc 24 c0 12 00 00 48 8d b4 24 \
          00 0a 00 00 ff 15 0d a6 c5 0d";
 
-    const READER_AT: usize = 0x12e2824b;
-    const READER: &str = "48 8d 79 28 41 b5 01 40 b5 01 41 b7 01 b3 01 ff 15 10 69 ac 05 49 89 \
+    const READER_AT: usize = 0x12e2823c;
+    const READER: &str = "48 89 f0 8b b6 98 02 00 00 8b 90 9c 02 00 00 48 8d 79 28 41 b5 01 40 b5 01 41 b7 01 b3 01 ff 15 10 69 ac 05 49 89 \
          c6 48 85 c0 0f 84 f3 1f 00 00 41 b5 01 48 8d bc 24 10 02 00 00 40 b5 01 41 b7 01 b3 01 \
          4c 89 f6 ff 52 18 48 8b 84 24 10 02 00 00 48 b9 32 ac fe d4 22 7f 23 06 48 31 c8 48 8b \
          8c 24 18 02 00 00 48 ba bd f5 2a 7a 32 8b 86 3d 48 31 d1 48 09 c1 0f 85 a7 1f 00 00 41 \
@@ -773,6 +959,20 @@ mod tests {
          bc 24 88 01 00 00 48 89 e6 ff 15 98 82 d2 0d 48 8d bc 24 88 01 00 00 0f 10 07 0f 10 4f \
          10 48 8d 54 24 78 0f 11 4a 18 0f 11 42 08 48 89 1a 4c 89 e6 ff 15 30 52 d3 0d 40 b5 01 \
          48 8d bc 24 88 00 00 00 41 b4 01 ff 15 ac 81 d2 0d c3";
+
+    const PLAIN_NEW: &str =
+        "53 48 89 fb 48 81 c7 98 02 00 00 ff 15 2f 91 e7 05 c7 83 f8 00 00 00 00";
+
+    const PLAIN_CHILD_AT: usize = 0x10fb7753;
+    const PLAIN_CHILD: &str = "41 56 53 48 83 ec 48 48 89 f3 49 89 fe 48 8d 05 d1 e1 f6 06 48 89 \
+         e7 48 89 d6 48 89 c2 ff 15 da 03 94 07";
+
+    const INTO_ELEMENT_AT: usize = 0x12e9bcf0;
+    const INTO_ELEMENT: &str = "53 48 81 ec 70 06 00 00 48 89 fb 48 8d 7c 24 10 ba 10 03 00 00 \
+         ff 15 7d 27 a5 05 c7 84 24 50 06 00 00 00 00 00 00 48 c7 84 24 20 03 00 00 02 00 00 00 0f \
+         57 c0 0f 11 84 24 58 06 00 00 48 c7 04 24 00 00 00 00 c6 84 24 68 06 00 00 00 48 c7 84 24 \
+         a0 05 00 00 02 00 00 00 48 8d 05 69 a8 72 f2 48 89 84 24 40 06 00 00 48 c7 84 24 48 06 00 \
+         00 26 00 00 00 48 89 e6 48 89 df ff 15 e0 ba ca 05";
 
     fn bytes(text: &str) -> Vec<u8> {
         text.split_whitespace()
@@ -819,6 +1019,7 @@ mod tests {
         let reader = pick_reader(&decode(&code, READER_AT), slot_target).unwrap();
         let drop_slot = READER_AT + code.len() + 0x05c64e1d;
 
+        assert_eq!(reader.handle_at, Some(0x298));
         assert_eq!(reader.entities_at, 0x28);
         assert_eq!(reader.lookup, 0x188eeb70 + 0x1000);
         assert_eq!(reader.type_id_at, 0x18);
@@ -832,7 +1033,7 @@ mod tests {
     #[test]
     fn a_reader_without_its_type_check_is_refused() {
         let code = bytes(READER);
-        let cut = 56;
+        let cut = 15 + 56;
 
         assert!(pick_reader(&decode(&code[..cut], READER_AT), slot_target).is_none());
     }
@@ -903,7 +1104,74 @@ mod tests {
     }
 
     #[test]
-    fn the_creator_pattern_parses() {
+    fn the_patterns_parse() {
         assert!(CREATOR_PATTERN.parse::<Pattern>().is_ok());
+        assert!(PLAIN_NEW_PATTERN.parse::<Pattern>().is_ok());
+        assert!(PLAIN_CHILD_PATTERN.parse::<Pattern>().is_ok());
+    }
+
+    #[test]
+    fn the_plain_builder_and_its_child_match_their_patterns() {
+        let new = bytes(PLAIN_NEW);
+        let child = bytes(PLAIN_CHILD);
+
+        let new_pattern = PLAIN_NEW_PATTERN.parse::<Pattern>().unwrap();
+        let child_pattern = PLAIN_CHILD_PATTERN.parse::<Pattern>().unwrap();
+
+        assert_eq!(new_pattern.find_all(&new), [0]);
+        assert_eq!(child_pattern.find_all(&child), [0]);
+        assert_eq!(
+            &new[PLAIN_NEW_OFFSET_AT..PLAIN_NEW_CALL_AT],
+            [0x98, 0x02, 0, 0]
+        );
+        assert!(
+            slot_call(
+                &decode(
+                    &child[PLAIN_CHILD_CALL_AT..],
+                    PLAIN_CHILD_AT + PLAIN_CHILD_CALL_AT
+                )[0]
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn the_text_input_element_is_named_with_its_length() {
+        let code = bytes(INTO_ELEMENT);
+        let name = 0x55c65b9;
+
+        let instructions = decode(&code, INTO_ELEMENT_AT);
+
+        assert!(names_type(&instructions, &[name], PLAIN_TYPE_NAME.len()));
+        assert!(!names_type(
+            &instructions,
+            &[name],
+            PLAIN_TYPE_NAME.len() + 1
+        ));
+        assert!(!names_type(
+            &instructions,
+            &[name + 1],
+            PLAIN_TYPE_NAME.len()
+        ));
+    }
+
+    #[test]
+    fn a_saved_field_is_renewed_unless_typing_went_on() {
+        let field = |seen: &str| Field {
+            handle: Handle::default(),
+            window: 0,
+            seen: seen.into(),
+        };
+        let name = field_name("message-logger", "marker");
+
+        let mut fields = HashMap::from([(name.clone(), field("ab"))]);
+
+        forget_saved(&mut fields, &name, "a");
+
+        assert!(fields.contains_key(&name));
+
+        forget_saved(&mut fields, &name, "ab");
+
+        assert!(!fields.contains_key(&name));
     }
 }

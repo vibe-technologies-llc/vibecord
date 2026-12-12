@@ -2,13 +2,6 @@
 
 ## In-client integration
 
-- [S] **A plain text field for text settings.** The vibecord page's text settings use the
-  settings search box's builder (`.claude/rules/inject.md`, "The text field"), so each field
-  draws a magnifier, and after a save or a switch to the default it still shows what was typed.
-  Find the plain field builder (the `text-input` component, built in the gallery story
-  `0x12a29920` through `0x12b12240` in 2.0.101321) or the search bar's flag that hides the icon,
-  and a setter for the state's text (a clear on save would do). **Done when** the fields draw
-  without the magnifier and empty themselves once their value is saved.
 - [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
   Equicord's AnonymiseFileNames does, drawn with Phoenix's own icon-button functions found from
