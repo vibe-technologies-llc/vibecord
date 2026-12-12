@@ -17,8 +17,16 @@ Something built that was seen misbehaving in the real Phoenix client.
   list's `lea` at +0x29, called from the markup click handler `0x11e988bd`), was hooked as a
   test and is not called by this click either, so the message path decides before any trust
   lookup or keeps its own copy of the list. The dialog is drawn by the modal host `0x112864c4`
-  (the one `lea` of `MASKED_LINK_ALERT_V2_HEADER`); trace back from where that modal is opened
-  to the condition that picks it, hook that, and record it in `inject.md`. **Done when** with the
+  (the one `lea` of `MASKED_LINK_ALERT_V2_HEADER`). Ruled out with gdb on the live client
+  (December 2026): the click does not open it through the modal manager that the pin dialog
+  uses (`open_modal` `0xf58e5cc` → manager getter `0x11cd81eb` → its `+0x650` open,
+  `0xf3c8e76`, which fires for **Unpin Message** but not for this click), nor through any of
+  the dialog's own entry points near the host (`0x11009e40`..`0x1100b64f`, `0x1100bd84`,
+  `0x110d3941`, `0x11137f7d`; `0x1100c09d` is **Go Back**), nor `0x125878b1`/`0x1258a199`. Its
+  render `0x1106c971` is called from `0x12b31189` in the frame, so the view is an overlay the
+  window root draws while some state holds it; find who sets that state (the parent render
+  under `0x12b31189`), trace that to the condition that picks it, hook that, and record it in
+  `inject.md`. With `kernel.yama.ptrace_scope` at 0, `gdb -p` attaches to the running client. **Done when** with the
   plugin and `domain` on the link opens without the dialog, with either off the dialog shows,
   and `link-trust` either moves to the new target or is removed.
 

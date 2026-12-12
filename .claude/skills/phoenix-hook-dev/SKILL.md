@@ -79,6 +79,16 @@ Driving it there:
   and read them from the run log; `RUST_BACKTRACE=1` prints no frames for the stripped binary.
 - Record the PIDs of the KWin and Xwayland you start and stop those PIDs only: `pkill -x
   Xwayland` also kills the desktop's own Xwayland.
+- The client opens its window at 1600x2400 whatever the display, so a menu near the bottom
+  runs off screen: start Xwayland taller (`-geometry 1600x1800`) and
+  `xdotool windowsize <wid> 1600 1800` once it is up.
+- To see which code runs on a click, attach gdb to the client (it needs
+  `kernel.yama.ptrace_scope` at 0, which the user sets with `sudo sysctl`): `gdb -q -batch -p
+  <pid> -x <script>` with `handle all nostop noprint pass`, breakpoints at `base + address`
+  (base from the first `discord-phoenix` line of `/proc/<pid>/maps`), and a Python block that
+  walks `gdb.newest_frame().older()` printing `pc - base`, then `detach`. Make the script
+  detach itself on its breakpoint (trigger it if need be); never kill a gdb that still has
+  breakpoints in the client, nor `pkill -f` a pattern your own shell's command line matches.
 
 ## Guardrails
 
