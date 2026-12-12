@@ -54,8 +54,9 @@ byte for byte, and plugins' request hooks do not see interactions.
 | Modal submit (type 5) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_UPDATE` of the panel named in the modal's `custom_id` |
 
 Seen live (December 2026): Phoenix posts every interaction as JSON (`application/json`, no
-multipart), and the panel's select, toggle buttons, choice select, **Edit values** modal and
-**All plugins** button each redraw the panel in place with "Saved." and land in `config.toml`.
+multipart), and the panel's plugin select opens a plugin's view, whose toggle buttons, choice
+select and **Edit values** modal each redraw it in place with "Saved." and land in
+`config.toml`.
 
 A plugin's slash command shows in Phoenix's picker under vibecord, and a fetched answer lands
 in the reply (seen with `/read-all`, December 2026); a plugin turned on mid-run reaches the
