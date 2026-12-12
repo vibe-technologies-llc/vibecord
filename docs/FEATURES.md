@@ -114,7 +114,11 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   ShowAllMessageButtons, ShowHiddenThings (timeout icons, the invites-paused tooltip, mod view
   and discovery's client-side filters), SpotifyControls, StickerPaste, SuperReactionTweaks,
   UnlockedAvatarZoom, VcDoubleClick, FullUserInChatbox, FavoriteGifSearch, BetterNotesBox,
-  BANger, CtrlEnterSend, YoutubeAdblock (if Phoenix plays YouTube embeds in its own player),
+  BANger, CtrlEnterSend, YoutubeAdblock (Phoenix plays YouTube and TikTok embeds in a web
+  view and injects a script of its own into those pages, the one wrapping
+  `HTMLMediaElement.prototype.play` after `youtube-nocookie\.com$/.test(location.hostname)`, so
+  an ad-blocking script can ride along where Phoenix hands that script over; checkable only by
+  playing an embed in a channel),
   Summaries (Phoenix carries `CONVERSATION_SUMMARY_UPDATE` and a `summaries_open` state) and
   NoDefaultHangStatus (Phoenix has hang statuses; on the wire the automatic one cannot be told
   from one the user picked, so it needs the code that sets it). Split one out into its own
