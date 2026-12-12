@@ -60,7 +60,15 @@ generic prologue is never enough on its own: the settings title prologue matches
 `vibecord-inject`, `iced-x86` and `memchr` are built at `opt-level = 3` even in dev, because these
 scans run over the whole 220 MB `.text` and 170 MB of read-only data before Phoenix's `main`. With
 `memchr` left at the dev default, one `find_data` took 0.7 s and the engine 35 s before `main`; with
-it at 3 a `find_data` takes 5 ms and the whole engine about 3.6 s.
+it at 3 a `find_data` takes 5 ms. `lea_references` indexes the image's RIP-relative `lea`s once,
+on its first call: one `memchr` pass for the `8d` opcode, then the `(target, site)` pairs sorted
+(about a million in 2.0.101321, 16 MB, dropped with the `MainImage` after the hooks install), so
+each later call is a binary search. When every call scanned the whole `.text` byte by byte, the
+engine took 3.4 s of a release build's startup; it now takes about 0.8 s, mostly `find_data`,
+`words_within` and the two `call_references` passes over 3 million `ff 15` sites. To measure it
+without opening a window, run the client under gdb with the shim preloaded and the two
+`VIBECORD_INJECT_*` variables set, break at its ELF entry (the hooks are installed by then), and
+`perf record` that.
 
 ## The settings sidebar entry (`hooks/settings_page.rs`)
 

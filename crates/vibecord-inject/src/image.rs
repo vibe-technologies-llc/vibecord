@@ -1,4 +1,4 @@
-use std::{fs, io, ops::Range, path::PathBuf};
+use std::{fs, io, ops::Range, path::PathBuf, sync::OnceLock};
 
 use crate::scan::{FindResult, Pattern};
 
@@ -63,6 +63,7 @@ pub struct MainImage {
     path: PathBuf,
     executable: Vec<Range<usize>>,
     data: Vec<Range<usize>>,
+    leas_by_target: OnceLock<Vec<(usize, usize)>>,
 }
 
 const LEA_LEN: usize = 7;
@@ -81,15 +82,12 @@ pub fn rip_lea_targets(code: &[u8], base: usize, mut found: impl FnMut(usize, us
         return;
     }
 
-    for at in 0..=code.len() - LEA_LEN {
-        let [rex, opcode, modrm, ..] = code[at..at + 3] else {
+    for at in memchr::memchr_iter(LEA_OPCODE, &code[1..=code.len() - LEA_LEN + 1]) {
+        let [rex, _, modrm, ..] = code[at..at + 3] else {
             continue;
         };
 
-        if opcode != LEA_OPCODE
-            || !is_wide_rex(rex)
-            || modrm & RIP_RELATIVE_MODRM_MASK != RIP_RELATIVE_MODRM
-        {
+        if !is_wide_rex(rex) || modrm & RIP_RELATIVE_MODRM_MASK != RIP_RELATIVE_MODRM {
             continue;
         }
 
@@ -151,6 +149,7 @@ impl MainImage {
             path,
             executable,
             data,
+            leas_by_target: OnceLock::new(),
         })
     }
 
@@ -191,17 +190,38 @@ impl MainImage {
     }
 
     pub fn lea_references(&self, targets: &[usize]) -> Vec<usize> {
-        let mut sites = Vec::new();
+        let leas = self.leas_by_target.get_or_init(|| self.index_leas());
+
+        let mut sites: Vec<usize> = targets
+            .iter()
+            .flat_map(|&target| {
+                let first = leas.partition_point(|&(lea_target, _)| lea_target < target);
+
+                leas[first..]
+                    .iter()
+                    .take_while(move |&&(lea_target, _)| lea_target == target)
+                    .map(|&(_, site)| site)
+            })
+            .collect();
+
+        sites.sort_unstable();
+        sites.dedup();
+
+        sites
+    }
+
+    fn index_leas(&self) -> Vec<(usize, usize)> {
+        let mut leas = Vec::new();
 
         for range in &self.executable {
             rip_lea_targets(Self::region(range), range.start, |site, target| {
-                if targets.contains(&target) {
-                    sites.push(site);
-                }
+                leas.push((target, site));
             });
         }
 
-        sites
+        leas.sort_unstable();
+
+        leas
     }
 
     pub fn call_references(&self, slots: &[usize]) -> Vec<usize> {
