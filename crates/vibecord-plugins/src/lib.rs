@@ -60,6 +60,7 @@ mod pause_invites_forever;
 mod permissions_viewer;
 mod petpet;
 mod platform_spoof;
+mod questify;
 mod raster;
 mod read_all;
 mod relationship_notifier;
@@ -116,7 +117,7 @@ pub use self::{
     nsfw_gate_bypass::NsfwGateBypass, one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp,
     original_images::OriginalImages, override_forum_defaults::OverrideForumDefaults,
     pause_invites_forever::PauseInvitesForever, permissions_viewer::PermissionsViewer,
-    petpet::Petpet, platform_spoof::PlatformSpoof, read_all::ReadAll,
+    petpet::Petpet, platform_spoof::PlatformSpoof, questify::Questify, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, replace_google_search::ReplaceGoogleSearch,
     reverse_image_search::ReverseImageSearch, review_db::ReviewDb, send_timestamps::SendTimestamps,
     server_info::ServerInfo, show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
@@ -131,6 +132,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
     vec![
         Box::new(NoTrack::new(surface)),
         Box::new(HideQuests),
+        Box::new(Questify::default()),
         Box::new(HideClientMods::default()),
         Box::new(SilentTyping),
         Box::new(MessageLogger::new(surface)),

@@ -29,7 +29,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `app` | It mentions `/application-command-index`, `INTERACTION_SUCCESS` and `INTERACTION_MODAL_CREATE`, which the vibecord application relies on (`app.md`); warns otherwise |
 | `upload` | It mentions `upload_url` and `uploaded_filename`, so messages with files are sent as JSON after an upload-URL request; warns that multipart sends would skip plugins otherwise |
 | `images` | It mentions `&height=` and `format=webp`, the resize parameters Original Images removes from media-proxy requests; warns that images may stay resized otherwise |
-| `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields Hide Quests answers; warns that quests may show otherwise |
+| `quests` | It mentions `/quests/@me`, `/quests/get-decisions`, `excluded_quests` and `batch_ttl_seconds`, the routes and response fields Hide Quests answers, and `quest_name`, `rewards_config`, `task_config_v2`, `join_operator` and `claimed_at`, the quest fields Questify filters by; warns that quests may show or go unfiltered otherwise |
 | `profiles` | It mentions `with_mutual_guilds`, `theme_colors`, `profile_effect` and `pronouns`, the profile route's query, the fields No Profile Themes clears and Fake Profile Themes fills, and the one User Messages Pronouns reads; warns that they may stop working otherwise |
 | `spammers` | It mentions `JUMP_REJECTED_SPAM_TITLE`, its likely-spammer warning, so it hides messages by the user flag iLoveSpam clears; warns otherwise |
 | `spoilers` | It mentions the `SPOILER_` file name prefix and the `IS_SPOILER` attachment flag, which Blur NSFW sets on received files; warns otherwise |

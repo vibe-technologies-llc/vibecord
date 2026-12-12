@@ -27,6 +27,15 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## Network layer
 
+- [S] **Questify on the real Quests page.** Built and tested on quest objects shaped after
+  Equicord's types (snake_case on the wire); the field names are in the 2.0.101321 binary (the
+  `quests` doctor probe), but no live `quests/@me` answer has been read. With Questify on and
+  `VIBECORD_LOG=info,vibecord_proxy=debug`, open the Quests home once with nothing hidden, then
+  with `hide_orbs` or a `hidden_terms` entry naming a listed game. **Done when** the hidden quest
+  is gone from the page and the rest stay, no sponsored quest promo shows over the account panel,
+  and a quest that appears later gives one desktop notice; if a field differs from what
+  `questify.rs` reads, fix it and record the real shape in `surface.md`.
+
 - [S] **Anonymise File Names on a real upload.** Phoenix's binary points to the upload-URL flow
   for files (`.claude/rules/surface.md`), and the plugin now renames them in
   `POST channels/*/attachments` and the message send that follows, but no file has been sent

@@ -128,6 +128,11 @@ const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/get-decisions",
     b"excluded_quests",
     b"batch_ttl_seconds",
+    b"quest_name",
+    b"rewards_config",
+    b"task_config_v2",
+    b"join_operator",
+    b"claimed_at",
 ];
 
 fn probe_binary(
@@ -518,14 +523,14 @@ fn probe_binary(
         Finding::new(
             "quests",
             Verdict::Pass,
-            "client fetches quests from the routes and fields Hide Quests answers",
+            "client fetches quests from the routes and fields Hide Quests answers and Questify filters",
         )
     } else {
         Finding::new(
             "quests",
             Verdict::Warn,
             format!(
-                "client no longer mentions {}; quests may come from elsewhere now, and Hide Quests may let them show",
+                "client no longer mentions {}; quests may come from elsewhere now, Hide Quests may let them show and Questify may stop filtering them",
                 missing_quests.join(", ")
             ),
         )
