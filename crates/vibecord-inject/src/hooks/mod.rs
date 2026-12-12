@@ -4,6 +4,7 @@ mod flex_style;
 mod link_trust;
 mod loading_quotes;
 mod message_menu;
+mod open_dm_bubble;
 mod open_link;
 mod page_links;
 mod page_model;
@@ -47,6 +48,8 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(primary_paste::PrimaryPaste),
         Box::new(call_timer::CallTimer),
         Box::new(read_all_button::ReadAllButton),
+        Box::new(open_dm_bubble::OpenPlace),
+        Box::new(open_dm_bubble::RailDmBubble),
         Box::new(silent_typing_button::SilentTypingButton),
         Box::new(platform_icons::PlatformIcons::<0>),
         Box::new(platform_icons::PlatformIcons::<1>),

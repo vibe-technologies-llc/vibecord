@@ -608,6 +608,33 @@ spawns a thread that sends `act read-all read_all` over the control socket. Home
 view, so turning Read All on shows the button only after the rail is rebuilt (a relaunch).
 Seen live: the tile under Home, aligned with it, with the gap the rail leaves between its items.
 
+## The open DM's rail bubble (`hooks/open_dm_bubble.rs`)
+
+The rail (`discord_desktop_guild_rail`) keeps its unread DM bubbles in the `RailModel` as a `Vec`
+of 16-byte entries `{channel u64, count u32, shown u8, state u8}` (item kind 4 in the rail's item
+list indexes it). Its rebuild (`0xc6d4abf` in 2.0.101321) turns the `RailUnreadDms` selector's
+80-byte rows (channel at +24) into that list, keeps an entry that left the list for its shrink
+animation, and asks one check for each: `filter(&store, channel) -> bool` (`0xc6be5fe`, a borrow of
+the store and a set lookup at `+0x3c60`), whose `false` drops the channel, animation and all. The
+check takes no notice of the open channel, so a message in the DM being read put its bubble in the
+rail until Phoenix's ack cleared it again. `rail-dm-bubble` finds the check from the panic
+`Location` of `discord-desktop-guild-rail/src/rail/dms.rs` the rebuild passes to its insert: the
+last `call rel32; test al, al; jz` within 0x80 bytes before that `lea`, taken when the callee has
+the check's shape (prologue, the store borrow, `mov edi, imm32; add rdi, [r14]`, the lookup).
+While Hide Open DM Bubble is on, the detour answers `false` for the private channel open;
+otherwise it calls the original.
+
+The open channel comes from `discord_desktop_shared::open_place::PlaceModel`. Every place change
+goes through one apply function, `(model, &place, cx)` (`0x11f91494`), which hands the 32-byte
+place to its setter for the requested and the shown place. The place is an enum on its first word:
+2 to 4 have no guild, 5 is a guild (+8) and 6 a guild channel (+8, +16), 7 Favorites, 0 and 1 a
+guild page with an optional guild; opening a private channel writes `{4, channel}`. `open-place`
+finds the apply as the direct call, within 0x200 bytes after a `lea` of a `Location` of
+`discord-desktop-shared/src/open_place.rs` (five sites, the `open_*` functions), whose target has
+the apply's prologue (`… mov rbx, rdx; mov r15, rsi; mov r12, rdi; mov ecx, [rsi]; add ecx, -3`).
+The detour keeps the first field of a place without a guild as the open private channel (0 for any
+other place) and calls the original. `rail-dm-bubble` refuses to install unless `open-place` did.
+
 ## The Silent Typing button (`hooks/silent_typing_button.rs`)
 
 The back arrow of a plugin's view is built by the same code (`back_button`): a 24 px icon

@@ -14,6 +14,17 @@ UI checks happen in the user's test server only (never in their DMs).
   and the second launch's `startup summary` line in `~/.config/discord/phoenix/logs/` shows
   `main init` near Phoenix's own (about 0.2 s) instead of the 1.25 s logged before.
 
+- [S] **Hide Open DM Bubble in the real client.** Under the gdb harness on 2.0.101321 both
+  hooks install (`open-place` at the place apply, `rail-dm-bubble` at the rail's DM filter, as
+  `inject.md` describes) and the locators are unit-tested, but no window has been opened with it,
+  and that a DM place is tag 4 with the channel at +8 is read from `open_place.rs`'s
+  open-a-private-channel path, not seen. DMs are off limits for live checks, so the user turns the
+  plugin on (it is off by default) and runs it themselves after a relaunch through vibecord.
+  **Done when** `vibecord hooks` shows `open-place` and `rail-dm-bubble` installed, a message from
+  someone else in the DM or group DM the user has open shows no bubble in the rail, a message in
+  another DM still shows its bubble, and with the plugin off the open DM's bubble pops in and out
+  again.
+
 - [S] **Call Timer in a real call.** The `call-timer` hook installs on 2.0.101321 (`vibecord
   hooks`), and the plugin and hook are tested apart, but no call has been made with it on. With
   Call Timer on, the user joins a voice channel. **Done when** the voice panel reads `Voice
