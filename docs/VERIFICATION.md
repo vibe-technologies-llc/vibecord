@@ -191,26 +191,30 @@ UI checks happen in the user's test server only (never in their DMs).
   locally. **Apps ▸ Edit History** has not been run on a message with logged versions. Have the
   alt edit a message twice (or set `ignore_own_edits` off and edit one), then run it. **Done
   when** it lists the earlier texts with their times.
-- [S] **Vencord parity commands in the real client.** Each is tested through its plugin hook
-  only. In the test channel, with each plugin on: **Apps ▸ Reverse Image Search** on a message
+- [S] **Vencord parity commands in the real client.** Seen answering in the test server
+  (December 2026): `/server-info`, `/jump-to-top` in a server channel (its link scrolls to the
+  first message in place), `/tag-add` with `{{who=you}}` and `/tag` with and without `values`
+  (sent as the user's own message, "hello you" and "hello world"), `/smug` (posts `ಠ_ಠ`),
+  **Apps ▸ User Link** and **Apps ▸ Permissions** on the user's own message (owner: every
+  permission). The rest are tested through their plugin hooks only. In the test channel, with
+  each plugin on: **Apps ▸ Reverse Image Search** on a message
   with an image and on one with an embed; **Apps ▸ View Icons** on a message of someone with a
   banner and a server avatar, and `/server-icons`; `/create-friend-invite`, `/view-friend-invites`
-  and `/revoke-friend-invites` (opening the link from the alt); `/tag-add` with a `{{who=you}}` placeholder, then `/tag`
-  with and without `values` (the tag arrives as the user's own message) and with `ephemeral`; `/track`, `/album` and `/artist` while Spotify plays on
-  the account; `/server-info`; `/pause-invites` then `/resume-invites` in the test server
+  and `/revoke-friend-invites` (opening the link from the alt); `/tag` with `ephemeral`; `/track`, `/album` and `/artist` while Spotify plays on
+  the account; `/pause-invites` then `/resume-invites` in the test server
   (an invite from the alt fails in between); **Apps ▸ Unsuppress Embeds** on a message whose
   link preview was removed; **Apps ▸ Emoji Markdown** on a message with custom emojis and
   reactions; **Apps ▸ Hide Attachments** on a message with an image, a relaunch, and again to
   show it; **Apps ▸ Friends Since** on a friend's message; **Apps ▸ User Reviews** and
   `/server-reviews`; **Apps ▸ Who Reacted** on a message with a unicode and a custom reaction;
-  `/smug` with a message; **Apps ▸ Clone Expressions** on a message with another server's emojis and on one with a sticker;
+  **Apps ▸ Clone Expressions** on a message with another server's emojis and on one with a sticker;
   **Apps ▸ Permissions** on the alt's message in a channel with overwrites and in a thread;
-  **Apps ▸ Mutual Group DMs**, **Apps ▸ Connections** and **Apps ▸ User Link** on the alt's
+  **Apps ▸ Mutual Group DMs**, **Apps ▸ Connections** on the alt's
   message; `/petpet` on the alt (the GIF animates and its transparent corners show the
   channel behind them); `/edit-user` on the alt with a name, then a relaunch (the alt shows under it in
   messages, the member list and its profile); **Apps ▸ AutoMod Context** on an AutoMod alert in the test server's alert channel; `/sessions`, then `/session-name` on one (the startup notice of Better Sessions needs a new
   login on the user's account, an account action to ask the user for);
-  `/jump-to-top` in the test channel and in a DM with the alt (the link scrolls to the first message).
+  `/jump-to-top` in a DM with the alt.
   **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
 
