@@ -8,7 +8,7 @@ use std::{
 use tracing::{info, warn};
 use vibecord_control::Client;
 
-use super::settings_view;
+use super::{message_menu, settings_view};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -80,7 +80,8 @@ fn replacement(url: *const u8, len: usize) -> Option<String> {
 fn page_link(url: *const u8, len: usize) -> bool {
     let bytes = unsafe { std::slice::from_raw_parts(url, len) };
 
-    std::str::from_utf8(bytes).is_ok_and(settings_view::follow)
+    std::str::from_utf8(bytes)
+        .is_ok_and(|url| settings_view::follow(url) || message_menu::follow(url))
 }
 
 extern "C" fn open_detour(

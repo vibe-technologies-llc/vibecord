@@ -11,17 +11,23 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
 };
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 use vibecord_control::{
-    AboutView, MAX_LINE, PluginView, Refusal, Request, Response, Saved, SettingKindView,
+    AboutView, MAX_LINE, MenuEntry, PluginView, Refusal, Request, Response, Saved, SettingKindView,
     SettingView,
 };
-use vibecord_plugin_api::SettingKind;
+use vibecord_plugin_api::{Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
-use crate::{ControlError, PluginState, Shared, StoreError, app::describe};
+use crate::{
+    ControlError, Interaction, PluginState, Shared, StoreError,
+    app::{Origin, describe},
+    exchange::deliver,
+    fetch::Fetcher,
+};
 
 const DIRECTORY_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
+const MENU_TARGET_WINDOW: u8 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ControlSocketError {
@@ -249,6 +255,36 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
                 };
             }
         },
+        Request::MenuEntries { message } => {
+            return Response::Entries {
+                entries: host
+                    .menu_entries(Snowflake(message))
+                    .into_iter()
+                    .map(|(plugin, command)| MenuEntry {
+                        plugin: plugin.to_owned(),
+                        command: command.to_owned(),
+                    })
+                    .collect(),
+            };
+        }
+        Request::RunMessageCommand {
+            plugin,
+            command,
+            guild,
+            channel,
+            message,
+        } => {
+            let target = MenuTarget {
+                guild: guild.map(Snowflake),
+                channel: Snowflake(channel),
+                message: Snowflake(message),
+            };
+
+            return match menu_command(shared, &plugin, &command, target) {
+                Ok(()) => Response::Started,
+                Err(refusal) => Response::Refused { refusal },
+            };
+        }
         Request::About => {
             return Response::About {
                 about: state.about.lock().view(),
@@ -278,6 +314,111 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
             refusal: refusal(error),
         },
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MenuTarget {
+    guild: Option<Snowflake>,
+    channel: Snowflake,
+    message: Snowflake,
+}
+
+fn menu_command(
+    shared: &Arc<Shared>,
+    plugin: &str,
+    command: &str,
+    target: MenuTarget,
+) -> Result<(), Refusal> {
+    let state = shared.plugins.plugin(plugin).map_err(refusal)?;
+
+    if !state.enabled || state.faulted {
+        return Err(Refusal::PluginOff {
+            plugin: plugin.to_owned(),
+        });
+    }
+
+    let Some(declared) = state
+        .meta
+        .message_commands
+        .iter()
+        .find(|declared| declared.name == command)
+    else {
+        return Err(Refusal::UnknownCommand {
+            plugin: plugin.to_owned(),
+            command: command.to_owned(),
+        });
+    };
+
+    tokio::spawn(run_menu_command(
+        Arc::clone(shared),
+        state.meta.id,
+        declared.name,
+        target,
+    ));
+
+    Ok(())
+}
+
+async fn run_menu_command(
+    shared: Arc<Shared>,
+    plugin: &'static str,
+    command: &'static str,
+    target: MenuTarget,
+) {
+    let session = shared.latest_session.lock().clone();
+
+    if session.is_none() {
+        warn!(
+            plugin,
+            command,
+            "a menu entry was clicked before Phoenix sent an API request, so the message is not fetched"
+        );
+    }
+
+    let route = format!(
+        "/channels/{}/messages?around={}&limit={MENU_TARGET_WINDOW}",
+        target.channel, target.message
+    );
+    let fetched = Fetcher::new(Arc::clone(&shared), plugin, session.clone())
+        .run_all(vec![Fetch::discord(http::Method::GET, route)])
+        .await;
+    let found = fetched
+        .first()
+        .and_then(Fetched::response)
+        .filter(|response| response.is_success())
+        .and_then(|response| response.json())
+        .and_then(|page| page.as_array().cloned())
+        .and_then(|messages| {
+            messages
+                .into_iter()
+                .find(|candidate| Snowflake::field(candidate, "id") == Some(target.message))
+        });
+
+    let interaction = Interaction::MessageCommand {
+        origin: Origin {
+            channel_id: target.channel,
+            guild_id: target.guild,
+            nonce: None,
+        },
+        name: command.to_owned(),
+        target: target.message,
+    };
+
+    debug!(
+        plugin,
+        command,
+        found_target = found.is_some(),
+        "running a menu entry"
+    );
+
+    let answer = shared.app.respond(
+        &interaction,
+        found.as_ref(),
+        &shared.plugins,
+        Timestamp::now(),
+    );
+
+    deliver(shared, answer, session).await;
 }
 
 fn saved_view(saved: Result<(), StoreError>) -> Saved {

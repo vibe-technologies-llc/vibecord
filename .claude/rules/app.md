@@ -31,7 +31,8 @@ Phoenix fetches `GET /users/@me/application-command-index` when the composer ope
 picker (observed live, December 2026). The exchange buffers that response and appends the
 application and its commands: `/vibecord` with a `plugin` choice per plugin, one type-3
 command per `MessageCommand` of each running plugin, which show under **Apps ▸** in the message
-context menu, and one type-1 command per `ChatCommand` of each running plugin, its options mapped
+context menu (those a plugin names in `menu_commands` also show at the top level of the menu,
+drawn by the `message-menu` hook and run over the control socket, `control.md`), and one type-1 command per `ChatCommand` of each running plugin, its options mapped
 to string (3), integer (4), boolean (5) and user (6) options, a `Choice` becoming a string option with
 choices. Upstream's `version` is kept.
 

@@ -34,6 +34,16 @@ pub enum Request {
         plugin: String,
         action: String,
     },
+    MenuEntries {
+        message: u64,
+    },
+    RunMessageCommand {
+        plugin: String,
+        command: String,
+        guild: Option<u64>,
+        channel: u64,
+        message: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -45,7 +55,15 @@ pub enum Response {
     About { about: AboutView },
     Injected { about: AboutView, saved: Saved },
     Answer { answer: Value },
+    Entries { entries: Vec<MenuEntry> },
+    Started,
     Refused { refusal: Refusal },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MenuEntry {
+    pub plugin: String,
+    pub command: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -82,6 +100,13 @@ pub enum Refusal {
     },
     RequestTooLong {
         limit: usize,
+    },
+    UnknownCommand {
+        plugin: String,
+        command: String,
+    },
+    PluginOff {
+        plugin: String,
     },
 }
 

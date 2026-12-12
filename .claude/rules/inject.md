@@ -36,7 +36,8 @@ skips it with a warning.
   tracking from faulting. `InlineHook::install` patches the target (5-byte rel jump when the detour is near, 14-byte
   indirect when far) and restores it on drop. `InlineHook::redirect_call` instead repoints one
   `call qword ptr [rip+disp32]` at a pointer slot allocated within ±2 GB, for hooking a single
-  call site without touching the shared callee.
+  call site without touching the shared callee, and `InlineHook::redirect_direct_call` repoints
+a `call rel32` at a stub within ±2 GB that jumps on to the detour.
 - `registry.rs`: runs every `Hook` with panic isolation and records a `HookReport`.
 - `status.rs`: the JSON report the launcher clears before launch and the client writes; `doctor`/`hooks` read it.
 
@@ -794,6 +795,37 @@ a copy of the arguments whose bytes point at the static SVG, so Phoenix's own re
 as a mask tinted like any icon; every other path goes through untouched. The SVG is white on
 transparent with `mask` cut-outs, which Phoenix's renderer honours. `serving()` says whether it
 installed, so a caller falls back to one of Phoenix's icons otherwise.
+
+## The message menu's own entries (`hooks/message_menu.rs`)
+
+Phoenix builds the chat's message menu (2.0.101321: one function, its telemetry name
+`MessageContextMenu`) as a list of sections, each a `Vec` of 0x210-byte items, pushed with one
+direct `push(&sections, &section)` call. The kind-based items (Edit, Reply, Copy Text, Delete,
+...) come from a loop; **Search with Google** (only with a selection) is built by hand: an item
+allocated with Phoenix's allocator `alloc(align 8, 0x210)`, the selection turned into a Google
+URL `String` by `search_url(out, text, len)`, the label translated, then
+`search_item(out, window, &label, &url)`, `set_id(out, item, id, len)` and an icon. The menu is
+rebuilt on every frame it is open, and another function that builds a similar menu from
+`COPY_MESSAGE_LINK` is not the one shown.
+
+`message-menu` decodes around the lea of `SEARCH_WITH_GOOGLE` and requires that shape: before
+it, the allocator call (its `esi` the item size), the URL builder slot call, the `rdi` stack
+slot holding the message, and the prologue's `mov r,[rsp+M]; mov rax,[r+id]; ...;
+mov rax,[r+channel]` that gives the message and channel id fields; after it, the translate,
+item and id slot calls (the `rsi` read between the first two is the window), the push with its
+`lea rdi,[rsp+V]`, and the next push into the same `V`, which is the unconditional push of the
+developer section (**Copy Message ID**). That one site is redirected
+(`redirect_direct_call`) through a naked stub passing the caller's frame. The detour reads the
+ids, asks the plugins `menu_entries` over the control socket (150 ms timeout, kept per message
+for one second since the menu redraws every frame), builds each entry as a Search with Google
+item whose URL carries the marker `vibecord-menu-<n>`, pushes them as one section and then the
+original section, so they sit between **Delete Message** and **Copy Message ID**. Labels go
+through translate with an FNV-hashed `VIBECORD_MENU_<PLUGIN>_<COMMAND>` key, which misses the
+catalog and draws the command's name. A click opens the marked URL; `open-link` hands it to
+`message_menu::follow`, which refuses the link and sends `run_message_command` from its own
+thread. Seen live (December 2026, test server): a kept deletion's menu showed **Edit History**
+and **Remove From Log** in their own section, a message the logger holds nothing for showed
+none, and **Edit History** answered in the channel. The entries have no icons yet.
 
 ## What a real hook attaches to
 

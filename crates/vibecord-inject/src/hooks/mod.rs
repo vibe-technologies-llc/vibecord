@@ -3,6 +3,7 @@ mod download_trust;
 mod flex_style;
 mod link_trust;
 mod loading_quotes;
+mod message_menu;
 mod open_link;
 mod page_links;
 mod page_model;
@@ -35,6 +36,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(settings_icon::SettingsIcon),
         Box::new(settings_page::SettingsSearch),
         Box::new(open_link::OpenLink),
+        Box::new(message_menu::MessageMenu),
         Box::new(page_links::PageLinks),
         Box::new(link_trust::LinkTrust),
         Box::new(download_trust::DownloadTrust),

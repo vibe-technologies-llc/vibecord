@@ -32,14 +32,11 @@
   (`GIF_PICKER_RESULT_TYPE_TRENDING_GIFS`, `FAVORITE_GIF_CATEGORIES_*`) and the state the picker
   starts with. A `keep_open` setting keeps the picker open after a GIF is sent. **Done when** the
   GIF picker opens straight on the favourites and `vibecord hooks` shows the hook on.
-- [M] **Top-level entries in the message context menu.** Plugins' message commands reach Phoenix
-  only under **Apps ▸** today. The user asked again (2026-12-12, with a screenshot of the menu
-  of an edited message) for Message Logger's entries, removing an edit history or a kept
-  deletion, to sit with **Delete Message** in the menu itself. Put them at the top level of the message menu (anchor
-  `discord-desktop-chat/src/chat/context_menu.rs`) the way the settings row was added: borrow an
-  existing item or provider rather than extend an enum, and prefer string anchors over byte
-  patterns. **Done when** each running plugin's message commands appear at the top level of the
-  menu and run, and `vibecord hooks` shows the hook on.
+- [S] **Icons for the message menu's own entries.** The `message-menu` hook draws plugins'
+  entries (Message Logger's **Edit History**, **Remove From Log**) without icons. Give each an
+  icon through the item icon setter the Search with Google item calls after its id (a pencil
+  and a bin, found from the icons the Edit Message and Delete Message items use). **Done when**
+  the entries show icons beside their labels in the live menu.
 - [M] **Skip the pin confirmation.** After Vencord's BypassPinPrompt, as a plugin of its own
   like Always Trust (`link-trust`). Traced live in the test server (December 2026, with
   pass-through detours): **Pin Message** in the message menu calls the dialog handler

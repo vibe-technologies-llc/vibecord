@@ -452,6 +452,59 @@ async fn questions_reach_the_plugin_they_name() {
 }
 
 #[tokio::test]
+async fn menu_entries_come_only_from_running_plugins_and_bad_runs_are_refused() {
+    let socket = Socket::new("menu");
+
+    start(&socket.path, RecordingStore::default()).await;
+
+    let client = client(&socket.path).await;
+    let run = |plugin: &str, command: &str| Request::RunMessageCommand {
+        plugin: plugin.to_owned(),
+        command: command.to_owned(),
+        guild: None,
+        channel: 5,
+        message: 9,
+    };
+
+    let (client, entries) = send(client, Request::MenuEntries { message: 9 }).await;
+    let (client, off) = send(client, run("message-logger", "Edit History")).await;
+    let (client, undeclared) = send(client, run("silent-typing", "Edit History")).await;
+    let (_, unknown) = send(client, run("nope", "Edit History")).await;
+
+    assert_eq!(
+        entries,
+        Response::Entries {
+            entries: Vec::new()
+        }
+    );
+    assert_eq!(
+        off,
+        Response::Refused {
+            refusal: Refusal::PluginOff {
+                plugin: "message-logger".to_owned()
+            }
+        }
+    );
+    assert_eq!(
+        undeclared,
+        Response::Refused {
+            refusal: Refusal::UnknownCommand {
+                plugin: "silent-typing".to_owned(),
+                command: "Edit History".to_owned()
+            }
+        }
+    );
+    assert_eq!(
+        unknown,
+        Response::Refused {
+            refusal: Refusal::UnknownPlugin {
+                plugin: "nope".to_owned()
+            }
+        }
+    );
+}
+
+#[tokio::test]
 async fn replaces_a_stale_socket_but_not_a_file() {
     let socket = Socket::new("stale");
 

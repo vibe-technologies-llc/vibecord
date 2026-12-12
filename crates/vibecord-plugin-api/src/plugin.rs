@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::{
     ChatCommand, ChatInvocation, CommandReply, Dispatch, Effect, Fetch, Fetched, GatewayCommand,
     Invocation, MessageCommand, MessageInvocation, Opcode, RequestHead, RestRequest, RestResponse,
-    Session, SettingSpec, SyntheticResponse, Timestamp, settings::PluginSettings,
+    Session, SettingSpec, Snowflake, SyntheticResponse, Timestamp, settings::PluginSettings,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -147,6 +147,10 @@ pub trait Plugin: Send + 'static {
         _invocation: &ChatInvocation<'_>,
     ) -> CommandReply {
         CommandReply::default()
+    }
+
+    fn menu_commands(&self, _message: Snowflake) -> Vec<&'static str> {
+        Vec::new()
     }
 
     fn on_fetched(

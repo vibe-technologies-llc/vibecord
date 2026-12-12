@@ -30,12 +30,29 @@ use vibecord_plugin_api::{
 
 use crate::{
     App, GatewayPlan, Interaction, PassthroughReason, ProxyError, Shared,
+    app::Answer,
     fetch::{DiscordSession, Fetcher, MAX_FETCHES_PER_ROUND, session_headers},
     gateway,
     host::RequestStep,
 };
 
 type ProxyBody = BoxBody<Bytes, hyper::Error>;
+
+pub(crate) async fn deliver(shared: Arc<Shared>, answer: Answer, session: Option<DiscordSession>) {
+    sleep(REPLY_DELAY).await;
+    shared.app.publish(answer.events);
+
+    let mut pending = answer.pending;
+
+    while let Some(mut waiting) = pending {
+        let fetcher = Fetcher::new(Arc::clone(&shared), waiting.plugin(), session.clone());
+        let fetched = fetcher.run_all(waiting.take_fetches()).await;
+        let next = shared.app.resume(waiting, fetched, &shared.plugins);
+
+        shared.app.publish(next.events);
+        pending = next.pending;
+    }
+}
 
 const BODY_LIMIT: usize = 16 * 1024 * 1024;
 const JSON: &str = "application/json";
@@ -319,24 +336,12 @@ impl Connection {
             &self.shared.plugins,
             Timestamp::now(),
         );
-        let shared = Arc::clone(&self.shared);
-        let session = DiscordSession::from_request(head, headers);
 
-        tokio::spawn(async move {
-            sleep(REPLY_DELAY).await;
-            shared.app.publish(answer.events);
-
-            let mut pending = answer.pending;
-
-            while let Some(mut waiting) = pending {
-                let fetcher = Fetcher::new(Arc::clone(&shared), waiting.plugin(), session.clone());
-                let fetched = fetcher.run_all(waiting.take_fetches()).await;
-                let next = shared.app.resume(waiting, fetched, &shared.plugins);
-
-                shared.app.publish(next.events);
-                pending = next.pending;
-            }
-        });
+        tokio::spawn(deliver(
+            Arc::clone(&self.shared),
+            answer,
+            DiscordSession::from_request(head, headers),
+        ));
 
         status_only(StatusCode::NO_CONTENT)
     }

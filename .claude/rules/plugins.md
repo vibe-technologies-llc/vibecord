@@ -58,6 +58,10 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   (`app.md`). `on_message_command` gets a `MessageInvocation` with the target message as
   Discord has it (`None` once deleted) and returns a `CommandReply`: ephemeral markdown, plus
   dispatches to push to the client (Message Logger's **Remove From Log** sends `MESSAGE_DELETE`).
+  `Plugin::menu_commands(message)` names the declared commands that also belong at the top
+  level of that message's menu (Message Logger: only for a message it has an edit or deletion
+  of); the host drops any name the plugin does not declare, and the in-client `message-menu`
+  hook draws them (`inject.md`). It runs on every frame the menu is open, so keep it a lookup.
 - **Slash commands:** `PluginMeta::chat_commands` lists `ChatCommand`s with their `ChatOption`s
   (`Text`, `Integer`, `Bool`, `Choice`, `User`, Discord's user picker); names follow Discord's rules (lowercase, digits, `-`,
   `_`, at most 32) and must not collide with each other or `vibecord`, which a `lib.rs` test

@@ -7,7 +7,9 @@ use std::{
 
 use serde_json::Value;
 
-use crate::protocol::{AboutView, MAX_LINE, PluginView, Request, Response, SOCKET_ENV, Saved};
+use crate::protocol::{
+    AboutView, MAX_LINE, MenuEntry, PluginView, Request, Response, SOCKET_ENV, Saved,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -169,6 +171,26 @@ impl Client {
         }
     }
 
+    pub fn menu_entries(&mut self, message: u64) -> Result<Vec<MenuEntry>, ClientError> {
+        match self.send(&Request::MenuEntries { message })? {
+            Response::Entries { entries } => Ok(entries),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "menu_entries",
+                response: other.name(),
+            }),
+        }
+    }
+
+    pub fn run_message_command(&mut self, request: Request) -> Result<(), ClientError> {
+        match self.send(&request)? {
+            Response::Started => Ok(()),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "run_message_command",
+                response: other.name(),
+            }),
+        }
+    }
+
     pub fn set_inject(&mut self, enabled: bool) -> Result<(AboutView, Saved), ClientError> {
         match self.send(&Request::SetInject { enabled })? {
             Response::Injected { about, saved } => Ok((about, saved)),
@@ -189,6 +211,8 @@ impl Response {
             Self::About { .. } => "about",
             Self::Injected { .. } => "injected",
             Self::Answer { .. } => "answer",
+            Self::Entries { .. } => "entries",
+            Self::Started => "started",
             Self::Refused { .. } => "refused",
         }
     }

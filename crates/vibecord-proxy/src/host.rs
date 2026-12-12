@@ -18,7 +18,7 @@ use vibecord_plugin_api::{
     ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched, GatewayCommand,
     HookContext, Invocation, MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta,
     PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow, Session,
-    SettingValue, SettingsError, SyntheticResponse,
+    SettingValue, SettingsError, Snowflake, SyntheticResponse,
 };
 
 #[derive(Debug, PartialEq)]
@@ -335,6 +335,29 @@ impl PluginHost {
                     .message_commands
                     .iter()
                     .map(move |command| (slot.meta, command))
+            })
+            .collect()
+    }
+
+    pub fn menu_entries(&self, message: Snowflake) -> Vec<(&'static str, &'static str)> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.is_active())
+            .flat_map(|slot| {
+                let offered = slot.call("menu_commands", Vec::new(), |plugin| {
+                    plugin.menu_commands(message)
+                });
+
+                offered
+                    .into_iter()
+                    .filter(|command| {
+                        slot.meta
+                            .message_commands
+                            .iter()
+                            .any(|declared| declared.name == *command)
+                    })
+                    .map(|command| (slot.meta.id, command))
+                    .collect::<Vec<_>>()
             })
             .collect()
     }

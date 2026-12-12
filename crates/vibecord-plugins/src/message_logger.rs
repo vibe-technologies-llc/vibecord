@@ -770,15 +770,25 @@ impl MessageLogger {
         )
     }
 
+    fn changes_of(&self, id: Snowflake) -> Changes {
+        let remembered = self.messages.get(&id);
+        let logged = self.log.iter().find(|logged| logged.id == id);
+
+        Changes {
+            deleted: remembered.is_some_and(|remembered| remembered.deleted_at.is_some())
+                || logged.is_some_and(|logged| logged.deleted_at.is_some()),
+            edited: remembered.is_some_and(|remembered| !remembered.history.is_empty())
+                || logged.is_some_and(|logged| !logged.versions.is_empty()),
+        }
+    }
+
     fn remove_from_log(&mut self, invocation: &MessageInvocation<'_>) -> CommandReply {
         let id = invocation.message_id;
 
-        let remembered = self.messages.get(&id);
-        let logged = self.log.iter().find(|logged| logged.id == id);
-        let is_deleted = remembered.is_some_and(|remembered| remembered.deleted_at.is_some())
-            || logged.is_some_and(|logged| logged.deleted_at.is_some());
-        let is_edited = remembered.is_some_and(|remembered| !remembered.history.is_empty())
-            || logged.is_some_and(|logged| !logged.versions.is_empty());
+        let Changes {
+            deleted: is_deleted,
+            edited: is_edited,
+        } = self.changes_of(id);
 
         if !is_deleted && !is_edited {
             return CommandReply::text(
@@ -998,6 +1008,12 @@ impl PageWindow {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Changes {
+    deleted: bool,
+    edited: bool,
+}
+
 fn without_subtext_mark(text: &str) -> String {
     text.trim()
         .strip_prefix(SUBTEXT_MARK.trim_end())
@@ -1199,6 +1215,19 @@ impl Plugin for MessageLogger {
         page.sort_by_key(|message| {
             std::cmp::Reverse(Snowflake::field(message, "id").unwrap_or(Snowflake(0)))
         });
+    }
+
+    fn menu_commands(&self, message: Snowflake) -> Vec<&'static str> {
+        let changes = self.changes_of(message);
+
+        let mut commands = Vec::new();
+
+        if changes.edited || changes.deleted {
+            commands.push(EDIT_HISTORY);
+            commands.push(REMOVE_FROM_LOG);
+        }
+
+        commands
     }
 
     fn on_message_command(
@@ -1602,6 +1631,29 @@ mod tests {
                 .content
                 .starts_with("Message Logger has not seen")
         );
+    }
+
+    #[test]
+    fn the_menu_offers_its_entries_only_for_logged_messages() {
+        let session = Session::default();
+        let mut plugin = logger();
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
+        plugin.on_dispatch(context(&session), &mut created("2", "9", "untouched"));
+        plugin.on_dispatch(context(&session), &mut edit("1", "second"));
+        plugin.on_dispatch(context(&session), &mut created("3", "9", "gone"));
+        plugin.on_dispatch(context(&session), &mut delete("3"));
+
+        assert_eq!(
+            plugin.menu_commands(Snowflake(1)),
+            [EDIT_HISTORY, REMOVE_FROM_LOG]
+        );
+        assert_eq!(
+            plugin.menu_commands(Snowflake(3)),
+            [EDIT_HISTORY, REMOVE_FROM_LOG]
+        );
+        assert!(plugin.menu_commands(Snowflake(2)).is_empty());
+        assert!(plugin.menu_commands(Snowflake(404)).is_empty());
     }
 
     #[test]

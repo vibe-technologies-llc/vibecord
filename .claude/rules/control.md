@@ -17,8 +17,9 @@ permissions keep other users out.
 One JSON object per line each way, one response per request, requests answered in order on a
 connection that stays open. `Request` is tagged by `op`: `list`, `set_enabled { plugin,
 enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
-`set_inject { enabled }`, `query { plugin, question }`, `act { plugin, action }`. `Response` is tagged by
-`result`:
+`set_inject { enabled }`, `query { plugin, question }`, `act { plugin, action }`,
+`menu_entries { message }`, `run_message_command { plugin, command, guild, channel, message }`.
+`Response` is tagged by `result`:
 
 - `plugins { plugins }` answers `list`: every plugin in `builtin()` order as a `PluginView` (id,
   name, description, `enabled`, `required`, `faulted`, and each setting's key, description, `kind` and current
@@ -40,9 +41,15 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   code reads plugin state this way (Call Timer's `call`). It also answers `act` with the
   plugin's `on_action` (`PluginHost::act`), which may queue effects such as background fetches
   (Read All's `read_all`, from the rail button); `null` the same way.
+- `entries { entries }` answers `menu_entries` with the `MenuEntry { plugin, command }`s the
+  running plugins offer for that message at the top level of its menu
+  (`PluginHost::menu_entries`), in plugin order.
+- `started` answers `run_message_command` once the command is checked and its run spawned.
 - `refused { refusal }`: `unknown_plugin`, `required_plugin { plugin }` (turning off a
   plugin that is always on), `invalid_value { plugin, key, detail }` (the
-  `SettingsError` text), `malformed_request`, `request_too_long` (lines are capped at `MAX_LINE`,
+  `SettingsError` text), `plugin_off { plugin }` and `unknown_command { plugin, command }`
+  (running a command of a plugin that is off or faulted, or one it does not declare),
+  `malformed_request`, `request_too_long` (lines are capped at `MAX_LINE`,
   64 KiB, and the connection closes after an over-long one).
 
 The wire types are the contract between two binaries built from the same tree (the CLI and the
@@ -59,6 +66,14 @@ a crashed run (but refuses to delete anything that is not a socket), binds, and 
 validated, `configure`d and saved to `config.toml` through the one `SettingsStore`;
 `open_link` onto `PluginHost::open_link`, `query` onto `PluginHost::query` and `act` onto `PluginHost::act`.
 
+`run_message_command` runs a message command the way **Apps ▸** does, without an interaction
+from the client: it fetches the target with `GET channels/<channel>/messages?around=<id>&limit=3`
+using the latest session's headers (`Shared::latest_session`; with none it warns and stops),
+builds an `Interaction::MessageCommand` with no nonce, hands it to `App::respond` and delivers the
+answer through the exchange's `deliver`, so fetches and later rounds behave as for an
+interaction. Seen live (December 2026): Message Logger's **Edit History** run this way showed
+"<user> used Edit History" and the ephemeral answer in the channel, with `guild` left empty.
+
 `tests/control.rs` drives a real proxy through `Client`: listing, changes and their saves,
-refusals, a failing store, `about` and the in-client switch, link rewriting, a malformed line, the socket's mode, and
-stale-socket replacement.
+refusals, a failing store, `about` and the in-client switch, link rewriting, menu entries and
+refused menu runs, a malformed line, the socket's mode, and stale-socket replacement.
