@@ -639,6 +639,38 @@ impl PluginHost {
         link
     }
 
+    pub fn act(&self, id: &str, action: &str) -> Result<Value, ControlError> {
+        let slot = self.slot(id)?;
+
+        if !slot.is_active() {
+            return Ok(Value::Null);
+        }
+
+        let session = self.session.read().clone();
+
+        let answer = slot.call("on_action", None, |plugin| {
+            plugin.on_action(HookContext::new(&session), action)
+        });
+
+        Ok(answer.unwrap_or(Value::Null))
+    }
+
+    pub fn query(&self, id: &str, question: &str) -> Result<Value, ControlError> {
+        let slot = self.slot(id)?;
+
+        if !slot.is_active() {
+            return Ok(Value::Null);
+        }
+
+        let session = self.session.read();
+
+        let answer = slot.call("on_query", None, |plugin| {
+            plugin.on_query(HookContext::new(&session), question)
+        });
+
+        Ok(answer.unwrap_or(Value::Null))
+    }
+
     pub fn request_headers(&self, head: &RequestHead, headers: &mut HeaderMap) {
         let session = self.session.read();
         let context = HookContext::new(&session);

@@ -1,0 +1,456 @@
+use std::{
+    cell::RefCell,
+    ffi::c_void,
+    panic::catch_unwind,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use parking_lot::Mutex;
+use serde_json::Value;
+use tracing::warn;
+use vibecord_control::Client;
+
+use crate::{
+    hook::{HookError, InlineHook},
+    image::{Located, MainImage},
+    registry::Hook,
+    scan::Pattern,
+};
+
+const VOICE_CONNECTED: &[u8] = b"CONNECTION_STATUS_VOICE_CONNECTED";
+const VIDEO_CONNECTED: &[u8] = b"CONNECTION_STATUS_VIDEO_CONNECTED";
+const STATUS_LOOKUP: &str = "48 8d 0d ? ? ? ? 4c 8b 3c c1 48 89 d7 ff 15 ? ? ? ? 49 89 c4 48 89 \
+     04 24 4c 89 ff 4c 89 f6 ff 15 ? ? ? ? 49 89 d0 49 83 c4 10 4c 89 e7 4c 89 fe 4c 89 f2 48 89 \
+     c1 ff 15";
+const LOOKUP_CALL_AT: usize = 0x3a;
+const SLOT_DISPLACEMENT_AT: usize = 2;
+const CALL_LEN: usize = 6;
+const MOST_STATUSES: usize = 16;
+const WORD: usize = size_of::<usize>();
+const CALL_TIMER: &str = "call-timer";
+const CALL_QUESTION: &str = "call";
+const FRESH_FOR: Duration = Duration::from_secs(1);
+const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
+const REFRESH_THREAD: &str = "vibecord-call-timer";
+const SEPARATOR: &str = " · ";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatusLookup {
+    call: usize,
+    lookup: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Call {
+    started_at: i64,
+    seconds: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Text {
+    ptr: *const u8,
+    len: usize,
+}
+
+type LookupFn = extern "C-unwind" fn(*const c_void, *const u8, usize, u64, u64) -> Text;
+
+struct Known {
+    call: Option<Call>,
+    fetched: Instant,
+}
+
+static STATUS: OnceLock<StatusLookup> = OnceLock::new();
+static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static LABEL: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn read_word(image: &MainImage, address: usize) -> Option<usize> {
+    let bytes = image.readable(address, WORD)?;
+
+    Some(usize::from_le_bytes(bytes.try_into().ok()?))
+}
+
+fn table_entries(image: &MainImage, key: &[u8]) -> Vec<usize> {
+    image
+        .find_data(key)
+        .into_iter()
+        .flat_map(|text| image.words_within(text..text + 1))
+        .collect()
+}
+
+fn called_through_slot(image: &MainImage, call: usize) -> Option<usize> {
+    let displacement = image.code(call + SLOT_DISPLACEMENT_AT, 4)?;
+    let displacement = i32::from_le_bytes(displacement.try_into().ok()?);
+    let slot = (call + CALL_LEN).wrapping_add_signed(displacement as isize);
+
+    read_word(image, slot)
+}
+
+pub fn resolve(image: &MainImage) -> Option<StatusLookup> {
+    let shape = STATUS_LOOKUP.parse::<Pattern>().ok()?;
+
+    let bases: Vec<usize> = table_entries(image, VOICE_CONNECTED)
+        .into_iter()
+        .flat_map(|entry| {
+            (0..MOST_STATUSES).filter_map(move |index| entry.checked_sub(index * WORD))
+        })
+        .collect();
+
+    let mut calls: Vec<usize> = image
+        .lea_references(&bases)
+        .into_iter()
+        .filter(|&site| {
+            image
+                .code(site, shape.len())
+                .is_some_and(|code| shape.find_all(code) == [0])
+        })
+        .map(|site| site + LOOKUP_CALL_AT)
+        .collect();
+
+    calls.sort_unstable();
+    calls.dedup();
+
+    let [call] = calls[..] else {
+        return None;
+    };
+
+    Some(StatusLookup {
+        call,
+        lookup: called_through_slot(image, call)?,
+    })
+}
+
+pub fn elapsed_label(elapsed: Duration, seconds: bool) -> String {
+    let total = elapsed.as_secs();
+    let (hours, minutes, secs) = (total / 3600, total / 60 % 60, total % 60);
+
+    match (seconds, hours) {
+        (true, 0) => format!("{minutes}:{secs:02}"),
+        (true, _) => format!("{hours}:{minutes:02}:{secs:02}"),
+        (false, 0) => format!("{minutes} min"),
+        (false, _) => format!("{hours} h {minutes:02} min"),
+    }
+}
+
+pub fn timed_label(status: &str, call: Call, now_millis: i64) -> String {
+    let elapsed = Duration::from_millis(now_millis.saturating_sub(call.started_at).max(0) as u64);
+
+    format!(
+        "{status}{SEPARATOR}{}",
+        elapsed_label(elapsed, call.seconds)
+    )
+}
+
+pub fn read_call(answer: &Value) -> Option<Call> {
+    Some(Call {
+        started_at: answer.get("started_at")?.as_i64()?,
+        seconds: answer
+            .get("seconds")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    })
+}
+
+fn refresh() {
+    let call = match Client::from_env(CONTROL_TIMEOUT)
+        .and_then(|mut client| client.query(CALL_TIMER, CALL_QUESTION))
+    {
+        Ok(answer) => read_call(&answer),
+        Err(error) => {
+            warn!(%error, "asking the call timer when the call started failed");
+            KNOWN.lock().as_ref().and_then(|known| known.call)
+        }
+    };
+
+    *KNOWN.lock() = Some(Known {
+        call,
+        fetched: Instant::now(),
+    });
+}
+
+fn refresh_in_background() {
+    if REFRESHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    let spawned = thread::Builder::new()
+        .name(REFRESH_THREAD.into())
+        .spawn(|| {
+            refresh();
+            REFRESHING.store(false, Ordering::Release);
+        });
+
+    if let Err(error) = spawned {
+        warn!(%error, "starting the call timer refresh failed");
+        REFRESHING.store(false, Ordering::Release);
+    }
+}
+
+fn current_call() -> Option<Call> {
+    let known = KNOWN.lock();
+
+    if known
+        .as_ref()
+        .is_none_or(|known| known.fetched.elapsed() >= FRESH_FOR)
+    {
+        refresh_in_background();
+    }
+
+    known.as_ref().and_then(|known| known.call)
+}
+
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
+}
+
+fn is_connected_key(key: *const u8, len: usize) -> bool {
+    if key.is_null() || len != VOICE_CONNECTED.len() {
+        return false;
+    }
+
+    let key = unsafe { std::slice::from_raw_parts(key, len) };
+
+    key == VOICE_CONNECTED || key == VIDEO_CONNECTED
+}
+
+fn substitute(key: *const u8, key_len: usize, text: Text) -> Option<Text> {
+    if text.ptr.is_null() || !is_connected_key(key, key_len) {
+        return None;
+    }
+
+    let call = current_call()?;
+
+    let status = unsafe { std::slice::from_raw_parts(text.ptr, text.len) };
+    let status = std::str::from_utf8(status).ok()?;
+
+    let label = timed_label(status, call, now_millis());
+
+    LABEL.with_borrow_mut(|kept| {
+        *kept = label;
+
+        Some(Text {
+            ptr: kept.as_ptr(),
+            len: kept.len(),
+        })
+    })
+}
+
+extern "C-unwind" fn lookup_detour(
+    catalog: *const c_void,
+    key: *const u8,
+    key_len: usize,
+    hash_low: u64,
+    hash_high: u64,
+) -> Text {
+    let lookup = STATUS.get().map_or(0, |status| status.lookup);
+    let original = unsafe { std::mem::transmute::<usize, LookupFn>(lookup) };
+
+    let text = original(catalog, key, key_len, hash_low, hash_high);
+
+    catch_unwind(|| substitute(key, key_len, text))
+        .ok()
+        .flatten()
+        .unwrap_or(text)
+}
+
+pub struct CallTimer;
+
+impl Hook for CallTimer {
+    fn id(&self) -> &'static str {
+        "call-timer"
+    }
+
+    fn summary(&self) -> &'static str {
+        "adds how long the call has lasted to Voice Connected in the voice panel (Call Timer)"
+    }
+
+    fn locate(&self, image: &MainImage) -> Located {
+        match resolve(image) {
+            Some(status) => {
+                let _ = STATUS.set(status);
+
+                Located::At(status.call)
+            }
+            None => Located::NotFound,
+        }
+    }
+
+    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+        if STATUS.get().is_none_or(|status| status.lookup == 0) {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        }
+
+        let installed = unsafe { InlineHook::redirect_call(target, lookup_detour as *const u8) }?;
+
+        refresh_in_background();
+
+        Ok(installed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use serde_json::json;
+
+    use super::*;
+
+    const CODE_LEN: usize = 0x800;
+    const LEA_AT: usize = 0x200;
+    const KEY_AT: usize = 0x10;
+    const TABLE_AT: usize = 0x100;
+    const SLOT_AT: usize = 0x180;
+    const LOOKUP: usize = 0x7000;
+    const PATH: &str = "/opt/phoenix/bin/discord-phoenix";
+
+    const SHAPE_AFTER_LEA: [u8; 51] = [
+        0x4c, 0x8b, 0x3c, 0xc1, 0x48, 0x89, 0xd7, 0xff, 0x15, 0, 0, 0, 0, 0x49, 0x89, 0xc4, 0x48,
+        0x89, 0x04, 0x24, 0x4c, 0x89, 0xff, 0x4c, 0x89, 0xf6, 0xff, 0x15, 0, 0, 0, 0, 0x49, 0x89,
+        0xd0, 0x49, 0x83, 0xc4, 0x10, 0x4c, 0x89, 0xe7, 0x4c, 0x89, 0xfe, 0x4c, 0x89, 0xf2, 0x48,
+        0x89, 0xc1,
+    ];
+
+    fn put(buffer: &mut [u8], at: usize, bytes: &[u8]) {
+        buffer[at..at + bytes.len()].copy_from_slice(bytes);
+    }
+
+    fn relative(from_next: usize, to: usize) -> [u8; 4] {
+        (to.wrapping_sub(from_next) as i32).to_le_bytes()
+    }
+
+    fn image_over(memory: &mut [u8], with_shape: bool) -> MainImage {
+        let code = memory.as_ptr() as usize;
+        let data = code + CODE_LEN;
+        let key = data + KEY_AT;
+        let table = (data + TABLE_AT).next_multiple_of(WORD);
+        let slot = (data + SLOT_AT).next_multiple_of(WORD);
+        let lea = code + LEA_AT;
+        let call = lea + LOOKUP_CALL_AT;
+
+        put(memory, LEA_AT, &[0x48, 0x8d, 0x0d]);
+        put(memory, LEA_AT + 3, &relative(lea + 7, table));
+        if with_shape {
+            put(memory, LEA_AT + 7, &SHAPE_AFTER_LEA);
+        }
+        put(memory, LEA_AT + LOOKUP_CALL_AT, &[0xff, 0x15]);
+        put(
+            memory,
+            LEA_AT + LOOKUP_CALL_AT + SLOT_DISPLACEMENT_AT,
+            &relative(call + CALL_LEN, slot),
+        );
+        put(
+            memory,
+            CODE_LEN + KEY_AT,
+            b"DESKTOP_NO_VOICE_ENGINECONNECTION_STATUS_VOICE_CONNECTED",
+        );
+        put(memory, table - code, &(key).to_le_bytes());
+        put(
+            memory,
+            table - code + WORD,
+            &(key + "DESKTOP_NO_VOICE_ENGINE".len()).to_le_bytes(),
+        );
+        put(memory, slot - code, &LOOKUP.to_le_bytes());
+
+        let maps = format!(
+            "{code:x}-{data:x} r-xp 0 00:00 1  {PATH}\n{data:x}-{end:x} r--p 0 00:00 1  {PATH}\n",
+            end = data + CODE_LEN,
+        );
+
+        MainImage::from_maps(PathBuf::from(PATH), &maps).unwrap()
+    }
+
+    #[test]
+    fn finds_the_lookup_call_from_the_status_key_table() {
+        let mut memory = vec![0x90_u8; CODE_LEN * 2];
+
+        let image = image_over(&mut memory, true);
+        let code = memory.as_ptr() as usize;
+
+        assert_eq!(
+            resolve(&image),
+            Some(StatusLookup {
+                call: code + LEA_AT + LOOKUP_CALL_AT,
+                lookup: LOOKUP,
+            })
+        );
+    }
+
+    #[test]
+    fn a_table_read_of_another_shape_resolves_nothing() {
+        let mut memory = vec![0x90_u8; CODE_LEN * 2];
+
+        let image = image_over(&mut memory, false);
+
+        assert_eq!(resolve(&image), None);
+    }
+
+    #[test]
+    fn elapsed_time_reads_as_a_stopwatch_or_in_minutes() {
+        assert_eq!(elapsed_label(Duration::from_secs(7), true), "0:07");
+        assert_eq!(elapsed_label(Duration::from_secs(754), true), "12:34");
+        assert_eq!(elapsed_label(Duration::from_secs(3723), true), "1:02:03");
+        assert_eq!(elapsed_label(Duration::from_secs(754), false), "12 min");
+        assert_eq!(
+            elapsed_label(Duration::from_secs(3723), false),
+            "1 h 02 min"
+        );
+    }
+
+    #[test]
+    fn the_status_keeps_its_own_words_and_gains_the_time() {
+        let call = Call {
+            started_at: 10_000,
+            seconds: true,
+        };
+
+        assert_eq!(
+            timed_label("Voice Connected", call, 75_000),
+            "Voice Connected · 1:05"
+        );
+        assert_eq!(
+            timed_label("Voice Connected", call, 5_000),
+            "Voice Connected · 0:00"
+        );
+    }
+
+    #[test]
+    fn the_plugins_answer_gives_the_call() {
+        assert_eq!(
+            read_call(&json!({ "channel_id": "1", "started_at": 42, "seconds": false })),
+            Some(Call {
+                started_at: 42,
+                seconds: false,
+            })
+        );
+        assert_eq!(read_call(&Value::Null), None);
+    }
+
+    #[test]
+    fn only_the_connected_statuses_are_timed() {
+        assert!(is_connected_key(
+            VOICE_CONNECTED.as_ptr(),
+            VOICE_CONNECTED.len()
+        ));
+        assert!(is_connected_key(
+            VIDEO_CONNECTED.as_ptr(),
+            VIDEO_CONNECTED.len()
+        ));
+
+        let other = b"CONNECTION_STATUS_RTC_CONNECTING__";
+
+        assert!(!is_connected_key(other.as_ptr(), VOICE_CONNECTED.len()));
+        assert!(!is_connected_key(std::ptr::null(), 0));
+    }
+}

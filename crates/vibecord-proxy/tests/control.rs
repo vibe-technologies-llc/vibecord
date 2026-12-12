@@ -116,6 +116,7 @@ async fn start(path: &Path, store: RecordingStore) {
         hosted(Box::new(vibecord_plugins::MessageLogger::default()), false),
         hosted(Box::new(vibecord_plugins::PlatformSpoof::default()), false),
         hosted(Box::new(vibecord_plugins::OpenInApp::default()), true),
+        hosted(Box::new(vibecord_plugins::CallTimer::default()), true),
     ]);
 
     let proxy = Proxy::bind(
@@ -178,7 +179,8 @@ async fn lists_every_plugin_with_its_settings() {
             "silent-typing",
             "message-logger",
             "platform-spoof",
-            "open-in-app"
+            "open-in-app",
+            "call-timer"
         ]
     );
     assert!(plugins[0].enabled);
@@ -403,6 +405,47 @@ async fn links_are_handed_to_the_plugins_before_they_open() {
 
     assert_eq!(spotify, "spotify:track:4cOdK2wGLETKBW3PvgPWqT");
     assert_eq!(other, "https://example.com/a?b");
+}
+
+#[tokio::test]
+async fn questions_reach_the_plugin_they_name() {
+    let socket = Socket::new("query");
+
+    start(&socket.path, RecordingStore::default()).await;
+
+    let client = client(&socket.path).await;
+
+    let (client, idle) = send(
+        client,
+        Request::Query {
+            plugin: "call-timer".to_owned(),
+            question: "call".to_owned(),
+        },
+    )
+    .await;
+    let (_, unknown) = send(
+        client,
+        Request::Query {
+            plugin: "nope".to_owned(),
+            question: "call".to_owned(),
+        },
+    )
+    .await;
+
+    assert_eq!(
+        idle,
+        Response::Answer {
+            answer: serde_json::Value::Null
+        }
+    );
+    assert_eq!(
+        unknown,
+        Response::Refused {
+            refusal: Refusal::UnknownPlugin {
+                plugin: "nope".to_owned()
+            }
+        }
+    );
 }
 
 #[tokio::test]

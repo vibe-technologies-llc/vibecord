@@ -27,6 +27,12 @@ the display name, a description, `enabled_by_default` and its `SettingSpec`s.
 - **Links:** `on_open_link` gets a link Phoenix is about to open (a click on a message link,
   through the in-client `open-link` hook and the control socket) and may replace it, for example
   with an app's own URI. It runs only while the injection layer is on.
+- **Answering in-client code:** `on_query(question)` returns a JSON answer the control socket's
+  `query` hands to code inside Phoenix (`control.md`), for state only the wire knows, such as
+  when Call Timer's call started. It must be cheap, since hooks may ask once a second.
+  `on_action(action)` is the same for a click in Phoenix that should do something (Read All's
+  rail button sends `read_all`): it may push effects, which `take_effects` collects after it,
+  and its answer says what it queued.
 - **Hosts of its own:** a plugin that needs a host intercepted that the surface does not
   intercept returns it, taken from the surface, from `intercept_hosts`. The launch adds the hosts
   of the plugins that are on to the surface before it builds the authority and the shim's host

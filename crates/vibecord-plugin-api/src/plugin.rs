@@ -166,4 +166,12 @@ pub trait Plugin: Send + 'static {
     }
 
     fn on_open_link(&mut self, _context: HookContext<'_>, _link: &mut String) {}
+
+    fn on_query(&mut self, _context: HookContext<'_>, _question: &str) -> Option<Value> {
+        None
+    }
+
+    fn on_action(&mut self, _context: HookContext<'_>, _action: &str) -> Option<Value> {
+        None
+    }
 }

@@ -4,6 +4,33 @@ Built and tested headless, never seen in the real client. The `live-check` skill
 path without Phoenix; a real run is `./target/debug/vibecord run` with Discord closed first. Live
 UI checks happen in the user's test server only (never in their DMs).
 
+## In-client layer
+
+- [S] **Call Timer in a real call.** The `call-timer` hook installs on 2.0.101321 (`vibecord
+  hooks`), and the plugin and hook are tested apart, but no call has been made with it on. With
+  Call Timer on, the user joins a voice channel. **Done when** the voice panel reads `Voice
+  Connected · 0:05` and counts up while the pointer stays still, restarts from `0:00` after
+  moving to another channel, and goes away on leaving. If it does not tick on its own, the panel
+  caches its status (the status row copies a cached status unless a byte of its state is `2`,
+  `0xe529cfb` in 2.0.101321): time it with `eprintln!` markers in the detour, then try
+  `Window::refresh` (`inject.md`) on the window the panel draws into, and failing that notify
+  the panel's view, and record what Phoenix does in `inject.md`.
+
+- [S] **The Silent Typing button in the composer.** `silent-typing-button` installs on
+  2.0.101321 and its button was drawn and clicked live, but only as a temporary preview in the
+  server rail, since the composer needs an open channel. There it showed the keyboard grey, a
+  click turned `silent-typing` on in `config.toml` and the icon red, and a second click turned it
+  off. With the user's OK, open their test channel. **Done when** the button sits in the
+  composer's row with the gift, GIF, sticker and emoji buttons at their size and spacing, a click
+  flips the plugin and the icon, and typing with it on sends no typing indicator (the proxy log
+  shows `channels/*/typing` answered locally).
+
+- [S] **A Read All button click.** `read-all-button` draws a Read All tile (double check icon)
+  under Home while Read All is on, seen live; it was never clicked, since a click marks the
+  account read. With the user's OK and some channels unread, click it. **Done when** every
+  unread badge clears within a few seconds, the log shows `read-states/ack-bulk` requests
+  answered `2xx`, and the badges stay clear after a relaunch.
+
 ## Network layer
 
 - [S] **Message Logger's faint deletions and own edits in the real client.** Seen live: an edited
@@ -358,8 +385,10 @@ UI checks happen in the user's test server only (never in their DMs).
 - [S] **The vibecord settings row on a staff account.** With staff experiments on, Phoenix shows
   Phoenix Dev with its own body, so vibecord must borrow Party Mode instead
   (`.claude/rules/inject.md`). On the user's laptop, launch through vibecord and open settings.
-  **Done when** a Phoenix Dev row still shows Phoenix's own page, a vibecord row shows in
-  Experience with the plugin list, and `vibecord hooks` shows the settings hooks and `page-links` on.
+  **Done when** a Phoenix Dev row still shows Phoenix's own page, the Staff Only section keeps
+  Phoenix's Experiments, Build Overrides and Developer Options pages (the vibecord section must
+  stay off while Phoenix shows them), a vibecord row shows in Experience with the plugin list,
+  and `vibecord hooks` shows the settings hooks and `page-links` on.
 - [S] **The vibecord page on the user's own display.** On the private nested display the
   overview, the two-column grid, the **Settings** and **Back to all plugins** links and every
   switch redraw at once (`.claude/rules/inject.md`). On the user's own display and window size,

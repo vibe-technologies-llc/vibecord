@@ -17,7 +17,7 @@ permissions keep other users out.
 One JSON object per line each way, one response per request, requests answered in order on a
 connection that stays open. `Request` is tagged by `op`: `list`, `set_enabled { plugin,
 enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
-`set_inject { enabled }`. `Response` is tagged by
+`set_inject { enabled }`, `query { plugin, question }`, `act { plugin, action }`. `Response` is tagged by
 `result`:
 
 - `plugins { plugins }` answers `list`: every plugin in `builtin()` order as a `PluginView` (id,
@@ -35,6 +35,11 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   directory, which the in-client page shows and opens.
 - `injected { about, saved }` answers `set_inject`: the change is saved as `[inject] enabled`
   and applies at the next launch; `about.inject` changes only when the save succeeded.
+- `answer { answer }` answers `query` with the named plugin's `on_query` (`PluginHost::query`),
+  `null` when the plugin is off, faulted or has no answer; an unknown plugin is refused. In-client
+  code reads plugin state this way (Call Timer's `call`). It also answers `act` with the
+  plugin's `on_action` (`PluginHost::act`), which may queue effects such as background fetches
+  (Read All's `read_all`, from the rail button); `null` the same way.
 - `refused { refusal }`: `unknown_plugin`, `invalid_value { plugin, key, detail }` (the
   `SettingsError` text), `malformed_request`, `request_too_long` (lines are capped at `MAX_LINE`,
   64 KiB, and the connection closes after an over-long one).
@@ -50,8 +55,8 @@ with no async runtime; `Client::from_env` reads `VIBECORD_CONTROL_SOCKET`.
 a crashed run (but refuses to delete anything that is not a socket), binds, and sets the socket
 `0600`. `ControlServer::run` serves each connection on its own task. `answer` maps a change onto
 `App::set_enabled` / `App::set_value` / `App::set_inject`, the same path the `/vibecord` panel takes, so changes are
-validated, `configure`d and saved to `config.toml` through the one `SettingsStore`, and
-`open_link` onto `PluginHost::open_link`.
+validated, `configure`d and saved to `config.toml` through the one `SettingsStore`;
+`open_link` onto `PluginHost::open_link`, `query` onto `PluginHost::query` and `act` onto `PluginHost::act`.
 
 `tests/control.rs` drives a real proxy through `Client`: listing, changes and their saves,
 refusals, a failing store, `about` and the in-client switch, link rewriting, a malformed line, the socket's mode, and

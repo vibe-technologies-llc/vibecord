@@ -233,6 +233,22 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
                 url: host.open_link(&url),
             };
         }
+        Request::Query { plugin, question } => match host.query(&plugin, &question) {
+            Ok(answer) => return Response::Answer { answer },
+            Err(error) => {
+                return Response::Refused {
+                    refusal: refusal(error),
+                };
+            }
+        },
+        Request::Act { plugin, action } => match host.act(&plugin, &action) {
+            Ok(answer) => return Response::Answer { answer },
+            Err(error) => {
+                return Response::Refused {
+                    refusal: refusal(error),
+                };
+            }
+        },
         Request::About => {
             return Response::About {
                 about: state.about.lock().view(),

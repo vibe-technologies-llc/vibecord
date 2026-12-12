@@ -1,3 +1,4 @@
+mod call_timer;
 mod download_trust;
 mod flex_style;
 mod link_trust;
@@ -7,9 +8,11 @@ mod page_links;
 mod page_model;
 mod plugin_switches;
 mod primary_paste;
+mod read_all_button;
 mod settings_icon;
 mod settings_page;
 mod settings_view;
+mod silent_typing_button;
 mod system_badge;
 
 use crate::registry::Hook;
@@ -19,6 +22,8 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(settings_page::SettingsTitle),
         Box::new(settings_page::SettingsBody::<0>),
         Box::new(settings_page::SettingsBody::<1>),
+        Box::new(settings_page::SettingsSectionArms),
+        Box::new(settings_page::SettingsSection),
         Box::new(settings_page::SettingsSidebarEntry),
         Box::new(settings_icon::SettingsIcon),
         Box::new(settings_page::SettingsSearch),
@@ -29,5 +34,8 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(system_badge::SystemBadge),
         Box::new(loading_quotes::LoadingQuotes),
         Box::new(primary_paste::PrimaryPaste),
+        Box::new(call_timer::CallTimer),
+        Box::new(read_all_button::ReadAllButton),
+        Box::new(silent_typing_button::SilentTypingButton),
     ]
 }

@@ -123,7 +123,7 @@ impl Trampoline {
 pub struct InlineHook {
     target: *mut u8,
     original: Vec<u8>,
-    trampoline: ExecBuffer,
+    trampoline: Option<ExecBuffer>,
 }
 
 impl InlineHook {
@@ -159,7 +159,7 @@ impl InlineHook {
         Ok(Self {
             target,
             original,
-            trampoline,
+            trampoline: Some(trampoline),
         })
     }
 
@@ -184,18 +184,36 @@ impl InlineHook {
         Ok(Self {
             target: site,
             original,
-            trampoline: slot,
+            trampoline: Some(slot),
+        })
+    }
+
+    pub unsafe fn keep_data(target: *mut u8, len: usize) -> Result<Self, HookError> {
+        let original = unsafe { patch::read_prologue(target, len) }.to_vec();
+
+        unsafe { patch::make_data_writable(target, len)? };
+
+        Ok(Self {
+            target,
+            original,
+            trampoline: None,
         })
     }
 
     pub fn original(&self) -> *const u8 {
-        self.trampoline.as_ptr()
+        self.trampoline
+            .as_ref()
+            .map_or(std::ptr::null(), ExecBuffer::as_ptr)
     }
 }
 
 impl Drop for InlineHook {
     fn drop(&mut self) {
-        let _ = unsafe { patch::restore(self.target, &self.original) };
+        if self.trampoline.is_some() {
+            let _ = unsafe { patch::restore(self.target, &self.original) };
+        } else {
+            unsafe { patch::write_data(self.target, &self.original) };
+        }
     }
 }
 

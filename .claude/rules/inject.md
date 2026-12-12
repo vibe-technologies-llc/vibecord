@@ -90,7 +90,35 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   candidate page it asks the original closure about every candidate whose body hook installed,
   records the borrowed page, and reports it visible. It refuses to install when no body hook
   installed, so a borrowed page can never show Phoenix's body under vibecord's name.
-- `settings-icon` (`hooks/settings_icon.rs`) gives the borrowed page the `PuzzlePiece` icon.
+- **The vibecord section** (`settings-section-arms`, `settings-section`). The sidebar's sections
+  are a static table of 0x40-byte entries `{flag, key, key len, default, default len, hash,
+  pages, page count}` (`0x17f3ee58` in 2.0.101321: General, Billing, Experience, Games & Apps,
+  Staff Only `[22 Experiments, 23 Build Overrides, 24 Developer Options]`, Other `[17
+  Developer, 25 Phoenix Dev]`), read by the sidebar render, the search index and one more
+  function with the count compiled in, so vibecord rewrites an entry rather than adding one.
+  The entries are found from the words pointing at `USER_SETTINGS_STAFF_ONLY_SECTION` and
+  `USER_SETTINGS_UTILITY_SECTION` (key length checked, pages all below 32, the two adjacent).
+  When Phoenix hides every Staff Only page and Phoenix Dev (any non-staff account), the Staff
+  Only entry becomes `VIBECORD_SECTION` / `vibecord` with pages `[25, 22, 23]` (Plugins, Themes,
+  About, `Role::SECTION`) and Other loses Phoenix Dev; otherwise both entries are Phoenix's own
+  and the single borrowed row below is used. The decision is made in the visibility detour at
+  most every 250 ms and never while a search is typed; the entries' page is kept writable and
+  each change writes lengths down before pointers so no reader sees a slice longer than its
+  data. Only Phoenix Dev's dispatcher arm can take a vibecord body (Staff Only arms use other
+  provider protocols: Experiments reads state from the view, Developer Options' getter returns a
+  builder of another signature), so `settings-section-arms` points the content dispatcher's
+  jump-table entries for the three pages at stubs (`push rax; mov rax, &OPENED_PAGE; mov byte
+  [rax], page; pop rax; jmp <Phoenix Dev's arm>`, within ±2 GB of the table) while the section
+  is shown, and back to Phoenix's arms when it is not. The Phoenix Dev body detour then draws
+  the role of the page the stub recorded. Each role has its own builder (`settings_view`:
+  Plugins is the plugin grid, its search and the plugin views; Themes a stub; About the status
+  heading and the in-client switch); `Role::Combined` is the old single page. The title, icon
+  and visibility detours answer by `role_of(page)`; Themes and About are listed by a search
+  that their title or "vibecord" contains, Plugins by the plugin search. Seen live on a normal
+  account: the section shows under Games & Apps with the three rows and their icons, each opens
+  its page, and the search narrows the rows.
+- `settings-icon` (`hooks/settings_icon.rs`) gives each vibecord row its icon (`PuzzlePiece`,
+  `PaintPalette` 430, `CircleInformation` 123 in 2.0.101321) by role.
   A page's sidebar icon comes from a 16-byte function, `movzx eax, dil; lea rcx, [table];
   movzx eax, word [rcx+rax*2]; ret`, over a 32-entry `u16` table indexed by page. Fourteen
   functions in 2.0.101321 match that pattern, so the one meant is the only match called directly
@@ -358,6 +386,76 @@ function (`lea rax, [name]; mov edx, len; ret`), the vtable slot holding it, the
 r14; mov r8, rbx; call`, and the prologue before it. While No Middle Click Paste is on the
 detour returns without calling it. Seen live in the settings search: with the plugin off a
 middle click pasted the selection, with it on nothing, and off again it pasted.
+
+## The voice panel's status (`hooks/call_timer.rs`)
+
+The voice panel's status line ("Voice Connected" over the channel name) is the text of
+`status_text(out: *mut String, status: u8, cx) -> out` (`0x12404b10` in 2.0.101321), called
+through its GOT slot by the panel's status row (`rtc-status-roll`, `rtc-ping-chip`) among
+others. It reads the status's key from a table of `&'static str` pointers (index 0
+`DESKTOP_NO_VOICE_ENGINE`, 1 `CONNECTION_STATUS_VOICE_CONNECTED`, 2 `…_VIDEO_CONNECTED`, then
+connecting, authenticating, RTC states, no route, disconnected) and its length from a byte
+table, hashes the key, looks it up in the locale catalog with `lookup(catalog + 0x10, key, len,
+hash_low, hash_high) -> (ptr, len)` and copies the text into a `String` of Phoenix's allocator.
+Phoenix's global allocator is its own (`__rust_alloc` calls into a `.bss` allocator, not libc
+`malloc`), so no hook may free or hand Phoenix a `String` it did not allocate. `call-timer`
+therefore redirects only that lookup call (`InlineHook::redirect_call`): it is found from the
+key table, the data words holding the address of `CONNECTION_STATUS_VOICE_CONNECTED`, a `lea`
+of the table's start (up to 16 entries back) followed by `mov r15, [rcx+rax*8]`, the catalog
+call, the hash call and the argument moves, with the lookup's `call [slot]` 0x3a bytes after
+the `lea`. The detour calls the real lookup and, for the two connected keys while the plugin
+answers with a call, returns its own `<text> · <elapsed>` from a thread-local buffer, which the
+caller copies at once. When the call started comes from the plugin over the control socket
+(`query`), refreshed on a background thread at most once a second, so the render thread never
+waits on the socket.
+
+## The Read All button (`hooks/read_all_button.rs`)
+
+The guild rail draws each top item with `rail_item(out, …, window, cx)` (eight arguments, the
+last two on the stack; `0xc6cd0fc` in 2.0.101321), found from the `lea` of `home-face` and its
+prologue. Its item list is read with the `ITEMS_READ` pattern (length at +3, pointer at +21,
+16-byte items, Home is kind 0). The tile is built the way the rail builds **Download Apps**,
+decoded from the `lea` of `DOWNLOAD_APPS`: the tile builder (the first direct call matching
+`TILE_PROLOGUE`), its interactivity (the second slot call after it), the handler `Vec` offset
+(the `add` immediate), the push (the next direct call) and `into_any` (the first slot call at
+the exit `jmp`'s target). The tile's label struct is nine words (label, id, id length, id, id
+length, icon, `cx`) and its state `[&false, &false, window, model]`. While Read All is on, the
+detour draws Home into a scratch buffer, builds the tile (`VIBECORD_RAIL_READ_ALL`, id
+`rail-vibecord-read-all`, `DoubleCheckmark` 163), pushes a leaked `RcBox` with a static vtable
+into the handler `Vec`, and writes a column of Home and a row holding the tile. The row has no
+padding, because the tile carries its own inset (`p_3` pushed it right of Home). The click
+spawns a thread that sends `act read-all read_all` over the control socket. Home is a cached
+view, so turning Read All on shows the button only after the rail is rebuilt (a relaunch).
+Seen live: the tile under Home, aligned with it but touching it.
+
+## The Silent Typing button (`hooks/silent_typing_button.rs`)
+
+The composer collects its right-hand buttons (gift, GIF, sticker, emoji) in a `Vec` of 32-byte
+`AnyElement`s on its stack and hands it to `Div::children(out, div, &vec)` through a GOT slot.
+`silent-typing-button` redirects that one call (`0xf93e718` in 2.0.101321) and pushes its own
+button with Phoenix's push function before calling the real `children`. All of it is found from
+the composer's slot loop (`49 83 fe 06 0f 84 …`, unique): the `Vec`'s stack offset from the
+`lea` before its initialisation (`48 c7 40 08 08 00 00 00 …`, 0x1e8), the push as the
+`call rel32` after `lea rdi, [rsp+offset]; mov rsi, r12` (two sites, one function), and the
+`children` call as the `movups` of that offset into the call's argument. The button is built
+the way the composer builds its attach button, decoded from the `lea` of
+`CHAT_ATTACH_PLUS_BUTTON_A11Y_LABEL` (three sites; the one that decodes is used):
+`Button::new(out, id, len, &label)` and the variant `(out, button, variant, selected)` are its
+second and third slot calls; the size is the slot call after the first `mulss` (32.0, after the
+direct scale call); the `Svg` is made by the last slot call before `mov edi, <icon>` with its
+`Location` from the `lea rsi` before it, then `icon_path(id) -> (ptr, len)`, `Svg::path`,
+`Svg::size` (after the second `mulss`, 20.0), the colour `(out, svg, rgba)`, Phoenix's group
+hover (skipped) and `Button::child`. The click slot is the offset its on-click setter stores
+the `RcBox` at (`mov [rbx+D], r15; lea rax, [vtable]; mov [rbx+D+8], rax`, 0x6b0), and the
+button becomes an element with `into_any(out, &button, &Location)`, taken from the sticker
+button's builder (the slot call within four instructions of a `lea rdx` in the run after the
+`lea` of `STICKER_BUTTON_LABEL`; of its two sites the one that decodes is used). The detour
+builds `vibecord-silent-typing` with the `Keyboard` icon (368), variant 4, selected and tinted
+`0xf23f43ff` while Silent Typing is on and `0xb5bac1ff` while off, writes a leaked `RcBox` and a
+static vtable into the click slot, and the click flips `silent-typing` with `set_enabled` and
+calls `Window::refresh` on the window it was given. Seen live in a preview drawn in the rail
+(the composer needs an open channel): the keyboard draws, and clicks turn the plugin on and off
+in `config.toml` with the icon changing colour.
 
 ## What a real hook attaches to
 

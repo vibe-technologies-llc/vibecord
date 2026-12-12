@@ -26,6 +26,14 @@ pub enum Request {
     SetInject {
         enabled: bool,
     },
+    Query {
+        plugin: String,
+        question: String,
+    },
+    Act {
+        plugin: String,
+        action: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -36,6 +44,7 @@ pub enum Response {
     Link { url: String },
     About { about: AboutView },
     Injected { about: AboutView, saved: Saved },
+    Answer { answer: Value },
     Refused { refusal: Refusal },
 }
 
@@ -134,6 +143,16 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"op":"list"}"#).unwrap(),
             Request::List
+        );
+        assert_eq!(
+            serde_json::from_str::<Request>(
+                r#"{"op":"query","plugin":"call-timer","question":"call"}"#
+            )
+            .unwrap(),
+            Request::Query {
+                plugin: "call-timer".to_owned(),
+                question: "call".to_owned()
+            }
         );
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"op":"open_link","url":"https://a.example/"}"#)

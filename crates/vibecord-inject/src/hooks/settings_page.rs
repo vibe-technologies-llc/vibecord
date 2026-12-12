@@ -3,16 +3,22 @@ use std::{
     panic::catch_unwind,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+use parking_lot::Mutex;
 
-use super::settings_view::{self, ViewKit};
+use super::{
+    page_model::Role,
+    settings_view::{self, ViewKit},
+};
 use crate::{
-    hook::{HookError, InlineHook},
+    hook::{HookError, InlineHook, abs_jmp},
     image::{Located, MainImage},
+    patch::ExecBuffer,
     registry::Hook,
     scan::Pattern,
 };
@@ -38,14 +44,32 @@ const VISIBILITY_FILTER: &str = "41 56 53 50 4c 8b 37 49 8b 3e 0f b6 1e 89 de e8
      49 8b 46 08 0f b7 48 04 0f b6 50 06 c1 e2 10 09 ca 48 c1 e2 20 8b 30 48 09 d6 89 df 48 83 c4 08 \
      5b 41 5e ff 25";
 
-pub const TITLE_KEY: &str = "VIBECORD_SETTINGS";
-pub const TITLE_TEXT: &str = "vibecord";
-const TITLE_KEY_HASH: u64 = 0x7669_6265_636f_7264;
 const BORROWED_DEFAULT_TAG: u64 = 1;
 
 pub const CANDIDATE_KEYS: [&[u8]; CANDIDATES] = [b"DESKTOP_PHOENIX_DEV", b"POGGERMODE"];
 const CANDIDATES: usize = 2;
+const STAFF_PAGES: usize = 2;
+const PLUGINS_BODY: usize = 0;
 const NO_PAGE: u16 = u16::MAX;
+
+const STAFF_SECTION_KEY: &[u8] = b"USER_SETTINGS_STAFF_ONLY_SECTION";
+const OTHER_SECTION_KEY: &[u8] = b"USER_SETTINGS_UTILITY_SECTION";
+pub const SECTION_KEY: &str = "VIBECORD_SECTION";
+pub const SECTION_TEXT: &str = "vibecord";
+const SECTION_ENTRY_LEN: usize = 0x40;
+const ENTRY_KEY_AT: usize = 0x08;
+const ENTRY_KEY_LEN_AT: usize = 0x10;
+const ENTRY_DEFAULT_AT: usize = 0x18;
+const ENTRY_DEFAULT_LEN_AT: usize = 0x20;
+const ENTRY_HASH_AT: usize = 0x28;
+const ENTRY_PAGES_AT: usize = 0x30;
+const ENTRY_PAGES_LEN_AT: usize = 0x38;
+const MOST_SECTION_PAGES: usize = 32;
+const DECIDE_EVERY: Duration = Duration::from_millis(250);
+const ARM_ENTRY: usize = 4;
+const STUB_STRIDE: usize = 32;
+const REL_JMP: u8 = 0xe9;
+const REL_JMP_LEN: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProviderCall {
@@ -60,11 +84,43 @@ pub struct Candidate {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionTable {
+    pub staff: usize,
+    pub other: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SettingsPages {
     pub title: usize,
     pub translate: usize,
     pub candidates: [Option<Candidate>; CANDIDATES],
+    pub dispatch: Option<usize>,
+    pub sections: Option<SectionTable>,
     pub view: Option<ViewKit>,
+}
+
+struct ArmPatch {
+    table: usize,
+    entries: Vec<(u8, i32, i32)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SectionLayout {
+    pub pages: [u8; 3],
+    pub staff: Vec<u8>,
+    pub other: Vec<u8>,
+    pub other_without: Vec<u8>,
+}
+
+struct SectionState {
+    table: SectionTable,
+    arms: ArmPatch,
+    layout: SectionLayout,
+    section_pages: &'static [u8],
+    other_pages: &'static [u8],
+    staff_entry: [usize; 8],
+    other_entry: [usize; 8],
+    decided: Option<Instant>,
 }
 
 static RESOLVED: OnceLock<Option<SettingsPages>> = OnceLock::new();
@@ -73,6 +129,11 @@ static VISIBLE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static BORROWED: AtomicU16 = AtomicU16::new(NO_PAGE);
 static BODY_READY: [AtomicBool; CANDIDATES] = [const { AtomicBool::new(false) }; CANDIDATES];
 static BODY_ORIGINAL: [AtomicUsize; CANDIDATES] = [const { AtomicUsize::new(0) }; CANDIDATES];
+static SECTION: Mutex<Option<SectionState>> = Mutex::new(None);
+static ARMS: Mutex<Option<ArmPatch>> = Mutex::new(None);
+static OPENED_PAGE: AtomicU8 = AtomicU8::new(u8::MAX);
+static SECTION_PAGES: OnceLock<[u8; 3]> = OnceLock::new();
+static SECTION_ON: AtomicBool = AtomicBool::new(false);
 
 pub fn settings_pages(image: &MainImage) -> Option<SettingsPages> {
     *RESOLVED.get_or_init(|| resolve(image))
@@ -84,6 +145,19 @@ fn resolved() -> Option<SettingsPages> {
 
 pub fn borrowed_page() -> Option<u8> {
     u8::try_from(BORROWED.load(Ordering::Acquire)).ok()
+}
+
+pub fn role_of(page: u8) -> Option<Role> {
+    if SECTION_ON.load(Ordering::Acquire) {
+        let pages = SECTION_PAGES.get()?;
+        let index = pages
+            .iter()
+            .position(|section_page| *section_page == page)?;
+
+        return Role::SECTION.get(index).copied();
+    }
+
+    (borrowed_page() == Some(page)).then_some(Role::Combined)
 }
 
 fn resolve(image: &MainImage) -> Option<SettingsPages> {
@@ -98,13 +172,241 @@ fn resolve(image: &MainImage) -> Option<SettingsPages> {
     });
     let view = table
         .and_then(|table| settings_view::resolve(image, &dispatch_arms(image, table), translate));
+    let sections = section_table(image);
 
     Some(SettingsPages {
         title,
         translate,
         candidates,
+        dispatch: table,
+        sections,
         view,
     })
+}
+
+fn section_entry(image: &MainImage, key: &[u8]) -> Option<usize> {
+    let mut entries: Vec<usize> = image
+        .find_data(key)
+        .into_iter()
+        .flat_map(|text| image.words_within(text..text + 1))
+        .filter_map(|word| word.checked_sub(ENTRY_KEY_AT))
+        .filter(|&entry| {
+            read_usize(image, entry + ENTRY_KEY_LEN_AT) == Some(key.len())
+                && section_pages_in(image, entry).is_some_and(|pages| !pages.is_empty())
+        })
+        .collect();
+
+    entries.sort_unstable();
+    entries.dedup();
+
+    match entries[..] {
+        [entry] => Some(entry),
+        _ => None,
+    }
+}
+
+fn section_pages_in(image: &MainImage, entry: usize) -> Option<&'static [u8]> {
+    let pages = read_usize(image, entry + ENTRY_PAGES_AT)?;
+    let len = read_usize(image, entry + ENTRY_PAGES_LEN_AT)?;
+
+    if len > MOST_SECTION_PAGES {
+        return None;
+    }
+
+    let bytes = image.readable(pages, len)?;
+
+    bytes
+        .iter()
+        .all(|page| usize::from(*page) < MOST_SECTION_PAGES)
+        .then_some(bytes)
+}
+
+fn section_table(image: &MainImage) -> Option<SectionTable> {
+    let staff = section_entry(image, STAFF_SECTION_KEY)?;
+    let other = section_entry(image, OTHER_SECTION_KEY)?;
+
+    (other == staff + SECTION_ENTRY_LEN).then_some(SectionTable { staff, other })
+}
+
+fn planned_layout(pages: &SettingsPages) -> Option<SectionLayout> {
+    let table = pages.sections?;
+    let plugins = pages.candidates[PLUGINS_BODY]?;
+
+    let staff_entry = read_entry(table.staff);
+    let other_entry = read_entry(table.other);
+    let staff = unsafe { std::slice::from_raw_parts(staff_entry[6] as *const u8, staff_entry[7]) };
+    let other = unsafe { std::slice::from_raw_parts(other_entry[6] as *const u8, other_entry[7]) };
+
+    let [first, second, ..] = *staff else {
+        return None;
+    };
+
+    Some(section_layout(plugins.page, [first, second], staff, other))
+}
+
+pub fn arm_stub(marker: usize, page: u8, stub: usize, target: usize) -> Vec<u8> {
+    let mut code = vec![0x50, 0x48, 0xb8];
+
+    code.extend((marker as u64).to_le_bytes());
+    code.extend([0xc6, 0x00, page, 0x58]);
+
+    let from = stub + code.len() + REL_JMP_LEN;
+
+    match i32::try_from(target as i64 - from as i64) {
+        Ok(displacement) => {
+            code.push(REL_JMP);
+            code.extend(displacement.to_le_bytes());
+        }
+        Err(_) => code.extend(abs_jmp(target as u64)),
+    }
+
+    code
+}
+
+fn arm_entry(table: usize, page: u8) -> *mut i32 {
+    (table + usize::from(page) * ARM_ENTRY) as *mut i32
+}
+
+pub fn section_layout(
+    plugins_page: u8,
+    borrowed: [u8; STAFF_PAGES],
+    staff: &[u8],
+    other: &[u8],
+) -> SectionLayout {
+    let pages = [plugins_page, borrowed[0], borrowed[1]];
+
+    SectionLayout {
+        pages,
+        staff: staff.to_vec(),
+        other: other.to_vec(),
+        other_without: other
+            .iter()
+            .copied()
+            .filter(|page| !pages.contains(page))
+            .collect(),
+    }
+}
+
+pub fn section_wanted(
+    layout: &SectionLayout,
+    mut shown_by_phoenix: impl FnMut(u8) -> bool,
+) -> bool {
+    !layout
+        .staff
+        .iter()
+        .chain(&layout.pages)
+        .any(|page| shown_by_phoenix(*page))
+}
+
+fn entry_word(entry: usize, at: usize) -> *mut usize {
+    (entry + at) as *mut usize
+}
+
+fn write_text(entry: usize, at: usize, len_at: usize, text: usize, len: usize) {
+    unsafe {
+        let old = entry_word(entry, len_at).read_volatile();
+
+        entry_word(entry, len_at).write_volatile(old.min(len));
+        entry_word(entry, at).write_volatile(text);
+        entry_word(entry, len_at).write_volatile(len);
+    }
+}
+
+fn write_entry(entry: usize, words: &[usize; 8]) {
+    write_text(entry, ENTRY_KEY_AT, ENTRY_KEY_LEN_AT, words[1], words[2]);
+    write_text(
+        entry,
+        ENTRY_DEFAULT_AT,
+        ENTRY_DEFAULT_LEN_AT,
+        words[3],
+        words[4],
+    );
+    unsafe { entry_word(entry, ENTRY_HASH_AT).write_volatile(words[5]) };
+    write_text(
+        entry,
+        ENTRY_PAGES_AT,
+        ENTRY_PAGES_LEN_AT,
+        words[6],
+        words[7],
+    );
+}
+
+fn read_entry(entry: usize) -> [usize; 8] {
+    std::array::from_fn(|index| unsafe { (entry as *const usize).add(index).read_volatile() })
+}
+
+fn route_arms(arms: &ArmPatch, on: bool) {
+    for (page, original, stub) in &arms.entries {
+        let entry = if on { *stub } else { *original };
+
+        unsafe { arm_entry(arms.table, *page).write_volatile(entry) };
+    }
+}
+
+fn show_section(state: &SectionState, on: bool) {
+    if SECTION_ON.load(Ordering::Acquire) == on {
+        return;
+    }
+
+    if !on {
+        route_arms(&state.arms, false);
+    }
+
+    if on {
+        let mut staff = state.staff_entry;
+        let mut other = state.other_entry;
+
+        staff[1] = SECTION_KEY.as_ptr() as usize;
+        staff[2] = SECTION_KEY.len();
+        staff[3] = SECTION_TEXT.as_ptr() as usize;
+        staff[4] = SECTION_TEXT.len();
+        staff[5] = settings_view::message_hash(SECTION_KEY) as usize;
+        staff[6] = state.section_pages.as_ptr() as usize;
+        staff[7] = state.section_pages.len();
+        other[6] = state.other_pages.as_ptr() as usize;
+        other[7] = state.other_pages.len();
+
+        write_entry(state.table.staff, &staff);
+        write_entry(state.table.other, &other);
+        route_arms(&state.arms, true);
+    } else {
+        write_entry(state.table.staff, &state.staff_entry);
+        write_entry(state.table.other, &state.other_entry);
+    }
+
+    SECTION_ON.store(on, Ordering::Release);
+}
+
+fn decide_section(filter: *const c_void) {
+    let mut section = SECTION.lock();
+
+    let Some(state) = section.as_mut() else {
+        return;
+    };
+
+    let searching = catch_unwind(settings_view::searching).unwrap_or(false);
+    let recent = state
+        .decided
+        .is_some_and(|decided| decided.elapsed() < DECIDE_EVERY);
+
+    if searching || recent {
+        return;
+    }
+
+    let wanted = section_wanted(&state.layout, |page| original_visible(filter, page));
+
+    state.decided = Some(Instant::now());
+    show_section(state, wanted);
+}
+
+fn section_row_visible(role: Role) -> bool {
+    if role.lists_plugins() {
+        return catch_unwind(settings_view::search_lists_vibecord).unwrap_or(true);
+    }
+
+    let query = catch_unwind(settings_view::query).unwrap_or_default();
+
+    role.matches_by_name(&query)
 }
 
 fn dispatch_arms(image: &MainImage, table: usize) -> Vec<usize> {
@@ -290,23 +592,24 @@ type VisibleFn = extern "C" fn(*const c_void, *const u8) -> bool;
 type ProviderFn = extern "C" fn(*mut c_void) -> Provider;
 
 extern "C" fn title_detour(out: *mut c_void, page: u8) -> *mut c_void {
-    if borrowed_page() == Some(page)
+    if let Some(role) = role_of(page)
         && let Some(pages) = resolved()
     {
         let translate: TranslateFn =
             unsafe { std::mem::transmute::<usize, TranslateFn>(pages.translate) };
+        let (key, text) = (role.title_key(), role.title());
         let default = MessageDefault {
-            text: TITLE_TEXT.as_ptr(),
-            len: TITLE_TEXT.len(),
+            text: text.as_ptr(),
+            len: text.len(),
             tag: BORROWED_DEFAULT_TAG,
             reserved: 0,
         };
 
         return translate(
             out,
-            TITLE_KEY.as_ptr(),
-            TITLE_KEY.len(),
-            TITLE_KEY_HASH,
+            key.as_ptr(),
+            key.len(),
+            settings_view::message_hash(key),
             &default,
         );
     }
@@ -350,6 +653,16 @@ extern "C" fn visible_detour(filter: *const c_void, page: *const u8) -> bool {
     let Some(pages) = resolved() else {
         return original_visible(filter, page);
     };
+
+    decide_section(filter);
+
+    if SECTION_ON.load(Ordering::Acquire) {
+        return match role_of(page) {
+            Some(role) => section_row_visible(role),
+            None => original_visible(filter, page),
+        };
+    }
+
     let candidates = ready_candidates(&pages);
 
     if !candidates.contains(&Some(page)) {
@@ -371,12 +684,17 @@ extern "C" fn visible_detour(filter: *const c_void, page: *const u8) -> bool {
 }
 
 extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {
-    let ours = resolved()
+    let opened = OPENED_PAGE.load(Ordering::Acquire);
+    let role = resolved()
         .and_then(|pages| pages.candidates[INDEX])
-        .is_some_and(|candidate| borrowed_page() == Some(candidate.page));
+        .and_then(|candidate| {
+            let section_body = INDEX == PLUGINS_BODY && SECTION_ON.load(Ordering::Acquire);
 
-    if ours {
-        let (data, build) = settings_view::provider().unwrap_or((0, 0));
+            role_of(if section_body { opened } else { candidate.page })
+        });
+
+    if let Some(role) = role {
+        let (data, build) = settings_view::provider(role).unwrap_or((0, 0));
 
         return Provider { data, build };
     }
@@ -421,7 +739,7 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
 
     fn summary(&self) -> &'static str {
         [
-            "draws vibecord's plugin list on Phoenix Dev's page when vibecord borrows it",
+            "draws vibecord's pages on Phoenix Dev's page when vibecord borrows it",
             "draws vibecord's plugin list on Party Mode's page when vibecord borrows it",
         ][INDEX]
     }
@@ -450,6 +768,142 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
             unsafe { InlineHook::redirect_call(target, body_detour::<INDEX> as *const u8) }?;
 
         BODY_READY[INDEX].store(true, Ordering::Release);
+
+        Ok(installed)
+    }
+}
+
+pub struct SettingsSectionArms;
+
+impl Hook for SettingsSectionArms {
+    fn id(&self) -> &'static str {
+        "settings-section-arms"
+    }
+
+    fn summary(&self) -> &'static str {
+        "draws vibecord's Plugins, Themes and About pages through the page body vibecord already \
+         draws into"
+    }
+
+    fn locate(&self, image: &MainImage) -> Located {
+        let found = settings_pages(image)
+            .filter(|pages| {
+                BODY_READY[PLUGINS_BODY].load(Ordering::Acquire) && planned_layout(pages).is_some()
+            })
+            .and_then(|pages| pages.dispatch);
+
+        found.map_or(Located::NotFound, Located::At)
+    }
+
+    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+        let unresolved = HookError::Unresolved { ip: target as u64 };
+        let table = target as usize;
+
+        let Some(layout) = resolved().as_ref().and_then(planned_layout) else {
+            return Err(unresolved);
+        };
+        let Some(arm) = table_target_live(table, layout.pages[0]) else {
+            return Err(unresolved);
+        };
+
+        let mut buffer = ExecBuffer::reserve_near(table, STUB_STRIDE * layout.pages.len())?;
+
+        let base = buffer.as_ptr() as usize;
+        let marker = OPENED_PAGE.as_ptr() as usize;
+
+        let mut code = Vec::new();
+        let mut entries = Vec::new();
+
+        for (index, page) in layout.pages.iter().enumerate() {
+            let stub = base + index * STUB_STRIDE;
+            let mut bytes = arm_stub(marker, *page, stub, arm);
+
+            bytes.resize(STUB_STRIDE, 0xcc);
+            code.extend(bytes);
+
+            let Ok(relative) = i32::try_from(stub as i64 - table as i64) else {
+                return Err(HookError::SlotOutOfReach { ip: table as u64 });
+            };
+            let original = unsafe { arm_entry(table, *page).read_volatile() };
+
+            entries.push((*page, original, relative));
+        }
+
+        buffer.seal(&code)?;
+
+        let first = layout.pages.iter().min().copied().unwrap_or(0);
+        let last = layout.pages.iter().max().copied().unwrap_or(0);
+
+        let span = (usize::from(last) - usize::from(first) + 1) * ARM_ENTRY;
+
+        let installed =
+            unsafe { InlineHook::keep_data(arm_entry(table, first).cast::<u8>(), span) }?;
+
+        std::mem::forget(buffer);
+        *ARMS.lock() = Some(ArmPatch { table, entries });
+
+        Ok(installed)
+    }
+}
+
+fn table_target_live(table: usize, page: u8) -> Option<usize> {
+    let entry = unsafe { arm_entry(table, page).read_volatile() };
+
+    Some(table.wrapping_add_signed(entry as isize))
+}
+
+pub struct SettingsSection;
+
+impl Hook for SettingsSection {
+    fn id(&self) -> &'static str {
+        "settings-section"
+    }
+
+    fn summary(&self) -> &'static str {
+        "turns the hidden Staff Only section of the settings sidebar into vibecord's Plugins, \
+         Themes and About"
+    }
+
+    fn locate(&self, image: &MainImage) -> Located {
+        let found = settings_pages(image)
+            .filter(|_| ARMS.lock().is_some())
+            .and_then(|pages| pages.sections);
+
+        found.map_or(Located::NotFound, |sections| Located::At(sections.staff))
+    }
+
+    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+        let unresolved = HookError::Unresolved { ip: target as u64 };
+
+        let Some(pages) = resolved() else {
+            return Err(unresolved);
+        };
+        let (Some(table), Some(layout), Some(arms)) =
+            (pages.sections, planned_layout(&pages), ARMS.lock().take())
+        else {
+            return Err(unresolved);
+        };
+
+        let staff_entry = read_entry(table.staff);
+        let other_entry = read_entry(table.other);
+
+        let installed = unsafe { InlineHook::keep_data(target, 2 * SECTION_ENTRY_LEN) }?;
+
+        let section_pages: &'static [u8] = Box::leak(Box::new(layout.pages));
+        let other_pages: &'static [u8] = layout.other_without.clone().leak();
+
+        let _ = SECTION_PAGES.set(layout.pages);
+
+        *SECTION.lock() = Some(SectionState {
+            table,
+            arms,
+            layout,
+            section_pages,
+            other_pages,
+            staff_entry,
+            other_entry,
+            decided: None,
+        });
 
         Ok(installed)
     }
@@ -656,6 +1110,77 @@ mod tests {
                 getter: code + 0x100,
             }
         );
+    }
+
+    fn section_image(memory: &mut [u8], other_gap: usize) -> MainImage {
+        let data = memory.as_ptr() as usize + CODE_LEN;
+        let staff_key = data + 0x10;
+        let other_key = data + 0x40;
+        let pages = data + 0x70;
+        let staff = (data + 0x80).next_multiple_of(8);
+        let other = staff + other_gap;
+
+        put(memory, CODE_LEN + 0x10, STAFF_SECTION_KEY);
+        put(memory, CODE_LEN + 0x40, OTHER_SECTION_KEY);
+        put(memory, CODE_LEN + 0x70, &[22, 23, 24, 17, 25]);
+
+        let entry = |key: usize, key_len: usize, pages: usize, len: usize| {
+            [0, key, key_len, 0, 0, 0, pages, len]
+                .into_iter()
+                .flat_map(|word: usize| word.to_le_bytes())
+                .collect::<Vec<u8>>()
+        };
+        let base = memory.as_ptr() as usize;
+
+        put(
+            memory,
+            staff - base,
+            &entry(staff_key, STAFF_SECTION_KEY.len(), pages, 3),
+        );
+        put(
+            memory,
+            other - base,
+            &entry(other_key, OTHER_SECTION_KEY.len(), pages + 3, 2),
+        );
+
+        image_over(memory)
+    }
+
+    #[test]
+    fn finds_the_staff_and_other_sections_side_by_side() {
+        let mut memory = vec![0x90_u8; CODE_LEN * 2];
+
+        let image = section_image(&mut memory, SECTION_ENTRY_LEN);
+        let staff = (memory.as_ptr() as usize + CODE_LEN + 0x80).next_multiple_of(8);
+
+        assert_eq!(
+            section_table(&image),
+            Some(SectionTable {
+                staff,
+                other: staff + SECTION_ENTRY_LEN,
+            })
+        );
+        assert_eq!(section_pages_in(&image, staff), Some(&[22, 23, 24][..]));
+    }
+
+    #[test]
+    fn sections_that_are_not_neighbours_are_refused() {
+        let mut memory = vec![0x90_u8; CODE_LEN * 2];
+
+        let image = section_image(&mut memory, 2 * SECTION_ENTRY_LEN);
+
+        assert_eq!(section_table(&image), None);
+    }
+
+    #[test]
+    fn the_section_takes_phoenix_dev_out_of_other() {
+        let layout = section_layout(25, [23, 24], &[22, 23, 24], &[17, 25]);
+
+        assert_eq!(layout.pages, [25, 23, 24]);
+        assert_eq!(layout.other_without, [17]);
+        assert!(section_wanted(&layout, |_| false));
+        assert!(!section_wanted(&layout, |page| page == 22));
+        assert!(!section_wanted(&layout, |page| page == 25));
     }
 
     #[test]

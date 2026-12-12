@@ -63,4 +63,8 @@ active slots are asked `wants_*` or run hooks.
 - **Links.** `open_link` hands a link Phoenix is about to open to every active plugin in order,
   each seeing what the one before it left, and returns the result. It has no `wants_*` gate: it
   runs once per click, never on traffic.
+- **Questions.** `query(id, question)` hands an in-client question from the control socket to
+  that plugin's `on_query` under the same panic guard, and answers `null` when it is off or
+  faulted. `act(id, action)` does the same for `on_action`, and then takes the plugin's effects
+  as a hook would, so an action can start background fetches.
 - `enabled()` lists the active plugins, which is what the launch log prints.

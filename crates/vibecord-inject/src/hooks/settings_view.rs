@@ -22,7 +22,8 @@ use vibecord_control::{
 use super::{
     flex_style::{self, CellSetters},
     page_model::{
-        self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, NumberRow, PageLink, SETTINGS_ARGUMENT,
+        self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, NumberRow, PageLink, Role,
+        SETTINGS_ARGUMENT,
     },
     plugin_switches,
 };
@@ -514,12 +515,23 @@ static REFRESH: AtomicUsize = AtomicUsize::new(0);
 static LISTING_REQUESTED: AtomicBool = AtomicBool::new(false);
 static PROVIDER_DATA: u8 = 1;
 
+pub fn kit() -> Option<ViewKit> {
+    KIT.get().copied()
+}
+
 pub fn install_kit(kit: ViewKit) {
     let _ = KIT.set(kit);
 }
 
-pub fn provider() -> Option<(usize, usize)> {
+pub fn provider(role: Role) -> Option<(usize, usize)> {
     KIT.get()?;
+
+    let build: extern "C-unwind" fn() -> usize = match role {
+        Role::Combined => build_combined,
+        Role::Plugins => build_plugins,
+        Role::Themes => build_themes,
+        Role::About => build_about,
+    };
 
     Some((
         &PROVIDER_DATA as *const u8 as usize,
@@ -870,6 +882,14 @@ pub fn install_refresh(refresh: usize) {
 
 type Refresh = extern "C-unwind" fn(*mut c_void);
 
+pub fn refresh_window(window: *mut c_void) {
+    let refresh = REFRESH.load(Ordering::Acquire);
+
+    if refresh != 0 && !window.is_null() {
+        function::<Refresh>(refresh)(window);
+    }
+}
+
 pub fn redraw() {
     let refresh = REFRESH.load(Ordering::Acquire);
     let window = WINDOW.load(Ordering::Acquire);
@@ -1016,6 +1036,10 @@ pub fn listed<'a>(plugins: &'a [PluginView], query: &str) -> Vec<Listed<'a>> {
     shown.sort_by_cached_key(|listed| listed.plugin.name.to_lowercase());
 
     shown
+}
+
+pub fn query() -> String {
+    QUERY.lock().clone()
 }
 
 pub fn searching() -> bool {
@@ -1637,11 +1661,61 @@ pub unsafe fn install_search(target: *mut u8) -> Result<InlineHook, HookError> {
     }
 }
 
-extern "C-unwind" fn build() -> usize {
-    draw as *const () as usize
+type DrawFn = extern "C-unwind" fn(*mut u8, *mut c_void, *mut c_void, *mut c_void);
+
+extern "C-unwind" fn build_combined() -> usize {
+    draw_combined as DrawFn as usize
 }
 
-extern "C-unwind" fn draw(out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *mut c_void) {
+extern "C-unwind" fn build_plugins() -> usize {
+    draw_plugins as DrawFn as usize
+}
+
+extern "C-unwind" fn build_themes() -> usize {
+    draw_themes as DrawFn as usize
+}
+
+extern "C-unwind" fn build_about() -> usize {
+    draw_about as DrawFn as usize
+}
+
+extern "C-unwind" fn draw_combined(
+    out: *mut u8,
+    view: *mut c_void,
+    window: *mut c_void,
+    cx: *mut c_void,
+) {
+    draw(Role::Combined, out, view, window, cx);
+}
+
+extern "C-unwind" fn draw_plugins(
+    out: *mut u8,
+    view: *mut c_void,
+    window: *mut c_void,
+    cx: *mut c_void,
+) {
+    draw(Role::Plugins, out, view, window, cx);
+}
+
+extern "C-unwind" fn draw_themes(
+    out: *mut u8,
+    view: *mut c_void,
+    window: *mut c_void,
+    cx: *mut c_void,
+) {
+    draw(Role::Themes, out, view, window, cx);
+}
+
+extern "C-unwind" fn draw_about(
+    out: *mut u8,
+    view: *mut c_void,
+    window: *mut c_void,
+    cx: *mut c_void,
+) {
+    draw(Role::About, out, view, window, cx);
+}
+
+fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *mut c_void) {
     let Some(kit) = KIT.get().copied() else {
         return;
     };
@@ -1664,13 +1738,23 @@ extern "C-unwind" fn draw(out: *mut u8, _view: *mut c_void, window: *mut c_void,
         ))
     });
 
-    match (kit.heading, opened) {
-        (None, _) => draw_plain(&mut page, &plugins, &query),
-        (Some(heading), Some((index, plugin))) => draw_opened(&mut page, heading, index, plugin),
-        (Some(heading), None) if query.trim().is_empty() => {
-            draw_overview(&mut page, heading, &plugins)
+    match (role, kit.heading, opened) {
+        (Role::Themes, Some(heading), _) => draw_themes_page(&mut page, heading),
+        (Role::About, Some(heading), _) => draw_status(&mut page, heading, &plugins),
+        (_, None, _) => draw_plain(&mut page, &plugins, &query),
+        (_, Some(heading), Some((index, plugin))) => draw_opened(&mut page, heading, index, plugin),
+        (_, Some(heading), None) if !query.trim().is_empty() => {
+            draw_search(&mut page, heading, &plugins, &query)
         }
-        (Some(heading), None) => draw_search(&mut page, heading, &plugins, &query),
+        (Role::Plugins, Some(heading), None) => {
+            page.add_heading(heading, &plugins_heading(&plugins, plugins.len(), ""));
+            draw_grid(&mut page, &plugins);
+        }
+        (_, Some(heading), None) => {
+            draw_status(&mut page, heading, &plugins);
+            page.add_spaced_heading(PLUGINS_HEADING);
+            draw_grid(&mut page, &plugins);
+        }
     }
 
     page.finish(out);
@@ -1696,7 +1780,16 @@ fn draw_opened(page: &mut Page, heading: Heading, index: usize, plugin: &PluginV
     }
 }
 
-fn draw_overview(page: &mut Page, heading: Heading, plugins: &[PluginView]) {
+fn draw_themes_page(page: &mut Page, heading: Heading) {
+    page.add_heading(heading, page_model::THEMES_HEADING);
+    page.add_spaced_heading(page_model::THEMES_STUB[0]);
+
+    for line in &page_model::THEMES_STUB[1..] {
+        page.add_heading(heading, line);
+    }
+}
+
+fn draw_status(page: &mut Page, heading: Heading, plugins: &[PluginView]) {
     let about = about();
 
     page.add_heading(
@@ -1707,9 +1800,9 @@ fn draw_overview(page: &mut Page, heading: Heading, plugins: &[PluginView]) {
     if let Some(about) = &about {
         page.add_row(about.inject, inject_row(), &INJECT_VTABLE);
     }
+}
 
-    page.add_spaced_heading(PLUGINS_HEADING);
-
+fn draw_grid(page: &mut Page, plugins: &[PluginView]) {
     let shown = listed(plugins, "");
 
     let grid = page

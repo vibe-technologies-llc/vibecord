@@ -5,7 +5,10 @@ use std::sync::{
 
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind};
 
-use super::settings_page::{borrowed_page, settings_pages};
+use super::{
+    page_model::Role,
+    settings_page::{role_of, settings_pages},
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -18,9 +21,9 @@ const ICON_LOOKUP_LEN: usize = 16;
 const AFTER_TITLE_CALL: usize = 0x60;
 const ICON_NAMES_START: &[u8] = b"A Accessibility Achievements ";
 const ICON_NAMES_WINDOW: usize = 0x8000;
-pub const VIBECORD_ICON: &str = "PuzzlePiece";
+const ROLES: [Role; 4] = [Role::Combined, Role::Plugins, Role::Themes, Role::About];
 
-static ICON: OnceLock<u16> = OnceLock::new();
+static ICONS: OnceLock<[Option<u16>; 4]> = OnceLock::new();
 static ICON_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 pub fn icon_index(names: &[u8], wanted: &str) -> Option<u16> {
@@ -32,7 +35,7 @@ pub fn icon_index(names: &[u8], wanted: &str) -> Option<u16> {
     u16::try_from(index).ok()
 }
 
-fn icon_names(image: &MainImage) -> Option<&'static [u8]> {
+pub fn icon_names(image: &MainImage) -> Option<&'static [u8]> {
     let [start] = image.find_data(ICON_NAMES_START)[..] else {
         return None;
     };
@@ -87,11 +90,15 @@ fn icon_lookup(image: &MainImage, title: usize) -> Option<usize> {
 
 type IconFn = extern "C" fn(u8) -> u32;
 
+fn role_icon(role: Role) -> Option<u16> {
+    let index = ROLES.iter().position(|known| *known == role)?;
+
+    ICONS.get()?[index]
+}
+
 extern "C" fn icon_detour(page: u8) -> u32 {
-    if borrowed_page() == Some(page)
-        && let Some(icon) = ICON.get()
-    {
-        return u32::from(*icon);
+    if let Some(icon) = role_of(page).and_then(role_icon) {
+        return u32::from(icon);
     }
 
     let original: IconFn =
@@ -108,19 +115,24 @@ impl Hook for SettingsIcon {
     }
 
     fn summary(&self) -> &'static str {
-        "gives the vibecord row in the settings sidebar a puzzle-piece icon"
+        "gives vibecord's rows in the settings sidebar their icons (puzzle piece, palette, info)"
     }
 
     fn locate(&self, image: &MainImage) -> Located {
         let Some(pages) = settings_pages(image) else {
             return Located::NotFound;
         };
-        let Some(icon) = icon_names(image).and_then(|names| icon_index(names, VIBECORD_ICON))
-        else {
+        let Some(names) = icon_names(image) else {
             return Located::NotFound;
         };
 
-        let _ = ICON.set(icon);
+        let icons = ROLES.map(|role| icon_index(names, role.icon()));
+
+        if icons[0].is_none() {
+            return Located::NotFound;
+        }
+
+        let _ = ICONS.set(icons);
 
         icon_lookup(image, pages.title).map_or(Located::NotFound, Located::At)
     }

@@ -143,6 +143,33 @@ pub unsafe fn overwrite(target: *mut u8, bytes: &[u8]) -> Result<(), HookError> 
     }
 }
 
+pub unsafe fn make_data_writable(target: *mut u8, len: usize) -> Result<(), HookError> {
+    let page = page_size();
+    let start = (target as usize) & !(page - 1);
+
+    let span = ((target as usize) + len - start).next_multiple_of(page);
+
+    if unsafe {
+        libc::mprotect(
+            start as *mut libc::c_void,
+            span,
+            libc::PROT_READ | libc::PROT_WRITE,
+        )
+    } == 0
+    {
+        Ok(())
+    } else {
+        Err(HookError::Protect {
+            address: start,
+            errno: errno(),
+        })
+    }
+}
+
+pub unsafe fn write_data(target: *mut u8, bytes: &[u8]) {
+    unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len()) };
+}
+
 pub unsafe fn restore(target: *mut u8, original: &[u8]) -> Result<(), HookError> {
     unsafe { overwrite(target, original) }
 }

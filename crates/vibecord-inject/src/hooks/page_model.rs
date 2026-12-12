@@ -20,6 +20,64 @@ const MINUS: char = '\u{2212}';
 const FAULTED_NOTE: &str = "Stopped after a fault this session.";
 const INJECT_DESCRIPTION: &str = "Draws this page and vibecord's other hooks inside Discord. A change applies at the next launch; once it is off, this page stays away until enabled is set back to true under [inject] in config.toml.";
 
+pub const THEMES_HEADING: &str = "Themes";
+pub const THEMES_STUB: &[&str] = &[
+    "Theming is not built yet.",
+    "Phoenix draws with the colours of its built-in theme file; this page will restyle them \
+     once vibecord's theming lands.",
+];
+const VIBECORD_TERM: &str = "vibecord";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Combined,
+    Plugins,
+    Themes,
+    About,
+}
+
+impl Role {
+    pub const SECTION: [Self; 3] = [Self::Plugins, Self::Themes, Self::About];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Combined => "vibecord",
+            Self::Plugins => "Plugins",
+            Self::Themes => "Themes",
+            Self::About => "About",
+        }
+    }
+
+    pub fn title_key(self) -> &'static str {
+        match self {
+            Self::Combined => "VIBECORD_SETTINGS",
+            Self::Plugins => "VIBECORD_SETTINGS_PLUGINS",
+            Self::Themes => "VIBECORD_SETTINGS_THEMES",
+            Self::About => "VIBECORD_SETTINGS_ABOUT",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Combined | Self::Plugins => "PuzzlePiece",
+            Self::Themes => "PaintPalette",
+            Self::About => "CircleInformation",
+        }
+    }
+
+    pub fn lists_plugins(self) -> bool {
+        matches!(self, Self::Combined | Self::Plugins)
+    }
+
+    pub fn matches_by_name(self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+
+        query.is_empty()
+            || self.title().to_lowercase().contains(&query)
+            || VIBECORD_TERM.contains(&query)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageLink {
     Plugins,
@@ -274,6 +332,21 @@ pub fn shown_plugin<'a>(plugins: &'a [PluginView], open: Option<&str>) -> Option
     let open = open?;
 
     plugins.iter().find(|plugin| plugin.id == open)
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+
+    #[test]
+    fn the_section_rows_are_found_by_their_own_names() {
+        assert!(Role::About.matches_by_name(""));
+        assert!(Role::About.matches_by_name(" abo "));
+        assert!(Role::Themes.matches_by_name("vibe"));
+        assert!(!Role::Themes.matches_by_name("billing"));
+        assert!(Role::Plugins.lists_plugins());
+        assert!(!Role::About.lists_plugins());
+    }
 }
 
 #[cfg(test)]

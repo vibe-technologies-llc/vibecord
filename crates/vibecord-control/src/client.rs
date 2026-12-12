@@ -5,6 +5,8 @@ use std::{
     time::Duration,
 };
 
+use serde_json::Value;
+
 use crate::protocol::{AboutView, MAX_LINE, PluginView, Request, Response, SOCKET_ENV, Saved};
 
 #[derive(Debug, thiserror::Error)]
@@ -137,6 +139,36 @@ impl Client {
         }
     }
 
+    pub fn query(&mut self, plugin: &str, question: &str) -> Result<Value, ClientError> {
+        let request = Request::Query {
+            plugin: plugin.to_owned(),
+            question: question.to_owned(),
+        };
+
+        match self.send(&request)? {
+            Response::Answer { answer } => Ok(answer),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "query",
+                response: other.name(),
+            }),
+        }
+    }
+
+    pub fn act(&mut self, plugin: &str, action: &str) -> Result<Value, ClientError> {
+        let request = Request::Act {
+            plugin: plugin.to_owned(),
+            action: action.to_owned(),
+        };
+
+        match self.send(&request)? {
+            Response::Answer { answer } => Ok(answer),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "act",
+                response: other.name(),
+            }),
+        }
+    }
+
     pub fn set_inject(&mut self, enabled: bool) -> Result<(AboutView, Saved), ClientError> {
         match self.send(&Request::SetInject { enabled })? {
             Response::Injected { about, saved } => Ok((about, saved)),
@@ -156,6 +188,7 @@ impl Response {
             Self::Link { .. } => "link",
             Self::About { .. } => "about",
             Self::Injected { .. } => "injected",
+            Self::Answer { .. } => "answer",
             Self::Refused { .. } => "refused",
         }
     }

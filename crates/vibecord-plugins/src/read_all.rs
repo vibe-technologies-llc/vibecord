@@ -3,11 +3,12 @@ use std::collections::HashMap;
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Fetch, Fetched, HookContext,
-    Invocation, Plugin, PluginMeta, Snowflake,
+    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched,
+    HookContext, Invocation, Plugin, PluginMeta, Snowflake,
 };
 
 const COMMAND: &str = "read-all";
+pub const READ_ALL_ACTION: &str = "read_all";
 const ACK_BULK_ROUTE: &str = "/read-states/ack-bulk";
 const CHUNK: usize = 100;
 const CHANNEL_READ_STATE: u64 = 0;
@@ -26,7 +27,7 @@ const WATCHED: &[&str] = &[
 static META: PluginMeta = PluginMeta {
     id: "read-all",
     name: "Read All",
-    description: "Adds /read-all, which marks every unread channel and DM as read. Needs a Discord restart after turning it on, since it learns read states at login.",
+    description: "Adds /read-all and a Read All button under Home in the server list (in-client layer), which mark every unread channel and DM as read. Needs a Discord restart after turning it on, since it learns read states at login.",
     authors: &["vibecord"],
     enabled_by_default: false,
     settings: &[],
@@ -62,6 +63,7 @@ impl Channel {
 pub struct ReadAll {
     seen_ready: bool,
     channels: HashMap<Snowflake, Channel>,
+    effects: Vec<Effect>,
 }
 
 fn array<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
@@ -146,6 +148,20 @@ impl ReadAll {
 
         unread.sort();
         unread
+    }
+}
+
+impl ReadAll {
+    fn ack_fetches(&self) -> Vec<Fetch> {
+        self.unread()
+            .chunks(CHUNK)
+            .enumerate()
+            .map(|(index, chunk)| {
+                Fetch::discord(Method::POST, ACK_BULK_ROUTE)
+                    .json(chunk_body(chunk))
+                    .tagged(format!("chunk:{index}"))
+            })
+            .collect()
     }
 }
 
@@ -255,23 +271,52 @@ impl Plugin for ReadAll {
             );
         }
 
-        let unread = self.unread();
+        let fetches = self.ack_fetches();
 
-        if unread.is_empty() {
+        if fetches.is_empty() {
             return CommandReply::text("Nothing is unread.");
         }
 
-        CommandReply::fetching(
-            unread
-                .chunks(CHUNK)
-                .enumerate()
-                .map(|(index, chunk)| {
-                    Fetch::discord(Method::POST, ACK_BULK_ROUTE)
-                        .json(chunk_body(chunk))
-                        .tagged(format!("chunk:{index}"))
-                })
-                .collect(),
-        )
+        CommandReply::fetching(fetches)
+    }
+
+    fn on_action(&mut self, _context: HookContext<'_>, action: &str) -> Option<Value> {
+        if action != READ_ALL_ACTION {
+            return None;
+        }
+
+        if !self.seen_ready {
+            return Some(json!({ "queued": 0, "logged_in": false }));
+        }
+
+        let fetches = self.ack_fetches();
+        let queued = fetches.len();
+
+        if queued > 0 {
+            self.effects.push(Effect::Fetch(fetches));
+        }
+
+        Some(json!({ "queued": queued, "logged_in": true }))
+    }
+
+    fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    fn on_background_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        fetched: &[Fetched],
+    ) -> Vec<Dispatch> {
+        for result in fetched {
+            if matches!(&result.result, Ok(response) if response.is_success()) {
+                for (channel, message) in acked_in(&result.fetch) {
+                    self.mark_read(channel, message);
+                }
+            }
+        }
+
+        Vec::new()
     }
 
     fn on_fetched(
@@ -370,6 +415,25 @@ mod tests {
                 { "id": "100", "read_state_type": 1, "last_message_id": "1" },
             ], "partial": false },
         })
+    }
+
+    #[test]
+    fn the_button_queues_the_acks_in_the_background() {
+        let session = session();
+        let mut plugin = ReadAll::default();
+
+        let before = plugin.on_action(context(&session), READ_ALL_ACTION);
+
+        dispatch(&mut plugin, "READY", ready());
+
+        let answer = plugin.on_action(context(&session), READ_ALL_ACTION);
+        let effects = plugin.take_effects();
+
+        assert_eq!(before, Some(json!({ "queued": 0, "logged_in": false })));
+        assert_eq!(answer, Some(json!({ "queued": 1, "logged_in": true })));
+        assert!(matches!(&effects[..], [Effect::Fetch(fetches)] if fetches.len() == 1));
+        assert!(plugin.take_effects().is_empty());
+        assert_eq!(plugin.on_action(context(&session), "other"), None);
     }
 
     #[test]

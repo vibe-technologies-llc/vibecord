@@ -33,35 +33,32 @@
   `anonymise_by_default` setting (default on) so the toggle can opt files in instead. **Done
   when** a file toggled off in the composer arrives in the test channel under its own name while
   the other files of the same message are anonymised, and `vibecord hooks` shows the hook on.
-- [M] **A Read All button in the server list.** After Vencord's ReadAllNotificationsButton.
-  Read All works only through `/read-all` today; the user wants a button at the top of the
-  server list, under the Home (Discord logo) button, that marks everything read when clicked.
-  Find the guild rail's render from its anchors (the Home button's translation key and the
-  `guilds` sidebar source paths, `phoenix-hook-dev` skill), add a native button drawn the way
-  the rail draws its own entries, and send the click over the control socket as a
-  plugin-addressed request that runs Read All's `ack-bulk` the way `/read-all` does, through a
-  background fetch (`Effect::Fetch`, `.claude/rules/app.md`). The button shows only while Read All is
-  on. **Done when** clicking the button clears every unread badge, the badges stay clear after
-  a relaunch, and `vibecord hooks` shows the hook on.
 - [M] **Open the GIF picker on favourites.** After Equicord's BetterGifPicker. Phoenix's
   picker (`gif-picker-page`) opens on its trending and category view; open it on the
   favourites category instead, found from the picker's category keys
   (`GIF_PICKER_RESULT_TYPE_TRENDING_GIFS`, `FAVORITE_GIF_CATEGORIES_*`) and the state the picker
   starts with. A `keep_open` setting keeps the picker open after a GIF is sent. **Done when** the
   GIF picker opens straight on the favourites and `vibecord hooks` shows the hook on.
-- [M] **Call timer.** After Equicord's CallTimer. Show how long the current call has lasted in
-  the voice panel's status line, the way the settings row renames a page: answer the
-  translation of `CONNECTION_STATUS_VOICE_CONNECTED` with the label plus the elapsed time
-  (`stopwatch` format, seconds behind a setting). The proxy knows when the call started from
-  the user's own voice state (the op 4 command and `VOICE_STATE_UPDATE`), restarts it on a
-  channel change, and serves it over the control socket. The panel must redraw once a second or
-  minute with no input behind it: try the out-of-line `Window::refresh` recorded in
-  `.claude/rules/inject.md` first, timed with log markers rather than screenshots, and fall back
-  to notifying the panel's view if a refresh does not re-render a cached view. **Done when** the
-  voice panel shows the elapsed time while connected, it ticks without the pointer moving, and
-  it restarts after moving to another channel.
+- [S] **Cross out the Silent Typing keyboard.** The composer button (`silent-typing-button`)
+  draws Phoenix's `Keyboard` icon, red while the plugin is on and grey while off; the user asked
+  for Vencord's keyboard with a cross over it. Phoenix's icon list has no crossed keyboard (only
+  `Keyboard` 368 and `Slash` 566 in 2.0.101321), so draw `Slash` over the keyboard: find an
+  absolute-position or relative-offset style setter the way `flex_style.rs` finds its setters
+  (an icon badge on a guild or avatar draws one), and take the colours from the theme the row's
+  own buttons use (`[theme+0x6B0]`, reachable from the GIF button's builder, anchor
+  `gif-button-pulse-{}`) instead of the fixed `0xb5bac1ff` and `0xf23f43ff`. **Done when** the
+  button shows a crossed keyboard while Silent Typing is on and a plain one while off, in the
+  theme's colours.
+- [S] **Space the Read All button under Home.** The rail button (`read-all-button`) lines up
+  with Home horizontally but touches it, since Phoenix's style setters found so far have no
+  top padding, margin or gap (the column styles are flex flags, and `p_3` pads every side,
+  which pushed the tile right). Find a vertical spacing setter (a `gap_*` or `pt_*` storing one
+  length at a single field near `p_3`'s, `flex_style.rs`) or wrap the tile in a fixed-height
+  `div`. **Done when** the button sits under Home with the gap the rail leaves between servers.
 - [M] **Top-level entries in the message context menu.** Plugins' message commands reach Phoenix
-  only under **Apps ▸** today. Put them at the top level of the message menu (anchor
+  only under **Apps ▸** today. The user asked again (2026-12-12, with a screenshot of the menu
+  of an edited message) for Message Logger's entries, removing an edit history or a kept
+  deletion, to sit with **Delete Message** in the menu itself. Put them at the top level of the message menu (anchor
   `discord-desktop-chat/src/chat/context_menu.rs`) the way the settings row was added: borrow an
   existing item or provider rather than extend an enum, and prefer string anchors over byte
   patterns. **Done when** each running plugin's message commands appear at the top level of the
