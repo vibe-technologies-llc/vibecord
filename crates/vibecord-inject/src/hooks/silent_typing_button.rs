@@ -485,6 +485,10 @@ extern "C-unwind" fn back_clicked(
     let _ = catch_unwind(AssertUnwindSafe(|| settings_view::close_plugin(window)));
 }
 
+pub fn button_kit() -> Option<ButtonKit> {
+    BUTTON.get().map(|button| button.kit)
+}
+
 pub fn back_button_available() -> bool {
     BUTTON
         .get()

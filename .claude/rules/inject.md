@@ -622,6 +622,153 @@ colour there; a null pointer or an unknown tag falls back to the fixed colours. 
 offsets resolve on 2.0.101321 as above; the colours themselves wait on the composer check
 (`docs/VERIFICATION.md`).
 
+## Platform icons (`hooks/platform_icons.rs`, `hooks/platform_badges.rs`)
+
+Phoenix's member list rows are not GPUI elements but a retained-node builder: every builder
+function takes a node handle (`u64`) and returns it, `new()` makes one and `append(parent,
+child)` adds a child. A row's name line runs through a few such steps, one of them the owner
+crown: a 39-byte wrapper `(node, &Option<text>, theme) -> node` (`0xf3ed057` in 2.0.101321) that
+passes `{text, theme}` to the crown builder (`0xf3ecb31`), which returns the node as it is for
+`None` and otherwise builds `new` → `style` → `set(n, 0x1c)` → three tooltip calls →
+`icon(n, &spec)` → `append(parent, n)`. The spec is 0x1c bytes: `{6, size, colour, 0, 0, icon id |
+0x01000000}`, the size `scale() * 14.0` and the colour a theme field (`icon-feedback-warning`,
+`0x5FC`), so the `theme` argument is the same base `theme_colours::field_offset` reads.
+
+`member-list-platforms`, `-2` and `-3` each redirect one call of a crown wrapper (`0xf3e387a`
+and `0xf3e575c` in the two copies of the guild member row, `0x1048d640` in a third row builder
+with a wrapper of its own, `0x10495b4c`). All of it comes from the row's own id: the `lea` of
+the `member-row-{}` format pieces (the text, or the byte before it, Rust's template length),
+the `mov r64, [rsp+S]` just before it that loads the user id it formats (`0x30`, `0x38`,
+`0x70`; decoding retried from 16 starting bytes until it syncs), and, decoding on from the
+`lea` for up to 4 KiB, the first `call [slot]` whose target is a wrapper around a builder that
+stores the `Crown` icon's id (156) into its spec. The stack has to stay where it was (only
+`push imm; pop reg` pairs between, no `add`/`sub rsp` or `ret`) and nothing may store to
+`[rsp+S]` on the way, so the slot still holds the id at the call. The builder is decoded up to
+its `ret` for its calls by position (the first three slot calls; `set`'s value from the `push
+imm; pop rsi` before the third), the direct `scale` call before the `mulss` and the factor it
+multiplies by, the two slot calls after the icon store (`icon`, `append`), and the spec from
+the stores into the icon store's base register: `and` with 0 and `mov` immediates become a
+template, the `movss` the size and the 32-bit register store the colour, and the stores must
+cover every byte up to the last.
+
+The call is redirected to a naked stub, `mov rcx, [rsp]; lea r8, [rsp+8]; jmp crown_detour`,
+which gives the detour the return address (which site called) and the row builder's frame. The
+detour calls that site's wrapper, reads the user id at `frame + S`, and for each platform with a
+status appends a node built the way the crown is (no tooltips yet) with the platform's icon
+(`Screen` 537, `MobilePhone` 406, `GlobeEarth` 314, `GameController` 311) in the theme's
+`icon-status-online`, `-idle` or `-dnd` colour (`0x620`, `0x618`, `0x614`; Discord's own colours
+when a token is not found). The member detour also keeps the theme's three status colours it read, for the
+message headers below.
+
+**Messages** (`message-platforms`, `-2`). The message header is built with the same node builder
+(`new()` is the same function), in two copies (`0xf5a5bb7` and `0xf5a7d90` in 2.0.101321, found
+from the `lea`s of `message-time-text`). Each ends by handing the line to a container, `(time,
+name, &items) -> node` (`0xf5a5906` and `0xf5a5a60`, through their own GOT slots), which makes the
+line node and appends the time node first and the name second, then the items (tags and a
+spacer), each wrapped by the header's item wrapper `(node) -> node` (`0xf5aaba6`: a new node
+styled `display: flex`, `align-items: baseline`, 22 px minimum height, holding the node; the time
+node is such a wrapper too). The time draws right of the name, so the hook leaves the name alone
+and puts the icons in front of the time: the container call is redirected to a naked stub (`mov
+rcx, [rsp]; lea r8, [rsp+8]; jmp container_detour`), and the detour hands the container, in
+place of the time, an item wrapper holding a row of the icons and then the time. The row is
+styled with the member list's name line setters, `display: flex` (`0x104a228b`, byte `0x277` =
+1) and `align-items: center` (`0x104a1fb2`, byte `0x279` = 4), spaced by that line's gap (`push
+4; pop rdi; call [spacing]`, `0x13f4bf17`, units to pixels, then the setter after it,
+`0x104962ae`, `(node, f32)`, writing both gap lengths; `line_gap`), with an empty node at each end
+so the gap also stands after the name and before the time; the wrapper gets `align-items: center`
+too. Everything is found from the header: the container call is the last slot call before the
+`ret` after the `lea` whose target calls the function holding the `lea` of
+`display:inline;margin-inline-end:0.25rem` (its name styling), the item wrapper is the slot call
+just before it (checked by its first call making a wrapper whose first call is `new`), and the
+message is the header's first argument, which it passes on to the name builder (`0xf5a2cc5`, the
+one calling a function holding the `lea` of `name-probe-{}` within its first 0x40 bytes): the
+spill of the value that call gets in `rdi` (`[rsp+0x18]` and `[rsp+8]`; the second copy moves it
+through `r15`, so the register copies are followed), with the stack back where it was and the
+slot untouched up to the container call. The header's theme argument is not the colour struct,
+so the icons take the colours the member list last read (Discord's own until a member list has
+drawn).
+
+Earlier versions wrapped or extended the name node instead, and every one drew wrong (seen live,
+December 2026): icons appended to the name, even styled `inline-block`, landed under it; a row of
+the name and the icons put them beside the name but the time still sat where the name alone
+ends, so it overlapped the icons. **Phoenix ignores CSS text on these nodes**: the applier the
+header's `display:block;line-height:1.375rem` and the name's `display:inline;…` strings go
+through (`apply_css(style, text, len)`, `0xa9f85c0`) is `mov rax, rdi; ret`, so only setters
+style a node, and CSS text must not be relied on. The member list's setters are the slot calls
+between its row's last `new` and its crown call whose first `mov byte [reg+D], imm8` matches the
+Silent Typing button's first two centring setters (`display: flex`, `align-items: center`, which
+write the same `Style` bytes on the button). Without them the row keeps the default style, which
+`vibecord hooks` cannot tell apart from success: the row in 2.0.101321 makes nine calls there,
+and a first version that kept eight dropped them all and drew the old way. Such optional parts of
+a kit are checked by reading the `KIT` statics under the gdb harness at Phoenix's entry (the
+release shim keeps its symbols, so `&'vibecord_inject::hooks::platform_icons::KIT'` resolves) and
+looking for the expected addresses.
+
+Platforms and authors come from the plugin over the control socket (`hooks/platforms.rs`):
+`query` `platforms <epoch> <version> [ids…]` answers the users whose platforms changed and the
+author of each asked message id (up to 100 ids a question; one the plugin did not know is asked
+again after a second, since Phoenix draws messages from its local cache before their page
+reaches the plugin, and with ten seconds chat icons showed that late). Unlike the other hooks, these ask from the render itself: Phoenix
+redraws a row when it applies a presence change or a new message, and the plugin has seen that
+event before Phoenix has, so a question asked during that redraw gets it. With the answers fetched
+on a background thread at most once a second, rows drew from data older than the change and
+showed it only at the next hover (seen live, December 2026). So a draw asks over one kept-open
+connection (50 ms timeout) when the last answer is 100 ms old, or 20 ms old with message ids
+waiting; a draw that finds the connection in use (the install-time background refresh) uses what
+it has, and after a failure it waits a second and logs only the first failure in a row. The
+answers are deltas since the last version, so a question costs one small round trip.
+
+The plugin's answer also carries `places`, one bit per switch (`member_list`, `messages`,
+`friends_page`, `active_now`, `dm_list`, `profiles`, in that order), and each hook draws only
+while its place's bit is set (`platforms::shows`).
+
+**GPUI places** (`platform_badges.rs`). The Direct Messages list, the Friends page and profiles
+are GPUI elements built by value, not the node builder. Each wraps the name element in a flex row
+of the name and one cell per platform, both with the settings column's first style (`display:
+flex`, row direction; the DM row's own style after its `div`, `0x13dd9e50`, stacks its children
+and drew the icons under the name on the Friends page and profiles, seen live December 2026) and
+`items_center` (without it the icons sat at the top of the line, seen live). `items_center` for
+a `Div` (`0x13dd8d90`) is found by its bytes: the setter prologue calling the style accessor,
+then the `mov byte [rax+D], V` the Silent Typing button's second centring setter stores (`0x279`,
+4) and the `mov edx, <size>` of the `Div` copy that the settings view's `Div::child` uses
+(0x88); 2.0.101321 has two identical copies and the first is taken. The cell is a `div` with
+`p_3` rewritten to
+0.25 rem on the left only, and an `Svg` built the way the Silent Typing button builds its icon
+(`Svg::new`, `icon_path`, `Svg::path`, `Svg::size` at 16 px times the scale, the colour), turned
+into an `AnyElement` with the conversion `Button::child` calls first (`0x134c7180`). The row is
+then turned into an element with the page view's `into_any`, so the name keeps its own styles and
+the icons sit after it on its line. Everything comes from the settings view's and the Silent
+Typing button's kits (resolved by hooks before these), plus:
+
+- `dm-list-platforms` and `friends-page-platforms` redirect the call that hands the name element
+  to its parent: the `dm-name-box` row's `Div::child` (`0xb96509f`, the first slot call after the
+  `lea` whose target is the settings view's `Div::child`), and on the Friends page the
+  `friend-row-name` wrapper's own `child` (`0xcabe105`, the first slot call whose target is not
+  `Div::child` but starts with the same `AnyElement` conversion, `0xb3a88c0`). Their keys are
+  stack slots holding the user id. The Friends row's is the last `mov r64, [rsp+d]` before the
+  `lea` (the id passed to the id builder `0xc9d576c`). The DM row keys its element ids by the
+  channel (`[entry+0x58]`), and Phoenix's READY lists few private channels (`surface.md`), so the
+  channel could not be mapped to a person (seen live: no icons). Its key is instead the user the
+  row draws the avatar for (`[entry+8]`, `0x80` in the frame): the avatar builder (`0x11cd1e09`)
+  is the one slot both the DM row and the Friends row call (decoding 16 KiB before the DM `lea`
+  and 32 KiB before the Friends one) with `xor edx, edx` and `mov rsi, [rsp+d]` among the eight
+  instructions before the call, and the key is that `d` corrected by every `rsp` change between
+  the load and the hook site (`sub rsp, 0x30` around the avatar call). A group DM's avatar is
+  not one person, so it shows nothing. The stack must stay put and nothing may store to the slot
+  between the anchor and the call, as for the member list. Each call goes to a naked stub, `mov
+  ecx, <site>; lea r8, [rsp+8]; jmp child_detour`, and the detour passes the wrapped name (or the
+  original when the person shows no platform) to the real `child`.
+- `profile-platforms` hooks the profile name's render (`0xb72032e`, `(out, &name, …)` writing an
+  `AnyElement`), the direct call just before the one `lea` of `profile-open-name` (three sites
+  reference it; only one follows a call). The header builder around it (`0xb78d4fe`) has a single
+  caller, so the popout and the full profile are expected to share it. Seen live (December 2026):
+  the icons drew on a profile, under the name until the row style above was fixed, so the key is
+  the user. The name carries its element id `profile-name` keyed by the user id at the offset the render's first `add rsi, imm` gives (`0x180`; the key is the word after the id's
+  tag), read before calling the original; afterwards the detour wraps the element in `out`.
+
+The Active Now card (`fsb-row-{}-{}`, `0xcad3e5e`) draws its name through a generic row component
+and is open in `docs/FEATURES.md`.
+
 ## vibecord's own icons (`hooks/svg_assets.rs`)
 
 GPUI rasterises an SVG in a closure its sprite atlas calls, `render(out, &[owner, &params,

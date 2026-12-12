@@ -6,6 +6,9 @@ mod loading_quotes;
 mod open_link;
 mod page_links;
 mod page_model;
+mod platform_badges;
+mod platform_icons;
+mod platforms;
 mod plugin_switches;
 mod primary_paste;
 mod read_all_button;
@@ -41,5 +44,13 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(call_timer::CallTimer),
         Box::new(read_all_button::ReadAllButton),
         Box::new(silent_typing_button::SilentTypingButton),
+        Box::new(platform_icons::PlatformIcons::<0>),
+        Box::new(platform_icons::PlatformIcons::<1>),
+        Box::new(platform_icons::PlatformIcons::<2>),
+        Box::new(platform_icons::MessagePlatforms::<0>),
+        Box::new(platform_icons::MessagePlatforms::<1>),
+        Box::new(platform_badges::ListPlatforms::<0>),
+        Box::new(platform_badges::ListPlatforms::<1>),
+        Box::new(platform_badges::ProfilePlatforms),
     ]
 }

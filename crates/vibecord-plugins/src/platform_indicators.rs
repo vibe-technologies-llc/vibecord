@@ -1,0 +1,455 @@
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+use vibecord_plugin_api::{
+    Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestHead,
+    RestResponse, SettingKind, SettingSpec, Snowflake,
+};
+
+use crate::{bounded::Bounded, routes};
+
+pub const PLATFORMS_QUESTION: &str = "platforms";
+
+const READY: &str = "READY";
+const PRESENCE_EVENTS: [&str; 7] = [
+    READY,
+    "READY_SUPPLEMENTAL",
+    "PRESENCE_UPDATE",
+    "PRESENCES_REPLACE",
+    "GUILD_CREATE",
+    "GUILD_MEMBERS_CHUNK",
+    "GUILD_MEMBER_LIST_UPDATE",
+];
+const MESSAGE_EVENTS: [&str; 2] = ["MESSAGE_CREATE", "MESSAGE_UPDATE"];
+const PLACES: [&str; 6] = [
+    "member_list",
+    "messages",
+    "friends_page",
+    "active_now",
+    "dm_list",
+    "profiles",
+];
+const OWNERS_KEPT: usize = 20_000;
+const PLATFORMS: [&str; 4] = ["desktop", "mobile", "web", "embedded"];
+const STATUS_BITS: u32 = 2;
+
+static META: PluginMeta = PluginMeta {
+    id: "platform-indicators",
+    name: "Platform Indicators",
+    description: "Shows which devices people are online from (desktop, mobile, web, console) as \
+                  icons in their status colour next to their name, in the places switched on \
+                  below. Works through the in-client layer (the platform hooks).",
+    authors: &["vibecord"],
+    enabled_by_default: false,
+    required: false,
+    message_commands: &[],
+    chat_commands: &[],
+    settings: &[
+        SettingSpec {
+            key: "member_list",
+            description: "Show the icons in the server and group member lists.",
+            kind: SettingKind::Bool { default: true },
+        },
+        SettingSpec {
+            key: "messages",
+            description: "Show the icons after the author's name on messages.",
+            kind: SettingKind::Bool { default: true },
+        },
+        SettingSpec {
+            key: "friends_page",
+            description: "Show the icons on the Friends page.",
+            kind: SettingKind::Bool { default: true },
+        },
+        SettingSpec {
+            key: "active_now",
+            description: "Show the icons in the Active Now sidebar. Not drawn yet: where \
+                          Phoenix builds that card's name is still being traced.",
+            kind: SettingKind::Bool { default: true },
+        },
+        SettingSpec {
+            key: "dm_list",
+            description: "Show the icons in the Direct Messages list.",
+            kind: SettingKind::Bool { default: true },
+        },
+        SettingSpec {
+            key: "profiles",
+            description: "Show the icons after the name on profile popouts and full profiles.",
+            kind: SettingKind::Bool { default: true },
+        },
+    ],
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Known {
+    platforms: u8,
+    changed: u64,
+}
+
+pub struct PlatformIndicators {
+    epoch: u64,
+    version: u64,
+    users: HashMap<Snowflake, Known>,
+    owners: Bounded<Snowflake, Snowflake>,
+    places: u8,
+}
+
+impl Default for PlatformIndicators {
+    fn default() -> Self {
+        Self {
+            epoch: 0,
+            version: 0,
+            users: HashMap::new(),
+            owners: Bounded::new(OWNERS_KEPT),
+            places: (1 << PLACES.len()) - 1,
+        }
+    }
+}
+
+impl PlatformIndicators {
+    fn learn_author(&mut self, message: &Value) {
+        let author = message
+            .get("author")
+            .and_then(|author| Snowflake::field(author, "id"));
+
+        if let (Some(id), Some(author)) = (Snowflake::field(message, "id"), author) {
+            self.owners.insert(id, author);
+        }
+    }
+
+    fn record(&mut self, user: Snowflake, platforms: u8) {
+        if self
+            .users
+            .get(&user)
+            .is_some_and(|known| known.platforms == platforms)
+        {
+            return;
+        }
+
+        self.version += 1;
+
+        self.users.insert(
+            user,
+            Known {
+                platforms,
+                changed: self.version,
+            },
+        );
+    }
+
+    fn walk(&mut self, value: &Value) {
+        match value {
+            Value::Object(object) => match object.get("client_status") {
+                Some(status) => {
+                    if let Some(user) = presence_user(value) {
+                        self.record(user, packed(status));
+                    }
+                }
+                None => object.values().for_each(|inner| self.walk(inner)),
+            },
+            Value::Array(items) => items.iter().for_each(|inner| self.walk(inner)),
+            _ => {}
+        }
+    }
+
+    fn answer(&self, epoch: u64, since: u64, asked: &[Snowflake]) -> Value {
+        let full = epoch != self.epoch;
+
+        let users: Vec<Value> = self
+            .users
+            .iter()
+            .filter(|(_, known)| full || known.changed > since)
+            .map(|(user, known)| json!([user.0, known.platforms]))
+            .collect();
+
+        let owners: Vec<Value> = asked
+            .iter()
+            .filter_map(|id| Some(json!([id.0, self.owners.get(id)?.0])))
+            .collect();
+
+        json!({
+            "epoch": self.epoch,
+            "version": self.version,
+            "users": users,
+            "owners": owners,
+            "places": self.places,
+        })
+    }
+}
+
+impl Plugin for PlatformIndicators {
+    fn meta(&self) -> &'static PluginMeta {
+        &META
+    }
+
+    fn configure(&mut self, settings: &PluginSettings) {
+        self.places = PLACES
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| settings.bool(key))
+            .fold(0, |places, (index, _)| places | 1 << index);
+    }
+
+    fn wants_dispatch(&self, name: &str) -> bool {
+        PRESENCE_EVENTS.contains(&name) || MESSAGE_EVENTS.contains(&name)
+    }
+
+    fn on_dispatch(&mut self, _context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
+        if MESSAGE_EVENTS.contains(&event.name.as_str()) {
+            self.learn_author(&event.data);
+
+            return DispatchFlow::Forward;
+        }
+
+        if event.is(READY) {
+            self.epoch += 1;
+            self.version = 0;
+            self.users.clear();
+        }
+
+        self.walk(&event.data);
+
+        DispatchFlow::Forward
+    }
+
+    fn on_query(&mut self, _context: HookContext<'_>, question: &str) -> Option<Value> {
+        let mut words = question.split_whitespace();
+
+        if words.next() != Some(PLATFORMS_QUESTION) {
+            return None;
+        }
+
+        let epoch = words.next().and_then(|word| word.parse().ok()).unwrap_or(0);
+        let since = words.next().and_then(|word| word.parse().ok()).unwrap_or(0);
+        let asked: Vec<Snowflake> = words.filter_map(|word| word.parse().ok()).collect();
+
+        Some(self.answer(epoch, since, &asked))
+    }
+
+    fn wants_response(&self, head: &RequestHead) -> bool {
+        routes::is_message_list(head)
+    }
+
+    fn on_response(
+        &mut self,
+        _context: HookContext<'_>,
+        _head: &RequestHead,
+        response: &mut RestResponse,
+    ) {
+        if let Some(Value::Array(page)) = response.body.as_ref() {
+            page.iter().for_each(|message| self.learn_author(message));
+        }
+    }
+}
+
+fn presence_user(presence: &Value) -> Option<Snowflake> {
+    Snowflake::field(presence, "user_id").or_else(|| {
+        presence
+            .get("user")
+            .and_then(|user| Snowflake::field(user, "id"))
+    })
+}
+
+fn status_code(status: &str) -> u8 {
+    match status {
+        "online" => 1,
+        "idle" => 2,
+        "dnd" => 3,
+        _ => 0,
+    }
+}
+
+fn packed(client_status: &Value) -> u8 {
+    PLATFORMS
+        .iter()
+        .enumerate()
+        .fold(0, |packed, (index, platform)| {
+            let code = client_status
+                .get(platform)
+                .and_then(Value::as_str)
+                .map_or(0, status_code);
+
+            packed | code << (index as u32 * STATUS_BITS)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use vibecord_plugin_api::Session;
+
+    use super::*;
+    use crate::testing::{configured, head};
+
+    fn dispatch(plugin: &mut PlatformIndicators, name: &str, data: Value) {
+        let session = Session::default();
+        let mut event = Dispatch::new(name, None, data);
+
+        plugin.on_dispatch(HookContext::new(&session), &mut event);
+    }
+
+    fn ask(plugin: &mut PlatformIndicators, question: &str) -> Value {
+        let session = Session::default();
+
+        plugin
+            .on_query(HookContext::new(&session), question)
+            .unwrap()
+    }
+
+    fn users(answer: &Value) -> Vec<(u64, u64)> {
+        let mut users: Vec<(u64, u64)> = answer["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|pair| (pair[0].as_u64().unwrap(), pair[1].as_u64().unwrap()))
+            .collect();
+
+        users.sort_unstable();
+
+        users
+    }
+
+    #[test]
+    fn each_platform_keeps_its_own_status() {
+        assert_eq!(
+            packed(&json!({ "desktop": "online", "mobile": "idle", "web": "dnd" })),
+            0b11_10_01
+        );
+        assert_eq!(packed(&json!({ "embedded": "online" })), 0b01_00_00_00);
+        assert_eq!(packed(&json!({ "desktop": "offline" })), 0);
+    }
+
+    #[test]
+    fn presences_are_found_wherever_the_event_carries_them() {
+        let mut plugin = PlatformIndicators::default();
+
+        dispatch(&mut plugin, READY, json!({ "user": { "id": "1" } }));
+        dispatch(
+            &mut plugin,
+            "READY_SUPPLEMENTAL",
+            json!({ "merged_presences": {
+                "friends": [{ "user_id": "10", "status": "online", "client_status": { "mobile": "online" } }],
+                "guilds": [[{ "user_id": "11", "status": "dnd", "client_status": { "desktop": "dnd" } }]],
+            } }),
+        );
+        dispatch(
+            &mut plugin,
+            "GUILD_MEMBER_LIST_UPDATE",
+            json!({ "ops": [{ "op": "SYNC", "items": [
+                { "group": { "id": "online" } },
+                { "member": { "user": { "id": "12" }, "presence": {
+                    "user": { "id": "12" }, "status": "idle", "client_status": { "web": "idle" },
+                } } },
+            ] }] }),
+        );
+        dispatch(
+            &mut plugin,
+            "PRESENCE_UPDATE",
+            json!({ "user": { "id": "13" }, "status": "online",
+                    "client_status": { "desktop": "online", "mobile": "online" } }),
+        );
+
+        assert_eq!(
+            users(&ask(&mut plugin, "platforms 0 0")),
+            [(10, 0b01_00), (11, 0b11), (12, 0b10_00_00), (13, 0b01_01)]
+        );
+    }
+
+    #[test]
+    fn a_known_epoch_gets_only_what_changed_since() {
+        let mut plugin = PlatformIndicators::default();
+
+        dispatch(&mut plugin, READY, json!({}));
+        dispatch(
+            &mut plugin,
+            "PRESENCE_UPDATE",
+            json!({ "user": { "id": "20" }, "client_status": { "desktop": "online" } }),
+        );
+
+        let first = ask(&mut plugin, "platforms 0 0");
+        let (epoch, version) = (
+            first["epoch"].as_u64().unwrap(),
+            first["version"].as_u64().unwrap(),
+        );
+
+        dispatch(
+            &mut plugin,
+            "PRESENCE_UPDATE",
+            json!({ "user": { "id": "21" }, "client_status": { "web": "online" } }),
+        );
+        dispatch(
+            &mut plugin,
+            "PRESENCE_UPDATE",
+            json!({ "user": { "id": "20" }, "status": "offline", "client_status": {} }),
+        );
+
+        let later = ask(&mut plugin, &format!("platforms {epoch} {version}"));
+
+        assert_eq!(users(&later), [(20, 0), (21, 0b01_00_00)]);
+        assert_eq!(
+            users(&ask(
+                &mut plugin,
+                &format!("platforms {epoch} {}", later["version"])
+            )),
+            []
+        );
+    }
+
+    #[test]
+    fn messages_are_answered_with_their_authors() {
+        let mut plugin = PlatformIndicators::default();
+
+        dispatch(
+            &mut plugin,
+            "MESSAGE_CREATE",
+            json!({ "id": "500", "author": { "id": "40" }, "content": "hi" }),
+        );
+
+        let session = Session::default();
+        let mut response = RestResponse {
+            status: 200,
+            body: Some(json!([{ "id": "501", "author": { "id": "41" } }, { "id": "502" }])),
+        };
+
+        plugin.on_response(
+            HookContext::new(&session),
+            &head(http::Method::GET, "/api/v9/channels/1/messages"),
+            &mut response,
+        );
+
+        assert_eq!(
+            ask(&mut plugin, "platforms 0 0 500 501 502 x")["owners"],
+            json!([[500, 40], [501, 41]])
+        );
+    }
+
+    #[test]
+    fn each_place_has_its_own_switch() {
+        let mut plugin = configured(
+            PlatformIndicators::default(),
+            json!({ "messages": false, "active_now": false }),
+        );
+
+        assert_eq!(ask(&mut plugin, "platforms 0 0")["places"], 0b11_0101);
+    }
+
+    #[test]
+    fn a_new_ready_starts_over() {
+        let mut plugin = PlatformIndicators::default();
+
+        dispatch(&mut plugin, READY, json!({}));
+        dispatch(
+            &mut plugin,
+            "PRESENCE_UPDATE",
+            json!({ "user": { "id": "30" }, "client_status": { "desktop": "idle" } }),
+        );
+        dispatch(&mut plugin, READY, json!({}));
+
+        let answer = ask(&mut plugin, "platforms 1 0");
+
+        assert_eq!(answer["epoch"], 2);
+        assert_eq!(users(&answer), []);
+        assert_eq!(
+            plugin.on_query(HookContext::new(&Session::default()), "call"),
+            None
+        );
+    }
+}

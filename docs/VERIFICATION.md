@@ -16,6 +16,25 @@ UI checks happen in the user's test server only (never in their DMs).
   `Window::refresh` (`inject.md`) on the window the panel draws into, and failing that notify
   the panel's view, and record what Phoenix does in `inject.md`.
 
+- [S] **Platform icons beside the name in chat, the friends lists and profiles.** Seen live
+  (December 2026): in the member list after names; on the Friends page, in the DM list and on
+  profiles beside the name but sitting high, and only after a hover; in chat, under the name with
+  both `inline-block` and an `inline-flex` row, then beside the name inside a row with it but
+  overlapping the time, which stays where the name alone ends, and only about ten seconds after
+  the channel opened. Chat now puts its icon row in front of the time (in the header's own item
+  wrapper, through the header container call) and asks again for an unknown author after a
+  second, and was seen live drawing the icons between the name and the time. The GPUI rows get
+  `items_center` and the hooks ask the plugin during the draw; all 27 hooks install on
+  2.0.101321. With Platform Indicators on, in the test server, the
+  user looks at someone online from a phone and a desktop. **Done when** the icons follow that
+  person's name on the same line, vertically centred and spaced from the name and the time, on
+  their messages (a live one and one loaded by scrolling up) within a second of the channel
+  opening, on the Friends page, in their DM in the Direct Messages list (a group DM shows none),
+  in their profile popout and full profile, right after Discord starts and without hovering; a
+  status change shows at once; turning a place's switch off removes the icons there at the next
+  redraw; scrolling stays smooth; and the third member row builder (`0x1048c755`, likely the
+  group DM member list) shows them too.
+
 - [S] **The Silent Typing button in the light theme.** Seen in the dark theme in the composer of
   the test server (December 2026): the keyboard sits at the end of the row, after the send
   button, centred and sized like the gift, GIF, sticker and emoji buttons, grey like them while

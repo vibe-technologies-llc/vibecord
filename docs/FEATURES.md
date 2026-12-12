@@ -2,6 +2,18 @@
 
 ## In-client integration
 
+- [L] **Platform icons in Active Now.** Platform Indicators draws in the member list, on
+  messages, on the Friends page, in the Direct Messages list and on profiles (`inject.md`); the
+  Active Now sidebar is left (asked 2026-12-12; its `active_now` setting exists and says it is not
+  drawn yet). Its card is `0xcad3e5e` in 2.0.101321 (`friends-sidebar-row`, element id
+  `fsb-row-{}-{}` formatted from the user id at `[entry+0x238]` and a kind byte), but the name is
+  not built there: the card goes through `0xc9e5e3b` → `0xc9e5cb7` → `0x11d036fb`, a generic
+  row component used from 16 sites, and no string near the name was found. The way in is
+  probably that component's text child: trace `0x11d036fb`'s callees for the `Div::child` that
+  takes the name, keyed by the user id it was given, then wrap that element like the other GPUI
+  places (`platform_badges.rs`). **Done when** a friend playing a game, online on a phone and a
+  desktop, shows both icons after their name in Active Now and `vibecord hooks` shows the hook
+  on.
 - [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
   Equicord's AnonymiseFileNames does, drawn with Phoenix's own icon-button functions found from
@@ -66,13 +78,11 @@
   fetched once per message on first draw and capped so it never floods Discord. **Done when**
   reactions in the test channel show their reactors' avatars, including reactions added before
   the launch, and a new reaction adds its avatar at once.
-- [L: blocked GPUI theming and message decorations] **Platform and latency badges.** After
-  Equicord's PlatformIndicators and MessageLatency. The data is on the wire: `client_status`
-  in `PRESENCE_UPDATE` and READY presences gives each user's desktop, mobile and web state, and
-  the proxy can time each `MESSAGE_CREATE` against its snowflake more exactly than the client.
-  A plugin keeps both and serves them over the control socket; the decoration draws a platform
-  icon by the author's name and a latency mark when a message arrived late. **Done when**
-  messages and the member list show each author's platforms and a delayed message shows its
+- [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
+  Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
+  exactly than the client and serve it over the control socket, the way Platform Indicators
+  answers `platforms`; the decoration draws a latency mark after the author's name, through the
+  same name builder `message-platforms` redirects. **Done when** a delayed message shows its
   delay.
 - [L: blocked GPUI theming and message decorations] **Typing in the channel list.** After
   Equicord's TypingIndicator. `TYPING_START` dispatches name the channel and user; draw a

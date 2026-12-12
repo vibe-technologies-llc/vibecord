@@ -120,6 +120,7 @@ const REPLY_NEEDLES: &[&[u8]] = &[b"REPLY_QUOTE_MESSAGE_NOT_LOADED", b"reference
 const MENTION_NEEDLE: &[u8] = b"UNKNOWN_USER_MENTION_PLACEHOLDER";
 const BANNER_NEEDLES: &[&[u8]] = &[b"/banners", b".png?size="];
 const WEB_SEARCH_NEEDLES: &[&[u8]] = &[b"SEARCH_WITH_GOOGLE", b"https://www.google.com/search?q="];
+const PLATFORM_NEEDLES: &[&[u8]] = &[b"client_status", b"GUILD_MEMBER_LIST_UPDATE"];
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
@@ -196,6 +197,7 @@ fn probe_binary(
     needles.push(MENTION_NEEDLE);
     needles.extend(BANNER_NEEDLES);
     needles.extend(WEB_SEARCH_NEEDLES);
+    needles.extend(PLATFORM_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -482,6 +484,20 @@ fn probe_binary(
             "banners",
             Verdict::Warn,
             "client no longer mentions /banners or .png?size=; USRBG may stop showing banners",
+        )
+    });
+
+    findings.push(if PLATFORM_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "platforms",
+            Verdict::Pass,
+            "client reads presences' client_status and the member list's updates, where Platform Indicators learns people's platforms",
+        )
+    } else {
+        Finding::new(
+            "platforms",
+            Verdict::Warn,
+            "client no longer mentions client_status or GUILD_MEMBER_LIST_UPDATE; Platform Indicators may stop knowing people's platforms",
         )
     });
 
@@ -895,6 +911,7 @@ mod tests {
             REPLY_NEEDLES,
             BANNER_NEEDLES,
             WEB_SEARCH_NEEDLES,
+            PLATFORM_NEEDLES,
             &fixed,
             &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE, MENTION_NEEDLE],
         ];
@@ -938,5 +955,6 @@ mod tests {
         assert!(findings.iter().any(|finding| finding.probe == "mentions"));
         assert!(findings.iter().any(|finding| finding.probe == "banners"));
         assert!(findings.iter().any(|finding| finding.probe == "web-search"));
+        assert!(findings.iter().any(|finding| finding.probe == "platforms"));
     }
 }
