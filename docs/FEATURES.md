@@ -29,17 +29,19 @@
   patterns. **Done when** each running plugin's message commands appear at the top level of the
   menu and run, and `vibecord hooks` shows the hook on.
 - [M] **Skip the pin confirmation.** After Vencord's BypassPinPrompt, as a plugin of its own
-  like Always Trust (`link-trust`). Phoenix's **Pin Message** opens `PinMessageDialog`
-  (`discord-desktop-chat/src/chat/dialogs/pin_message.rs`): the action handler at `0xf8f87fd`
-  in 2.0.101321 builds the texts (`PIN_MESSAGE_BODY`) and opens the modal, and
-  `pin_message_shared.rs` (`0xf8fa7fc`, called by the dialog's confirm closure with a `bool`
-  from its state) either goes straight to `0xf8fac15` or takes a longer path. Which branch pins,
-  and whether that `bool` is "pin rather than unpin" or "already confirmed", has to be read in
-  a live trace (temporary `eprintln!` markers in a pass-through detour on both), since pinning
-  needs a channel where the user may pin. Then hook the handler that opens the dialog and
-  take the confirm path directly while the plugin is on. **Done when** a message pins without
-  a prompt with the plugin on, the prompt is back with it off, and `vibecord hooks` shows the
-  hook on.
+  like Always Trust (`link-trust`). Traced live in the test server (December 2026, with
+  pass-through detours): **Pin Message** in the message menu calls the dialog handler
+  `0xf8f87fd` in 2.0.101321 (prologue `41 57 41 56 41 55 41 54 53 48 81 ec 70 03 00 00 4d 89 c7
+  49 89 ce 49 89`, unique), which opens `PinMessageDialog` ("Pin It. Pin It Good.",
+  `PIN_CONFIRM`); it is registered as an action handler by the function returning it,
+  `0xfa2fccc` (`lea rax, [handler]; ret`), from the `on_action` run at `0xf7a8198`. Confirming
+  sends `PUT channels/<c>/messages/pins/<m>` without calling `pin_message_shared.rs`'s
+  `0xf8fa7fc`. A shift-click on **Pin Message** pins at once without calling the handler at
+  all, so the menu item's click picks between the dialog action and a direct pin by the shift
+  modifier. Find that click (from the menu's `Pin Message` entry, or from the action the shift
+  branch dispatches), and take the shift branch while the plugin is on, or call the direct pin
+  from a detour on the handler. **Done when** a message pins without a prompt with the plugin
+  on, the prompt is back with it off, and `vibecord hooks` shows the hook on.
 - [L] **GPUI theming and message decorations.** The vibecord page shows a hook can run inside
   a render path and build native elements (`hooks/settings_view.rs`). Draw decorations the wire
   cannot express and read Discord's design tokens, confirming each struct layout live before
