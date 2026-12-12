@@ -215,6 +215,12 @@ fn group_name(channel: &Value, users: &[Value]) -> String {
     }
 }
 
+fn is_member(guild: &Value) -> bool {
+    guild
+        .get("joined_at")
+        .is_some_and(|joined| !joined.is_null())
+}
+
 fn is_group(channel: &Value) -> bool {
     channel.get("type").and_then(Value::as_u64) == Some(GROUP_DM)
 }
@@ -303,6 +309,10 @@ impl RelationshipNotifier {
             fresh.guilds.insert(id, name);
         }
 
+        if let Some(saved) = account.and_then(|account| self.saved.get(&account)) {
+            fresh.groups = saved.groups.clone();
+        }
+
         for channel in array(data, "private_channels").filter(|channel| is_group(channel)) {
             if let Some(id) = Snowflake::field(channel, "id") {
                 fresh.groups.insert(id, group_name(channel, &users));
@@ -343,16 +353,6 @@ impl RelationshipNotifier {
                     .guilds
                     .iter()
                     .filter(|(id, _)| !after.guilds.contains_key(id))
-                    .map(|(_, name)| format!("You are no longer in {name}.")),
-            );
-        }
-
-        if self.choices.groups && listed("private_channels") {
-            lines.extend(
-                before
-                    .groups
-                    .iter()
-                    .filter(|(id, _)| !after.groups.contains_key(id))
                     .map(|(_, name)| format!("You are no longer in {name}.")),
             );
         }
@@ -519,6 +519,7 @@ impl Plugin for RelationshipNotifier {
             "RELATIONSHIP_REMOVE" => self.relationship_removed(data),
             "GUILD_CREATE" | "GUILD_UPDATE" => {
                 if let (Some(id), Some(name)) = (Snowflake::field(data, "id"), guild_name(data))
+                    && (is_member(data) || self.current.guilds.contains_key(&id))
                     && self.current.guilds.insert(id, name.clone()).as_ref() != Some(&name)
                 {
                     self.save();
@@ -717,7 +718,7 @@ mod tests {
         let saved = snapshot(&dispatch(
             &mut first,
             "GUILD_CREATE",
-            json!({ "id": "102", "name": "New" }),
+            json!({ "id": "102", "name": "New", "joined_at": "2026-12-01T00:00:00+00:00" }),
         ));
         let mut plugin = configured(RelationshipNotifier::default(), json!({}));
         let mut later = ready();
@@ -736,9 +737,68 @@ mod tests {
                 "While Discord was closed: Alice is no longer your friend.",
                 "While Discord was closed: You are no longer in Gamers.",
                 "While Discord was closed: You are no longer in New.",
-                "While Discord was closed: You are no longer in Trip.",
             ]
         );
+    }
+
+    #[test]
+    fn a_ready_listing_some_group_dms_forgets_none() {
+        let mut first = running();
+
+        let saved = snapshot(&dispatch(
+            &mut first,
+            "CHANNEL_CREATE",
+            json!({ "id": "202", "type": 3, "name": "Band" }),
+        ));
+        let mut plugin = configured(RelationshipNotifier::default(), json!({}));
+        let mut later = ready();
+
+        later["private_channels"] = json!([{ "id": "203", "type": 3, "name": "Club" }]);
+
+        plugin.restore(&saved);
+
+        let effects = dispatch(&mut plugin, "READY", later);
+        let left = dispatch(
+            &mut plugin,
+            "CHANNEL_DELETE",
+            json!({ "id": "202", "type": 3 }),
+        );
+
+        assert!(notices(&effects).is_empty());
+        assert_eq!(
+            snapshot(&effects)["accounts"]["1"]["groups"],
+            json!({ "200": "Trip", "202": "Band", "203": "Club" })
+        );
+        assert_eq!(notices(&left), vec!["You were removed from Band."]);
+    }
+
+    #[test]
+    fn a_previewed_server_is_not_membership() {
+        let mut plugin = running();
+
+        let previewed = dispatch(
+            &mut plugin,
+            "GUILD_CREATE",
+            json!({ "id": "104", "name": "Lurked", "joined_at": null }),
+        );
+        let updated = dispatch(
+            &mut plugin,
+            "GUILD_UPDATE",
+            json!({ "id": "104", "name": "Lurked Again" }),
+        );
+        let closed = dispatch(&mut plugin, "GUILD_DELETE", json!({ "id": "104" }));
+        let renamed = dispatch(
+            &mut plugin,
+            "GUILD_UPDATE",
+            json!({ "id": "100", "name": "Crabs" }),
+        );
+        let kicked = dispatch(&mut plugin, "GUILD_DELETE", json!({ "id": "100" }));
+
+        assert!(previewed.is_empty());
+        assert!(updated.is_empty());
+        assert!(notices(&closed).is_empty());
+        assert!(notices(&renamed).is_empty() && !renamed.is_empty());
+        assert_eq!(notices(&kicked), vec!["You are no longer in Crabs."]);
     }
 
     #[test]
@@ -770,7 +830,7 @@ mod tests {
         let saved = snapshot(&dispatch(
             &mut plugin,
             "GUILD_CREATE",
-            json!({ "id": "103", "name": "X" }),
+            json!({ "id": "103", "name": "X", "joined_at": "2026-12-01T00:00:00+00:00" }),
         ));
 
         plugin.restore(&saved);

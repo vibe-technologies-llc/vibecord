@@ -497,7 +497,10 @@ the way the composer builds its attach button, decoded from the `lea` of
 `CHAT_ATTACH_PLUS_BUTTON_A11Y_LABEL` (three sites; the one that decodes is used):
 `Button::new(out, id, len, &label)` and the variant `(out, button, variant, selected)` are its
 second and third slot calls; the size is the slot call after the first `mulss` (32.0, after the
-direct scale call); the `Svg` is made by the last slot call before `mov edi, <icon>` with its
+direct scale call), and the three slot calls after it are the centring setters (`display: flex`,
+`align-items: center`, `justify-content: center`; each writes one style byte and moves the
+0x6F8-byte button), without which the icon sits in the button's top-left corner, 6 px above the
+other buttons' icons; the `Svg` is made by the last slot call before `mov edi, <icon>` with its
 `Location` from the `lea rsi` before it, then `icon_path(id) -> (ptr, len)`, `Svg::path`,
 `Svg::size` (after the second `mulss`, 20.0), the colour `(out, svg, rgba)`, Phoenix's group
 hover (skipped) and `Button::child`. The click slot is the offset its on-click setter stores

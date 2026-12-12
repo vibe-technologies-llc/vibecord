@@ -43,6 +43,7 @@ const CLICK_STORE: &str = "4c 89 bb ? ? ? ? 48 8d 05 ? ? ? ? 48 89 83";
 const CLICK_SLOT_AT: usize = 3;
 const BUTTON_NEW_CALL: usize = 1;
 const VARIANT_CALL: usize = 2;
+const CENTRING_CALLS: usize = 3;
 const COMPOSER_VARIANT: u32 = 4;
 const SILENT_TYPING: &str = "silent-typing";
 const BUTTON_ID: &str = "vibecord-silent-typing";
@@ -61,6 +62,7 @@ pub struct ButtonKit {
     pub new: usize,
     pub variant: usize,
     pub size: usize,
+    pub centring: [usize; CENTRING_CALLS],
     pub scale: usize,
     pub button_size: f32,
     pub svg: usize,
@@ -121,6 +123,7 @@ type PushFn = extern "C-unwind" fn(*mut u8, *mut u8);
 type NewFn = extern "C-unwind" fn(*mut u8, *const u8, usize, *mut u8) -> *mut u8;
 type VariantFn = extern "C-unwind" fn(*mut u8, *mut u8, u32, u32) -> *mut u8;
 type SizeFn = extern "C-unwind" fn(*mut u8, *mut u8, f32) -> *mut u8;
+type StyleFn = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type ScaleFn = extern "C-unwind" fn() -> f32;
 type MakeFn = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
 type IconPathFn = extern "C-unwind" fn(u32) -> IconPath;
@@ -242,7 +245,16 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
         return None;
     }
 
-    let size = target(next_slot_call(first_mulss)?)?;
+    let size_at = next_slot_call(first_mulss)?;
+    let size = target(size_at)?;
+
+    let mut centring = [0; CENTRING_CALLS];
+    let mut previous = size_at;
+
+    for setter in &mut centring {
+        previous = next_slot_call(previous)?;
+        *setter = target(previous)?;
+    }
 
     let icon_id_at = (0..run.len()).find(|&index| {
         let instruction = &run[index];
@@ -277,6 +289,7 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
         new,
         variant,
         size,
+        centring,
         scale: scale_call.near_branch64() as usize,
         button_size: mulss_constant(image, &run[first_mulss])?,
         svg: target(svg_at)?,
@@ -470,6 +483,11 @@ fn build(button: &ComposerButton, out: *mut u8, frame: *const u8) {
         u32::from(silent),
     );
     function::<SizeFn>(kit.size)(first.at(), second.at(), scale * kit.button_size);
+
+    for setter in kit.centring {
+        function::<StyleFn>(setter)(second.at(), first.at());
+        std::mem::swap(&mut first, &mut second);
+    }
 
     let icon = if silent && svg_assets::serving() {
         IconPath {

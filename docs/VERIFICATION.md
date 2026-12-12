@@ -20,8 +20,10 @@ UI checks happen in the user's test server only (never in their DMs).
   2.0.101321 and its button was drawn and clicked live, but only as a temporary preview in the
   server rail, since the composer needs an open channel. There it showed the keyboard grey, a
   click turned `silent-typing` on in `config.toml` and the icon to the red crossed keyboard, and a second click turned it
-  off. With the user's OK, open their test channel. **Done when** the button sits in the
-  composer's row with the gift, GIF, sticker and emoji buttons at their size and spacing, its
+  off. In the composer (seen by the user, December 2026) it drew 6 px above the other icons,
+  since the button lacked the attach button's centring calls; it now makes them, resolved live
+  to the same three functions. With the user's OK, open their test channel. **Done when** the
+  button's icon is centred like the other buttons' and the button sits in the composer's row with the gift, GIF, sticker and emoji buttons at their size and spacing, its
   keyboard is the colour of the attach button's icon while off and the theme's red crossed while
   on (in the dark and the light theme; the colours come from the composer's frame, never read
   there yet), a click flips the plugin and the icon, and typing with it on sends no typing
@@ -272,9 +274,10 @@ UI checks happen in the user's test server only (never in their DMs).
   another relaunch.
 
 - [M] **Relationship Notifier in the real client.** Tested on READY and events shaped like
-  Discord's and on the effect queue, but Phoenix's own READY (which may carry guilds or
-  relationships differently, given its local cache) and a desktop notification have not been
-  seen. With the plugin on, launch once so it saves a snapshot, then from another client (the
+  Discord's and on the effect queue. Phoenix's READY was seen live (all guilds and
+  relationships, only part of `private_channels`, `surface.md`), after the user got false "no
+  longer in" notices that the partial group list explains; groups now merge instead. A desktop
+  notification has not been seen by vibecord's own checks. With the plugin on, launch once so it saves a snapshot, then from another client (the
   user's alt or a friend) unfriend the account and remove it from a test server, once while
   Phoenix runs and once while it is closed. **Done when** each removal shows a desktop
   notification naming who or what, the user's own removals show none, and a plain relaunch with

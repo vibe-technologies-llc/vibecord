@@ -59,6 +59,12 @@ name constraints.
   `width=`, `&height=` and `format=webp` appended (read from the binary next to
   `crates/channels/src/new_message.rs`, not yet seen on the wire); avatars, emojis and stickers
   use `?size=` on the CDN instead. Original Images relies on it (the `images` doctor probe).
+- IDENTIFY sends `capabilities` 1767421 (`PRIORITIZED_READY_PAYLOAD`, bit 5, among them) and a
+  `client_state` with `api_code_version` and per-guild `guild_versions` from its local cache.
+  READY then lists every guild (each with `joined_at`, `data_mode` and `version`; those sent
+  `partial` carry no `properties`, so no name) and all relationships, but only part of
+  `private_channels`: one channel on an account with 192 relationships (seen live, December
+  2026). Nothing may read READY's `private_channels` as the full list of DMs.
 - Read states: the binary has `/read-states/ack-bulk` (`libdiscord/crates/http/src/routes/read_states.rs`)
   and handles `MESSAGE_ACK` and `CHANNEL_UNREAD_UPDATE`, but also keeps read states in its local
   store (`read_state_version`, `read_state_resync_version`), so READY's `read_state` may be
