@@ -18,18 +18,17 @@
   &builder, id, len)` gives it its id (`user-settings-search`), and `0x10828663` and
   `0x141ec200` turn it into the element (all called from the sidebar render `0xac9302a` after
   the `lea` of `user-settings-search`). GPUI here has no keyed-state helper, so the missing piece
-  is creating the entity. `UserSettings::new` is `0x11c94e7c` (the function behind the
-  `nav/settings/user/view.rs` locations with a `movups [r15+0x348]`): it does not create the
-  entity, it copies a 32-byte value from its fourth argument to `+0x338`, the handle being its
-  second half. Its caller `0xabcd8bf` passes that from a 0x1D0-byte state it was handed (its
-  third argument, copied to `[rsp+0x1E0]`), and `0xac92953`, the function naming
-  `…::view::UserSettings` for GPUI, hands it on, so the entity is made where that state is built.
-  `rich_text/state.rs`'s locations sit in about forty functions around `0x1329a000` and
-  `0x131de000`, among them `RichTextState::new`; the type name
-  `mana_gpui::components::rich_text::state::RichTextState` has 816 code sites, 371 followed by
-  the call `0xac92953` makes with its own type name, so that call is a lease rather than the
-  creation. A pass-through detour on `0x11c94e7c` logging the handle's entity id, then the same
-  id's creation, is the quicker way in. **Done when** every text setting can be changed on the vibecord page, the change lands
+  is creating the entity. A live backtrace (a temporary pass-through detour on
+  `UserSettings::new`, `0x11c94e7c`, printing `_Unwind_Backtrace` return addresses; Phoenix's
+  `.eh_frame` unwinds it) gave the chain: `UserSettings::new` copies a 32-byte handle (entity id,
+  entity map pointer, type id) from its fourth argument to `+0x338`; its caller `0xabcd8bf` takes
+  it from a 0x1D0-byte state; `0xac92953` is GPUI's insertion of the `UserSettings` entity; and
+  `0xabd1075` builds that state while it leases the settings `HostState`
+  (`…::user::host::state::HostState`, the `call [0x188EDB18]` after the `lea` of its type
+  name). So the search field is made with `HostState` and kept in it, not created per page.
+  The next probe is the same backtrace on the functions behind `rich_text/state.rs`'s locations
+  (about forty, around `0x1329a000` and `0x131de000`) while settings open the first time, to
+  find `RichTextState::new` and the entity insertion that wraps it. **Done when** every text setting can be changed on the vibecord page, the change lands
   in `config.toml`, takes effect in the running session and shows after a relaunch.
 - [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
   it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
