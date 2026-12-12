@@ -155,6 +155,7 @@ fn ask(client: &mut Option<Client>, question: &str) -> Result<Value, ClientError
 fn refresh(client: &mut Option<Client>) {
     let (question, asked) = {
         let mut known = KNOWN.write();
+
         let known = known.get_or_insert_with(Known::default);
 
         let take = known.pending.len().min(ASK_AT_MOST);
@@ -166,6 +167,7 @@ fn refresh(client: &mut Option<Client>) {
     let answer = ask(client, &question);
 
     let mut known = KNOWN.write();
+
     let known = known.get_or_insert_with(Known::default);
 
     match &answer {
@@ -265,6 +267,7 @@ pub fn owner_of(id: u64) -> Option<u64> {
 
     {
         let mut known = KNOWN.write();
+
         let known = known.get_or_insert_with(Known::default);
 
         if !known.pending.contains(&id) {

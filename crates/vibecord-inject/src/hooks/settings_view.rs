@@ -1738,6 +1738,7 @@ impl Page {
             self.app,
             self.window,
         );
+
         let typed = text_field::read(&fields.reader, self.app, &handle).unwrap_or_default();
 
         Some((fields, handle, typed))

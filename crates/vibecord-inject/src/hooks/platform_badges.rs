@@ -674,6 +674,7 @@ mod tests {
     #[test]
     fn a_profile_name_keeps_its_id_where_the_builder_clones_it_from() {
         const AT: usize = 0x0b72_032e;
+
         let code = bytes(
             "55 41 57 41 56 41 55 41 54 53 48 81 ec 68 08 00 00 45 89 c6 48 89 54 24 10 49 89 f5 \
              48 89 7c 24 18 4c 8b 39 4d 85 ff 0f 95 c0 89 44 24 0c 48 8d 86 b0 01 00 00 48 8d 54 \
@@ -710,6 +711,7 @@ mod tests {
     fn the_dm_key_is_the_user_its_avatar_is_drawn_for() {
         const AT: usize = 0x0b96_23a4;
         const AVATAR_SLOT: usize = 0x1891_3588;
+
         let code = bytes(
             "48 83 ec 30 48 8b 74 24 60 48 89 74 24 28 48 89 54 24 20 48 89 44 24 18 44 0f b6 f9 \
              44 89 7c 24 08 83 64 24 10 00 c7 04 24 03 00 00 00 48 8d bc 24 40 01 00 00 b0 01 89 \

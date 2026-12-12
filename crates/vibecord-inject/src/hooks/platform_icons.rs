@@ -346,6 +346,7 @@ pub fn crown_calls(instructions: &[Instruction], crown: u16) -> Option<CrownCall
         return None;
     };
     let mut after = calls.iter().filter(|(index, _)| *index > store);
+
     let (&(icon_at, icon), &(_, append)) = (after.next()?, after.next()?);
 
     let scaled = instructions[..store].iter().rposition(|instruction| {
@@ -603,6 +604,7 @@ pub fn rdi_spill(instructions: &[Instruction]) -> Option<(usize, usize)> {
 
     let mut holder = rdi;
     let mut defined = 0;
+
     for (at, instruction) in instructions.iter().enumerate().rev() {
         match moved_between(instruction) {
             Some((to, from)) if to == holder => holder = from,
@@ -772,6 +774,7 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
                 .and_then(slot_target)
                 .is_some_and(is_container)
         })?;
+
         let call = slot_calls[at].ip() as usize;
         let container = slot_call(slot_calls[at]).and_then(slot_target)?;
         let item_wrap = slot_call(slot_calls.get(at.checked_sub(1)?)?)
@@ -874,6 +877,7 @@ fn filled<T: Copy, const N: usize>(found: Vec<T>) -> Option<[Option<T>; N]> {
     }
 
     let mut kept = [None; N];
+
     for (slot, item) in kept.iter_mut().zip(found) {
         *slot = Some(item);
     }
@@ -1240,6 +1244,7 @@ mod tests {
         const AT: usize = 0x0f3e_37af;
         const SPACING_SLOT: usize = 0x188e_f2c8;
         const GAP_SLOT: usize = 0x18a5_23e0;
+
         let code = bytes("6a045fff1510bb5009488bbc2450020000ff151aec6609");
 
         let gap = line_gap(&decode(&code, AT), |slot| match slot {
@@ -1261,6 +1266,7 @@ mod tests {
     #[test]
     fn the_message_id_is_the_header_argument_spilled_before_the_name_builder() {
         const AT: usize = 0x0f5a_5bc8;
+
         let code = bytes(concat!(
             "4d89cb4c89c08974242c4989ff488bb424700200004889b42488000000488b9c24480200004c8b",
             "8424300200004c8b8c24680200004c8b94247802000048897c24184c899c24900000004c899c24",
@@ -1273,6 +1279,7 @@ mod tests {
     #[test]
     fn the_message_id_is_followed_through_the_register_it_was_copied_to() {
         const AT: usize = 0x0f5a_7ddf;
+
         let copied = bytes("4989ff48897c24084c89d7f3a44c89ff");
         let lost = bytes("4989ff48897c24084c89d7f3a4");
         let after_another = bytes("4889c7c3cc4989ff48897c24084c89ff");
