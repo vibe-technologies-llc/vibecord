@@ -16,7 +16,7 @@ paths:
   `[plugins.music-rich-presence]` (the plugin gained ListenBrainz), unless the new table already exists.
   Version 4 removes `enabled` from `[plugins.no-track]` and `[plugins.hide-client-mods]`, which became
   required; after it, `enabled = false` on a required plugin fails with `RequiredPluginOff` and
-  `enabled = true` is accepted.
+  `enabled = true` is accepted. Version 5 removes `[plugins.platform-spoof]`, whose plugin was removed.
 - A change to the stored shape (renamed section, renamed or removed plugin id or setting, changed meaning) bumps
   `CURRENT_VERSION` and adds a migration tested against the older shape. Existing files must keep loading.
 - vibecord writes the file only when the user changes something on the `/vibecord` panel or

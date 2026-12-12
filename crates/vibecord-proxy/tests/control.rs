@@ -114,7 +114,10 @@ async fn start(path: &Path, store: RecordingStore) {
     let plugins = PluginHost::new(vec![
         hosted(Box::new(vibecord_plugins::SilentTyping), true),
         hosted(Box::new(vibecord_plugins::MessageLogger::default()), false),
-        hosted(Box::new(vibecord_plugins::PlatformSpoof::default()), false),
+        hosted(
+            Box::new(vibecord_plugins::AutoDndWhilePlaying::default()),
+            false,
+        ),
         hosted(Box::new(vibecord_plugins::OpenInApp::default()), true),
         hosted(Box::new(vibecord_plugins::CallTimer::default()), true),
     ]);
@@ -166,11 +169,11 @@ async fn lists_every_plugin_with_its_settings() {
         panic!("expected plugins, got {response:?}");
     };
     let ids: Vec<&str> = plugins.iter().map(|plugin| plugin.id.as_str()).collect();
-    let spoof = &plugins[2];
-    let platform = spoof
+    let auto_dnd = &plugins[2];
+    let status = auto_dnd
         .settings
         .iter()
-        .find(|setting| setting.key == "platform")
+        .find(|setting| setting.key == "status")
         .unwrap();
 
     assert_eq!(
@@ -178,7 +181,7 @@ async fn lists_every_plugin_with_its_settings() {
         [
             "silent-typing",
             "message-logger",
-            "platform-spoof",
+            "auto-dnd-while-playing",
             "open-in-app",
             "call-timer"
         ]
@@ -186,10 +189,10 @@ async fn lists_every_plugin_with_its_settings() {
     assert!(plugins[0].enabled);
     assert!(!plugins[1].enabled);
     assert!(matches!(
-        &platform.kind,
-        SettingKindView::Choice { options } if options.iter().any(|option| option == "android")
+        &status.kind,
+        SettingKindView::Choice { options } if options.iter().any(|option| option == "idle")
     ));
-    assert!(platform.value.is_string());
+    assert!(status.value.is_string());
 }
 
 #[tokio::test]
@@ -211,9 +214,9 @@ async fn changes_apply_to_the_session_and_are_saved() {
     let (client, valued) = send(
         client,
         Request::SetValue {
-            plugin: "platform-spoof".to_owned(),
-            key: "platform".to_owned(),
-            value: json!("ios"),
+            plugin: "auto-dnd-while-playing".to_owned(),
+            key: "status".to_owned(),
+            value: json!("idle"),
         },
     )
     .await;
@@ -239,9 +242,9 @@ async fn changes_apply_to_the_session_and_are_saved() {
         [
             Recorded::Enabled("message-logger".to_owned(), true),
             Recorded::Value(
-                "platform-spoof".to_owned(),
-                "platform".to_owned(),
-                SettingValue::Text("ios".to_owned())
+                "auto-dnd-while-playing".to_owned(),
+                "status".to_owned(),
+                SettingValue::Text("idle".to_owned())
             ),
         ]
     );
@@ -269,8 +272,8 @@ async fn refuses_bad_changes_and_reports_a_failed_save() {
     let (client, invalid) = send(
         client,
         Request::SetValue {
-            plugin: "platform-spoof".to_owned(),
-            key: "platform".to_owned(),
+            plugin: "auto-dnd-while-playing".to_owned(),
+            key: "status".to_owned(),
             value: json!("toaster"),
         },
     )
@@ -294,7 +297,7 @@ async fn refuses_bad_changes_and_reports_a_failed_save() {
     );
     assert!(matches!(
         invalid,
-        Response::Refused { refusal: Refusal::InvalidValue { ref key, .. } } if key == "platform"
+        Response::Refused { refusal: Refusal::InvalidValue { ref key, .. } } if key == "status"
     ));
     assert!(matches!(
         unsaved,

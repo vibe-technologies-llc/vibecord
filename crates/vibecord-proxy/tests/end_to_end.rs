@@ -545,10 +545,6 @@ async fn start_proxy_to(
             Box::new(vibecord_plugins::AnonymiseFileNames::default()),
             json!({}),
         ),
-        enabled(
-            Box::new(vibecord_plugins::PlatformSpoof::default()),
-            json!({ "platform": "android" }),
-        ),
         enabled(Box::new(Fetching), json!({})),
         enabled(Box::new(BackgroundFetching::default()), json!({})),
         enabled(Box::new(Answering::default()), json!({})),
@@ -808,7 +804,7 @@ async fn gateway_is_bridged_with_plugins_and_zstd_framing() {
     assert_eq!(payloads[2]["d"]["d"]["compress"], json!(false));
     assert_eq!(
         payloads[2]["d"]["d"]["properties"]["browser"],
-        json!("Discord Android")
+        json!("Discord Client")
     );
     assert_eq!(
         payloads[2]["d"]["d"]["properties"]["has_client_mods"],
@@ -898,7 +894,7 @@ async fn etf_gateway_runs_plugins_like_json() {
     assert_eq!(echo["d"]["d"]["compress"], json!(false));
     assert_eq!(
         echo["d"]["d"]["properties"]["browser"],
-        json!("Discord Android")
+        json!("Discord Client")
     );
     assert_eq!(
         echo["d"]["d"]["properties"]["has_client_mods"],

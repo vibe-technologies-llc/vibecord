@@ -1064,6 +1064,7 @@ extern "C-unwind" fn container_detour(
     };
 
     let mut replaced = [0_u64; ITEMS_READ];
+
     unsafe {
         std::ptr::copy_nonoverlapping(items.cast::<u64>(), replaced.as_mut_ptr(), ITEMS_READ)
     };

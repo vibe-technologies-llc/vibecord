@@ -60,7 +60,6 @@ mod pause_invites_forever;
 mod permissions_viewer;
 mod petpet;
 mod platform_indicators;
-mod platform_spoof;
 mod questify;
 mod raster;
 mod read_all;
@@ -118,11 +117,10 @@ pub use self::{
     nsfw_gate_bypass::NsfwGateBypass, one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp,
     original_images::OriginalImages, override_forum_defaults::OverrideForumDefaults,
     pause_invites_forever::PauseInvitesForever, permissions_viewer::PermissionsViewer,
-    petpet::Petpet, platform_indicators::PlatformIndicators, platform_spoof::PlatformSpoof,
-    questify::Questify, read_all::ReadAll, relationship_notifier::RelationshipNotifier,
-    replace_google_search::ReplaceGoogleSearch, reverse_image_search::ReverseImageSearch,
-    review_db::ReviewDb, send_timestamps::SendTimestamps, server_info::ServerInfo,
-    show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
+    petpet::Petpet, platform_indicators::PlatformIndicators, questify::Questify, read_all::ReadAll,
+    relationship_notifier::RelationshipNotifier, replace_google_search::ReplaceGoogleSearch,
+    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, send_timestamps::SendTimestamps,
+    server_info::ServerInfo, show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
     silent_messages::SilentMessages, silent_typing::SilentTyping,
     spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace, translate::Translate,
     unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
@@ -143,7 +141,6 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ClearUrls),
         Box::new(FakeNitro::new(surface)),
         Box::new(AnonymiseFileNames::default()),
-        Box::new(PlatformSpoof::default()),
         Box::new(Experiments),
         Box::new(ViewRaw),
         Box::new(UnitConverter::default()),

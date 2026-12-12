@@ -10,12 +10,13 @@ use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError};
 use vibecord_proxy::HostedPlugin;
 use vibecord_surface::SurfaceOverrides;
 
-pub const CURRENT_VERSION: i64 = 4;
+pub const CURRENT_VERSION: i64 = 5;
 
 const MIGRATIONS: &[fn(&mut toml_edit::Table)] = &[
     split_own_message_logging,
     rename_last_fm_rich_presence,
     drop_switches_of_required_plugins,
+    drop_removed_plugins,
 ];
 
 const MESSAGE_LOGGER: &str = "message-logger";
@@ -24,6 +25,7 @@ const OWN_LOGGING_KEYS: [&str; 2] = ["ignore_own_edits", "ignore_own_deletes"];
 const RETIRED_LAST_FM: &str = "last-fm-rich-presence";
 const MUSIC_RICH_PRESENCE: &str = "music-rich-presence";
 const MADE_REQUIRED_IN_VERSION_4: [&str; 2] = ["no-track", "hide-client-mods"];
+const REMOVED_IN_VERSION_5: [&str; 1] = ["platform-spoof"];
 
 pub const VERSION_KEY: &str = "version";
 pub const PLUGINS_KEY: &str = "plugins";
@@ -94,6 +96,19 @@ fn drop_switches_of_required_plugins(table: &mut toml_edit::Table) {
         {
             plugin.remove(ENABLED_KEY);
         }
+    }
+}
+
+fn drop_removed_plugins(table: &mut toml_edit::Table) {
+    let Some(plugins) = table
+        .get_mut(PLUGINS_KEY)
+        .and_then(toml_edit::Item::as_table_like_mut)
+    else {
+        return;
+    };
+
+    for id in REMOVED_IN_VERSION_5 {
+        plugins.remove(id);
     }
 }
 
@@ -413,6 +428,28 @@ mod tests {
             both.plugins["music-rich-presence"]["username"],
             toml::Value::String("new".into())
         );
+    }
+
+    #[test]
+    fn version_four_drops_the_tables_of_removed_plugins() {
+        let config = parse(
+            r#"
+            version = 4
+
+            [plugins.platform-spoof]
+            enabled = true
+            platform = "ios"
+
+            [plugins.clear-urls]
+            enabled = false
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(config.version, CURRENT_VERSION);
+        assert!(!config.plugins.contains_key("platform-spoof"));
+        assert!(config.plugins.contains_key("clear-urls"));
+        assert!(!ids(&enabled(&config).unwrap()).contains(&"clear-urls"));
     }
 
     #[test]

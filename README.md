@@ -21,7 +21,7 @@ Linux only for now.
 ## Plugins
 
 Built in: No Track, Hide Quests, Hide Client Mods, Silent Typing, Message Logger, No Blocked Messages,
-No Reply Mention, Clear URLs, Fake Nitro, Anonymise File Names, Platform Spoof, Experiments, View Raw,
+No Reply Mention, Clear URLs, Fake Nitro, Anonymise File Names, Experiments, View Raw,
 Unit Converter, Translate, Media Links, Original Images, Relationship Notifier, Read All and Open In App.
 
 Turn them on and off from the vibecord page in Discord's settings, the `/vibecord` command, or
