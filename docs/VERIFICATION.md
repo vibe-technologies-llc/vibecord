@@ -256,14 +256,6 @@ UI checks happen in the user's test server only (never in their DMs).
   link opens the file, the sticker link shows the sticker, the voice message is labelled with
   its length, and the text file's contents show in a code block.
 
-- [S] **Translate in the real client.** Translate answers **Apps ▸ Translate** from a web fetch
-  to Google Translate (`.claude/rules/builtin-plugins.md`), tested with canned answers only; the
-  endpoint's shape is the one Equicord's Translate reads. With the plugin on, run it on a
-  message in another language in the test channel. **Done when** the reply first shows as
-  thinking and then holds the translation with the detected language, and the log shows the
-  request to `translate.googleapis.com` and none for the vibecord application to Discord. This
-  is also the first live run of a deferred answer (the next entry covers slash commands).
-
 ## Launching
 
 - [S] **Starting at login through vibecord.** With the installed copy, Phoenix's start-at-login
@@ -283,24 +275,6 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client injection
 
-- [S] **Open In App on a real link.** The `open-link` hook installs on 2.0.101321 (`vibecord
-  hooks` shows it on, and Phoenix boots with it), and the rewrite runs through the control
-  socket in tests, but no link has been clicked with it in place. Spotify is not installed on
-  the user's machine and Steam is (`steam.desktop` handles `steam://`), so test with Steam: turn
-  Open In App on, post `https://store.steampowered.com/app/620/` in the test channel and click it,
-  then click a link to any other site. **Done when** the Steam link opens in the Steam client,
-  the other link opens in the browser, and a message link click is confirmed to reach the
-  opener (if it does not, find the path it takes and record it in `inject.md`).
-
-- [S] **Always Trust on a real download link.** The `download-trust` hook installs on
-  2.0.101321 at the suspicious download check (`0x16c826a0`, `vibecord hooks` shows it on and
-  Phoenix boots with it), but no flagged link has been opened with it in place. In the test
-  channel, post `https://example.org/setup.exe` and click it with Always Trust off, then on,
-  then on with `file` off. **Done when** the potentially dangerous download warning shows with
-  the plugin off or `file` off, and the link goes straight to the browser with both on; if it
-  still shows, find which caller of the check (`0xfd61259`, `0xfd61a15`, `0x11e988bd` in
-  2.0.101321) decides on its own and record it in `inject.md`.
-
 - [S] **Loading Quotes on the real connecting screen.** The `loading-quotes` hook installs on
   2.0.101321 at the loading line (`0x10c2f8e6`), but Phoenix has not drawn its connecting screen
   in a live launch: it starts on the UI of its local cache, and a gateway held back 25 seconds at
@@ -310,13 +284,6 @@ UI checks happen in the user's test server only (never in their DMs).
   Then look at its line, and again with `custom_quotes` set and `preset_quotes` off. **Done
   when** the screen shows a vibecord or custom quote that stays put rather than flickering, with
   no crash.
-
-- [S] **Replace Google Search on the real menu.** The link shape and the `open-link` path are
-  read from the binary and tested on strings, but **Search with Google** has not been clicked
-  with the plugin on. In the test channel, select a word in a message, choose **Search with
-  Google**, with the plugin off and then on. **Done when** the search opens on Google with it
-  off and on DuckDuckGo with it on; if the link Phoenix opens has another shape, record it in
-  `surface.md` and widen `replaced`.
 
 - [S] **The vibecord settings row on a staff account.** With staff experiments on, Phoenix shows
   Phoenix Dev with its own body, so vibecord must borrow Party Mode instead

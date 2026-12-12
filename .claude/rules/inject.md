@@ -358,7 +358,12 @@ when the socket fails, the link is not UTF-8 or no plugin changed it. The opener
 error object in `rax` (`not an absolute URL a launcher can take` and the like) that its caller
 reads, so a detour always returns what the original returned; returning without calling it
 crashed Phoenix. The replacement lives
-until the original returns, which is enough because the opener copies what it spawns.
+until the original returns, which is enough because the opener copies what it spawns. Seen live
+(December 2026, with `xdg-open` stubbed to log): a Steam store link clicked in a message
+reached the opener and went out as `steam://openurl/<link>` with Open In App on, an
+`https://example.org/setup.exe` link went unchanged, and **Search with Google** on a selected
+word went out as `https://duckduckgo.com/?q=<word>` with Replace Google Search on and as
+`https://www.google.com/search?q=<word>` with it off.
 
 ## Plugin switches in hooks (`hooks/plugin_switches.rs`)
 
@@ -403,7 +408,9 @@ finds it from its one panic `Location`, the data word pair `{ptr, len}` whose st
 prologue `push rbp … push rbx; sub rsp, imm32; mov rcx, rdx; mov rdx, rsi; mov rbx, rdi` and takes
 it only when the code between holds that `-1` write (`0x16c826a0` in 2.0.101321, called from
 three sites). While Always Trust and its `file` setting are on, the detour writes `usize::MAX`
-itself and returns `out` without calling the check; otherwise it calls the original.
+itself and returns `out` without calling the check; otherwise it calls the original. Seen live
+(December 2026): `https://example.org/setup.exe` in a message opened at once with the plugin and
+`file` on, and showed **Potential Dangerous Download** with `file` off.
 
 ## The taskbar badge (`hooks/system_badge.rs`)
 
