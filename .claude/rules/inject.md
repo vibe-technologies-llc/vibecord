@@ -447,6 +447,23 @@ asks the same check. A masked link clicked in a message does not (seen live, Dec
 **Leaving Discord** dialog showed with the plugin on and the detour was never called), so the
 message path's own check is still to be found (`docs/BUGS.md`).
 
+## Skipping the pin prompt (`hooks/pin_prompt.rs`)
+
+**Pin Message** and **Unpin Message** run the dialog handler
+`dialog(window, &message, state, &extra, cx)` (2.0.101321: `0xf8f87fd`), which moves its
+arguments into a `PinMessageDialog` and opens it as `chat-pin-message`; confirming pins or
+unpins. A shift-click instead reaches `pin(window, &message, skip_confirm, &extra, cx)`
+(`0xf8fa7fc`) with `skip_confirm` set, which toggles the pin at once (`PUT` or
+`DELETE channels/<c>/messages/pins/<m>`) and consumes the message and `extra` the same way.
+`pin-prompt` finds both from their panic locations, `chat/dialogs/pin_message.rs` and
+`chat/dialogs/pin_message_shared.rs` (`download_trust::locations_naming`), each by the last
+prologue before a location lea (`... 4d 89 c7 49 89 ce 49 89 d5 48 89 f3 49 89 fc` for the
+dialog, `... 89 d5 ...` for the shared one, which keeps the bool in `ebp`), and the drop of the
+dialog's third argument from the handler's own body (`mov [rsp+D], rdx`, then
+`lea rdi, [rsp+D]; call drop`). While Bypass Pin Prompt is on the detour drops `state` and calls
+`pin` with `skip_confirm` true; otherwise it calls the handler. Seen live (December 2026):
+unpin and pin went out with no dialog with the plugin on, and the dialog showed with it off.
+
 ## Trusting every download (`hooks/download_trust.rs`)
 
 Phoenix decides whether a link gets `link_warnings::SuspiciousDownloadDialog` in one function of

@@ -7,6 +7,7 @@ mod message_menu;
 mod open_link;
 mod page_links;
 mod page_model;
+mod pin_prompt;
 mod platform_badges;
 mod platform_icons;
 mod platforms;
@@ -40,6 +41,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(page_links::PageLinks),
         Box::new(link_trust::LinkTrust),
         Box::new(download_trust::DownloadTrust),
+        Box::new(pin_prompt::PinPrompt),
         Box::new(system_badge::SystemBadge),
         Box::new(loading_quotes::LoadingQuotes),
         Box::new(primary_paste::PrimaryPaste),

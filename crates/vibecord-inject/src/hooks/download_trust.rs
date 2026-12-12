@@ -32,7 +32,7 @@ fn read_word(image: &MainImage, address: usize) -> Option<usize> {
     Some(usize::from_le_bytes(bytes.try_into().ok()?))
 }
 
-fn locations_naming(image: &MainImage, source: &[u8]) -> Vec<usize> {
+pub fn locations_naming(image: &MainImage, source: &[u8]) -> Vec<usize> {
     image
         .find_data(source)
         .into_iter()

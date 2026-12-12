@@ -7,6 +7,7 @@ mod background;
 mod better_sessions;
 mod blur_nsfw;
 mod bounded;
+mod bypass_pin_prompt;
 mod call_timer;
 mod clear_urls;
 mod copy_emoji_markdown;
@@ -98,11 +99,11 @@ use vibecord_surface::Surface;
 pub use self::{
     always_trust::AlwaysTrust, anonymise_file_names::AnonymiseFileNames,
     auto_dnd_while_playing::AutoDndWhilePlaying, automod_context::AutomodContext,
-    better_sessions::BetterSessions, blur_nsfw::BlurNsfw, call_timer::CallTimer,
-    clear_urls::ClearUrls, copy_emoji_markdown::CopyEmojiMarkdown, copy_user_urls::CopyUserUrls,
-    custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow, edit_users::EditUsers,
-    experiments::Experiments, expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
-    fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
+    better_sessions::BetterSessions, blur_nsfw::BlurNsfw, bypass_pin_prompt::BypassPinPrompt,
+    call_timer::CallTimer, clear_urls::ClearUrls, copy_emoji_markdown::CopyEmojiMarkdown,
+    copy_user_urls::CopyUserUrls, custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow,
+    edit_users::EditUsers, experiments::Experiments, expression_cloner::ExpressionCloner,
+    fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
     greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
     hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
@@ -201,6 +202,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ValidUser::default()),
         Box::new(Usrbg::new(surface)),
         Box::new(AlwaysTrust),
+        Box::new(BypassPinPrompt),
         Box::new(ReplaceGoogleSearch::default()),
         Box::new(JumpToTop::new(surface)),
         Box::new(UserMessagesPronouns::default()),
