@@ -754,6 +754,7 @@ mod tests {
 
         let code = memory.as_ptr() as usize;
         let data = memory.len() / 2;
+
         let text = code + data + text_at;
 
         memory[data + text_at..data + text_at + 6].copy_from_slice(b"ANCHOR");
@@ -780,6 +781,7 @@ mod tests {
     fn a_second_launch_recalls_scans_without_redoing_them() {
         let directory = scratch_image("recall");
         let mut memory = vec![0_u8; 0x200];
+
         let (text, lea) = lay_out(&mut memory, 0x80);
 
         let first = image_over(&memory, &directory);
@@ -813,6 +815,7 @@ mod tests {
         first.save_memo().unwrap();
 
         memory[0x100 + 0x80..0x100 + 0x86].fill(0);
+
         let (moved, lea) = lay_out(&mut memory, 0xa0);
 
         let second = image_over(&memory, &directory);

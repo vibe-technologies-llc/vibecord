@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CACHE_PATH_ENV: &str = "VIBECORD_INJECT_CACHE";
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "scan", rename_all = "kebab-case")]
 pub enum Query {
     Data { needle: Vec<u8> },
@@ -21,7 +21,7 @@ pub enum Query {
     Unique { pattern: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Identity {
     image: PathBuf,
     bytes: u64,
@@ -48,13 +48,13 @@ impl Identity {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct Answer {
     query: Query,
     sites: Vec<usize>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct MemoFile {
     identity: Identity,
     answers: Vec<Answer>,
