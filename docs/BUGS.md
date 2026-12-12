@@ -23,8 +23,8 @@ Something built that was seen misbehaving in the real Phoenix client.
   and `link-trust` either moves to the new target or is removed.
 
 - [M] **The vibecord row on Party Mode's page draws Phoenix's confetti cannon.** Whichever vibecord
-  row sits on page 13 (Party Mode; About in the section on a staff account, the single borrowed
-  row before that) shows the cannon instead of its icon, although `settings-icon` answers the
+  row sits on page 13 (Party Mode; About in the section on a staff account, whether it has three
+  rows or two, the single borrowed row before that) shows the cannon instead of its icon, although `settings-icon` answers the
   row's icon (`PuzzlePiece` 506, `CircleInformation` 123) and the sidebar asks for it
   (`0xac949f1` in 2.0.101321). Ruled out with live markers: no `icons/*.svg` is rendered for
   that row and `features_ui/poggermode/confetti-cannon.svg` never passes the SVG render

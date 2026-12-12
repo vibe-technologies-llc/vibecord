@@ -124,13 +124,18 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     `PhoenixSwitch` page (key `PHOENIX`), Profiles (`USER_SETTINGS_PROFILES`) and Party Mode
     (`POGGERMODE`), each found by its key's `lea` in the title function. A normal account gets
     `[25, 22, 23]`; a staff account (Experiments plugin on) hides only 0, 13 and 16 and gets
-    `[16, 0, 13]`. Profiles is hidden for every account and nothing seen opens it: **Edit
-    Profile** in the user popout and **Edit Profiles** at the top of settings both open the
-    separate profile editor. Party Mode is last because its row keeps Phoenix's confetti cannon
-    whatever icon the hook answers (`docs/BUGS.md`), so it lands on About. With fewer than three
-    hidden, the section stays off and the single borrowed row above is used.
+    `[16, 0, 13]`; another staff account (the user's desktop, December 2026) is shown
+    `PhoenixSwitch` too and hides only 0 and 13. Profiles is hidden for every account and nothing
+    seen opens it: **Edit Profile** in the user popout and **Edit Profiles** at the top of
+    settings both open the separate profile editor. Party Mode is last because its row keeps
+    Phoenix's confetti cannon whatever icon the hook answers (`docs/BUGS.md`), so it lands on
+    About. The section takes as many rows as Phoenix hides pages, up to three, and
+    `Role::section(rows)` names them: three are Plugins, Themes and About, two drop Themes (still
+    a stub), and one is the combined page. Only when Phoenix hides none of them does the section
+    stay off and the single borrowed row above apply; requiring all three left that desktop
+    account with no section at all.
   - **Layout.** The Staff Only entry becomes `VIBECORD_SECTION` / `vibecord` with the slots
-    (Plugins, Themes, About, `Role::SECTION`); every other entry loses the slot pages, since the
+    (`Role::section` of the slot count); every other entry loses the slot pages, since the
     visibility detour answers a slot as shown wherever it is listed; Other's entry takes Staff
     Only's pages ahead of its own. When Phoenix shows a Staff Only page that is not a slot (a
     staff account), Other's entry also takes Staff Only's flag, key, default and hash, so a
@@ -156,7 +161,8 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     contains, Plugins by the plugin search.
   - Seen live on both accounts: the section shows under Games & Apps with the three rows and
     their icons, each opens its page, and the search narrows the rows. On the staff account,
-    Staff Only follows it and Phoenix Dev opens Phoenix's own page.
+    Staff Only follows it and Phoenix Dev opens Phoenix's own page. On the two-page account the
+    section holds Plugins and About, both open their pages, and Staff Only follows it.
 - `settings-icon` (`hooks/settings_icon.rs`) gives each vibecord row its icon (`PuzzlePiece`,
   `PaintPalette` 430, `CircleInformation` 123 in 2.0.101321) by role.
   A page's sidebar icon comes from a 16-byte function, `movzx eax, dil; lea rcx, [table];

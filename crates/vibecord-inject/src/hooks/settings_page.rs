@@ -132,9 +132,9 @@ struct ArmPatch {
     entries: Vec<(u8, i32, i32)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SectionPlan {
-    pub slots: [u8; SECTION_ROWS],
+    pub slots: Vec<u8>,
     pub staff_below: bool,
 }
 
@@ -147,7 +147,7 @@ struct SectionState {
     preference: Vec<u8>,
     originals: Vec<EntryWords>,
     pages: Vec<Vec<u8>>,
-    laid_out: Vec<([u8; SECTION_ROWS], Slices)>,
+    laid_out: Vec<(Vec<u8>, Slices)>,
     plan: Option<SectionPlan>,
     decided: Option<Instant>,
 }
@@ -182,7 +182,12 @@ pub fn role_of(page: u8) -> Option<Role> {
             .iter()
             .position(|slot| slot.load(Ordering::Acquire) == page)?;
 
-        return Role::SECTION.get(index).copied();
+        let rows = SLOTS
+            .iter()
+            .filter(|slot| slot.load(Ordering::Acquire) != u8::MAX)
+            .count();
+
+        return Role::section(rows).get(index).copied();
     }
 
     (borrowed_page() == Some(page)).then_some(Role::Combined)
@@ -331,13 +336,16 @@ pub fn plan_section(
     staff: &[u8],
     mut shown_by_phoenix: impl FnMut(u8) -> bool,
 ) -> Option<SectionPlan> {
-    let hidden: Vec<u8> = preference
+    let slots: Vec<u8> = preference
         .iter()
         .copied()
         .filter(|page| !shown_by_phoenix(*page))
         .take(SECTION_ROWS)
         .collect();
-    let slots: [u8; SECTION_ROWS] = hidden.try_into().ok()?;
+
+    if slots.is_empty() {
+        return None;
+    }
 
     let staff_below = staff
         .iter()
@@ -350,7 +358,7 @@ pub fn section_slices(
     pages: &[Vec<u8>],
     staff_index: usize,
     other_index: usize,
-    slots: [u8; SECTION_ROWS],
+    slots: &[u8],
 ) -> Vec<Vec<u8>> {
     let without_slots = |list: &[u8]| -> Vec<u8> {
         list.iter()
@@ -448,8 +456,8 @@ fn route_arms(arms: &ArmPatch, slots: &[u8]) {
 }
 
 impl SectionState {
-    fn slices_for(&mut self, slots: [u8; SECTION_ROWS]) -> Slices {
-        if let Some((_, slices)) = self.laid_out.iter().find(|(laid, _)| *laid == slots) {
+    fn slices_for(&mut self, slots: &[u8]) -> Slices {
+        if let Some((_, slices)) = self.laid_out.iter().find(|(laid, _)| laid == slots) {
             return slices.clone();
         }
 
@@ -463,12 +471,12 @@ impl SectionState {
         .map(|list| -> &'static [u8] { list.leak() })
         .collect();
 
-        self.laid_out.push((slots, slices.clone()));
+        self.laid_out.push((slots.to_vec(), slices.clone()));
 
         slices
     }
 
-    fn entry_words(&self, index: usize, plan: SectionPlan, slice: &[u8]) -> EntryWords {
+    fn entry_words(&self, index: usize, plan: &SectionPlan, slice: &[u8]) -> EntryWords {
         let mut words = self.originals[index];
 
         if index == self.table.staff_index() {
@@ -509,14 +517,16 @@ impl SectionState {
             return;
         };
 
-        let slices = self.slices_for(plan.slots);
+        let slices = self.slices_for(&plan.slots);
 
-        for (slot, page) in SLOTS.iter().zip(plan.slots) {
+        for (index, slot) in SLOTS.iter().enumerate() {
+            let page = plan.slots.get(index).copied().unwrap_or(u8::MAX);
+
             slot.store(page, Ordering::Release);
         }
 
         for (index, entry) in self.table.entries().enumerate() {
-            let words = self.entry_words(index, plan, slices[index]);
+            let words = self.entry_words(index, &plan, slices[index]);
 
             write_entry(entry, &words);
         }
@@ -1270,6 +1280,7 @@ mod tests {
     const GENERAL_KEY: &[u8] = b"USER_SETTINGS_USER_SECTION";
     const NORMAL_HIDDEN: [u8; 6] = [0, 13, 22, 23, 24, 25];
     const STAFF_HIDDEN: [u8; 3] = [0, 13, 16];
+    const PARTY_MODE_SHOWN_HIDDEN: [u8; 2] = [0, 13];
 
     fn section_image(memory: &mut [u8], other_gap: usize) -> (MainImage, usize) {
         let base = memory.as_ptr() as usize;
@@ -1370,7 +1381,7 @@ mod tests {
         })
         .unwrap();
 
-        let slices = section_slices(&sidebar(), 2, 3, plan.slots);
+        let slices = section_slices(&sidebar(), 2, 3, &plan.slots);
 
         assert_eq!(plan.slots, [25, 22, 23]);
         assert!(!plan.staff_below);
@@ -1386,7 +1397,7 @@ mod tests {
         })
         .unwrap();
 
-        let slices = section_slices(&sidebar(), 2, 3, plan.slots);
+        let slices = section_slices(&sidebar(), 2, 3, &plan.slots);
 
         assert_eq!(plan.slots, [16, 0, 13]);
         assert!(plan.staff_below);
@@ -1397,10 +1408,32 @@ mod tests {
     }
 
     #[test]
-    fn fewer_than_three_hidden_pages_leave_the_sidebar_alone() {
+    fn two_hidden_pages_make_a_section_of_two_rows() {
         let plan = plan_section(&preference(), &[22, 23, 24], |page| {
-            page != 13 && page != 16
-        });
+            !PARTY_MODE_SHOWN_HIDDEN.contains(&page)
+        })
+        .unwrap();
+
+        let slices = section_slices(&sidebar(), 2, 3, &plan.slots);
+
+        assert_eq!(plan.slots, [0, 13]);
+        assert!(plan.staff_below);
+        assert_eq!(slices[1], [10, 11, 12, 14, 15, 16]);
+        assert_eq!(slices[2], [0, 13]);
+        assert_eq!(slices[3], [22, 23, 24, 17, 25]);
+    }
+
+    #[test]
+    fn one_hidden_page_makes_a_section_of_one_row() {
+        let plan = plan_section(&preference(), &[22, 23, 24], |page| page != 0).unwrap();
+
+        assert_eq!(plan.slots, [0]);
+        assert!(plan.staff_below);
+    }
+
+    #[test]
+    fn no_hidden_page_leaves_the_sidebar_alone() {
+        let plan = plan_section(&preference(), &[22, 23, 24], |_| true);
 
         assert_eq!(plan, None);
     }

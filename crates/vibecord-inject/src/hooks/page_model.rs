@@ -42,7 +42,14 @@ pub enum Role {
 }
 
 impl Role {
-    pub const SECTION: [Self; 3] = [Self::Plugins, Self::Themes, Self::About];
+    pub fn section(rows: usize) -> &'static [Self] {
+        match rows {
+            0 => &[],
+            1 => &[Self::Combined],
+            2 => &[Self::Plugins, Self::About],
+            _ => &[Self::Plugins, Self::Themes, Self::About],
+        }
+    }
 
     pub fn title(self) -> &'static str {
         match self {
@@ -401,6 +408,14 @@ mod role_tests {
         assert!(!Role::Themes.matches_by_name("billing"));
         assert!(Role::Plugins.lists_plugins());
         assert!(!Role::About.lists_plugins());
+    }
+
+    #[test]
+    fn a_short_section_keeps_plugins_and_about_before_themes() {
+        assert_eq!(Role::section(0), []);
+        assert_eq!(Role::section(1), [Role::Combined]);
+        assert_eq!(Role::section(2), [Role::Plugins, Role::About]);
+        assert_eq!(Role::section(3), [Role::Plugins, Role::Themes, Role::About]);
     }
 }
 
