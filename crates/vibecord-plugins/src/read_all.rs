@@ -4,12 +4,14 @@ use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched,
-    HookContext, Invocation, Plugin, PluginMeta, Snowflake,
+    GatewayCommand, HookContext, Invocation, Opcode, Plugin, PluginMeta, RequestHead, SendFlow,
+    Snowflake, Timestamp,
 };
 
 const COMMAND: &str = "read-all";
 pub const READ_ALL_ACTION: &str = "read_all";
 const ACK_BULK_ROUTE: &str = "/read-states/ack-bulk";
+const ACK_ROUTE: &[&str] = &["channels", "*", "messages", "*", "ack"];
 const CHUNK: usize = 100;
 const CHANNEL_READ_STATE: u64 = 0;
 const WATCHED: &[&str] = &[
@@ -24,10 +26,19 @@ const WATCHED: &[&str] = &[
     "CHANNEL_UNREAD_UPDATE",
 ];
 
+type EmptyVersion = fn() -> Value;
+
+const CACHE_VERSIONS: &[(&str, EmptyVersion)] = &[
+    ("guild_versions", || json!({})),
+    ("read_state_version", || json!(0)),
+    ("highest_last_message_id", || json!("0")),
+    ("private_channels_version", || json!("0")),
+];
+
 static META: PluginMeta = PluginMeta {
     id: "read-all",
     name: "Read All",
-    description: "Adds /read-all and a Read All button under Home in the server list (in-client layer), which mark every unread channel and DM as read. Needs a Discord restart after turning it on, since it learns read states at login.",
+    description: "Adds /read-all and a Read All button under Home in the server list (in-client layer), which mark every unread channel and DM as read. Needs a Discord restart after turning it on, since it learns read states at login, and asks Discord for the whole login state instead of Phoenix's cached changes, so startup fetches more on accounts in many servers.",
     authors: &["vibecord"],
     enabled_by_default: false,
     required: false,
@@ -44,14 +55,20 @@ static META: PluginMeta = PluginMeta {
 struct Channel {
     last_message: Option<Snowflake>,
     read_up_to: Option<Snowflake>,
+    joined: Option<Snowflake>,
     private: bool,
 }
 
 impl Channel {
-    fn unread(&self) -> Option<Snowflake> {
+    fn unread(&self, read_states_complete: bool) -> Option<Snowflake> {
         let last = self.last_message?;
+        let assumed_read = if read_states_complete {
+            self.joined
+        } else {
+            None
+        };
 
-        match self.read_up_to {
+        match self.read_up_to.or(assumed_read) {
             Some(read) if read >= last => None,
             Some(_) => Some(last),
             None if self.private => Some(last),
@@ -63,6 +80,7 @@ impl Channel {
 #[derive(Default)]
 pub struct ReadAll {
     seen_ready: bool,
+    read_states_complete: bool,
     channels: HashMap<Snowflake, Channel>,
     effects: Vec<Effect>,
 }
@@ -76,22 +94,36 @@ fn array<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 }
 
 impl ReadAll {
-    fn observe_channel(&mut self, channel: &Value, private: bool) {
+    fn observe_channel(&mut self, channel: &Value, private: bool, joined: Option<Snowflake>) {
         let Some(id) = Snowflake::field(channel, "id") else {
             return;
         };
         let entry = self.channels.entry(id).or_default();
 
         entry.private |= private;
+        entry.joined = entry.joined.or(joined);
 
         if let Some(last) = Snowflake::field(channel, "last_message_id") {
             entry.last_message = entry.last_message.max(Some(last));
         }
     }
 
+    fn read_exactly_to(&mut self, channel: Snowflake, message: Snowflake) {
+        let entry = self.channels.entry(channel).or_default();
+
+        entry.read_up_to = Some(message);
+        entry.last_message = entry.last_message.max(Some(message));
+    }
+
     fn observe_guild(&mut self, guild: &Value) {
+        let joined = guild
+            .get("joined_at")
+            .and_then(Value::as_str)
+            .and_then(Timestamp::parse_iso8601)
+            .map(|moment| Snowflake::minted(moment, 0));
+
         for channel in array(guild, "channels").chain(array(guild, "threads")) {
-            self.observe_channel(channel, false);
+            self.observe_channel(channel, false, joined);
         }
     }
 
@@ -111,8 +143,13 @@ impl ReadAll {
         }
 
         for channel in array(data, "private_channels") {
-            self.observe_channel(channel, true);
+            self.observe_channel(channel, true, None);
         }
+
+        self.read_states_complete = data
+            .pointer("/read_state/partial")
+            .and_then(Value::as_bool)
+            .is_some_and(|partial| !partial);
 
         let entries = data
             .pointer("/read_state/entries")
@@ -144,7 +181,7 @@ impl ReadAll {
         let mut unread: Vec<(Snowflake, Snowflake)> = self
             .channels
             .iter()
-            .filter_map(|(id, channel)| Some((*id, channel.unread()?)))
+            .filter_map(|(id, channel)| Some((*id, channel.unread(self.read_states_complete)?)))
             .collect();
 
         unread.sort();
@@ -177,6 +214,21 @@ fn chunk_body(chunk: &[(Snowflake, Snowflake)]) -> Value {
             }))
             .collect::<Vec<_>>(),
     })
+}
+
+fn ask_for_a_full_ready(identify: &mut Value) {
+    let Some(state) = identify
+        .get_mut("client_state")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+
+    for (key, empty) in CACHE_VERSIONS {
+        if state.contains_key(*key) {
+            state.insert((*key).to_owned(), empty());
+        }
+    }
 }
 
 fn acked_in(fetch: &Fetch) -> Vec<(Snowflake, Snowflake)> {
@@ -214,7 +266,7 @@ impl Plugin for ReadAll {
             "CHANNEL_CREATE" | "THREAD_CREATE" => {
                 let private = Snowflake::field(data, "guild_id").is_none();
 
-                self.observe_channel(data, private);
+                self.observe_channel(data, private, None);
             }
             "CHANNEL_DELETE" | "THREAD_DELETE" => {
                 if let Some(id) = Snowflake::field(data, "id") {
@@ -247,18 +299,44 @@ impl Plugin for ReadAll {
                     Snowflake::field(data, "channel_id"),
                     Snowflake::field(data, "message_id"),
                 ) {
-                    self.mark_read(channel, message);
+                    self.read_exactly_to(channel, message);
                 }
             }
             "CHANNEL_UNREAD_UPDATE" => {
                 for update in array(data, "channel_unread_updates") {
-                    self.observe_channel(update, false);
+                    self.observe_channel(update, false, None);
                 }
             }
             _ => {}
         }
 
         DispatchFlow::Forward
+    }
+
+    fn wants_request_target(&self, head: &RequestHead) -> bool {
+        head.matches(&Method::POST, ACK_ROUTE)
+    }
+
+    fn on_request_target(&mut self, _context: HookContext<'_>, head: &mut RequestHead) {
+        let acked = head.route_segments().and_then(|segments| {
+            Some((
+                segments.get(1)?.parse().ok()?,
+                segments.get(3)?.parse().ok()?,
+            ))
+        });
+
+        if let Some((channel, message)) = acked {
+            self.read_exactly_to(channel, message);
+        }
+    }
+
+    fn wants_command(&self, op: Opcode) -> bool {
+        op == Opcode::IDENTIFY
+    }
+
+    fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
+        ask_for_a_full_ready(&mut command.data);
+        SendFlow::Forward
     }
 
     fn on_chat_command(
@@ -365,7 +443,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
 
     use super::*;
-    use crate::testing::context;
+    use crate::testing::{context, head};
 
     fn session() -> Session {
         Session {
@@ -416,6 +494,109 @@ mod tests {
                 { "id": "100", "read_state_type": 1, "last_message_id": "1" },
             ], "partial": false },
         })
+    }
+
+    #[test]
+    fn identify_drops_the_cached_versions_so_ready_comes_in_full() {
+        let session = session();
+        let mut plugin = ReadAll::default();
+        let mut identify = GatewayCommand {
+            op: Opcode::IDENTIFY,
+            data: json!({
+                "token": "t",
+                "client_state": {
+                    "api_code_version": 1,
+                    "guild_versions": { "100": "1797085027619" },
+                    "highest_last_message_id": "1581314521484624024",
+                    "private_channels_version": "1581314440945598487",
+                    "read_state_version": 2283957,
+                    "user_guild_settings_version": 587,
+                },
+            }),
+        };
+        let mut bare = GatewayCommand {
+            op: Opcode::IDENTIFY,
+            data: json!({ "token": "t" }),
+        };
+
+        let flow = plugin.on_command(context(&session), &mut identify);
+
+        plugin.on_command(context(&session), &mut bare);
+
+        assert!(plugin.wants_command(Opcode::IDENTIFY));
+        assert!(matches!(flow, SendFlow::Forward));
+        assert_eq!(
+            identify.data["client_state"],
+            json!({
+                "api_code_version": 1,
+                "guild_versions": {},
+                "highest_last_message_id": "0",
+                "private_channels_version": "0",
+                "read_state_version": 0,
+                "user_guild_settings_version": 587,
+            })
+        );
+        assert_eq!(bare.data, json!({ "token": "t" }));
+    }
+
+    #[test]
+    fn a_channel_never_read_counts_from_the_join_when_read_states_are_complete() {
+        let joined =
+            Snowflake::minted(Timestamp::parse_iso8601("2026-01-01T00:00:00Z").unwrap(), 0);
+        let before = Snowflake(joined.0 - 1);
+        let after = Snowflake(joined.0 + 1);
+
+        let ready = |partial: bool| {
+            json!({
+                "guilds": [{
+                    "id": "100",
+                    "joined_at": "2026-01-01T00:00:00.000000+00:00",
+                    "channels": [
+                        { "id": "10", "last_message_id": before.json() },
+                        { "id": "11", "last_message_id": after.json() },
+                    ],
+                }],
+                "read_state": { "entries": [], "partial": partial },
+            })
+        };
+        let mut complete = ReadAll::default();
+        let mut partial = ReadAll::default();
+
+        dispatch(&mut complete, "READY", ready(false));
+        dispatch(&mut partial, "READY", ready(true));
+
+        assert_eq!(complete.unread(), vec![(Snowflake(11), after)]);
+        assert!(partial.unread().is_empty());
+    }
+
+    #[test]
+    fn marking_a_message_unread_moves_the_read_mark_back() {
+        let session = session();
+        let mut plugin = ReadAll::default();
+        let mut own_ack = head(Method::POST, "/api/v9/channels/12/messages/65/ack");
+
+        dispatch(&mut plugin, "READY", ready());
+        dispatch(
+            &mut plugin,
+            "MESSAGE_ACK",
+            json!({ "channel_id": "10", "message_id": "45", "version": 2 }),
+        );
+
+        assert!(plugin.wants_request_target(&own_ack));
+        assert!(!plugin.wants_request_target(&head(Method::POST, "/api/v9/channels/12/messages")));
+
+        plugin.on_request_target(context(&session), &mut own_ack);
+
+        assert_eq!(
+            plugin.unread(),
+            vec![
+                (Snowflake(10), Snowflake(50)),
+                (Snowflake(11), Snowflake(60)),
+                (Snowflake(12), Snowflake(70)),
+                (Snowflake(13), Snowflake(80)),
+                (Snowflake(20), Snowflake(90)),
+            ]
+        );
     }
 
     #[test]

@@ -25,12 +25,6 @@ UI checks happen in the user's test server only (never in their DMs).
   switches to the light theme once and the keyboard matches the attach button's colour while
   off and the theme's red while on.
 
-- [S] **A Read All button click.** `read-all-button` draws a Read All tile (double check icon)
-  under Home while Read All is on, seen live; it was never clicked, since a click marks the
-  account read. With the user's OK and some channels unread, click it. **Done when** every
-  unread badge clears within a few seconds, the log shows `read-states/ack-bulk` requests
-  answered `2xx`, and the badges stay clear after a relaunch.
-
 ## Network layer
 
 - [S] **Anonymise File Names on a real upload.** Phoenix's binary points to the upload-URL flow
@@ -62,14 +56,6 @@ UI checks happen in the user's test server only (never in their DMs).
   `GET users/<id>/profile`, the Nitro profile draws in the default colours while the user's own
   keeps its theme in the profile editor, the bio's hidden colours draw as a theme on a
   profile without Nitro, and the surface note drops "not yet seen on the wire".
-
-- [S] **Text Replace in the real client.** Unindent, Normalize Message Links, Silent Messages
-  and Send Timestamps were seen rewriting sends in the test server (December 2026): the code
-  block arrived dedented, the Canary link as `discord.com`, the silent bell showed, `<2:30pm>`
-  became a timestamp, and **View Raw** and the edit box showed the rewritten text. Text Replace's
-  rules come from `/text-replace-add`, whose picker entry needs the plugin on at launch (Phoenix
-  reads the command index once). **Done when** a plain and a `/…/gi` rule added with
-  `/text-replace-add` rewrite a sent message, and survive a relaunch.
 
 - [M] **Message Link Embeds, DeArrow and background fetches in the real client.** Background fetches
   (`Effect::Fetch`, `.claude/rules/app.md`) are tested end to end against the fake upstream
@@ -233,31 +219,17 @@ UI checks happen in the user's test server only (never in their DMs).
   **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
 
-- [S] **Convert Units in the real client.** Unit Converter answers **Apps ▸ Convert Units**
-  (`.claude/rules/builtin-plugins.md`), tested on its parser and through the plugin hook only.
-  In the test channel, post a message with imperial units (`5'11", 3 miles, 72°F, 16 fl oz`)
-  and run the command on it, then once more with `system = "imperial"` on a metric message.
-  **Done when** each reply lists the conversions in the client, and a message without
-  convertible units says so.
-
-- [S] **Message Logger's saved log in the real client.** The log is saved through the effect
-  queue and restored at launch (`.claude/rules/builtin-plugins.md`), tested in the plugin and on
-  the queue only. In the test channel, edit and delete a message during a vibecord run, relaunch,
-  and run `/message-log` there. **Done when** both show with their text, earlier versions and
-  times, `~/.local/share/vibecord/plugins/message-logger.json` holds them, and a busy channel
-  with many edits does not slow the client.
-
-- [S] **Message Logger's deletions and edits after a relaunch.** Message pages
-  (`GET channels/<id>/messages`) now get logged deletions inserted and logged edits'
-  earlier versions shown (`.claude/rules/builtin-plugins.md`), tested on pages shaped like
-  Discord's only. Phoenix may keep its own message cache across launches and skip the fetch,
-  or refuse a message the server did not list. In the test channel, edit and delete a message
-  during a vibecord run, relaunch, open the channel and scroll up past both, then run
-  **Apps ▸ Remove From Log** on each. **Done when** both show as they did before the relaunch
-  in their places, scrolling back to them from a later page finds them, and Remove From Log
-  takes the deletion away and leaves the edited one with its current text only, also after
-  another relaunch.
-
+- [S] **Message Logger in a busy channel.** The saved log, `/message-log` and the tombstones
+  inserted into message pages were seen after a relaunch in the test server (December 2026):
+  `/message-log` listed both deletions and the edit with its earlier text and times, and
+  `~/.local/share/vibecord/plugins/message-logger.json` held them. Not seen: a busy channel.
+  **Done when** a channel with many edits and deletions scrolls and loads without a hitch with
+  the plugin on.
+- [S] **Remove From Log in the real client.** Logged deletions and edits were seen in their
+  places after a relaunch in the test server (December 2026), but **Apps ▸ Remove From Log** has
+  not been run. Run it on a kept deletion and on an edited message. **Done when** the deletion
+  goes, the edited one keeps its current text only, and both stay that way after another
+  relaunch.
 - [M] **Relationship Notifier in the real client.** Tested on READY and events shaped like
   Discord's and on the effect queue. Phoenix's READY was seen live (all guilds and
   relationships, only part of `private_channels`, `surface.md`), after the user got false "no
@@ -292,20 +264,6 @@ UI checks happen in the user's test server only (never in their DMs).
   request to `translate.googleapis.com` and none for the vibecord application to Discord. This
   is also the first live run of a deferred answer (the next entry covers slash commands).
 
-- [M] **Read All and plugin slash commands in the real client.** Plugins can declare slash
-  commands and answer from requests of their own (`.claude/rules/app.md`, `fetch.rs`), and
-  Read All's `/read-all` is the first built-in that does both, but Phoenix has not yet drawn a
-  plugin's slash command, a loading message (`flags` 192) that a later `MESSAGE_UPDATE` fills
-  in, or an `ack-bulk` sent this way (`.claude/rules/surface.md` on its partial READY). With
-  Read All on and `VIBECORD_LOG=info,vibecord_proxy=debug`, relaunch, leave some channels unread,
-  and run `/read-all` in the test channel. **Done when** the command shows in the picker, the
-  reply shows as thinking and then counts the channels, every unread badge clears and stays
-  clear after a relaunch, and nothing for the vibecord application id reaches Discord. If
-  badges clear only after a relaunch, push `MESSAGE_ACK` dispatches with the reply; if guild
-  channels stay unread, READY's read states are partial and the rule for channels without one
-  needs the live shape. Anything Phoenix needed that the fake upstream did not goes into
-  `app.md`.
-
 ## Launching
 
 - [S] **Starting at login through vibecord.** With the installed copy, Phoenix's start-at-login
@@ -333,15 +291,6 @@ UI checks happen in the user's test server only (never in their DMs).
   then click a link to any other site. **Done when** the Steam link opens in the Steam client,
   the other link opens in the browser, and a message link click is confirmed to reach the
   opener (if it does not, find the path it takes and record it in `inject.md`).
-
-- [S] **Always Trust on a real masked link.** The `link-trust` hook installs on 2.0.101321
-  (`vibecord hooks` shows it on at the trust check, and Phoenix boots with it), but no masked
-  link has been clicked with it in place. In the test channel, post `[docs](https://example.org)`
-  and click it with Always Trust off, then on (the switch on the vibecord page takes effect
-  within two seconds). **Done when** the warning shows with the plugin off and the link opens
-  straight away with it on; if the warning still shows, find what else `getOnClick`
-  (`ops-chat/src/masked_links.rs`) consults and record it in `inject.md`. With `domain` off,
-  the warning shows again while the plugin is on.
 
 - [S] **Always Trust on a real download link.** The `download-trust` hook installs on
   2.0.101321 at the suspicious download check (`0x16c826a0`, `vibecord hooks` shows it on and

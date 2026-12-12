@@ -386,7 +386,9 @@ getter (one match in the whole 2.0.101321 binary, `0x14b8ce7e`). The sibling `0x
 non-web schemes against another list and is left alone. The check is pure (it reads the list,
 looks the host up and drops both), so while Always Trust and its `domain` setting are on the
 detour returns `true` without calling it; otherwise it calls the original. The RPC link handler
-asks the same check.
+asks the same check. A masked link clicked in a message does not (seen live, December 2026: the
+**Leaving Discord** dialog showed with the plugin on and the detour was never called), so the
+message path's own check is still to be found (`docs/BUGS.md`).
 
 ## Trusting every download (`hooks/download_trust.rs`)
 

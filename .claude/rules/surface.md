@@ -64,12 +64,20 @@ name constraints.
   READY then lists every guild (each with `joined_at`, `data_mode` and `version`; those sent
   `partial` carry no `properties`, so no name) and all relationships, but only part of
   `private_channels`: one channel on an account with 192 relationships (seen live, December
-  2026). Nothing may read READY's `private_channels` as the full list of DMs.
+  2026). Nothing may read READY's `private_channels` as the full list of DMs. The whole
+  `client_state` is `api_code_version`, `guild_versions`, `highest_last_message_id`,
+  `private_channels_version`, `read_state_version`, `user_guild_settings_version` and
+  `user_settings_version`; a `partial` guild has no `channels`, only `channel_updates` (`{id,
+  last_message_id}` of channels changed since its version) and `partial_updates`. With the four
+  cache versions emptied (Read All) every guild comes `full` with its channels, `read_state` is
+  `partial: false`, and Phoenix boots on it normally.
 - Read states: the binary has `/read-states/ack-bulk` (`libdiscord/crates/http/src/routes/read_states.rs`)
   and handles `MESSAGE_ACK` and `CHANNEL_UNREAD_UPDATE`, but also keeps read states in its local
   store (`read_state_version`, `read_state_resync_version`), so READY's `read_state` may be
-  partial. Read All's body is the web client's shape (`read_states[{channel_id, message_id,
-  read_state_type}]`), not yet seen on the wire.
+  partial: seen live with `partial: true`, one entry of type 2 (`badge_count`, `last_acked_id`).
+  Type 0 entries carry `last_message_id`, `mention_count`, `flags` and `last_pin_timestamp`.
+  Read All's body (`read_states[{channel_id, message_id, read_state_type}]`) is accepted with
+  `204`, and Discord echoes a `MESSAGE_ACK` per channel to the session, which Phoenix applies.
 - Quests (read from the binary's `libdiscord/crates/http/src/routes/quests.rs` strings):
   `GET /quests/@me` (`quests`, `excluded_quests`, `quest_enrollment_blocked_until`,
   `quest_access_suspended_until`), `GET /quests/@me/claimed`, `/quests/get-decisions`

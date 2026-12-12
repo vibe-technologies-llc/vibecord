@@ -53,6 +53,10 @@ byte for byte, and plugins' request hooks do not see interactions.
 | **Edit values** button | `INTERACTION_CREATE`, `INTERACTION_MODAL_CREATE` |
 | Modal submit (type 5) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_UPDATE` of the panel named in the modal's `custom_id` |
 
+A plugin's slash command shows in Phoenix's picker under vibecord, and a fetched answer lands
+in the reply (seen with `/read-all`, December 2026); a plugin turned on mid-run reaches the
+picker only after a relaunch, since Phoenix reads the command index once.
+
 Every injected message carries the interaction's `nonce`. Phoenix draws a local "<app> is
 thinking..." placeholder for a pending command and retires it only when a `MESSAGE_CREATE`
 with that nonce arrives; without it (seen live, December 2026) the placeholder stayed beside
