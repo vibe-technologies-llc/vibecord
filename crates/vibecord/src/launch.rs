@@ -16,7 +16,10 @@ use tokio::{
 };
 use tracing::{info, warn};
 use vibecord_control::SOCKET_ENV as CONTROL_SOCKET_ENV;
-use vibecord_inject::{FINGERPRINT_TAG, InjectReport, STATUS_PATH_ENV as INJECT_STATUS_ENV};
+use vibecord_inject::{
+    CACHE_PATH_ENV as INJECT_CACHE_ENV, FINGERPRINT_TAG, InjectReport,
+    STATUS_PATH_ENV as INJECT_STATUS_ENV,
+};
 use vibecord_proxy::{
     About, AuthorityError, CertificateAuthority, PluginHost, Proxy, ProxyError, Resolver, Upstream,
 };
@@ -369,7 +372,8 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
     if let Some(client) = &inject_client {
         command
             .env(SHIM_INJECT_CLIENT_ENV, client)
-            .env(INJECT_STATUS_ENV, &paths.inject_status);
+            .env(INJECT_STATUS_ENV, &paths.inject_status)
+            .env(INJECT_CACHE_ENV, &paths.inject_cache);
     }
 
     let mut child = command.spawn().map_err(|source| LaunchError::Spawn {

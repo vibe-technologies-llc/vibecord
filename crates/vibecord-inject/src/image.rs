@@ -1,6 +1,14 @@
-use std::{fs, io, ops::Range, path::PathBuf, sync::OnceLock};
+use std::{
+    fs, io,
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
-use crate::scan::{FindResult, Pattern};
+use crate::{
+    memo::{Identity, Memo, Query},
+    scan::{FindResult, Pattern},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImageError {
@@ -58,12 +66,16 @@ pub fn parse_maps(contents: &str, want_path: &str) -> Vec<Segment> {
         .collect()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct MainImage {
     path: PathBuf,
     executable: Vec<Range<usize>>,
     data: Vec<Range<usize>>,
+    span: Range<usize>,
     leas_by_target: OnceLock<Vec<(usize, usize)>>,
+    calls_by_slot: OnceLock<Vec<(usize, usize)>>,
+    words_by_value: OnceLock<Vec<(usize, usize)>>,
+    memo: Option<Memo>,
 }
 
 const LEA_LEN: usize = 7;
@@ -145,51 +157,270 @@ impl MainImage {
             return Err(ImageError::NoExecutableMapping { path });
         }
 
+        let mapped = executable.iter().chain(&data);
+        let start = mapped.clone().map(|range| range.start).min().unwrap_or(0);
+        let end = mapped.map(|range| range.end).max().unwrap_or(0);
+
         Ok(Self {
             path,
             executable,
             data,
+            span: start..end,
             leas_by_target: OnceLock::new(),
+            calls_by_slot: OnceLock::new(),
+            words_by_value: OnceLock::new(),
+            memo: None,
         })
     }
 
-    pub fn find_data(&self, needle: &[u8]) -> Vec<usize> {
-        self.data
+    pub fn remembering(mut self, cache: PathBuf) -> Self {
+        if let Ok(identity) = Identity::of(&self.path) {
+            self.memo = Some(Memo::open(cache, identity));
+        }
+
+        self
+    }
+
+    pub fn prepare(&self) {
+        if self.memo.as_ref().is_some_and(Memo::is_warm) {
+            return;
+        }
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| self.leas_by_target.get_or_init(|| self.index_leas()));
+            scope.spawn(|| self.calls_by_slot.get_or_init(|| self.index_calls()));
+            self.words_by_value.get_or_init(|| self.index_words());
+        });
+    }
+
+    pub fn save_memo(&self) -> Result<(), io::Error> {
+        self.memo.as_ref().map_or(Ok(()), Memo::save)
+    }
+
+    fn relative(&self, address: usize) -> Option<usize> {
+        self.span
+            .contains(&address)
+            .then(|| address - self.span.start)
+    }
+
+    fn relative_all(&self, addresses: &[usize]) -> Option<Vec<usize>> {
+        let mut relative = addresses
             .iter()
-            .flat_map(|range| {
-                memchr::memmem::find_iter(Self::region(range), needle)
-                    .map(move |offset| range.start + offset)
-            })
-            .collect()
+            .map(|&address| self.relative(address))
+            .collect::<Option<Vec<usize>>>()?;
+
+        relative.sort_unstable();
+        relative.dedup();
+
+        Some(relative)
+    }
+
+    fn remembered(
+        &self,
+        query: Option<Query>,
+        scan: impl FnOnce() -> Vec<usize>,
+        holds: impl Fn(usize) -> bool,
+    ) -> Vec<usize> {
+        let (Some(memo), Some(query)) = (&self.memo, query) else {
+            return scan();
+        };
+        let base = self.span.start;
+
+        if let Some(relative) = memo.recall(&query) {
+            let sites: Option<Vec<usize>> = relative
+                .iter()
+                .map(|&offset| base.checked_add(offset).filter(|&site| holds(site)))
+                .collect();
+
+            if let Some(sites) = sites {
+                memo.keep(query, relative, false);
+                return sites;
+            }
+
+            memo.distrust();
+        }
+
+        let sites = scan();
+
+        memo.keep(
+            query,
+            sites.iter().map(|site| site.wrapping_sub(base)).collect(),
+            true,
+        );
+
+        sites
+    }
+
+    pub fn find_data(&self, needle: &[u8]) -> Vec<usize> {
+        self.remembered(
+            Some(Query::Data {
+                needle: needle.to_vec(),
+            }),
+            || self.scan_data(needle),
+            |site| Self::within(&self.data, site, needle.len()) == Some(needle),
+        )
+    }
+
+    fn scan_data(&self, needle: &[u8]) -> Vec<usize> {
+        const PIECE: usize = 16 << 20;
+
+        if needle.is_empty() {
+            return Vec::new();
+        }
+
+        let finder = memchr::memmem::Finder::new(needle);
+        let pieces = self.data.iter().flat_map(|range| {
+            range
+                .clone()
+                .step_by(PIECE)
+                .map(move |start| (range, start..(start + PIECE).min(range.end)))
+        });
+
+        let starts: Vec<usize> = std::thread::scope(|scope| {
+            let workers: Vec<_> = pieces
+                .map(|(range, piece)| {
+                    let finder = &finder;
+
+                    scope.spawn(move || {
+                        let reach = (piece.end + needle.len() - 1).min(range.end);
+                        let haystack =
+                            &Self::region(range)[piece.start - range.start..reach - range.start];
+
+                        let mut found = Vec::new();
+                        let mut from = 0;
+
+                        while let Some(at) = haystack.get(from..).and_then(|rest| finder.find(rest))
+                            && from + at < piece.len()
+                        {
+                            found.push(piece.start + from + at);
+                            from += at + 1;
+                        }
+
+                        found
+                    })
+                })
+                .collect();
+
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap_or_default())
+                .collect()
+        });
+
+        let mut sites: Vec<usize> = Vec::new();
+
+        for start in starts {
+            let apart = sites.last().is_none_or(|&last| {
+                start >= last + needle.len()
+                    || !self
+                        .data
+                        .iter()
+                        .any(|range| range.contains(&last) && range.contains(&start))
+            });
+
+            if apart {
+                sites.push(start);
+            }
+        }
+
+        sites
     }
 
     pub fn words_within(&self, values: Range<usize>) -> Vec<usize> {
         let word = size_of::<usize>();
-        let (low, high) = (values.start, values.end);
-
-        self.data
-            .iter()
-            .flat_map(|range| {
-                let region = Self::region(range);
-                let skip = range.start.next_multiple_of(word) - range.start;
-
-                region
-                    .get(skip..)
-                    .unwrap_or_default()
-                    .chunks_exact(word)
-                    .enumerate()
-                    .filter_map(move |(index, bytes)| {
-                        let value = usize::from_le_bytes(bytes.try_into().ok()?);
-
-                        (low..high)
-                            .contains(&value)
-                            .then_some(range.start + skip + index * word)
-                    })
+        let query = self.relative(values.start).and_then(|from| {
+            (values.end <= self.span.end).then(|| Query::Words {
+                from,
+                to: values.end.saturating_sub(self.span.start),
             })
-            .collect()
+        });
+
+        self.remembered(
+            query,
+            || self.scan_words(values.clone()),
+            |site| {
+                site % word == 0
+                    && Self::within(&self.data, site, word)
+                        .and_then(|bytes| bytes.try_into().ok())
+                        .is_some_and(|bytes| values.contains(&usize::from_le_bytes(bytes)))
+            },
+        )
+    }
+
+    fn scan_words(&self, values: Range<usize>) -> Vec<usize> {
+        if values.start < self.span.start || values.end > self.span.end {
+            return self
+                .words_where(|value| values.contains(&value))
+                .into_iter()
+                .map(|(_, site)| site)
+                .collect();
+        }
+
+        let words = self.words_by_value.get_or_init(|| self.index_words());
+        let first = words.partition_point(|&(value, _)| value < values.start);
+
+        let mut sites: Vec<usize> = words[first..]
+            .iter()
+            .take_while(|&&(value, _)| value < values.end)
+            .map(|&(_, site)| site)
+            .collect();
+
+        sites.sort_unstable();
+
+        sites
+    }
+
+    fn index_words(&self) -> Vec<(usize, usize)> {
+        let mut words = self.words_where(|value| self.span.contains(&value));
+
+        words.sort_unstable();
+
+        words
+    }
+
+    fn words_where(&self, wanted: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
+        let word = size_of::<usize>();
+        let mut found = Vec::new();
+
+        for range in &self.data {
+            let skip = range.start.next_multiple_of(word) - range.start;
+            let words = Self::region(range)
+                .get(skip..)
+                .unwrap_or_default()
+                .chunks_exact(word);
+
+            for (index, bytes) in words.enumerate() {
+                let value = usize::from_le_bytes(bytes.try_into().unwrap_or_default());
+
+                if wanted(value) {
+                    found.push((value, range.start + skip + index * word));
+                }
+            }
+        }
+
+        found
     }
 
     pub fn lea_references(&self, targets: &[usize]) -> Vec<usize> {
+        self.remembered(
+            self.relative_all(targets)
+                .map(|targets| Query::Leas { targets }),
+            || self.scan_leas(targets),
+            |site| {
+                self.code(site, LEA_LEN).is_some_and(|code| {
+                    let mut found = false;
+
+                    rip_lea_targets(code, site, |at, target| {
+                        found |= at == site && targets.contains(&target);
+                    });
+
+                    found
+                })
+            },
+        )
+    }
+
+    fn scan_leas(&self, targets: &[usize]) -> Vec<usize> {
         let leas = self.leas_by_target.get_or_init(|| self.index_leas());
 
         let mut sites: Vec<usize> = targets
@@ -225,17 +456,56 @@ impl MainImage {
     }
 
     pub fn call_references(&self, slots: &[usize]) -> Vec<usize> {
-        let mut sites = Vec::new();
+        self.remembered(
+            self.relative_all(slots).map(|slots| Query::Calls { slots }),
+            || self.scan_calls(slots),
+            |site| {
+                self.code(site, INDIRECT_CALL_LEN).is_some_and(|code| {
+                    code.starts_with(&INDIRECT_CALL) && {
+                        let displacement = i32::from_le_bytes([code[2], code[3], code[4], code[5]]);
+                        let slot =
+                            (site + INDIRECT_CALL_LEN).wrapping_add_signed(displacement as isize);
+
+                        slots.contains(&slot)
+                    }
+                })
+            },
+        )
+    }
+
+    fn scan_calls(&self, slots: &[usize]) -> Vec<usize> {
+        let calls = self.calls_by_slot.get_or_init(|| self.index_calls());
+
+        let mut sites: Vec<usize> = slots
+            .iter()
+            .flat_map(|&slot| {
+                let first = calls.partition_point(|&(call_slot, _)| call_slot < slot);
+
+                calls[first..]
+                    .iter()
+                    .take_while(move |&&(call_slot, _)| call_slot == slot)
+                    .map(|&(_, site)| site)
+            })
+            .collect();
+
+        sites.sort_unstable();
+        sites.dedup();
+
+        sites
+    }
+
+    fn index_calls(&self) -> Vec<(usize, usize)> {
+        let mut calls = Vec::new();
 
         for range in &self.executable {
             rip_call_slots(Self::region(range), range.start, |site, slot| {
-                if slots.contains(&slot) {
-                    sites.push(site);
-                }
+                calls.push((slot, site));
             });
         }
 
-        sites
+        calls.sort_unstable();
+
+        calls
     }
 
     pub fn code(&self, address: usize, len: usize) -> Option<&'static [u8]> {
@@ -285,7 +555,7 @@ impl MainImage {
         Some(&Self::region(range)[address - range.start..address - range.start + len])
     }
 
-    pub fn path(&self) -> &std::path::Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
@@ -297,7 +567,22 @@ impl MainImage {
         unsafe { std::slice::from_raw_parts(range.start as *const u8, range.len()) }
     }
 
+    fn matches_code(&self, pattern: &Pattern, site: usize) -> bool {
+        self.code(site, pattern.len())
+            .is_some_and(|code| pattern.matches(code))
+    }
+
     pub fn find_all(&self, pattern: &Pattern) -> Vec<usize> {
+        self.remembered(
+            Some(Query::Code {
+                pattern: pattern.to_string(),
+            }),
+            || self.scan_all(pattern),
+            |site| self.matches_code(pattern, site),
+        )
+    }
+
+    fn scan_all(&self, pattern: &Pattern) -> Vec<usize> {
         self.executable
             .iter()
             .flat_map(|range| {
@@ -310,25 +595,40 @@ impl MainImage {
     }
 
     pub fn locate(&self, pattern: &Pattern) -> Located {
-        let mut unique: Option<usize> = None;
+        let sites = self.remembered(
+            Some(Query::Unique {
+                pattern: pattern.to_string(),
+            }),
+            || self.scan_unique(pattern),
+            |site| self.matches_code(pattern, site),
+        );
+
+        match sites[..] {
+            [] => Located::NotFound,
+            [site] => Located::At(site),
+            _ => Located::Ambiguous,
+        }
+    }
+
+    fn scan_unique(&self, pattern: &Pattern) -> Vec<usize> {
+        let mut sites = Vec::new();
 
         for range in &self.executable {
-            let region = Self::region(range);
-
-            match pattern.find_unique(region) {
+            match pattern.find_unique(Self::region(range)) {
                 FindResult::NotFound => {}
-                FindResult::Ambiguous { .. } => return Located::Ambiguous,
-                FindResult::Unique(offset) => {
-                    if unique.is_some() {
-                        return Located::Ambiguous;
-                    }
-
-                    unique = Some(range.start + offset);
+                FindResult::Unique(offset) => sites.push(range.start + offset),
+                FindResult::Ambiguous { first, second } => {
+                    sites.extend([range.start + first, range.start + second]);
                 }
+            }
+
+            if sites.len() > 1 {
+                sites.truncate(2);
+                break;
             }
         }
 
-        unique.map_or(Located::NotFound, Located::At)
+        sites
     }
 }
 
@@ -420,5 +720,108 @@ mod tests {
         assert_eq!(image.data, vec![0x5558ac000000..0x5558ac100000]);
         assert!(!image.is_code(0x5558ac000000));
         assert!(image.is_code(0x55589eaa6000));
+    }
+
+    fn scratch_image(name: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("vibecord-image-{name}-{}", std::process::id()));
+
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("image"), b"image").unwrap();
+
+        directory
+    }
+
+    fn image_over(memory: &[u8], directory: &Path) -> MainImage {
+        let code = memory.as_ptr() as usize;
+        let data = code + memory.len() / 2;
+        let image = directory.join("image");
+
+        let maps = format!(
+            "{code:x}-{data:x} r-xp 0 00:00 1  {path}\n{data:x}-{end:x} r--p 0 00:00 1  {path}\n",
+            path = image.display(),
+            end = code + memory.len(),
+        );
+
+        MainImage::from_maps(image, &maps)
+            .unwrap()
+            .remembering(directory.join("cache.json"))
+    }
+
+    fn lay_out(memory: &mut [u8], text_at: usize) -> (usize, usize) {
+        const LEA_AT: usize = 0x40;
+        const WORD_AT: usize = 0x30;
+
+        let code = memory.as_ptr() as usize;
+        let data = memory.len() / 2;
+        let text = code + data + text_at;
+
+        memory[data + text_at..data + text_at + 6].copy_from_slice(b"ANCHOR");
+        memory[data + WORD_AT..data + WORD_AT + 8].copy_from_slice(&text.to_le_bytes());
+        memory[LEA_AT..LEA_AT + 3].copy_from_slice(&[0x48, 0x8d, 0x05]);
+        memory[LEA_AT + 3..LEA_AT + 7]
+            .copy_from_slice(&(text.wrapping_sub(code + LEA_AT + 7) as i32).to_le_bytes());
+
+        (text, code + LEA_AT)
+    }
+
+    fn ask(image: &MainImage) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        let texts = image.find_data(b"ANCHOR");
+        let words = texts
+            .iter()
+            .flat_map(|&text| image.words_within(text..text + 1))
+            .collect();
+        let leas = image.lea_references(&texts);
+
+        (texts, words, leas)
+    }
+
+    #[test]
+    fn a_second_launch_recalls_scans_without_redoing_them() {
+        let directory = scratch_image("recall");
+        let mut memory = vec![0_u8; 0x200];
+        let (text, lea) = lay_out(&mut memory, 0x80);
+
+        let first = image_over(&memory, &directory);
+        let answers = ask(&first);
+
+        assert_eq!(answers.0, [text]);
+        assert_eq!(answers.2, [lea]);
+        assert_eq!(answers.1.len(), 1);
+        assert!(first.memo.as_ref().unwrap().is_stale());
+
+        first.save_memo().unwrap();
+
+        let second = image_over(&memory, &directory);
+
+        assert_eq!(ask(&second), answers);
+        assert!(!second.memo.as_ref().unwrap().is_stale());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn an_answer_the_image_contradicts_is_scanned_again() {
+        let directory = scratch_image("contradicted");
+        let mut memory = vec![0_u8; 0x200];
+
+        lay_out(&mut memory, 0x80);
+
+        let first = image_over(&memory, &directory);
+
+        ask(&first);
+        first.save_memo().unwrap();
+
+        memory[0x100 + 0x80..0x100 + 0x86].fill(0);
+        let (moved, lea) = lay_out(&mut memory, 0xa0);
+
+        let second = image_over(&memory, &directory);
+        let answers = ask(&second);
+
+        assert_eq!(answers.0, [moved]);
+        assert_eq!(answers.2, [lea]);
+        assert!(second.memo.as_ref().unwrap().is_stale());
+
+        fs::remove_dir_all(directory).unwrap();
     }
 }

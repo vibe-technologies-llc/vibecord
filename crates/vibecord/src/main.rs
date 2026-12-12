@@ -184,6 +184,7 @@ async fn main() -> ExitCode {
             println!("trust bundle  {}", paths.trust_bundle.display());
             println!("shim          {}", paths.shim.display());
             println!("hook status   {}", paths.inject_status.display());
+            println!("hook cache    {}", paths.inject_cache.display());
             println!("control       {}", paths.control_socket.display());
             println!("installed     {}", paths.install_directory.display());
             println!("menu entry    {}", paths.desktop_entry.display());

@@ -39,6 +39,7 @@ skips it with a warning.
   call site without touching the shared callee, and `InlineHook::redirect_direct_call` repoints
 a `call rel32` at a stub within ±2 GB that jumps on to the detour.
 - `registry.rs`: runs every `Hook` with panic isolation and records a `HookReport`.
+- `memo.rs`: the scan cache (below), `inject-cache.json` at `VIBECORD_INJECT_CACHE`.
 - `status.rs`: the JSON report the launcher clears before launch and the client writes; `doctor`/`hooks` read it.
 
 ## Loading contract
@@ -46,7 +47,8 @@ a `call rel32` at a stub within ±2 GB that jumps on to the detour.
 The shim's `boot.rs` registers an `.init_array` constructor that calls `vibecord_inject::init()` only when
 `/proc/self/exe` equals `VIBECORD_INJECT_CLIENT` (the resolved main client binary), so Phoenix's helper processes,
 which inherit `LD_PRELOAD`, never inject. `init()` is a no-op unless `VIBECORD_INJECT_STATUS` is set. The launcher
-sets both only when `[inject]` is enabled and a client binary was found.
+sets both, and `VIBECORD_INJECT_CACHE`, only when `[inject]` is enabled and a client binary was found; without the
+cache variable every launch scans.
 
 ## Locating by string, not only by bytes
 
@@ -64,12 +66,36 @@ scans run over the whole 220 MB `.text` and 170 MB of read-only data before Phoe
 it at 3 a `find_data` takes 5 ms. `lea_references` indexes the image's RIP-relative `lea`s once,
 on its first call: one `memchr` pass for the `8d` opcode, then the `(target, site)` pairs sorted
 (about a million in 2.0.101321, 16 MB, dropped with the `MainImage` after the hooks install), so
-each later call is a binary search. When every call scanned the whole `.text` byte by byte, the
-engine took 3.4 s of a release build's startup; it now takes about 0.8 s, mostly `find_data`,
-`words_within` and the two `call_references` passes over 3 million `ff 15` sites. To measure it
-without opening a window, run the client under gdb with the shim preloaded and the two
+each later call is a binary search. `call_references` indexes the 3 million `ff 15` sites the same
+way by slot, and `words_within` the read-only words whose value lies inside the image (a range
+outside it still scans). `MainImage::prepare` builds the three indexes on parallel threads when the
+scan cache has no answers, and `find_data` splits the read-only data into 16 MiB pieces searched
+on a thread each (a piece reads `needle.len() - 1` bytes past its end; overlapping hits are then
+dropped so the answer equals one `memmem` pass per segment).
+
+**The scan cache.** Every scan over the whole image (`find_data`, `words_within`,
+`lea_references`, `call_references`, `find_all`, `locate`) is answered from `inject-cache.json`
+when it holds that query for this binary, and the answer is written there otherwise. Inputs and
+sites are stored relative to the image's lowest mapping, so a different ASLR base still hits; a
+query with an input outside the image is never cached. The file is keyed by the client binary's
+path, size, mtime, device and inode plus `VIBECORD_INJECT_SCANS`, a hash of `image.rs`, `scan.rs`
+and `memo.rs` (`build.rs`), so a Phoenix update or a change to what a scan answers starts it
+empty, while a change to a hook only misses the queries that hook changed. A recalled answer is
+checked against the live image before it is used (the needle's bytes at each site, the word's
+value, the `lea` or `call [rip+slot]` decoding to an asked target, the pattern matching); one
+that fails empties the cache for the run and scans again. The file is rewritten only when
+something was scanned or an answer went unused, and then holds just this launch's answers.
+
+Measured on 2.0.101321 (December 2026, 27 hooks, a debug shim, under the gdb harness below):
+the engine took about 1.05 s before Phoenix's `main` with every query scanned one by one
+(`words_within` 18 × 22 ms, `call_references` 9 × 41 ms, `find_data` 47 × 6 ms); with the
+indexes and parallel searches a launch without a cache takes about 0.47 s, and one with a warm
+cache a few milliseconds, with an identical `inject-status.json`. Phoenix logs the same number
+as `main init` in the `startup summary` line of `~/.config/discord/phoenix/logs/`. To measure it
+without opening a window, run the client under gdb with the shim preloaded and the
 `VIBECORD_INJECT_*` variables set, break at its ELF entry (the hooks are installed by then), and
-`perf record` that.
+time that against a run without the shim. `perf` needs `perf_event_paranoid` below 2; without
+it, time the scans with `Instant` around them.
 
 ## The settings sidebar entry (`hooks/settings_page.rs`)
 

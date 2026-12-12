@@ -3,6 +3,7 @@
 mod hook;
 mod hooks;
 mod image;
+mod memo;
 mod patch;
 mod registry;
 mod scan;
@@ -16,6 +17,7 @@ use tracing::{info, warn};
 pub use crate::{
     hook::{HookError, InlineHook, Trampoline},
     image::{ImageError, Located, MainImage},
+    memo::CACHE_PATH_ENV,
     registry::{Hook, Installed},
     scan::{FindResult, Pattern, PatternError},
     status::{HookReport, HookState, InjectReport, STATUS_PATH_ENV},
@@ -38,16 +40,21 @@ pub fn init() {
         return;
     };
 
-    let report = run();
+    let cache = std::env::var_os(CACHE_PATH_ENV).map(PathBuf::from);
+
+    let report = run(cache);
 
     if let Err(error) = report.write(&status_path) {
         warn!(%error, path = %status_path.display(), "writing the injection status file failed");
     }
 }
 
-fn run() -> InjectReport {
+fn run(cache: Option<PathBuf>) -> InjectReport {
     let image = match MainImage::current() {
-        Ok(image) => image,
+        Ok(image) => match cache {
+            Some(cache) => image.remembering(cache),
+            None => image,
+        },
         Err(error) => {
             warn!(%error, "injection engine could not inspect the running image");
             return InjectReport::engine_failure(format!("{error}"));
@@ -63,7 +70,13 @@ fn run() -> InjectReport {
         "injection engine starting"
     );
 
+    image.prepare();
+
     let installed = registry::install_all(&image, &hooks);
+
+    if let Err(error) = image.save_memo() {
+        warn!(%error, "saving the injection scan cache failed");
+    }
 
     let report = InjectReport {
         image: image.path().display().to_string(),

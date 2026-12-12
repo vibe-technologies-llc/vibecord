@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{fmt, str::FromStr};
 
 use memchr::memmem::Finder;
 
@@ -57,6 +57,10 @@ impl Pattern {
         self.bytes.is_empty()
     }
 
+    pub fn matches(&self, code: &[u8]) -> bool {
+        code.len() >= self.bytes.len() && self.matches_at(code)
+    }
+
     fn matches_at(&self, haystack: &[u8]) -> bool {
         self.bytes
             .iter()
@@ -110,6 +114,23 @@ impl Pattern {
         }
 
         found
+    }
+}
+
+impl fmt::Display for Pattern {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, nibble) in self.bytes.iter().enumerate() {
+            if index > 0 {
+                formatter.write_str(" ")?;
+            }
+
+            match nibble {
+                Nibble::Byte(value) => write!(formatter, "{value:02x}")?,
+                Nibble::Any => formatter.write_str("?")?,
+            }
+        }
+
+        Ok(())
     }
 }
 

@@ -6,6 +6,14 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client layer
 
+- [S] **The scan cache across real launches.** Under the gdb harness on 2.0.101321 the hook
+  engine took about 0.47 s before `main` without a cache and a few milliseconds with one, with
+  the same hook report (`inject.md`), but no window has been opened with it. With Discord closed,
+  the user starts it through vibecord twice. **Done when** `inject-cache.json` appears in the
+  data directory after the first launch, `vibecord hooks` reports all hooks installed after both,
+  and the second launch's `startup summary` line in `~/.config/discord/phoenix/logs/` shows
+  `main init` near Phoenix's own (about 0.2 s) instead of the 1.25 s logged before.
+
 - [S] **Call Timer in a real call.** The `call-timer` hook installs on 2.0.101321 (`vibecord
   hooks`), and the plugin and hook are tested apart, but no call has been made with it on. With
   Call Timer on, the user joins a voice channel. **Done when** the voice panel reads `Voice

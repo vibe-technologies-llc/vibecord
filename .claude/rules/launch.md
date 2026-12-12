@@ -20,7 +20,8 @@ exits with Phoenix's own exit code.
 ## Paths (`paths.rs`)
 
 Config at `<config dir>/vibecord/config.toml`; data under `<local data dir>/vibecord/`:
-`authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`, `plugins/<id>.json`
+`authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`, `inject-cache.json`
+(the hook engine's scan cache, `inject.md`), `plugins/<id>.json`
 for each plugin's saved document, and `bin/` for the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`;
 Phoenix's own start-at-login entry is `<config dir>/autostart/discord.desktop`. The control
 socket is `$XDG_RUNTIME_DIR/vibecord/control.sock`, or `control.sock` in the data directory when
@@ -62,8 +63,8 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    warns: Phoenix still launches, and only the in-client settings page loses its plugins.
 7. Spawn the launcher with `[phoenix] args` then the CLI's extra args, `LD_PRELOAD` = shim
    prepended to any existing value, the `VIBECORD_*` shim variables, `SSL_CERT_FILE` = the bundle,
-   `VIBECORD_CONTROL_SOCKET` when the control socket bound, and `VIBECORD_INJECT_CLIENT` /
-   `VIBECORD_INJECT_STATUS` only when injecting. `kill_on_drop`.
+   `VIBECORD_CONTROL_SOCKET` when the control socket bound, and `VIBECORD_INJECT_CLIENT`,
+   `VIBECORD_INJECT_STATUS` and `VIBECORD_INJECT_CACHE` only when injecting. `kill_on_drop`.
    When injecting, a task waits up to 90 s for the client's status report and logs how many
    hooks installed, a warning per hook that did not, or a warning that no report came.
    When vibecord is installed (`install::installed_binary`), a task points Phoenix's
