@@ -15,6 +15,7 @@ mod settings_view;
 mod silent_typing_button;
 mod svg_assets;
 mod system_badge;
+mod theme_colours;
 
 use crate::registry::Hook;
 

@@ -18,6 +18,7 @@ use super::{
     settings_page::settings_pages,
     settings_view::{self, MessageDefault, message_hash, static_default},
     svg_assets,
+    theme_colours::{self, ThemeFields},
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -82,6 +83,7 @@ pub struct ComposerButton {
     pub push: usize,
     pub kit: ButtonKit,
     pub icon: u16,
+    pub theme: Option<ThemeFields>,
 }
 
 #[repr(C, align(16))]
@@ -388,6 +390,7 @@ pub fn resolve(image: &MainImage) -> Option<ComposerButton> {
         push,
         kit,
         icon,
+        theme: theme_colours::resolve(image, children),
     })
 }
 
@@ -431,7 +434,7 @@ extern "C-unwind" fn clicked(
     let _ = catch_unwind(AssertUnwindSafe(|| flip_silent_typing(window)));
 }
 
-fn build(button: &ComposerButton, out: *mut u8) {
+fn build(button: &ComposerButton, out: *mut u8, frame: *const u8) {
     let Some(view) = settings_view::kit() else {
         return;
     };
@@ -480,11 +483,7 @@ fn build(button: &ComposerButton, out: *mut u8) {
     function::<MakeFn>(kit.svg)(svg.at(), kit.svg_location as *const c_void);
     function::<PathFn>(kit.path)(spare.at(), svg.at(), icon.ptr, icon.len);
     function::<SizeFn>(kit.svg_size)(svg.at(), spare.at(), scale * kit.icon_size);
-    function::<ColourFn>(kit.colour)(
-        spare.at(),
-        svg.at(),
-        if silent { SILENT_COLOUR } else { ICON_COLOUR },
-    );
+    function::<ColourFn>(kit.colour)(spare.at(), svg.at(), icon_colour(button, frame, silent));
     function::<CombineFn>(kit.child)(second.at(), first.at(), spare.at());
 
     unsafe {
@@ -503,14 +502,41 @@ fn build(button: &ComposerButton, out: *mut u8) {
     function::<IntoAnyFn>(kit.into_any)(out, second.at(), kit.into_any_location as *const c_void);
 }
 
-extern "C-unwind" fn children_detour(out: *mut u8, div: *mut u8, buttons: *mut u8) -> *mut u8 {
+fn icon_colour(button: &ComposerButton, frame: *const u8, silent: bool) -> u32 {
+    let fixed = if silent { SILENT_COLOUR } else { ICON_COLOUR };
+
+    button
+        .theme
+        .and_then(|theme| {
+            let field = if silent { theme.danger } else { theme.icon };
+
+            theme_colours::colour(frame, theme, field)
+        })
+        .unwrap_or(fixed)
+}
+
+#[unsafe(naked)]
+extern "C" fn children_entry() {
+    std::arch::naked_asm!(
+        "lea rcx, [rsp + 8]",
+        "jmp {detour}",
+        detour = sym children_detour,
+    )
+}
+
+extern "C-unwind" fn children_detour(
+    out: *mut u8,
+    div: *mut u8,
+    buttons: *mut u8,
+    frame: *const u8,
+) -> *mut u8 {
     let original = function::<ChildrenFn>(CHILDREN_ORIGINAL.load(Ordering::Acquire));
 
     if let Some(button) = BUTTON.get() {
         let mut element = Scratch::new();
 
         let built = catch_unwind(AssertUnwindSafe(|| {
-            build(button, element.at());
+            build(button, element.at(), frame);
             true
         }));
 
@@ -557,7 +583,7 @@ impl Hook for SilentTypingButton {
 
         CHILDREN_ORIGINAL.store(button.children_original, Ordering::Release);
 
-        let installed = unsafe { InlineHook::redirect_call(target, children_detour as *const u8) }?;
+        let installed = unsafe { InlineHook::redirect_call(target, children_entry as *const u8) }?;
 
         plugin_switches::refresh_in_background();
 

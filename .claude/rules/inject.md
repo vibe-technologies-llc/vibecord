@@ -455,21 +455,32 @@ the `RcBox` at (`mov [rbx+D], r15; lea rax, [vtable]; mov [rbx+D+8], rax`, 0x6b0
 button becomes an element with `into_any(out, &button, &Location)`, taken from the sticker
 button's builder (the slot call within four instructions of a `lea rdx` in the run after the
 `lea` of `STICKER_BUTTON_LABEL`; of its two sites the one that decodes is used). The detour
-builds `vibecord-silent-typing` with variant 4, the `Keyboard` icon (368) tinted `0xb5bac1ff`
-while Silent Typing is off, and selected with vibecord's crossed keyboard
-(`vibecord/KeyboardSlash.svg`, `svg-assets` below) tinted `0xf23f43ff` while it is on (the
-plain keyboard when `svg-assets` did not install), writes a leaked `RcBox` and a
+builds `vibecord-silent-typing` with variant 4, the `Keyboard` icon (368) in the theme's icon
+colour while Silent Typing is off, and selected with vibecord's crossed keyboard
+(`vibecord/KeyboardSlash.svg`, `svg-assets` below) in its danger colour while it is on (the
+plain keyboard when `svg-assets` did not install, and `0xb5bac1ff` and `0xf23f43ff` when the
+theme is not found), writes a leaked `RcBox` and a
 static vtable into the click slot, and the click flips `silent-typing` with `set_enabled` and
 calls `Window::refresh` on the window it was given. Seen live in a preview drawn in the rail
 (the composer needs an open channel): the keyboard draws, and clicks turn the plugin on and off
 in `config.toml` with the icon changing between the grey keyboard and the red crossed one.
 
-The attach button's own colour is the theme's: the composer calls `theme(&App)` (`0x13314650`
-in 2.0.101321, through a GOT slot from about 5,000 sites), clones the tagged pointer at
-`theme+0x10` into its frame (`[rsp+0x128]` tag, `[rsp+0x130]` pointer), and before the colour
-call takes the pointer itself for tag 0, `+0x10` for tag 2 and `+0x70` otherwise, then reads
-`mov edx, [rax+0x6B0]`. The `children` detour gets no `cx`, so it keeps fixed colours
-(`docs/FEATURES.md`).
+The colours are the theme's (`hooks/theme_colours.rs`). Phoenix's theme is a struct of `u32`
+RGBA fields filled from its token file by a lookup `(theme, name, len) -> &mut u32` that matches
+each token name and returns `theme + field` (`add rbx, imm32` after the name's `lea`, its length
+and the compare); `field_offset` reads a token's field from that arm, checking the length so a
+longer name sharing the prefix is not taken: `interactive-text-default` is `0x6B0` (the colour the
+attach button's icon uses) and `icon-feedback-critical` `0x5EC` in 2.0.101321. The composer
+calls `theme(&App)` (`0x13314650`, through a GOT slot from about 5,000 sites), clones the tagged
+pointer at `theme+0x10` into its frame (`[rsp+0x128]` tag, `[rsp+0x130]` pointer) and keeps it
+until it returns; each icon colour read takes the pointer itself for tag 0, `+0x10` for tag 2
+and `+0x70` otherwise, then `mov edx, [rax+field]`. `frame_theme_in` reads those offsets from the
+reads before the `children` call (all must agree, one must read the icon field, and nothing
+between may move `rsp`). The call is redirected to a naked stub, `lea rcx, [rsp+8]; jmp
+children_detour`, so the detour gets the composer's frame as a fourth argument and reads the
+colour there; a null pointer or an unknown tag falls back to the fixed colours. Seen live: the
+offsets resolve on 2.0.101321 as above; the colours themselves wait on the composer check
+(`docs/VERIFICATION.md`).
 
 ## vibecord's own icons (`hooks/svg_assets.rs`)
 

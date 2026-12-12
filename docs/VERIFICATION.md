@@ -21,9 +21,11 @@ UI checks happen in the user's test server only (never in their DMs).
   server rail, since the composer needs an open channel. There it showed the keyboard grey, a
   click turned `silent-typing` on in `config.toml` and the icon to the red crossed keyboard, and a second click turned it
   off. With the user's OK, open their test channel. **Done when** the button sits in the
-  composer's row with the gift, GIF, sticker and emoji buttons at their size and spacing, a click
-  flips the plugin and the icon, and typing with it on sends no typing indicator (the proxy log
-  shows `channels/*/typing` answered locally).
+  composer's row with the gift, GIF, sticker and emoji buttons at their size and spacing, its
+  keyboard is the colour of the attach button's icon while off and the theme's red crossed while
+  on (in the dark and the light theme; the colours come from the composer's frame, never read
+  there yet), a click flips the plugin and the icon, and typing with it on sends no typing
+  indicator (the proxy log shows `channels/*/typing` answered locally).
 
 - [S] **A Read All button click.** `read-all-button` draws a Read All tile (double check icon)
   under Home while Read All is on, seen live; it was never clicked, since a click marks the
