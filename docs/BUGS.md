@@ -22,6 +22,20 @@ Something built that was seen misbehaving in the real Phoenix client.
   plugin and `domain` on the link opens without the dialog, with either off the dialog shows,
   and `link-trust` either moves to the new target or is removed.
 
+- [M] **The vibecord row on Party Mode's page draws Phoenix's confetti cannon.** Whichever vibecord
+  row sits on page 13 (Party Mode; About in the section on a staff account, the single borrowed
+  row before that) shows the cannon instead of its icon, although `settings-icon` answers the
+  row's icon (`PuzzlePiece` 506, `CircleInformation` 123) and the sidebar asks for it
+  (`0xac949f1` in 2.0.101321). Ruled out with live markers: no `icons/*.svg` is rendered for
+  that row and `features_ui/poggermode/confetti-cannon.svg` never passes the SVG render
+  `svg-assets` hooks; neither code that loads that path (`0xabd8f5e`, `0xacab338`) runs while
+  the sidebar draws; and the sidebar's nine-entry per-page list built at `0xac92c64` (`mov byte
+  [rsp+0x1f8], 0xd` among `[18 11 9 2 8 21 13 3 20]`) changes nothing when its 13 is patched
+  out before settings opens. The cannon is likely a raster or animated asset keyed by page 13
+  downstream of the row builder (`0xab9c5b0`, whose paint closure is `0xab5da40`); trace the
+  row's paint for page 13. **Done when** the row on Party Mode's page shows the icon its role
+  names, and `SPARE_KEYS` can put Party Mode back in any slot.
+
 ## Network layer
 
 - [S] **An own deletion sometimes vanishes instead of drawing faint.** With Message Logger's

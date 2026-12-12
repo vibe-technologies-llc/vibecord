@@ -105,33 +105,58 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   candidate page it asks the original closure about every candidate whose body hook installed,
   records the borrowed page, and reports it visible. It refuses to install when no body hook
   installed, so a borrowed page can never show Phoenix's body under vibecord's name.
-- **The vibecord section** (`settings-section-arms`, `settings-section`). The sidebar's sections
-  are a static table of 0x40-byte entries `{flag, key, key len, default, default len, hash,
-  pages, page count}` (`0x17f3ee58` in 2.0.101321: General, Billing, Experience, Games & Apps,
-  Staff Only `[22 Experiments, 23 Build Overrides, 24 Developer Options]`, Other `[17
-  Developer, 25 Phoenix Dev]`), read by the sidebar render, the search index and one more
-  function with the count compiled in, so vibecord rewrites an entry rather than adding one.
-  The entries are found from the words pointing at `USER_SETTINGS_STAFF_ONLY_SECTION` and
-  `USER_SETTINGS_UTILITY_SECTION` (key length checked, pages all below 32, the two adjacent).
-  When Phoenix hides every Staff Only page and Phoenix Dev (any non-staff account), the Staff
-  Only entry becomes `VIBECORD_SECTION` / `vibecord` with pages `[25, 22, 23]` (Plugins, Themes,
-  About, `Role::SECTION`) and Other loses Phoenix Dev; otherwise both entries are Phoenix's own
-  and the single borrowed row below is used. The decision is made in the visibility detour at
-  most every 250 ms and never while a search is typed; the entries' page is kept writable and
-  each change writes lengths down before pointers so no reader sees a slice longer than its
-  data. Only Phoenix Dev's dispatcher arm can take a vibecord body (Staff Only arms use other
-  provider protocols: Experiments reads state from the view, Developer Options' getter returns a
-  builder of another signature), so `settings-section-arms` points the content dispatcher's
-  jump-table entries for the three pages at stubs (`push rax; mov rax, &OPENED_PAGE; mov byte
-  [rax], page; pop rax; jmp <Phoenix Dev's arm>`, within ±2 GB of the table) while the section
-  is shown, and back to Phoenix's arms when it is not. The Phoenix Dev body detour then draws
-  the role of the page the stub recorded. Each role has its own builder (`settings_view`:
-  Plugins is the plugin grid, its search and the plugin views; Themes a stub; About the status
-  heading and the in-client switch); `Role::Combined` is the old single page. The title, icon
-  and visibility detours answer by `role_of(page)`; Themes and About are listed by a search
-  that their title or "vibecord" contains, Plugins by the plugin search. Seen live on a normal
-  account: the section shows under Games & Apps with the three rows and their icons, each opens
-  its page, and the search narrows the rows.
+- **The vibecord section** (`settings-section-arms`, `settings-section`). The page enum has 31
+  values; its `Debug` names sit space-separated in the binary (`Profiles Account DataPrivacy
+  Privacy Devices Mfa AccountStanding FamilyCenter … PartyMode Keybinds Language PhoenixSwitch
+  …`). The sidebar's sections are a static table of 0x40-byte entries `{flag, key, key len,
+  default, default len, hash, pages, page count}` (`0x17f3ee58` in 2.0.101321: General `[1 2 3
+  8]`, Billing `[26..30]`, Experience `[10..16]`, Games & Apps `[20 18 9 21 19]`, Staff Only
+  `[22 Experiments, 23 Build Overrides, 24 Developer Options]`, Other `[17 Developer, 25 Phoenix
+  Dev]`; pages 0 and 4–7 are in none, and 4–7 open from Account's own links). The flag is 1 on
+  General and Other, the two drawn without a title. The table is read by the sidebar render, the
+  search index and one more function with the count compiled in, so vibecord rewrites entries
+  rather than adding one. Staff Only and Other are found from the words pointing at
+  `USER_SETTINGS_STAFF_ONLY_SECTION` and `USER_SETTINGS_UTILITY_SECTION` (key length checked,
+  pages all below 32, the two adjacent), and the entries before them by walking back while an
+  entry holds an upper-case key and a page list.
+  - **Slots.** The section needs three page ids Phoenix hides, taken in preference order: Phoenix
+    Dev (from its candidate key), the first two Staff Only pages, then Phoenix's
+    `PhoenixSwitch` page (key `PHOENIX`), Profiles (`USER_SETTINGS_PROFILES`) and Party Mode
+    (`POGGERMODE`), each found by its key's `lea` in the title function. A normal account gets
+    `[25, 22, 23]`; a staff account (Experiments plugin on) hides only 0, 13 and 16 and gets
+    `[16, 0, 13]`. Profiles is hidden for every account and nothing seen opens it: **Edit
+    Profile** in the user popout and **Edit Profiles** at the top of settings both open the
+    separate profile editor. Party Mode is last because its row keeps Phoenix's confetti cannon
+    whatever icon the hook answers (`docs/BUGS.md`), so it lands on About. With fewer than three
+    hidden, the section stays off and the single borrowed row above is used.
+  - **Layout.** The Staff Only entry becomes `VIBECORD_SECTION` / `vibecord` with the slots
+    (Plugins, Themes, About, `Role::SECTION`); every other entry loses the slot pages, since the
+    visibility detour answers a slot as shown wherever it is listed; Other's entry takes Staff
+    Only's pages ahead of its own. When Phoenix shows a Staff Only page that is not a slot (a
+    staff account), Other's entry also takes Staff Only's flag, key, default and hash, so a
+    **Staff Only** heading sits below vibecord with Experiments, Build Overrides, Developer
+    Options, Developer and Phoenix Dev; otherwise the bottom stays Phoenix's untitled Other.
+  - **Deciding.** `plan_section` runs in the visibility detour at most every 250 ms and never
+    while a search is typed; `SectionState::apply` writes only when the plan changes. Each
+    distinct slot set's page lists are leaked once and reused. The entries' page is kept
+    writable and each change writes lengths down before pointers so no reader sees a slice
+    longer than its data.
+  - **Bodies.** Only Phoenix Dev's dispatcher arm can take a vibecord body (Staff Only arms use
+    other provider protocols: Experiments reads state from the view, Developer Options' getter
+    returns a builder of another signature), so `settings-section-arms` builds a stub per
+    preferred page (`push rax; mov rax, &OPENED_PAGE; mov byte [rax], page; pop rax; jmp
+    <Phoenix Dev's arm>`, within ±2 GB of the table) and points the content dispatcher's
+    jump-table entries of the current slots at them, the rest back at Phoenix's arms. The
+    Phoenix Dev body detour takes the page the stub recorded and clears it, so Phoenix Dev opened
+    from its own row (a staff account) finds nothing recorded and draws Phoenix's page. Each
+    role has its own builder (`settings_view`: Plugins is the plugin grid, its search and the
+    plugin views; Themes a stub; About the status heading and the in-client switch);
+    `Role::Combined` is the old single page. The title, icon and visibility detours answer by
+    `role_of(page)`; Themes and About are listed by a search that their title or "vibecord"
+    contains, Plugins by the plugin search.
+  - Seen live on both accounts: the section shows under Games & Apps with the three rows and
+    their icons, each opens its page, and the search narrows the rows. On the staff account,
+    Staff Only follows it and Phoenix Dev opens Phoenix's own page.
 - `settings-icon` (`hooks/settings_icon.rs`) gives each vibecord row its icon (`PuzzlePiece`,
   `PaintPalette` 430, `CircleInformation` 123 in 2.0.101321) by role.
   A page's sidebar icon comes from a 16-byte function, `movzx eax, dil; lea rcx, [table];
@@ -358,9 +383,10 @@ Seen live on a normal account: the row sits in Other between Developer and Log O
 puzzle-piece icon; the overview shows the status heading, the in-client switch and the
 two-column grid; **Settings**, **Back to all plugins** and the switches redraw at once with the
 pointer still; switches and the in-client switch land in `config.toml`; and typing in the
-settings search narrows the open page keystroke by keystroke. The staff path (Party Mode
-borrowed, Phoenix Dev left alone) is covered by `borrows_the_first_candidate_phoenix_hides`
-and waits on a live check (`docs/VERIFICATION.md`).
+settings search narrows the open page keystroke by keystroke. The single borrowed row is now
+only the fallback when Phoenix hides fewer than three of the section's pages; its staff path
+(Party Mode borrowed, Phoenix Dev left alone) is covered by
+`borrows_the_first_candidate_phoenix_hides`.
 
 ## Opening links (`hooks/open_link.rs`)
 

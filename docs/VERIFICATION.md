@@ -302,13 +302,6 @@ UI checks happen in the user's test server only (never in their DMs).
   when** the screen shows a vibecord or custom quote that stays put rather than flickering, with
   no crash.
 
-- [S] **The vibecord settings row on a staff account.** With staff experiments on, Phoenix shows
-  Phoenix Dev with its own body, so vibecord must borrow Party Mode instead
-  (`.claude/rules/inject.md`). On the user's laptop, launch through vibecord and open settings.
-  **Done when** a Phoenix Dev row still shows Phoenix's own page, the Staff Only section keeps
-  Phoenix's Experiments, Build Overrides and Developer Options pages (the vibecord section must
-  stay off while Phoenix shows them), a vibecord row shows in Experience with the plugin list,
-  and `vibecord hooks` shows the settings hooks and `page-links` on.
 - [S] **The vibecord page on the user's own display.** On the private nested display the
   overview, the two-column grid, the **Settings** and **Back to all plugins** links and every
   switch redraw at once (`.claude/rules/inject.md`). On the user's own display and window size,

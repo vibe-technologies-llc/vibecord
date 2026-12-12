@@ -48,7 +48,10 @@ const BORROWED_DEFAULT_TAG: u64 = 1;
 
 pub const CANDIDATE_KEYS: [&[u8]; CANDIDATES] = [b"DESKTOP_PHOENIX_DEV", b"POGGERMODE"];
 const CANDIDATES: usize = 2;
-const STAFF_PAGES: usize = 2;
+pub const SPARE_KEYS: [&[u8]; SPARES] = [b"PHOENIX", b"USER_SETTINGS_PROFILES", b"POGGERMODE"];
+const SPARES: usize = 3;
+const STAFF_SLOTS: usize = 2;
+const SECTION_ROWS: usize = 3;
 const PLUGINS_BODY: usize = 0;
 const NO_PAGE: u16 = u16::MAX;
 
@@ -57,6 +60,7 @@ const OTHER_SECTION_KEY: &[u8] = b"USER_SETTINGS_UTILITY_SECTION";
 pub const SECTION_KEY: &str = "VIBECORD_SECTION";
 pub const SECTION_TEXT: &str = "vibecord";
 const SECTION_ENTRY_LEN: usize = 0x40;
+const ENTRY_FLAG_AT: usize = 0x00;
 const ENTRY_KEY_AT: usize = 0x08;
 const ENTRY_KEY_LEN_AT: usize = 0x10;
 const ENTRY_DEFAULT_AT: usize = 0x18;
@@ -65,6 +69,10 @@ const ENTRY_HASH_AT: usize = 0x28;
 const ENTRY_PAGES_AT: usize = 0x30;
 const ENTRY_PAGES_LEN_AT: usize = 0x38;
 const MOST_SECTION_PAGES: usize = 32;
+const MOST_SECTIONS: usize = 8;
+const MOST_KEY_LEN: usize = 64;
+const ENTRY_WORDS: usize = 8;
+const HEADING_WORDS: std::ops::Range<usize> = 0..6;
 const DECIDE_EVERY: Duration = Duration::from_millis(250);
 const ARM_ENTRY: usize = 4;
 const STUB_STRIDE: usize = 32;
@@ -85,8 +93,27 @@ pub struct Candidate {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionTable {
+    pub first: usize,
     pub staff: usize,
     pub other: usize,
+}
+
+impl SectionTable {
+    fn entries(self) -> impl Iterator<Item = usize> {
+        (self.first..=self.other).step_by(SECTION_ENTRY_LEN)
+    }
+
+    fn bytes(self) -> usize {
+        self.other + SECTION_ENTRY_LEN - self.first
+    }
+
+    fn staff_index(self) -> usize {
+        (self.staff - self.first) / SECTION_ENTRY_LEN
+    }
+
+    fn other_index(self) -> usize {
+        (self.other - self.first) / SECTION_ENTRY_LEN
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +121,7 @@ pub struct SettingsPages {
     pub title: usize,
     pub translate: usize,
     pub candidates: [Option<Candidate>; CANDIDATES],
+    pub spares: [Option<u8>; SPARES],
     pub dispatch: Option<usize>,
     pub sections: Option<SectionTable>,
     pub view: Option<ViewKit>,
@@ -104,22 +132,23 @@ struct ArmPatch {
     entries: Vec<(u8, i32, i32)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SectionLayout {
-    pub pages: [u8; 3],
-    pub staff: Vec<u8>,
-    pub other: Vec<u8>,
-    pub other_without: Vec<u8>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionPlan {
+    pub slots: [u8; SECTION_ROWS],
+    pub staff_below: bool,
 }
+
+type EntryWords = [usize; ENTRY_WORDS];
+type Slices = Vec<&'static [u8]>;
 
 struct SectionState {
     table: SectionTable,
     arms: ArmPatch,
-    layout: SectionLayout,
-    section_pages: &'static [u8],
-    other_pages: &'static [u8],
-    staff_entry: [usize; 8],
-    other_entry: [usize; 8],
+    preference: Vec<u8>,
+    originals: Vec<EntryWords>,
+    pages: Vec<Vec<u8>>,
+    laid_out: Vec<([u8; SECTION_ROWS], Slices)>,
+    plan: Option<SectionPlan>,
     decided: Option<Instant>,
 }
 
@@ -132,7 +161,7 @@ static BODY_ORIGINAL: [AtomicUsize; CANDIDATES] = [const { AtomicUsize::new(0) }
 static SECTION: Mutex<Option<SectionState>> = Mutex::new(None);
 static ARMS: Mutex<Option<ArmPatch>> = Mutex::new(None);
 static OPENED_PAGE: AtomicU8 = AtomicU8::new(u8::MAX);
-static SECTION_PAGES: OnceLock<[u8; 3]> = OnceLock::new();
+static SLOTS: [AtomicU8; SECTION_ROWS] = [const { AtomicU8::new(u8::MAX) }; SECTION_ROWS];
 static SECTION_ON: AtomicBool = AtomicBool::new(false);
 
 pub fn settings_pages(image: &MainImage) -> Option<SettingsPages> {
@@ -149,10 +178,9 @@ pub fn borrowed_page() -> Option<u8> {
 
 pub fn role_of(page: u8) -> Option<Role> {
     if SECTION_ON.load(Ordering::Acquire) {
-        let pages = SECTION_PAGES.get()?;
-        let index = pages
+        let index = SLOTS
             .iter()
-            .position(|section_page| *section_page == page)?;
+            .position(|slot| slot.load(Ordering::Acquire) == page)?;
 
         return Role::SECTION.get(index).copied();
     }
@@ -172,12 +200,14 @@ fn resolve(image: &MainImage) -> Option<SettingsPages> {
     });
     let view = table
         .and_then(|table| settings_view::resolve(image, &dispatch_arms(image, table), translate));
+    let spares = SPARE_KEYS.map(|key| candidate_page(image, title, key));
     let sections = section_table(image);
 
     Some(SettingsPages {
         title,
         translate,
         candidates,
+        spares,
         dispatch: table,
         sections,
         view,
@@ -221,27 +251,127 @@ fn section_pages_in(image: &MainImage, entry: usize) -> Option<&'static [u8]> {
         .then_some(bytes)
 }
 
+fn is_section_entry(image: &MainImage, entry: usize) -> bool {
+    let key = read_usize(image, entry + ENTRY_KEY_AT);
+    let len = read_usize(image, entry + ENTRY_KEY_LEN_AT);
+
+    let key_text = key
+        .zip(len)
+        .filter(|(_, len)| (1..=MOST_KEY_LEN).contains(len))
+        .and_then(|(key, len)| image.readable(key, len));
+    let is_key = key_text.is_some_and(|text| {
+        text.iter()
+            .all(|byte| byte.is_ascii_uppercase() || *byte == b'_')
+    });
+
+    is_key && section_pages_in(image, entry).is_some_and(|pages| !pages.is_empty())
+}
+
 fn section_table(image: &MainImage) -> Option<SectionTable> {
     let staff = section_entry(image, STAFF_SECTION_KEY)?;
     let other = section_entry(image, OTHER_SECTION_KEY)?;
 
-    (other == staff + SECTION_ENTRY_LEN).then_some(SectionTable { staff, other })
+    if other != staff + SECTION_ENTRY_LEN {
+        return None;
+    }
+
+    let mut first = staff;
+
+    while staff - first < MOST_SECTIONS * SECTION_ENTRY_LEN
+        && let Some(previous) = first.checked_sub(SECTION_ENTRY_LEN)
+        && is_section_entry(image, previous)
+    {
+        first = previous;
+    }
+
+    Some(SectionTable {
+        first,
+        staff,
+        other,
+    })
 }
 
-fn planned_layout(pages: &SettingsPages) -> Option<SectionLayout> {
+fn entry_pages(entry: usize) -> &'static [u8] {
+    let words = read_entry(entry);
+
+    unsafe { std::slice::from_raw_parts(words[6] as *const u8, words[7]) }
+}
+
+fn slot_preference(pages: &SettingsPages) -> Option<Vec<u8>> {
     let table = pages.sections?;
     let plugins = pages.candidates[PLUGINS_BODY]?;
 
-    let staff_entry = read_entry(table.staff);
-    let other_entry = read_entry(table.other);
-    let staff = unsafe { std::slice::from_raw_parts(staff_entry[6] as *const u8, staff_entry[7]) };
-    let other = unsafe { std::slice::from_raw_parts(other_entry[6] as *const u8, other_entry[7]) };
+    let staff = entry_pages(table.staff);
 
-    let [first, second, ..] = *staff else {
-        return None;
+    Some(preference_order(
+        plugins.page,
+        staff.get(..STAFF_SLOTS)?,
+        &pages.spares,
+    ))
+    .filter(|preference| preference.len() >= SECTION_ROWS)
+}
+
+pub fn preference_order(plugins_page: u8, staff: &[u8], spares: &[Option<u8>]) -> Vec<u8> {
+    let mut order = Vec::new();
+
+    for page in std::iter::once(plugins_page)
+        .chain(staff.iter().copied())
+        .chain(spares.iter().flatten().copied())
+    {
+        if !order.contains(&page) {
+            order.push(page);
+        }
+    }
+
+    order
+}
+
+pub fn plan_section(
+    preference: &[u8],
+    staff: &[u8],
+    mut shown_by_phoenix: impl FnMut(u8) -> bool,
+) -> Option<SectionPlan> {
+    let hidden: Vec<u8> = preference
+        .iter()
+        .copied()
+        .filter(|page| !shown_by_phoenix(*page))
+        .take(SECTION_ROWS)
+        .collect();
+    let slots: [u8; SECTION_ROWS] = hidden.try_into().ok()?;
+
+    let staff_below = staff
+        .iter()
+        .any(|page| !slots.contains(page) && shown_by_phoenix(*page));
+
+    Some(SectionPlan { slots, staff_below })
+}
+
+pub fn section_slices(
+    pages: &[Vec<u8>],
+    staff_index: usize,
+    other_index: usize,
+    slots: [u8; SECTION_ROWS],
+) -> Vec<Vec<u8>> {
+    let without_slots = |list: &[u8]| -> Vec<u8> {
+        list.iter()
+            .copied()
+            .filter(|page| !slots.contains(page))
+            .collect()
     };
 
-    Some(section_layout(plugins.page, [first, second], staff, other))
+    pages
+        .iter()
+        .enumerate()
+        .map(|(index, list)| match index {
+            _ if index == staff_index => slots.to_vec(),
+            _ if index == other_index => {
+                let below = [&pages[staff_index][..], list].concat();
+
+                without_slots(&below)
+            }
+            _ => without_slots(list),
+        })
+        .collect()
 }
 
 pub fn arm_stub(marker: usize, page: u8, stub: usize, target: usize) -> Vec<u8> {
@@ -267,37 +397,6 @@ fn arm_entry(table: usize, page: u8) -> *mut i32 {
     (table + usize::from(page) * ARM_ENTRY) as *mut i32
 }
 
-pub fn section_layout(
-    plugins_page: u8,
-    borrowed: [u8; STAFF_PAGES],
-    staff: &[u8],
-    other: &[u8],
-) -> SectionLayout {
-    let pages = [plugins_page, borrowed[0], borrowed[1]];
-
-    SectionLayout {
-        pages,
-        staff: staff.to_vec(),
-        other: other.to_vec(),
-        other_without: other
-            .iter()
-            .copied()
-            .filter(|page| !pages.contains(page))
-            .collect(),
-    }
-}
-
-pub fn section_wanted(
-    layout: &SectionLayout,
-    mut shown_by_phoenix: impl FnMut(u8) -> bool,
-) -> bool {
-    !layout
-        .staff
-        .iter()
-        .chain(&layout.pages)
-        .any(|page| shown_by_phoenix(*page))
-}
-
 fn entry_word(entry: usize, at: usize) -> *mut usize {
     (entry + at) as *mut usize
 }
@@ -312,7 +411,8 @@ fn write_text(entry: usize, at: usize, len_at: usize, text: usize, len: usize) {
     }
 }
 
-fn write_entry(entry: usize, words: &[usize; 8]) {
+fn write_entry(entry: usize, words: &EntryWords) {
+    unsafe { entry_word(entry, ENTRY_FLAG_AT).write_volatile(words[0]) };
     write_text(entry, ENTRY_KEY_AT, ENTRY_KEY_LEN_AT, words[1], words[2]);
     write_text(
         entry,
@@ -331,50 +431,100 @@ fn write_entry(entry: usize, words: &[usize; 8]) {
     );
 }
 
-fn read_entry(entry: usize) -> [usize; 8] {
+fn read_entry(entry: usize) -> EntryWords {
     std::array::from_fn(|index| unsafe { (entry as *const usize).add(index).read_volatile() })
 }
 
-fn route_arms(arms: &ArmPatch, on: bool) {
+fn route_arms(arms: &ArmPatch, slots: &[u8]) {
     for (page, original, stub) in &arms.entries {
-        let entry = if on { *stub } else { *original };
+        let entry = if slots.contains(page) {
+            *stub
+        } else {
+            *original
+        };
 
         unsafe { arm_entry(arms.table, *page).write_volatile(entry) };
     }
 }
 
-fn show_section(state: &SectionState, on: bool) {
-    if SECTION_ON.load(Ordering::Acquire) == on {
-        return;
+impl SectionState {
+    fn slices_for(&mut self, slots: [u8; SECTION_ROWS]) -> Slices {
+        if let Some((_, slices)) = self.laid_out.iter().find(|(laid, _)| *laid == slots) {
+            return slices.clone();
+        }
+
+        let slices: Slices = section_slices(
+            &self.pages,
+            self.table.staff_index(),
+            self.table.other_index(),
+            slots,
+        )
+        .into_iter()
+        .map(|list| -> &'static [u8] { list.leak() })
+        .collect();
+
+        self.laid_out.push((slots, slices.clone()));
+
+        slices
     }
 
-    if !on {
-        route_arms(&state.arms, false);
+    fn entry_words(&self, index: usize, plan: SectionPlan, slice: &[u8]) -> EntryWords {
+        let mut words = self.originals[index];
+
+        if index == self.table.staff_index() {
+            words[1] = SECTION_KEY.as_ptr() as usize;
+            words[2] = SECTION_KEY.len();
+            words[3] = SECTION_TEXT.as_ptr() as usize;
+            words[4] = SECTION_TEXT.len();
+            words[5] = settings_view::message_hash(SECTION_KEY) as usize;
+        }
+
+        if index == self.table.other_index() && plan.staff_below {
+            let staff = self.originals[self.table.staff_index()];
+
+            words[HEADING_WORDS].copy_from_slice(&staff[HEADING_WORDS]);
+        }
+
+        words[6] = slice.as_ptr() as usize;
+        words[7] = slice.len();
+
+        words
     }
 
-    if on {
-        let mut staff = state.staff_entry;
-        let mut other = state.other_entry;
+    fn apply(&mut self, plan: Option<SectionPlan>) {
+        if self.plan == plan {
+            return;
+        }
 
-        staff[1] = SECTION_KEY.as_ptr() as usize;
-        staff[2] = SECTION_KEY.len();
-        staff[3] = SECTION_TEXT.as_ptr() as usize;
-        staff[4] = SECTION_TEXT.len();
-        staff[5] = settings_view::message_hash(SECTION_KEY) as usize;
-        staff[6] = state.section_pages.as_ptr() as usize;
-        staff[7] = state.section_pages.len();
-        other[6] = state.other_pages.as_ptr() as usize;
-        other[7] = state.other_pages.len();
+        let Some(plan) = plan else {
+            route_arms(&self.arms, &[]);
 
-        write_entry(state.table.staff, &staff);
-        write_entry(state.table.other, &other);
-        route_arms(&state.arms, true);
-    } else {
-        write_entry(state.table.staff, &state.staff_entry);
-        write_entry(state.table.other, &state.other_entry);
+            for (entry, words) in self.table.entries().zip(&self.originals) {
+                write_entry(entry, words);
+            }
+
+            SECTION_ON.store(false, Ordering::Release);
+            self.plan = None;
+
+            return;
+        };
+
+        let slices = self.slices_for(plan.slots);
+
+        for (slot, page) in SLOTS.iter().zip(plan.slots) {
+            slot.store(page, Ordering::Release);
+        }
+
+        for (index, entry) in self.table.entries().enumerate() {
+            let words = self.entry_words(index, plan, slices[index]);
+
+            write_entry(entry, &words);
+        }
+
+        route_arms(&self.arms, &plan.slots);
+        SECTION_ON.store(true, Ordering::Release);
+        self.plan = Some(plan);
     }
-
-    SECTION_ON.store(on, Ordering::Release);
 }
 
 fn decide_section(filter: *const c_void) {
@@ -393,10 +543,13 @@ fn decide_section(filter: *const c_void) {
         return;
     }
 
-    let wanted = section_wanted(&state.layout, |page| original_visible(filter, page));
+    let staff = &state.pages[state.table.staff_index()];
+    let plan = plan_section(&state.preference, staff, |page| {
+        original_visible(filter, page)
+    });
 
     state.decided = Some(Instant::now());
-    show_section(state, wanted);
+    state.apply(plan);
 }
 
 fn section_row_visible(role: Role) -> bool {
@@ -684,14 +837,16 @@ extern "C" fn visible_detour(filter: *const c_void, page: *const u8) -> bool {
 }
 
 extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {
-    let opened = OPENED_PAGE.load(Ordering::Acquire);
+    let section_body = INDEX == PLUGINS_BODY && SECTION_ON.load(Ordering::Acquire);
+
+    let opened = if section_body {
+        OPENED_PAGE.swap(u8::MAX, Ordering::AcqRel)
+    } else {
+        u8::MAX
+    };
     let role = resolved()
         .and_then(|pages| pages.candidates[INDEX])
-        .and_then(|candidate| {
-            let section_body = INDEX == PLUGINS_BODY && SECTION_ON.load(Ordering::Acquire);
-
-            role_of(if section_body { opened } else { candidate.page })
-        });
+        .and_then(|candidate| role_of(if section_body { opened } else { candidate.page }));
 
     if let Some(role) = role {
         let (data, build) = settings_view::provider(role).unwrap_or((0, 0));
@@ -781,14 +936,14 @@ impl Hook for SettingsSectionArms {
     }
 
     fn summary(&self) -> &'static str {
-        "draws vibecord's Plugins, Themes and About pages through the page body vibecord already \
-         draws into"
+        "draws vibecord's Plugins, Themes and About pages through Phoenix Dev's page body, on \
+         whichever pages the section borrows"
     }
 
     fn locate(&self, image: &MainImage) -> Located {
         let found = settings_pages(image)
             .filter(|pages| {
-                BODY_READY[PLUGINS_BODY].load(Ordering::Acquire) && planned_layout(pages).is_some()
+                BODY_READY[PLUGINS_BODY].load(Ordering::Acquire) && slot_preference(pages).is_some()
             })
             .and_then(|pages| pages.dispatch);
 
@@ -799,14 +954,16 @@ impl Hook for SettingsSectionArms {
         let unresolved = HookError::Unresolved { ip: target as u64 };
         let table = target as usize;
 
-        let Some(layout) = resolved().as_ref().and_then(planned_layout) else {
+        let Some((preference, plugins)) = resolved()
+            .and_then(|pages| Some((slot_preference(&pages)?, pages.candidates[PLUGINS_BODY]?)))
+        else {
             return Err(unresolved);
         };
-        let Some(arm) = table_target_live(table, layout.pages[0]) else {
+        let Some(arm) = table_target_live(table, plugins.page) else {
             return Err(unresolved);
         };
 
-        let mut buffer = ExecBuffer::reserve_near(table, STUB_STRIDE * layout.pages.len())?;
+        let mut buffer = ExecBuffer::reserve_near(table, STUB_STRIDE * preference.len())?;
 
         let base = buffer.as_ptr() as usize;
         let marker = OPENED_PAGE.as_ptr() as usize;
@@ -814,7 +971,7 @@ impl Hook for SettingsSectionArms {
         let mut code = Vec::new();
         let mut entries = Vec::new();
 
-        for (index, page) in layout.pages.iter().enumerate() {
+        for (index, page) in preference.iter().enumerate() {
             let stub = base + index * STUB_STRIDE;
             let mut bytes = arm_stub(marker, *page, stub, arm);
 
@@ -831,8 +988,8 @@ impl Hook for SettingsSectionArms {
 
         buffer.seal(&code)?;
 
-        let first = layout.pages.iter().min().copied().unwrap_or(0);
-        let last = layout.pages.iter().max().copied().unwrap_or(0);
+        let first = preference.iter().min().copied().unwrap_or(0);
+        let last = preference.iter().max().copied().unwrap_or(0);
 
         let span = (usize::from(last) - usize::from(first) + 1) * ARM_ENTRY;
 
@@ -860,8 +1017,8 @@ impl Hook for SettingsSection {
     }
 
     fn summary(&self) -> &'static str {
-        "turns the hidden Staff Only section of the settings sidebar into vibecord's Plugins, \
-         Themes and About"
+        "turns the Staff Only section of the settings sidebar into vibecord's Plugins, Themes \
+         and About, moving Staff Only below it when Phoenix shows staff pages"
     }
 
     fn locate(&self, image: &MainImage) -> Located {
@@ -869,7 +1026,7 @@ impl Hook for SettingsSection {
             .filter(|_| ARMS.lock().is_some())
             .and_then(|pages| pages.sections);
 
-        found.map_or(Located::NotFound, |sections| Located::At(sections.staff))
+        found.map_or(Located::NotFound, |sections| Located::At(sections.first))
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
@@ -878,30 +1035,28 @@ impl Hook for SettingsSection {
         let Some(pages) = resolved() else {
             return Err(unresolved);
         };
-        let (Some(table), Some(layout), Some(arms)) =
-            (pages.sections, planned_layout(&pages), ARMS.lock().take())
+        let (Some(table), Some(preference), Some(arms)) =
+            (pages.sections, slot_preference(&pages), ARMS.lock().take())
         else {
             return Err(unresolved);
         };
 
-        let staff_entry = read_entry(table.staff);
-        let other_entry = read_entry(table.other);
+        let originals = table.entries().map(read_entry).collect();
+        let entry_lists = table
+            .entries()
+            .map(|entry| entry_pages(entry).to_vec())
+            .collect();
 
-        let installed = unsafe { InlineHook::keep_data(target, 2 * SECTION_ENTRY_LEN) }?;
-
-        let section_pages: &'static [u8] = Box::leak(Box::new(layout.pages));
-        let other_pages: &'static [u8] = layout.other_without.clone().leak();
-
-        let _ = SECTION_PAGES.set(layout.pages);
+        let installed = unsafe { InlineHook::keep_data(target, table.bytes()) }?;
 
         *SECTION.lock() = Some(SectionState {
             table,
             arms,
-            layout,
-            section_pages,
-            other_pages,
-            staff_entry,
-            other_entry,
+            preference,
+            originals,
+            pages: entry_lists,
+            laid_out: Vec::new(),
+            plan: None,
             decided: None,
         });
 
@@ -1112,17 +1267,22 @@ mod tests {
         );
     }
 
-    fn section_image(memory: &mut [u8], other_gap: usize) -> MainImage {
-        let data = memory.as_ptr() as usize + CODE_LEN;
-        let staff_key = data + 0x10;
-        let other_key = data + 0x40;
-        let pages = data + 0x70;
-        let staff = (data + 0x80).next_multiple_of(8);
+    const GENERAL_KEY: &[u8] = b"USER_SETTINGS_USER_SECTION";
+    const NORMAL_HIDDEN: [u8; 6] = [0, 13, 22, 23, 24, 25];
+    const STAFF_HIDDEN: [u8; 3] = [0, 13, 16];
+
+    fn section_image(memory: &mut [u8], other_gap: usize) -> (MainImage, usize) {
+        let base = memory.as_ptr() as usize;
+        let data = base + CODE_LEN;
+        let pages = data + 0x60;
+        let general = (data + 0x80).next_multiple_of(8);
+        let staff = general + SECTION_ENTRY_LEN;
         let other = staff + other_gap;
 
-        put(memory, CODE_LEN + 0x10, STAFF_SECTION_KEY);
-        put(memory, CODE_LEN + 0x40, OTHER_SECTION_KEY);
-        put(memory, CODE_LEN + 0x70, &[22, 23, 24, 17, 25]);
+        put(memory, CODE_LEN, STAFF_SECTION_KEY);
+        put(memory, CODE_LEN + 0x20, OTHER_SECTION_KEY);
+        put(memory, CODE_LEN + 0x40, GENERAL_KEY);
+        put(memory, CODE_LEN + 0x60, &[1, 2, 22, 23, 24, 17, 25]);
 
         let entry = |key: usize, key_len: usize, pages: usize, len: usize| {
             [0, key, key_len, 0, 0, 0, pages, len]
@@ -1130,36 +1290,45 @@ mod tests {
                 .flat_map(|word: usize| word.to_le_bytes())
                 .collect::<Vec<u8>>()
         };
-        let base = memory.as_ptr() as usize;
 
         put(
             memory,
+            general - base,
+            &entry(data + 0x40, GENERAL_KEY.len(), pages, 2),
+        );
+        put(
+            memory,
             staff - base,
-            &entry(staff_key, STAFF_SECTION_KEY.len(), pages, 3),
+            &entry(data, STAFF_SECTION_KEY.len(), pages + 2, 3),
         );
         put(
             memory,
             other - base,
-            &entry(other_key, OTHER_SECTION_KEY.len(), pages + 3, 2),
+            &entry(data + 0x20, OTHER_SECTION_KEY.len(), pages + 5, 2),
         );
 
-        image_over(memory)
+        (image_over(memory), general)
     }
 
     #[test]
-    fn finds_the_staff_and_other_sections_side_by_side() {
+    fn finds_every_section_up_to_staff_and_other() {
         let mut memory = vec![0x90_u8; CODE_LEN * 2];
 
-        let image = section_image(&mut memory, SECTION_ENTRY_LEN);
-        let staff = (memory.as_ptr() as usize + CODE_LEN + 0x80).next_multiple_of(8);
+        let (image, general) = section_image(&mut memory, SECTION_ENTRY_LEN);
+        let staff = general + SECTION_ENTRY_LEN;
+
+        let table = section_table(&image).unwrap();
 
         assert_eq!(
-            section_table(&image),
-            Some(SectionTable {
+            table,
+            SectionTable {
+                first: general,
                 staff,
                 other: staff + SECTION_ENTRY_LEN,
-            })
+            }
         );
+        assert_eq!((table.staff_index(), table.other_index()), (1, 2));
+        assert_eq!(table.entries().count(), 3);
         assert_eq!(section_pages_in(&image, staff), Some(&[22, 23, 24][..]));
     }
 
@@ -1167,20 +1336,73 @@ mod tests {
     fn sections_that_are_not_neighbours_are_refused() {
         let mut memory = vec![0x90_u8; CODE_LEN * 2];
 
-        let image = section_image(&mut memory, 2 * SECTION_ENTRY_LEN);
+        let (image, _) = section_image(&mut memory, 2 * SECTION_ENTRY_LEN);
 
         assert_eq!(section_table(&image), None);
     }
 
-    #[test]
-    fn the_section_takes_phoenix_dev_out_of_other() {
-        let layout = section_layout(25, [23, 24], &[22, 23, 24], &[17, 25]);
+    fn sidebar() -> Vec<Vec<u8>> {
+        vec![
+            vec![1, 2, 3, 8],
+            vec![10, 11, 12, 13, 14, 15, 16],
+            vec![22, 23, 24],
+            vec![17, 25],
+        ]
+    }
 
-        assert_eq!(layout.pages, [25, 23, 24]);
-        assert_eq!(layout.other_without, [17]);
-        assert!(section_wanted(&layout, |_| false));
-        assert!(!section_wanted(&layout, |page| page == 22));
-        assert!(!section_wanted(&layout, |page| page == 25));
+    fn preference() -> Vec<u8> {
+        preference_order(25, &[22, 23], &[Some(16), Some(0), Some(13)])
+    }
+
+    #[test]
+    fn prefers_phoenix_dev_and_the_staff_pages_then_the_spares() {
+        assert_eq!(preference(), [25, 22, 23, 16, 0, 13]);
+        assert_eq!(
+            preference_order(25, &[22, 23], &[Some(25), None, Some(0)]),
+            [25, 22, 23, 0]
+        );
+    }
+
+    #[test]
+    fn a_normal_account_takes_phoenix_dev_and_the_hidden_staff_pages() {
+        let plan = plan_section(&preference(), &[22, 23, 24], |page| {
+            !NORMAL_HIDDEN.contains(&page)
+        })
+        .unwrap();
+
+        let slices = section_slices(&sidebar(), 2, 3, plan.slots);
+
+        assert_eq!(plan.slots, [25, 22, 23]);
+        assert!(!plan.staff_below);
+        assert_eq!(slices[1], [10, 11, 12, 13, 14, 15, 16]);
+        assert_eq!(slices[2], [25, 22, 23]);
+        assert_eq!(slices[3], [24, 17]);
+    }
+
+    #[test]
+    fn a_staff_account_pushes_staff_only_below_the_section() {
+        let plan = plan_section(&preference(), &[22, 23, 24], |page| {
+            !STAFF_HIDDEN.contains(&page)
+        })
+        .unwrap();
+
+        let slices = section_slices(&sidebar(), 2, 3, plan.slots);
+
+        assert_eq!(plan.slots, [16, 0, 13]);
+        assert!(plan.staff_below);
+        assert_eq!(slices[0], [1, 2, 3, 8]);
+        assert_eq!(slices[1], [10, 11, 12, 14, 15]);
+        assert_eq!(slices[2], [16, 0, 13]);
+        assert_eq!(slices[3], [22, 23, 24, 17, 25]);
+    }
+
+    #[test]
+    fn fewer_than_three_hidden_pages_leave_the_sidebar_alone() {
+        let plan = plan_section(&preference(), &[22, 23, 24], |page| {
+            page != 13 && page != 16
+        });
+
+        assert_eq!(plan, None);
     }
 
     #[test]
