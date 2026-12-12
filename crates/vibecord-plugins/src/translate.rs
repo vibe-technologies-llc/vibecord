@@ -21,6 +21,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Translate to the Apps menu. The message text is sent to Google Translate (translate.googleapis.com) when you use it.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     settings: &[
         SettingSpec {
             key: TARGET,

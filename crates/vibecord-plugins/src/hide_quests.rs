@@ -19,6 +19,7 @@ static META: PluginMeta = PluginMeta {
     description: "Answers Discord's quest requests locally with nothing, so no quest or orb promo shows and none of them reach Discord.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     settings: &[],
     message_commands: &[],
     chat_commands: &[],

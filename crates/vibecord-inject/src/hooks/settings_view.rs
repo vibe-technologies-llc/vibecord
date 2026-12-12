@@ -2142,6 +2142,7 @@ mod tests {
             name: "Message Logger".into(),
             description: "Keeps deleted messages".into(),
             enabled,
+            required: false,
             faulted: false,
             settings: vec![
                 setting("log_deletes", SettingKindView::Bool, Value::Bool(true)),
@@ -2247,6 +2248,7 @@ mod tests {
             name: name.into(),
             description: format!("{name} does things"),
             enabled,
+            required: false,
             faulted: false,
             settings: Vec::new(),
         }

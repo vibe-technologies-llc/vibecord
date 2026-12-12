@@ -17,6 +17,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Friends Since to the Apps menu: since when you and a message's author have been friends.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: FRIENDS_SINCE,
         description: "Says since when you are friends with the author.",

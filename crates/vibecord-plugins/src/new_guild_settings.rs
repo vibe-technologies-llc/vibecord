@@ -25,6 +25,7 @@ static META: PluginMeta = PluginMeta {
     description: "Applies your chosen notification settings to every server you join, as soon as you join it.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

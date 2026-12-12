@@ -25,6 +25,7 @@ static META: PluginMeta = PluginMeta {
     description: "Shows an activity of your own on your profile, such as Playing or Listening to whatever you name. It appears with the next presence update Discord sends, at the latest on the next launch.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

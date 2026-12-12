@@ -19,6 +19,7 @@ static META: PluginMeta = PluginMeta {
     description: "Keeps the activities you name, or whole kinds such as every game, off your status. Your custom status always stays.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

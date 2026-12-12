@@ -24,6 +24,7 @@ static META: PluginMeta = PluginMeta {
     description: "Replaces clickbait titles and thumbnails of YouTube embeds with the ones DeArrow's users chose. Each video id is sent to DeArrow (sponsor.ajay.app, dearrow-thumb.ajay.app).",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

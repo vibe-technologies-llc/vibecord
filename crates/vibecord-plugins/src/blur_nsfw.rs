@@ -29,6 +29,7 @@ static META: PluginMeta = PluginMeta {
     description: "Hides files in age-restricted channels and servers behind a spoiler until you click them.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

@@ -43,6 +43,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds commands like /smug and /happy that send your message with a kaomoji after it, the way /shrug does.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[
         command("dissatisfaction", "Send ＞﹏＜ after your message"),

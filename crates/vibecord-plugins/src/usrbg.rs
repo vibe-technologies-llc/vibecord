@@ -26,6 +26,7 @@ static META: PluginMeta = PluginMeta {
     description: "Shows the profile banners people set through USRBG (usrbg.is-hardly.online), so anyone can have one without Nitro. The list of banners is downloaded from that site at each launch and banner images come from it. Has the client's image host pass through vibecord, from the next launch.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

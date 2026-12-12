@@ -15,6 +15,7 @@ static META: PluginMeta = PluginMeta {
     description: "Sends every message silently, as @silent does, so it notifies nobody. Turn it on and off from the vibecord page like a toggle.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[SettingSpec {

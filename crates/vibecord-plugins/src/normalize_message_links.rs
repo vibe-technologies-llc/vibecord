@@ -13,6 +13,7 @@ static META: PluginMeta = PluginMeta {
     description: "Turns Discord message links from the PTB and Canary sites, or the old discordapp.com address, into plain discord.com links in the messages you send.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

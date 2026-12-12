@@ -30,6 +30,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds /read-all and a Read All button under Home in the server list (in-client layer), which mark every unread channel and DM as read. Needs a Discord restart after turning it on, since it learns read states at login.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     settings: &[],
     message_commands: &[],
     chat_commands: &[ChatCommand {

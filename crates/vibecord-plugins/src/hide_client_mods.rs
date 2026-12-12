@@ -16,6 +16,7 @@ static META: PluginMeta = PluginMeta {
     description: "Reports to Discord that no client mods are in use, in super properties, the gateway handshake and analytics.",
     authors: &["vibecord"],
     enabled_by_default: true,
+    required: true,
     message_commands: &[],
     chat_commands: &[],
     settings: &[SettingSpec {

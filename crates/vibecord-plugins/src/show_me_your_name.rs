@@ -16,6 +16,7 @@ static META: PluginMeta = PluginMeta {
     description: "Shows people's usernames next to their nicknames and display names on their messages. Discord keeps names it learns, so the pair may show elsewhere too.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

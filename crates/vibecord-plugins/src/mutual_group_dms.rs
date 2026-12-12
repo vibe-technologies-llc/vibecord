@@ -28,6 +28,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Mutual Group DMs to the Apps menu: the group DMs you share with a message's author.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: MUTUAL_GROUPS,
         description: "Lists the group DMs you share with the author.",

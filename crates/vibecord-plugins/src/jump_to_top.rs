@@ -17,6 +17,7 @@ static META: PluginMeta = PluginMeta {
                   channel you are in.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[ChatCommand {
         name: JUMP_TO_TOP,

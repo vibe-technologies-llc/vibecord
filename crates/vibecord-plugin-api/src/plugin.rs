@@ -14,6 +14,7 @@ pub struct PluginMeta {
     pub description: &'static str,
     pub authors: &'static [&'static str],
     pub enabled_by_default: bool,
+    pub required: bool,
     pub settings: &'static [SettingSpec],
     pub message_commands: &'static [MessageCommand],
     pub chat_commands: &'static [ChatCommand],

@@ -22,6 +22,7 @@ const TEXT_SHOWN_CHARACTERS: usize = 48;
 const TEXT_FIELD_NOTE: &str =
     "Type a new value in the field below; it is saved a second after you stop typing.";
 const FAULTED_NOTE: &str = "Stopped after a fault this session.";
+const REQUIRED_NOTE: &str = "Always on.";
 const INJECT_DESCRIPTION: &str = "Draws this page and vibecord's other hooks inside Discord. A change applies at the next launch; once it is off, this page stays away until enabled is set back to true under [inject] in config.toml.";
 
 pub const THEMES_HEADING: &str = "Themes";
@@ -159,6 +160,8 @@ fn described(plugin: &PluginView) -> String {
 
     if plugin.faulted {
         format!("{FAULTED_NOTE} {description}")
+    } else if plugin.required {
+        format!("{REQUIRED_NOTE} {description}")
     } else {
         description
     }
@@ -416,6 +419,7 @@ mod tests {
             name: "Message Logger".into(),
             description: "Keeps {deleted} messages.".into(),
             enabled: true,
+            required: false,
             faulted: false,
             settings: settings
                 .iter()
@@ -565,6 +569,10 @@ mod tests {
             "vibecord · 1 of 2 plugins on · Message Logger stopped after a fault"
         );
         assert!(card_description(&plugins[0], false).starts_with(FAULTED_NOTE));
+
+        plugins[1].required = true;
+
+        assert!(card_description(&plugins[1], false).starts_with(REQUIRED_NOTE));
     }
 
     fn number(value: i64, min: i64, max: i64, default: i64) -> SettingView {

@@ -16,6 +16,7 @@ static ECHO: PluginMeta = PluginMeta {
     description: "Answers message commands.",
     authors: &[],
     enabled_by_default: true,
+    required: false,
     settings: &[
         SettingSpec {
             key: "loud",
@@ -163,6 +164,7 @@ fn settings_command_opens_an_ephemeral_panel() {
     let message = &events[2].data;
 
     assert_eq!(message["flags"], json!(64));
+    assert_eq!(message["nonce"], json!("n"));
     assert_eq!(message["channel_id"], json!("5"));
     assert_eq!(message["guild_id"], json!("6"));
     assert_eq!(message["author"]["bot"], json!(true));
@@ -348,6 +350,7 @@ static LOOKUP: PluginMeta = PluginMeta {
     description: "Answers after fetching.",
     authors: &[],
     enabled_by_default: true,
+    required: false,
     settings: &[],
     message_commands: &[],
     chat_commands: &[ChatCommand {

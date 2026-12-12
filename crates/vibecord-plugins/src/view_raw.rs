@@ -16,6 +16,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds View Raw and View JSON to the Apps menu of every message.",
     authors: &["vibecord"],
     enabled_by_default: true,
+    required: false,
     settings: &[],
     message_commands: &[
         MessageCommand {

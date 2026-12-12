@@ -29,6 +29,7 @@ static META: PluginMeta = PluginMeta {
     description: "Shows a preview of the message a Discord message link points to under the message that links it, fetched from Discord with your session.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

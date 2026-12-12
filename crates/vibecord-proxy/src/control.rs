@@ -294,6 +294,9 @@ fn refusal(error: ControlError) -> Refusal {
 
     match error {
         ControlError::UnknownPlugin { id } => Refusal::UnknownPlugin { plugin: id },
+        ControlError::Required { id } => Refusal::RequiredPlugin {
+            plugin: id.to_owned(),
+        },
         ControlError::Setting { plugin, source } => Refusal::InvalidValue {
             plugin: plugin.to_owned(),
             key: source.key().to_owned(),
@@ -308,6 +311,7 @@ fn view(state: &PluginState) -> PluginView {
         name: state.meta.name.to_owned(),
         description: state.meta.description.to_owned(),
         enabled: state.enabled,
+        required: state.meta.required,
         faulted: state.faulted,
         settings: state
             .meta

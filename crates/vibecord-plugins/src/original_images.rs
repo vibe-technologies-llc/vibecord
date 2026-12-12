@@ -13,6 +13,7 @@ static META: PluginMeta = PluginMeta {
     description: "Loads images in chat at their original resolution instead of the resized copies the client asks for. Every image then passes through vibecord; takes effect at the next launch.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     settings: &[],
     message_commands: &[],
     chat_commands: &[],

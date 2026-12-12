@@ -17,6 +17,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds /pause-invites, which pauses a server's invites with no end date instead of Discord's 24 hours, and /resume-invites. Needs the Manage Server permission.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[
         ChatCommand {

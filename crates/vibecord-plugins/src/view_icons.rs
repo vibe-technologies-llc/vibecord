@@ -22,6 +22,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds View Icons to the Apps menu and /server-icons: full-size links to a message author's avatar and banner, and to the server's icon, banner and splash.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: VIEW_ICONS,
         description: "Links the author's avatar and banner at full size.",

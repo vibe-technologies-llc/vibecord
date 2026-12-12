@@ -22,6 +22,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Hide Attachments to the Apps menu, which hides a message's files and embeds until you use it again, also after Discord restarts.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: TOGGLE,
         description: "Hides or shows the message's files and embeds.",

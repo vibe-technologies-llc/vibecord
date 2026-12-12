@@ -10,6 +10,7 @@ static META: PluginMeta = PluginMeta {
     description: "Stops Discord from turning your status to Idle when you step away; an Idle you pick yourself still works.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

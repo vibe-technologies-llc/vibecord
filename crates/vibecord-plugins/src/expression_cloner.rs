@@ -33,6 +33,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Clone Expressions to the Apps menu, which copies a message's custom emojis and its sticker into the server you use it in. Needs the permission to manage expressions there.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: CLONE_EXPRESSIONS,
         description: "Copies the message's custom emojis and sticker into this server.",

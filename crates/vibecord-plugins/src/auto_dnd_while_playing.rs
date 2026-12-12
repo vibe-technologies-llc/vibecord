@@ -13,6 +13,7 @@ static META: PluginMeta = PluginMeta {
     description: "Shows you as Do Not Disturb (or another status) to others while you play a game, and online again afterwards.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

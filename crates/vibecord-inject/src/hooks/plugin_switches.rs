@@ -172,6 +172,7 @@ mod tests {
             name: id.into(),
             description: String::new(),
             enabled,
+            required: false,
             faulted,
             settings: Vec::new(),
         }

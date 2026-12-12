@@ -74,6 +74,7 @@ static META: PluginMeta = PluginMeta {
     description: "Removes tracking parameters from links in messages you send.",
     authors: &["vibecord"],
     enabled_by_default: true,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

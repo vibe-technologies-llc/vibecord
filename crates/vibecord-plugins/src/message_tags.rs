@@ -30,6 +30,7 @@ static META: PluginMeta = PluginMeta {
     description: "Saves messages under a name with /tag-add and sends them as you with /tag; {{name}} or {{name=default}} in a tag is filled from /tag's values.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[
         ChatCommand {

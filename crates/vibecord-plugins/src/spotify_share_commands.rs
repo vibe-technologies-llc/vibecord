@@ -22,6 +22,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds /track, /album and /artist, which send a link to what you are playing on Spotify.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[
         ChatCommand {

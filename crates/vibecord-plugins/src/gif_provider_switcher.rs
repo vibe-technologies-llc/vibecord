@@ -28,6 +28,7 @@ static META: PluginMeta = PluginMeta {
     description: "Fills the GIF picker from Tenor or Giphy instead of Discord's own provider. What you search for goes to api.tenor.com or api.giphy.com.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     settings: &[
         SettingSpec {
             key: PROVIDER,

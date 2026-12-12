@@ -36,6 +36,7 @@ static META: PluginMeta = PluginMeta {
     description: "Opens Spotify, Steam, Epic Games, Tidal and Apple Music links in their own apps instead of the browser. Needs the injection layer, and the app installed with its link scheme registered.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     settings: &[
         SettingSpec {
             key: SPOTIFY,

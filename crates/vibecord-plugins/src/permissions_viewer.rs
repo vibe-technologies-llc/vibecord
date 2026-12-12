@@ -75,6 +75,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Permissions to the Apps menu: the message author's roles, what they may do in the server, and what this channel adds or takes away.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: PERMISSIONS,
         description: "Shows the author's roles and permissions here.",

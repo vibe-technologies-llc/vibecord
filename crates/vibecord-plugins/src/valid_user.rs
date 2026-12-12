@@ -21,6 +21,7 @@ static META: PluginMeta = PluginMeta {
     description: "Loads the people a message mentions (in its text or a bot's embed) whom the client has never seen, so they show by name instead of as unknown-user.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

@@ -20,6 +20,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Who Reacted to the Apps menu: the people behind each reaction on a message.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: WHO_REACTED,
         description: "Lists who added each reaction.",

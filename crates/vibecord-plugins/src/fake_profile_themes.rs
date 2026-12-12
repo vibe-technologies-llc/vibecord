@@ -21,6 +21,7 @@ static META: PluginMeta = PluginMeta {
     description: "Shows the profile theme colours hidden in a bio as invisible characters, the way Vencord's Fake Profile Themes writes them, and makes them with /profile-theme.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[ChatCommand {
         name: PROFILE_THEME,

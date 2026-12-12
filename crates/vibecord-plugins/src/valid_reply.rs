@@ -20,6 +20,7 @@ static META: PluginMeta = PluginMeta {
     description: "Loads the message a reply points to when Discord sent the reply without it, instead of showing that it could not be loaded.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

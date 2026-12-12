@@ -37,6 +37,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Media to the Apps menu: direct links to a message's attachments, stickers and voice message, and the contents of small text files.",
     authors: &["vibecord"],
     enabled_by_default: true,
+    required: false,
     settings: &[],
     message_commands: &[MessageCommand {
         name: MEDIA,

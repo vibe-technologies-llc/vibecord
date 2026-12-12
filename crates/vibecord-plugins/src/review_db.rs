@@ -23,6 +23,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds User Reviews to the Apps menu and /server-reviews: what people wrote about a user or server on ReviewDB. The id is sent to ReviewDB (manti.vendicated.dev) when you use them.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: USER_REVIEWS,
         description: "Shows the author's ReviewDB reviews.",

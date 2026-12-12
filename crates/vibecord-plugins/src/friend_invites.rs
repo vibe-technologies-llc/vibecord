@@ -18,6 +18,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds /create-friend-invite, /view-friend-invites and /revoke-friend-invites: links that make whoever opens them your friend.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[
         ChatCommand {

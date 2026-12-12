@@ -10,16 +10,20 @@ use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError};
 use vibecord_proxy::HostedPlugin;
 use vibecord_surface::SurfaceOverrides;
 
-pub const CURRENT_VERSION: i64 = 3;
+pub const CURRENT_VERSION: i64 = 4;
 
-const MIGRATIONS: &[fn(&mut toml_edit::Table)] =
-    &[split_own_message_logging, rename_last_fm_rich_presence];
+const MIGRATIONS: &[fn(&mut toml_edit::Table)] = &[
+    split_own_message_logging,
+    rename_last_fm_rich_presence,
+    drop_switches_of_required_plugins,
+];
 
 const MESSAGE_LOGGER: &str = "message-logger";
 const RETIRED_IGNORE_SELF: &str = "ignore_self";
 const OWN_LOGGING_KEYS: [&str; 2] = ["ignore_own_edits", "ignore_own_deletes"];
 const RETIRED_LAST_FM: &str = "last-fm-rich-presence";
 const MUSIC_RICH_PRESENCE: &str = "music-rich-presence";
+const MADE_REQUIRED_IN_VERSION_4: [&str; 2] = ["no-track", "hide-client-mods"];
 
 pub const VERSION_KEY: &str = "version";
 pub const PLUGINS_KEY: &str = "plugins";
@@ -75,6 +79,24 @@ fn rename_last_fm_rich_presence(table: &mut toml_edit::Table) {
     }
 }
 
+fn drop_switches_of_required_plugins(table: &mut toml_edit::Table) {
+    let Some(plugins) = table
+        .get_mut(PLUGINS_KEY)
+        .and_then(toml_edit::Item::as_table_like_mut)
+    else {
+        return;
+    };
+
+    for id in MADE_REQUIRED_IN_VERSION_4 {
+        if let Some(plugin) = plugins
+            .get_mut(id)
+            .and_then(toml_edit::Item::as_table_like_mut)
+        {
+            plugin.remove(ENABLED_KEY);
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("reading {path} failed")]
@@ -107,6 +129,10 @@ pub enum ConfigError {
     InvalidVersion { path: PathBuf, found: i64 },
     #[error("`plugins.{plugin}.enabled` must be true or false")]
     EnabledNotBoolean { plugin: String },
+    #[error(
+        "`plugins.{plugin}` is always on and cannot be turned off; remove its `enabled = false`"
+    )]
+    RequiredPluginOff { plugin: String },
     #[error("`plugins.{plugin}` settings are invalid")]
     PluginSettings {
         plugin: String,
@@ -211,7 +237,12 @@ impl Config {
             .get(meta.id)
             .and_then(|table| table.get(ENABLED_KEY))
         {
-            None => Ok(meta.enabled_by_default),
+            None => Ok(meta.enabled_by_default || meta.required),
+            Some(toml::Value::Boolean(false)) if meta.required => {
+                Err(ConfigError::RequiredPluginOff {
+                    plugin: meta.id.to_owned(),
+                })
+            }
             Some(toml::Value::Boolean(enabled)) => Ok(*enabled),
             Some(_) => Err(ConfigError::EnabledNotBoolean {
                 plugin: meta.id.to_owned(),
@@ -382,6 +413,50 @@ mod tests {
             both.plugins["music-rich-presence"]["username"],
             toml::Value::String("new".into())
         );
+    }
+
+    #[test]
+    fn version_three_drops_the_switches_of_plugins_made_required() {
+        let config = parse(
+            r#"
+            version = 3
+
+            [plugins.no-track]
+            enabled = false
+            block_crash_reports = false
+
+            [plugins.hide-client-mods]
+            enabled = false
+
+            [plugins.clear-urls]
+            enabled = false
+            "#,
+        )
+        .unwrap();
+
+        let ids = ids(&enabled(&config).unwrap());
+
+        assert_eq!(config.version, CURRENT_VERSION);
+        assert!(!config.plugins["no-track"].contains_key("enabled"));
+        assert_eq!(
+            config.plugins["no-track"]["block_crash_reports"],
+            toml::Value::Boolean(false)
+        );
+        assert!(ids.contains(&"no-track"));
+        assert!(ids.contains(&"hide-client-mods"));
+        assert!(!ids.contains(&"clear-urls"));
+    }
+
+    #[test]
+    fn a_required_plugin_cannot_be_turned_off() {
+        let off = parse("version = 4\n[plugins.no-track]\nenabled = false\n").unwrap();
+        let on = parse("version = 4\n[plugins.no-track]\nenabled = true\n").unwrap();
+
+        assert!(matches!(
+            enabled(&off),
+            Err(ConfigError::RequiredPluginOff { plugin }) if plugin == "no-track"
+        ));
+        assert!(ids(&enabled(&on).unwrap()).contains(&"no-track"));
     }
 
     #[test]

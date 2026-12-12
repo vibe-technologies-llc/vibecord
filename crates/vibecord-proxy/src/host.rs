@@ -49,6 +49,8 @@ pub struct PluginState {
 pub enum ControlError {
     #[error("there is no plugin `{id}`")]
     UnknownPlugin { id: String },
+    #[error("plugin `{id}` is always on and cannot be turned off")]
+    Required { id: &'static str },
     #[error("plugin `{plugin}` refused the setting")]
     Setting {
         plugin: &'static str,
@@ -288,6 +290,10 @@ impl PluginHost {
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<PluginState, ControlError> {
         let slot = self.slot(id)?;
+
+        if slot.meta.required && !enabled {
+            return Err(ControlError::Required { id: slot.meta.id });
+        }
 
         slot.enabled.store(enabled, Ordering::Relaxed);
 
@@ -795,6 +801,7 @@ mod tests {
         description: "",
         authors: &[],
         enabled_by_default: true,
+        required: false,
         settings: &[],
         message_commands: &[],
         chat_commands: &[],
@@ -920,6 +927,20 @@ mod tests {
             host.set_enabled("nope", true),
             Err(ControlError::UnknownPlugin { id }) if id == "nope"
         ));
+    }
+
+    #[test]
+    fn a_required_plugin_refuses_to_be_turned_off() {
+        let host = host(vec![Box::new(vibecord_plugins::NoTrack::new(
+            &vibecord_surface::Surface::default(),
+        ))]);
+
+        assert!(matches!(
+            host.set_enabled("no-track", false),
+            Err(ControlError::Required { id }) if id == "no-track"
+        ));
+        assert!(host.plugin("no-track").unwrap().enabled);
+        assert!(host.set_enabled("no-track", true).unwrap().enabled);
     }
 
     #[test]

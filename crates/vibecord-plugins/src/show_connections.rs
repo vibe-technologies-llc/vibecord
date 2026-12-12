@@ -47,6 +47,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Connections to the Apps menu: the accounts the message author linked to their profile, with links where the service has profile pages.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: CONNECTIONS,
         description: "Lists the author's linked accounts.",

@@ -62,6 +62,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Reverse Image Search to the Apps menu: links that search Google Lens, Yandex, SauceNAO and others for the message's images. Nothing is sent until you open one.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: REVERSE_IMAGE_SEARCH,
         description: "Lists search links for every image in the message.",

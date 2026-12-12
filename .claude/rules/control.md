@@ -21,7 +21,7 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
 `result`:
 
 - `plugins { plugins }` answers `list`: every plugin in `builtin()` order as a `PluginView` (id,
-  name, description, `enabled`, `faulted`, and each setting's key, description, `kind` and current
+  name, description, `enabled`, `required`, `faulted`, and each setting's key, description, `kind` and current
   JSON `value`). `kind` mirrors `SettingKind`: `bool`, `integer { min, max, default }`,
   `text { default }` (a missing `default` reads as empty), `choice { options }`, so a page can draw a switch, a number row with a reset, a text
   field or a select.
@@ -40,7 +40,8 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   code reads plugin state this way (Call Timer's `call`). It also answers `act` with the
   plugin's `on_action` (`PluginHost::act`), which may queue effects such as background fetches
   (Read All's `read_all`, from the rail button); `null` the same way.
-- `refused { refusal }`: `unknown_plugin`, `invalid_value { plugin, key, detail }` (the
+- `refused { refusal }`: `unknown_plugin`, `required_plugin { plugin }` (turning off a
+  plugin that is always on), `invalid_value { plugin, key, detail }` (the
   `SettingsError` text), `malformed_request`, `request_too_long` (lines are capped at `MAX_LINE`,
   64 KiB, and the connection closes after an over-long one).
 

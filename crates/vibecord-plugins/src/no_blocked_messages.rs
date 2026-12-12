@@ -6,6 +6,7 @@ static META: PluginMeta = PluginMeta {
     description: "Hides messages from blocked users entirely instead of collapsing them.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

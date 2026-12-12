@@ -41,6 +41,7 @@ static META: PluginMeta = PluginMeta {
                   injection layer.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     settings: &[
         SettingSpec {
             key: ENGINE,

@@ -16,6 +16,7 @@ static META: PluginMeta = PluginMeta {
     description: "Draws other people's profiles in the default colours, without their Nitro profile theme. Your own profile keeps its theme.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[SettingSpec {

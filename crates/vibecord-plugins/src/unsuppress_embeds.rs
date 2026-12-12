@@ -17,6 +17,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Unsuppress Embeds to the Apps menu, which brings back the link previews someone removed from a message. Works on your own messages, or anywhere you can manage messages.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: UNSUPPRESS_EMBEDS,
         description: "Shows the message's link previews again.",

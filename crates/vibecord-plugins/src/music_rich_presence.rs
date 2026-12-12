@@ -38,6 +38,7 @@ static META: PluginMeta = PluginMeta {
     description: "Shows what you scrobble to Last.fm or ListenBrainz as your activity. Needs your user name, and for Last.fm an API key of your own (last.fm/api/account/create); they are sent to the service (ws.audioscrobbler.com or api.listenbrainz.org) about every 30 seconds, and ListenBrainz album ids to coverartarchive.org.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

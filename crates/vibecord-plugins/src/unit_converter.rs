@@ -17,6 +17,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Convert Units to the Apps menu: lengths, weights, temperatures and volumes in your system.",
     authors: &["vibecord"],
     enabled_by_default: true,
+    required: false,
     settings: &[SettingSpec {
         key: SYSTEM,
         description: "The system to convert into.",

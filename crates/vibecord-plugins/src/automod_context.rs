@@ -22,6 +22,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds AutoMod Context to the Apps menu: on an AutoMod alert, the messages that came just before the blocked one, and a link to that point in the channel.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: AUTOMOD_CONTEXT,
         description: "Shows what was said around an AutoMod alert.",

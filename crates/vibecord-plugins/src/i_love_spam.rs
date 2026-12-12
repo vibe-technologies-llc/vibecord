@@ -14,6 +14,7 @@ static META: PluginMeta = PluginMeta {
     description: "Shows messages from people Discord marks as likely spammers instead of hiding them behind a notice.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

@@ -8,7 +8,8 @@ paths:
 
 A plugin is a type implementing `vibecord_plugin_api::Plugin`, added to `builtin()` in
 `crates/vibecord-plugins/src/lib.rs`. Its `PluginMeta` is a `static` holding a kebab-case `id` (the config table name),
-the display name, a description, `enabled_by_default` and its `SettingSpec`s.
+the display name, a description, `enabled_by_default`, `required` (always on: no off switch
+anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
 
 - **Gate before hooking.** Every hook has a `wants_*` companion (`wants_dispatch(name)`, `wants_command(op)`,
   `wants_request_headers(head)`, `wants_request(head)`, `wants_response(head)`). The host only parses, buffers or re-serialises traffic some plugin

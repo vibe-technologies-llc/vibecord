@@ -14,6 +14,7 @@ static META: PluginMeta = PluginMeta {
     description: "Tells this client that your account may see age-restricted channels and servers. Discord still decides what it sends: where it checks age itself, those channels stay empty.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

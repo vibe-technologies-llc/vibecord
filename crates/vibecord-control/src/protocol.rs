@@ -69,6 +69,9 @@ pub enum Refusal {
     UnknownPlugin {
         plugin: String,
     },
+    RequiredPlugin {
+        plugin: String,
+    },
     InvalidValue {
         plugin: String,
         key: String,
@@ -88,6 +91,8 @@ pub struct PluginView {
     pub name: String,
     pub description: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub required: bool,
     pub faulted: bool,
     pub settings: Vec<SettingView>,
 }
@@ -197,6 +202,7 @@ mod tests {
                 name: "Silent Typing".to_owned(),
                 description: "Hides typing".to_owned(),
                 enabled: true,
+                required: false,
                 faulted: false,
                 settings: vec![SettingView {
                     key: "mode".to_owned(),

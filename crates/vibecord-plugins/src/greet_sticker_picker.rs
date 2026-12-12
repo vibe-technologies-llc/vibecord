@@ -14,6 +14,7 @@ static META: PluginMeta = PluginMeta {
     description: "Waves at new members with a sticker of your choice instead of Discord's default one.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[SettingSpec {

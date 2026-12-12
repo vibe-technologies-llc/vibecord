@@ -293,6 +293,7 @@ fn status_mark(state: &PluginState) -> &'static str {
 fn status_word(state: &PluginState) -> &'static str {
     match (state.faulted, state.enabled) {
         (true, _) => "stopped after a crash; it stays off until Discord restarts",
+        (false, true) if state.meta.required => "always on",
         (false, true) => "on",
         (false, false) => "off",
     }
@@ -349,11 +350,21 @@ fn status_word_short(state: &PluginState) -> &'static str {
 
 fn actions(state: &PluginState) -> Value {
     let id = state.meta.id;
-    let mut buttons = vec![if state.enabled {
-        button(format!("{PREFIX}:enable:{id}:off"), "Turn off", DANGER)
-    } else {
-        button(format!("{PREFIX}:enable:{id}:on"), "Turn on", SUCCESS)
-    }];
+    let mut buttons = Vec::new();
+
+    if !state.enabled {
+        buttons.push(button(
+            format!("{PREFIX}:enable:{id}:on"),
+            "Turn on",
+            SUCCESS,
+        ));
+    } else if !state.meta.required {
+        buttons.push(button(
+            format!("{PREFIX}:enable:{id}:off"),
+            "Turn off",
+            DANGER,
+        ));
+    }
 
     match edit_pages(state.meta.settings) {
         0 => {}
@@ -461,6 +472,7 @@ mod tests {
         description: "Does sample things.",
         authors: &[],
         enabled_by_default: true,
+        required: false,
         message_commands: &[],
         chat_commands: &[],
         settings: &[
@@ -512,6 +524,7 @@ mod tests {
         description: "Has many words.",
         authors: &[],
         enabled_by_default: true,
+        required: false,
         message_commands: &[],
         chat_commands: &[],
         settings: &[
@@ -598,6 +611,24 @@ mod tests {
             panel.components[0]["components"][0]["options"][0]["default"],
             json!(true)
         );
+    }
+
+    #[test]
+    fn a_required_plugin_has_no_off_button() {
+        static REQUIRED: PluginMeta = PluginMeta {
+            required: true,
+            ..META
+        };
+
+        let states = [PluginState {
+            meta: &REQUIRED,
+            ..state(true)
+        }];
+
+        let panel = plugin(&states[0], &states, None);
+
+        assert!(!custom_ids(&panel).contains(&"vibecord:enable:sample:off".to_owned()));
+        assert!(panel.content.contains("always on"));
     }
 
     #[test]

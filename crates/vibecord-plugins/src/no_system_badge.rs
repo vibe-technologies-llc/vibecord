@@ -7,6 +7,7 @@ static META: PluginMeta = PluginMeta {
                   through the in-client layer (the system-badge hook).",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

@@ -13,6 +13,7 @@ static META: PluginMeta = PluginMeta {
     description: "Answers analytics, metrics and crash-report uploads locally so they never leave the machine.",
     authors: &["vibecord"],
     enabled_by_default: true,
+    required: true,
     message_commands: &[],
     chat_commands: &[],
     settings: &[SettingSpec {

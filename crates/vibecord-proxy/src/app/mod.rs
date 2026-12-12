@@ -843,6 +843,10 @@ impl Reply {
             message["guild_id"] = guild.json();
         }
 
+        if let Some(nonce) = &self.origin.nonce {
+            message["nonce"] = Value::String(nonce.clone());
+        }
+
         message
     }
 }

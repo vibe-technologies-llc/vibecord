@@ -266,6 +266,7 @@ static FETCHING: PluginMeta = PluginMeta {
     description: "Answers its command from requests of its own.",
     authors: &[],
     enabled_by_default: true,
+    required: false,
     settings: &[],
     message_commands: &[MessageCommand {
         name: "Fetch It",
@@ -337,6 +338,7 @@ static BACKGROUND: PluginMeta = PluginMeta {
     description: "Fetches a greeting in the background when the client asks for one.",
     authors: &[],
     enabled_by_default: true,
+    required: false,
     settings: &[],
     message_commands: &[],
     chat_commands: &[],
@@ -401,6 +403,7 @@ static ANSWERING: PluginMeta = PluginMeta {
     description: "Answers GIF searches from requests of its own.",
     authors: &[],
     enabled_by_default: true,
+    required: false,
     settings: &[],
     message_commands: &[],
     chat_commands: &[],

@@ -11,7 +11,9 @@ plus the shared `Session` behind an `RwLock`. A slot is active when enabled and 
 active slots are asked `wants_*` or run hooks.
 
 - **Runtime control.** `plugins()` / `plugin(id)` report `PluginState`; `set_enabled` flips the
-  flag; `update_setting` validates one value with `PluginSettings::update` and calls `configure`
+  flag, except that turning off a plugin whose `PluginMeta::required` is set fails with
+  `ControlError::Required` (No Track and Hide Client Mods, which the user made mandatory; a fault
+  still stops one for the session, per fail-open); `update_setting` validates one value with `PluginSettings::update` and calls `configure`
   again with the result. Both fail with `ControlError`. The `/vibecord` panel drives them
   (`app.md`).
 - **Commands.** `message_commands()` lists the `MessageCommand`s of active plugins;

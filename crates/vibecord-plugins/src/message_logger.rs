@@ -34,6 +34,7 @@ static META: PluginMeta = PluginMeta {
     description: "Keeps deleted messages in view, faint and marked (deleted), and shows the earlier text of edited ones above them, faint, also after Discord restarts. Can save images as they arrive so deleted ones still show.",
     authors: &["vibecord"],
     enabled_by_default: true,
+    required: false,
     message_commands: &[
         MessageCommand {
             name: EDIT_HISTORY,

@@ -16,6 +16,7 @@ static META: PluginMeta = PluginMeta {
     description: "Turns a time in angle brackets, such as <14:30> or <2:30pm>, into a Discord timestamp for today, so everyone reads it in their own time zone.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

@@ -26,6 +26,7 @@ static META: PluginMeta = PluginMeta {
     description: "Replaces text in the messages you send by rules you add with /text-replace-add, plain or as regular expressions.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[
         ChatCommand {

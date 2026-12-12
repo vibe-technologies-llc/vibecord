@@ -16,6 +16,7 @@ static META: PluginMeta = PluginMeta {
     description: "Opens every forum in the layout and sort order you choose instead of the one its server set. Applies to channels Discord sends after it is turned on.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

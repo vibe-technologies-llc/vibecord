@@ -30,6 +30,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds /sessions, which lists where your account is logged in, and /session-name to name them; tells you at startup about logins that are new since the last check.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[
         ChatCommand {

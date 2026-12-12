@@ -16,18 +16,14 @@ UI checks happen in the user's test server only (never in their DMs).
   `Window::refresh` (`inject.md`) on the window the panel draws into, and failing that notify
   the panel's view, and record what Phoenix does in `inject.md`.
 
-- [S] **The Silent Typing button in the composer.** `silent-typing-button` installs on
-  2.0.101321 and its button was drawn and clicked live, but only as a temporary preview in the
-  server rail, since the composer needs an open channel. There it showed the keyboard grey, a
-  click turned `silent-typing` on in `config.toml` and the icon to the red crossed keyboard, and a second click turned it
-  off. In the composer (seen by the user, December 2026) it drew 6 px above the other icons,
-  since the button lacked the attach button's centring calls; it now makes them, resolved live
-  to the same three functions. With the user's OK, open their test channel. **Done when** the
-  button's icon is centred like the other buttons' and the button sits in the composer's row with the gift, GIF, sticker and emoji buttons at their size and spacing, its
-  keyboard is the colour of the attach button's icon while off and the theme's red crossed while
-  on (in the dark and the light theme; the colours come from the composer's frame, never read
-  there yet), a click flips the plugin and the icon, and typing with it on sends no typing
-  indicator (the proxy log shows `channels/*/typing` answered locally).
+- [S] **The Silent Typing button in the light theme.** Seen in the dark theme in the composer of
+  the test server (December 2026): the keyboard sits at the end of the row, after the send
+  button, centred and sized like the gift, GIF, sticker and emoji buttons, grey like them while
+  off and the red crossed keyboard while on; a click flips `silent-typing` in `config.toml` and
+  typing with it on is answered locally (`channels/*/typing` 204 in the proxy log). Not seen: the
+  light theme, which needs the user's appearance setting changed. **Done when** the user
+  switches to the light theme once and the keyboard matches the attach button's colour while
+  off and the theme's red while on.
 
 - [S] **A Read All button click.** `read-all-button` draws a Read All tile (double check icon)
   under Home while Read All is on, seen live; it was never clicked, since a click marks the
@@ -36,14 +32,6 @@ UI checks happen in the user's test server only (never in their DMs).
   answered `2xx`, and the badges stay clear after a relaunch.
 
 ## Network layer
-
-- [S] **Message Logger's faint deletions and own edits in the real client.** Seen live: an edited
-  message shows its earlier versions as faint subtext marked `(edited)`, and the `red` style's
-  `ansi` block renders coloured. Not yet seen: the `faint` default for deletions and an edit of
-  the user's own message. **Done when** a deleted message shows as faint lines ending in
-  `(deleted)` with no code block, editing one of the user's own messages (with `ignore_own_edits` off)
-  starts the edit box from its own text, and what Phoenix drew is recorded in
-  `.claude/rules/builtin-plugins.md`.
 
 - [S] **Anonymise File Names on a real upload.** Phoenix's binary points to the upload-URL flow
   for files (`.claude/rules/surface.md`), and the plugin now renames them in
@@ -75,16 +63,13 @@ UI checks happen in the user's test server only (never in their DMs).
   keeps its theme in the profile editor, the bio's hidden colours draw as a theme on a
   profile without Nitro, and the surface note drops "not yet seen on the wire".
 
-- [S] **Message rewrites of the Vencord parity plugins.** Unindent, Normalize Message
-  Links, Silent Messages, Text Replace and Send Timestamps rewrite sends (and all but Silent Messages edits),
-  tested on request bodies only. In the test channel, with each plugin on,
-  send a message it should change: an indented code block for Unindent, a
-  `canary.discord.com/channels/…` link for Normalize Message Links, any message for Silent
-  Messages (it shows the silent bell and pings nobody), a plain and a `/…/gi` rule added with
-  `/text-replace-add` for Text Replace, which also survive a relaunch, and `<2:30pm>` for Send Timestamps (it shows
-  that time today in the user's zone). **Done when** each
-  message arrives rewritten as its row in `.claude/rules/builtin-plugins.md` says, and editing
-  it afterwards starts from the rewritten text.
+- [S] **Text Replace in the real client.** Unindent, Normalize Message Links, Silent Messages
+  and Send Timestamps were seen rewriting sends in the test server (December 2026): the code
+  block arrived dedented, the Canary link as `discord.com`, the silent bell showed, `<2:30pm>`
+  became a timestamp, and **View Raw** and the edit box showed the rewritten text. Text Replace's
+  rules come from `/text-replace-add`, whose picker entry needs the plugin on at launch (Phoenix
+  reads the command index once). **Done when** a plain and a `/…/gi` rule added with
+  `/text-replace-add` rewrite a sent message, and survive a relaunch.
 
 - [M] **Message Link Embeds, DeArrow and background fetches in the real client.** Background fetches
   (`Effect::Fetch`, `.claude/rules/app.md`) are tested end to end against the fake upstream

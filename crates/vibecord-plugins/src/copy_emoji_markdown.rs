@@ -16,6 +16,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds Emoji Markdown to the Apps menu: the markdown and image link of every custom emoji in a message and its reactions.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: EMOJI_MARKDOWN,
         description: "Lists the message's custom emojis as markdown.",

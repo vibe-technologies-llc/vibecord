@@ -9,6 +9,7 @@ static META: PluginMeta = PluginMeta {
     description: "Keeps the client from uploading a thumbnail of your screen share, so others see no preview of it until they watch.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

@@ -21,6 +21,7 @@ static META: PluginMeta = PluginMeta {
     description: "Only the first unread message of a DM notifies you; the rest arrive silently until you read it.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[

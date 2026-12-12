@@ -12,6 +12,7 @@ static META: PluginMeta = PluginMeta {
     description: "Removes the indentation every line of a code block shares from the messages you send, so code pasted from deep inside a file starts at the margin.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[],

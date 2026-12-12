@@ -13,6 +13,7 @@ static META: PluginMeta = PluginMeta {
     description: "Adds User Link to the Apps menu: the message author's profile link, ready to copy.",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[MessageCommand {
         name: USER_LINK,
         description: "Shows the author's profile link to copy.",

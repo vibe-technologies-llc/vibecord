@@ -16,6 +16,7 @@ static META: PluginMeta = PluginMeta {
                   the voice panel. Works through the in-client layer (the call-timer hook).",
     authors: &["vibecord"],
     enabled_by_default: false,
+    required: false,
     message_commands: &[],
     chat_commands: &[],
     settings: &[SettingSpec {

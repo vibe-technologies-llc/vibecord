@@ -53,6 +53,16 @@ byte for byte, and plugins' request hooks do not see interactions.
 | **Edit values** button | `INTERACTION_CREATE`, `INTERACTION_MODAL_CREATE` |
 | Modal submit (type 5) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_UPDATE` of the panel named in the modal's `custom_id` |
 
+Every injected message carries the interaction's `nonce`. Phoenix draws a local "<app> is
+thinking..." placeholder for a pending command and retires it only when a `MESSAGE_CREATE`
+with that nonce arrives; without it (seen live, December 2026) the placeholder stayed beside
+the answer until a relaunch. Phoenix also fetches `GET /applications/public` for the app's
+name and icon then, which goes to Discord and is answered there.
+
+The `/vibecord` panel has no **Turn off** button for a required plugin and its status reads
+"always on"; the in-client page starts its description with "Always on.", and a click on its
+switch is refused, so the switch stays on at the next redraw.
+
 A message command needs the target message, which the client does not send (only `target_id`).
 The exchange fetches `GET <api>/channels/<channel>/messages?around=<id>&limit=3` with the
 client's own headers (after the header hooks) and passes the match, or `None` for a deleted
