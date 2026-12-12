@@ -15,6 +15,7 @@ paths:
   lowercase `origin` with `403`, while Phoenix sends `Origin`; lowercasing headers, as hyper does
   by default, kept the real client off the gateway. `header_case_is_preserved_both_ways` covers it.
 - `VIBECORD_LOG=vibecord_proxy=debug` logs every request (method, host, path, content type),
+  every request a plugin answered without Discord (`answered by a plugin`, with its status),
   every upgrade with its gateway plan, and an upgrade upstream refused with its status.
 - Each client connection owns one upstream TLS connection (webpki roots). HTTP/1.1 is sequential,
   so its `Mutex<Option<SendRequest>>` is never contended; a closed upstream is reconnected before

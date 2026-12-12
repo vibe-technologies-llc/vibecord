@@ -52,14 +52,15 @@ UI checks happen in the user's test server only (never in their DMs).
   surface note drops "not yet seen on the wire"; if Phoenix sent multipart instead, the multipart
   parsing goes back into `BUGS.md`.
 
-- [S] **Hide Quests in the real client.** Hide Quests answers the quest routes Phoenix's binary
-  names (`.claude/rules/surface.md`) without Discord, and the `live-check` skill's curl run gets
-  the empty `/quests/@me` back through the real launch path. Phoenix's quest requests have been
-  seen with the plugin off (`surface.md`), never answered by it. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, launch and open the
-  places quests show (account panel, member list, the Quests home). **Done when** no quest or
-  orb promo shows, the log lists no `/quests` request forwarded upstream, the client raises no
-  error over the empty answers, and any quest route or event the log shows that `surface.md`
-  lacks is added there and to the plugin.
+- [S] **Hide Quests in the member list and the Quests home.** At startup Hide Quests answers
+  `GET /quests/@me` and `GET /quests/get-decisions` itself, the client takes the empty answers
+  without a warning, and the account panel shows no promo (`.claude/rules/surface.md`). Not
+  seen: a server's member list, where quest promos also show, and the Quests home, which needs a
+  click in the DM sidebar's column. With `VIBECORD_LOG=info,vibecord_proxy=debug` and the user's
+  OK for those two views, open them. **Done when** neither shows a quest or orb promo, the log
+  has `answered by a plugin` for every `/quests` request and no `/quests` request without one,
+  and any quest route or event the log shows that `surface.md` lacks is added there and to the
+  plugin.
 
 - [S] **Profile themes in the real client.** No Profile Themes and Fake Profile Themes rewrite
   `GET users/<id>/profile`, whose route and fields come from the binary's strings

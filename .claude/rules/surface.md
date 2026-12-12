@@ -75,7 +75,9 @@ name constraints.
   /quests/get-decisions` at startup (a `GET`, not the `POST` the strings suggested, so Hide Quests
   answers both methods), `GET /quests/decision`, and `GET /quests/@me` with
   `users/@me/achievements/unread-state` and `users/@me/virtual-currency/balance` when the Quests
-  home opens.
+  home opens. With Hide Quests on (2.0.101321, December 2026), the startup `GET /quests/@me` and
+  `GET /quests/get-decisions` were answered locally (`200`), nothing for `/quests` reached
+  Discord, the client logged no warning after them, and the account panel showed no promo.
 - Profiles come from `GET users/{id}/profile` (`with_mutual_guilds`, `with_mutual_friends`), whose
   `user_profile` and `guild_member_profile` carry `theme_colors` and `profile_effect` (read from
   the binary's profile customisation strings, not yet seen on the wire). No Profile Themes

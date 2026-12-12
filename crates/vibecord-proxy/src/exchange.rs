@@ -227,7 +227,17 @@ impl Connection {
                 .await?
             {
                 Hooked::Forward(body) => body,
-                Hooked::Respond(response) => return Ok(response),
+                Hooked::Respond(response) => {
+                    debug!(
+                        method = %head.method,
+                        host = %head.host,
+                        path = %head.path,
+                        status = %response.status(),
+                        "answered by a plugin"
+                    );
+
+                    return Ok(response);
+                }
             }
         } else {
             body.boxed()
