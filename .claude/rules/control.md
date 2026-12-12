@@ -23,7 +23,7 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
 - `plugins { plugins }` answers `list`: every plugin in `builtin()` order as a `PluginView` (id,
   name, description, `enabled`, `faulted`, and each setting's key, description, `kind` and current
   JSON `value`). `kind` mirrors `SettingKind`: `bool`, `integer { min, max, default }`,
-  `text`, `choice { options }`, so a page can draw a switch, a number row with a reset, a text
+  `text { default }` (a missing `default` reads as empty), `choice { options }`, so a page can draw a switch, a number row with a reset, a text
   field or a select.
 - `changed { plugin, saved }` answers a change with the plugin's new state. `saved` is
   `to_config`, or `session_only { detail }` when the store refused: the change holds for the

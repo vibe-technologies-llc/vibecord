@@ -23,9 +23,10 @@ use super::{
     flex_style::{self, CellSetters},
     page_model::{
         self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, NumberRow, PageLink, Role,
-        SETTINGS_ARGUMENT,
+        SETTINGS_ARGUMENT, TextRow,
     },
     plugin_switches,
+    text_field::{self, Handle, TextFieldKit},
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -121,6 +122,7 @@ pub struct ViewKit {
     pub search: Option<SearchFilter>,
     pub flex: Option<CellSetters>,
     pub into_element: Option<usize>,
+    pub text_field: Option<TextFieldKit>,
 }
 
 fn calls(steps: &[Step]) -> impl Iterator<Item = Option<usize>> + '_ {
@@ -455,6 +457,7 @@ pub fn resolve(image: &MainImage, arms: &[usize], translate: usize) -> Option<Vi
         search: resolve_search(image),
         flex: flex_style::resolve(image, picks.column[1]),
         into_element: resolve_into_element(image, picks.keyed),
+        text_field: text_field::resolve(image),
     })
 }
 
@@ -719,7 +722,7 @@ impl RowSpec {
             name_key: message_key(&plugin.id, "NAME"),
             name: plugin.name.clone(),
             description_key: message_key(&plugin.id, "OPEN_DESCRIPTION"),
-            description: page_model::open_description(plugin, links_ready()),
+            description: page_model::open_description(plugin, links_ready(), text_fields_ready()),
             links: vec![(BACK_ARGUMENT, PageLink::Plugins.url())],
         }
     }
@@ -800,6 +803,36 @@ impl RowSpec {
                 .collect(),
         }
     }
+}
+
+impl RowSpec {
+    fn text(plugin: &PluginView, setting: &SettingView, row: TextRow) -> Self {
+        let value = setting.value.as_str().unwrap_or_default();
+        let part = format!(
+            "{}_{:016X}",
+            setting_part(&setting.key),
+            message_hash(value)
+        );
+
+        Self {
+            cache_key: format!("{}/{}", plugin.id, setting.key),
+            switch_id: format!("vibecord-switch-{}-{}", plugin.id, setting.key),
+            row_id: format!("vibecord-setting-{}-{}", plugin.id, setting.key),
+            name_key: message_key(&plugin.id, &format!("{part}_NAME")),
+            name: row.label,
+            description_key: message_key(&plugin.id, &format!("{part}_DESCRIPTION")),
+            description: row.description,
+            links: Vec::new(),
+        }
+    }
+}
+
+fn text_fields_ready() -> bool {
+    KIT.get().is_some_and(|kit| kit.text_field.is_some())
+}
+
+fn save_text(plugin: &str, key: &str, text: String) {
+    send_value(plugin, key, Value::String(text));
 }
 
 fn setting_part(key: &str) -> String {
@@ -1318,6 +1351,8 @@ type RichTranslate = extern "C-unwind" fn(
     *const MessageArgument,
     usize,
 ) -> *mut u8;
+type FieldBuilder = extern "C-unwind" fn(*mut u8, *const Handle) -> *mut u8;
+type FieldId = extern "C-unwind" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 type Combine = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 type Keyed = extern "C-unwind" fn(*mut u8, *const u8, usize, *mut u8, *mut c_void) -> *mut u8;
 
@@ -1339,6 +1374,7 @@ fn function<T: Copy>(address: usize) -> T {
 struct Page {
     kit: ViewKit,
     app: *mut c_void,
+    window: *mut c_void,
     column: Box<Scratch>,
     next: Box<Scratch>,
     switch: Box<Scratch>,
@@ -1350,10 +1386,11 @@ struct Page {
 }
 
 impl Page {
-    fn new(kit: ViewKit, app: *mut c_void) -> Self {
+    fn new(kit: ViewKit, app: *mut c_void, window: *mut c_void) -> Self {
         Self {
             kit,
             app,
+            window,
             column: Scratch::new(),
             next: Scratch::new(),
             switch: Scratch::new(),
@@ -1580,8 +1617,64 @@ impl Page {
 
                 self.add_row(checked, text, &VALUE_VTABLE);
             }
-            SettingKindView::Text => {}
+            SettingKindView::Text { .. } => self.add_text(plugin, setting),
         }
+    }
+
+    fn add_text(&mut self, plugin: &PluginView, setting: &SettingView) {
+        let Some(fields) = self.kit.text_field else {
+            return;
+        };
+        let Some(row) = page_model::text_row(setting) else {
+            return;
+        };
+
+        let handle = text_field::field(&fields, &plugin.id, &setting.key, self.app, self.window);
+
+        if let Some(typed) = text_field::read(&fields.reader, self.app, &handle) {
+            text_field::observe(&plugin.id, &setting.key, typed, save_text);
+        }
+
+        let checked = row.changed;
+        let default = Value::String(row.default.clone());
+
+        let spec = RowSpec::text(plugin, setting, row);
+        let text = value_row(spec, plugin, &setting.key, default, false);
+
+        self.add_row(checked, text, &VALUE_VTABLE);
+
+        let id = static_id(format!("vibecord-text-{}-{}", plugin.id, setting.key));
+
+        self.add_field(fields, id, &handle);
+    }
+
+    fn add_field(&mut self, fields: TextFieldKit, id: &'static str, handle: &Handle) {
+        let mut builder = Scratch::new();
+        let mut named = Scratch::new();
+        let mut holder = Scratch::new();
+
+        function::<FieldBuilder>(fields.builder)(builder.at(), handle);
+        function::<FieldId>(fields.field.with_id)(named.at(), builder.at(), id.as_ptr(), id.len());
+
+        unsafe { named.at().add(fields.field.flag_at).write(1) };
+
+        let mut div = self.empty_div();
+
+        if let Some(flex) = self.kit.flex {
+            let mut padded = Scratch::new();
+
+            function::<Restyle>(flex.gutter)(padded.at(), div.at());
+            div = padded;
+        }
+
+        function::<Combine>(fields.field.child)(holder.at(), div.at(), named.at());
+        function::<Restyle>(fields.field.element)(self.keyed.at(), holder.at());
+        function::<Combine>(self.kit.picks.child)(
+            self.next.at(),
+            self.column.at(),
+            self.keyed.at(),
+        );
+        std::mem::swap(&mut self.column, &mut self.next);
     }
 
     fn finish(mut self, out: *mut u8) {
@@ -1727,7 +1820,7 @@ fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *
     let query = QUERY.lock().clone();
     let open = OPEN.lock().clone();
 
-    let mut page = Page::new(kit, app);
+    let mut page = Page::new(kit, app, window);
 
     page.open_column();
 

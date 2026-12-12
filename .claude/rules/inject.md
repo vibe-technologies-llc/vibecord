@@ -47,13 +47,16 @@ sets both only when `[inject]` is enabled and a client binary was found.
 
 Code bytes shift between builds; translation keys do not. `MainImage::find_data` finds a byte
 string in the executable's read-only segments, `lea_references` finds every
-`lea r64, [rip+disp32]` in its code that points at a set of addresses, `code_before` returns the
+`lea r64, [rip+disp32]` in its code that points at a set of addresses, `find_all` every match of a
+byte pattern, `code_before` returns the
 code leading up to a site so a known prologue can be found backwards, and `readable` reads data
 or GOT slots. A hook that can reach its target from a stable string (a translation key such as
 `DESKTOP_PHOENIX_DEV`) does that first, and keeps byte patterns for code with no anchor. A short,
 generic prologue is never enough on its own: the settings title prologue matches 79 functions.
-`vibecord-inject` is built at `opt-level = 3` even in dev, because these scans run over the
-whole 220 MB `.text` before Phoenix's `main`.
+`vibecord-inject`, `iced-x86` and `memchr` are built at `opt-level = 3` even in dev, because these
+scans run over the whole 220 MB `.text` and 170 MB of read-only data before Phoenix's `main`. With
+`memchr` left at the dev default, one `find_data` took 0.7 s and the engine 35 s before `main`; with
+it at 3 a `find_data` takes 5 ms and the whole engine about 3.6 s.
 
 ## The settings sidebar entry (`hooks/settings_page.rs`)
 
@@ -185,9 +188,9 @@ assumed.
      A plugin with settings ends its description with a **Settings** link; a faulted one starts
      with "Stopped after a fault this session."
 - Clicking **Settings** opens that plugin's own view: a `<Name> settings` heading, its switch
-  row (whose description names the `text` settings still changed with `/vibecord` and links
-  **Back to all plugins**), then its settings in declared order, shown whether or not the plugin
-  is on. A `bool` is a switch row. A `choice` is one switch row per option (`<Setting>: <option>`,
+  row (whose description links **Back to all plugins**, and names the `text` settings still
+  changed with `/vibecord` when the text field below did not resolve), then its settings in
+  declared order, shown whether or not the plugin is on. A `bool` is a switch row. A `choice` is one switch row per option (`<Setting>: <option>`,
   on for the chosen one); turning one on sends it with `SetValue`, and turning the chosen one off
   sends nothing, so the redraw leaves it on (`ValueTarget { send_when: true }`). An `integer` is a
   row labelled `<Setting>: <value>` whose description gives the range and page links
@@ -200,6 +203,48 @@ assumed.
   carry the value; with the same key its links stayed those of the first value drawn. Seen live
   on Message Logger's view: steps, the default link and the option switches land in
   `config.toml` and redraw at once.
+- A `text` setting is a row labelled `<Setting>: “<value>”` (`empty`, or the first 48
+  characters and `…`), switched on while the value differs from the default (turning it off
+  sends the default, as for integers, and the description names it), then a text field of
+  Phoenix's own under it (`hooks/text_field.rs`). Its keys carry a hash of the value, for the
+  reason number rows carry theirs. Seen live on Message Logger's view: typing lands in
+  `config.toml` a second after the last key, the row redraws with the new value on the next
+  redraw (a pointer move), the switch restores the default, and the value shows after a
+  relaunch.
+- **The text field** is a `RichTextState` entity (`mana-gpui`'s `rich_text`), kept one per
+  (plugin, setting) for the process (a new one if the page draws into another window) and never
+  dropped; the page reads its text on every draw, which a keystroke triggers because the field's
+  element reads the entity during the `UserSettings` render. A changed text is queued, and a
+  `vibecord-text-saver` thread sends `SetValue` once it has been unchanged for a second (one send
+  per setting, the latest text). Saving does not redraw (`Window::refresh` is main-thread only),
+  and the field keeps what was typed, since no setter for its text was found. Everything comes
+  from code found by anchors (2.0.101321 addresses in brackets):
+  - **Field element**, from the sidebar's search box, the `lea` of `user-settings-search` with a
+    `call [slot]` ending right before it: that call is the builder `(out, &handle)`
+    (`0x12a4d500`, the search-bar component, hence the magnifier), the first slot call after the
+    `lea` is `with_id(out, &builder, id, len)`, the first `mov byte [reg+D], 1` after it is a
+    flag the sidebar sets (`0xE4`), the first slot call after that loading `rsi` and `rdx` is
+    `Div::child(out, div, &builder)` and the next is the conversion to an element. The sidebar's
+    change handler (`0xaafc287`) is skipped. The div gets `p_3` when the flex setters resolved.
+  - **Reading**, from the code before a `lea` of `text-input` (the text-input renderer
+    `0x12e281d0`; decoding is retried from 16 starting bytes until it syncs): `lea rdi,
+    [app+0x28]` and the entity lookup `(entities, id_low, id_high) -> (data, vtable)`, the
+    `type_id` call through the vtable (`+0x18`, written through an out pointer) and the two
+    `mov r64, imm64` it is compared with (`RichTextState`'s `TypeId`), then `text(out, state)`
+    giving a `SharedString` and `as_str`; the release is the `cmp byte [..], 0x19` (an `Arc`
+    tag) and the slot call after the `lock dec` (`drop_slow`).
+  - **Creation**, the functions matching `CREATOR_PATTERN` (a whole `cx.new(|cx|
+    RichTextState::new(window, cx))` taking `(out, &mut App, &mut Window)`; about 150 functions match
+    in 2.0.101321) whose first `movups xmm, [rip+X]` loads that `TypeId`, grouped by their
+    callees until `ret`; the largest group wins (the plain creators; the others set things
+    after) and its lowest address is used (`0xabc58d3`, the search box's own).
+  - **Placeholder**, `with_placeholder(out, state, &message)` (`0x11efb9db`), the call that most
+    often follows `RichTextState::new` (the slot call after the `mov [rdx], rbx` storing the
+    context) within 1 MiB of the creator, other than the plain creator's own follower. It
+    edits the state in place and then copies it to `out`, so vibecord calls it on the live
+    state once after creating it, with a 4 KiB copy it never drops, and a message `{key, len,
+    default, len, hash}` (`VIBECORD_TEXT_SETTING_PLACEHOLDER`, "Type a new value"). Without it
+    the field says "Search".
 - **Grid rows.** A grid row is a `div` with only the first column style, which is
   `display: flex` and leaves the default row direction. Each cell is a plugin's row element
   styled `overflow_hidden` (so its automatic minimum width is zero, since GPUI text reports its

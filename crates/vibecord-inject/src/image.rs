@@ -277,6 +277,18 @@ impl MainImage {
         unsafe { std::slice::from_raw_parts(range.start as *const u8, range.len()) }
     }
 
+    pub fn find_all(&self, pattern: &Pattern) -> Vec<usize> {
+        self.executable
+            .iter()
+            .flat_map(|range| {
+                pattern
+                    .find_all(Self::region(range))
+                    .into_iter()
+                    .map(move |offset| range.start + offset)
+            })
+            .collect()
+    }
+
     pub fn locate(&self, pattern: &Pattern) -> Located {
         let mut unique: Option<usize> = None;
 

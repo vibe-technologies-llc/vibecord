@@ -88,3 +88,6 @@ opt-level = 3
 
 [profile.dev.package.iced-x86]
 opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3

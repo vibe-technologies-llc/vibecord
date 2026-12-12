@@ -209,7 +209,13 @@ mod tests {
         always_trust.settings = vec![
             setting("domain", SettingKindView::Bool, json!(true)),
             setting("file", SettingKindView::Bool, json!(false)),
-            setting("note", SettingKindView::Text, json!("true")),
+            setting(
+                "note",
+                SettingKindView::Text {
+                    default: String::new(),
+                },
+                json!("true"),
+            ),
         ];
 
         let running = summarise(&always_trust);

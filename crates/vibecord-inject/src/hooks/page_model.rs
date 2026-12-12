@@ -17,6 +17,10 @@ const CONFIG_PATH: &str = "open/config";
 const DATA_PATH: &str = "open/data";
 const SET_PATH: &str = "set/";
 const MINUS: char = '\u{2212}';
+const EMPTY_TEXT: &str = "empty";
+const TEXT_SHOWN_CHARACTERS: usize = 48;
+const TEXT_FIELD_NOTE: &str =
+    "Type a new value in the field below; it is saved a second after you stop typing.";
 const FAULTED_NOTE: &str = "Stopped after a fault this session.";
 const INJECT_DESCRIPTION: &str = "Draws this page and vibecord's other hooks inside Discord. A change applies at the next launch; once it is off, this page stays away until enabled is set back to true under [inject] in config.toml.";
 
@@ -170,11 +174,11 @@ pub fn card_description(plugin: &PluginView, linked: bool) -> String {
     }
 }
 
-pub fn elsewhere(plugin: &PluginView) -> Vec<String> {
+pub fn elsewhere(plugin: &PluginView, text_fields: bool) -> Vec<String> {
     plugin
         .settings
         .iter()
-        .filter(|setting| setting.kind == SettingKindView::Text)
+        .filter(|setting| !text_fields && matches!(setting.kind, SettingKindView::Text { .. }))
         .map(|setting| setting_label(&setting.key))
         .collect()
 }
@@ -187,10 +191,10 @@ fn listed_names(names: &[String]) -> String {
     }
 }
 
-pub fn open_description(plugin: &PluginView, linked: bool) -> String {
+pub fn open_description(plugin: &PluginView, linked: bool, text_fields: bool) -> String {
     let mut parts = vec![described(plugin)];
 
-    let elsewhere = elsewhere(plugin);
+    let elsewhere = elsewhere(plugin, text_fields);
 
     if !elsewhere.is_empty() {
         let verb = if elsewhere.len() == 1 { "is" } else { "are" };
@@ -285,6 +289,54 @@ pub fn number_row(setting: &SettingView, linked: bool) -> Option<NumberRow> {
         label: format!("{}: {value}", setting_label(&setting.key)),
         description,
         links,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextRow {
+    pub label: String,
+    pub description: String,
+    pub changed: bool,
+    pub default: String,
+}
+
+fn shown_text(text: &str) -> String {
+    if text.is_empty() {
+        return EMPTY_TEXT.to_owned();
+    }
+
+    let mut characters = text.chars();
+
+    let shown: String = characters.by_ref().take(TEXT_SHOWN_CHARACTERS).collect();
+
+    if characters.next().is_some() {
+        format!("“{shown}…”")
+    } else {
+        format!("“{shown}”")
+    }
+}
+
+pub fn text_row(setting: &SettingView) -> Option<TextRow> {
+    let SettingKindView::Text { default } = &setting.kind else {
+        return None;
+    };
+    let value = setting.value.as_str()?;
+
+    let changed = value != default;
+    let mut description = format!("{} {TEXT_FIELD_NOTE}", rich_escape(&setting.description));
+
+    if changed {
+        description = format!(
+            "{description} Turn this off for the default, {}.",
+            rich_escape(&shown_text(default))
+        );
+    }
+
+    Some(TextRow {
+        label: format!("{}: {}", setting_label(&setting.key), shown_text(value)),
+        description,
+        changed,
+        default: default.clone(),
     })
 }
 
@@ -433,16 +485,59 @@ mod tests {
                 },
             ),
             ("deleted_style", SettingKindView::Choice { options: vec![] }),
-            ("deleted_marker", SettingKindView::Text),
+            (
+                "deleted_marker",
+                SettingKindView::Text {
+                    default: String::new(),
+                },
+            ),
         ]);
 
         assert_eq!(
-            open_description(&one, true),
+            open_description(&one, true, false),
             "Keeps (deleted) messages. [Back to all plugins]({backUrl})"
         );
         assert_eq!(
-            open_description(&three, false),
+            open_description(&three, false, false),
             "Keeps (deleted) messages. Deleted marker is changed with /vibecord."
+        );
+        assert_eq!(
+            open_description(&three, false, true),
+            "Keeps (deleted) messages."
+        );
+    }
+
+    #[test]
+    fn a_text_row_shows_the_value_and_offers_the_default() {
+        let setting = |value: &str| SettingView {
+            key: "deleted_marker".into(),
+            description: "Marks {deleted} lines.".into(),
+            kind: SettingKindView::Text {
+                default: "(deleted)".into(),
+            },
+            value: Value::String(value.into()),
+        };
+
+        let default = text_row(&setting("(deleted)")).unwrap();
+        let changed = text_row(&setting("")).unwrap();
+        let long = text_row(&setting(&"x".repeat(60))).unwrap();
+
+        assert_eq!(default.label, "Deleted marker: “(deleted)”");
+        assert!(!default.changed);
+        assert_eq!(
+            default.description,
+            format!("Marks (deleted) lines. {TEXT_FIELD_NOTE}")
+        );
+        assert_eq!(changed.label, "Deleted marker: empty");
+        assert!(changed.changed);
+        assert!(
+            changed
+                .description
+                .ends_with("Turn this off for the default, “(deleted)”.")
+        );
+        assert_eq!(
+            long.label,
+            format!("Deleted marker: “{}…”", "x".repeat(TEXT_SHOWN_CHARACTERS))
         );
     }
 

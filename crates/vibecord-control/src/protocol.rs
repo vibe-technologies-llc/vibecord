@@ -104,9 +104,18 @@ pub struct SettingView {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SettingKindView {
     Bool,
-    Integer { min: i64, max: i64, default: i64 },
-    Text,
-    Choice { options: Vec<String> },
+    Integer {
+        min: i64,
+        max: i64,
+        default: i64,
+    },
+    Text {
+        #[serde(default)]
+        default: String,
+    },
+    Choice {
+        options: Vec<String>,
+    },
 }
 
 pub fn setting_label(key: &str) -> String {
@@ -159,6 +168,23 @@ mod tests {
                 .unwrap(),
             Request::OpenLink {
                 url: "https://a.example/".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_text_kind_carries_its_default_and_reads_without_one() {
+        let kind = SettingKindView::Text {
+            default: "en".to_owned(),
+        };
+
+        let encoded = serde_json::to_value(&kind).unwrap();
+
+        assert_eq!(encoded, json!({ "type": "text", "default": "en" }));
+        assert_eq!(
+            serde_json::from_value::<SettingKindView>(json!({ "type": "text" })).unwrap(),
+            SettingKindView::Text {
+                default: String::new()
             }
         );
     }

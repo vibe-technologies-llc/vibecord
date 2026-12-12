@@ -332,7 +332,9 @@ fn kind_view(kind: &SettingKind) -> SettingKindView {
         SettingKind::Integer { default, min, max } => {
             SettingKindView::Integer { min, max, default }
         }
-        SettingKind::Text { .. } => SettingKindView::Text,
+        SettingKind::Text { default } => SettingKindView::Text {
+            default: default.to_owned(),
+        },
         SettingKind::Choice { options, .. } => SettingKindView::Choice {
             options: options.iter().map(|option| (*option).to_owned()).collect(),
         },
