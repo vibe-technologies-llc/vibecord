@@ -374,8 +374,9 @@ that tail (`mov rdi, r14; call [slot]; mov rax, [r14+0x10]; mov [rbx+0x18], rax;
 a function of `index` and a seed taken once per launch: `(index + seed) % (quotes + Discord's
 lines)`, a quote below the quote count and Phoenix's own line above it. A quote is translated
 under `VIBECORD_LOADING_QUOTE_<hash>` with the quote as its default and written the way the tail
-writes. Phoenix draws this screen only while the gateway is still connecting, so a quick start
-never calls it.
+writes. Phoenix draws this screen only before it has a UI to show: with its local cache it
+starts on the cached UI, and a gateway held back 25 seconds at the proxy still never called the
+line.
 
 ## Middle-click paste (`hooks/primary_paste.rs`)
 

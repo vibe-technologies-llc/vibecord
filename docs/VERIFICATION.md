@@ -364,11 +364,14 @@ UI checks happen in the user's test server only (never in their DMs).
   2.0.101321) decides on its own and record it in `inject.md`.
 
 - [S] **Loading Quotes on the real connecting screen.** The `loading-quotes` hook installs on
-  2.0.101321 at the loading line (`0x10c2f8e6`), but in the live launch Phoenix connected
-  without drawing the connecting screen, so the detour never ran. Start Phoenix with the plugin
-  on while the network is down (or the gateway is slow), so the screen stays up, and look at its
-  line; then with `custom_quotes` set and `preset_quotes` off. **Done when** the screen shows a
-  vibecord or custom quote that stays put rather than flickering, with no crash.
+  2.0.101321 at the loading line (`0x10c2f8e6`), but Phoenix has not drawn its connecting screen
+  in a live launch: it starts on the UI of its local cache, and a gateway held back 25 seconds at
+  the proxy (gateway state `Connecting` throughout) still drew no loading line (no call of the
+  detour, checked with log markers). The screen needs a start without that cache, such as a
+  fresh sign-in or a new profile (`~/.config/discord/phoenix`), which is the user's to allow.
+  Then look at its line, and again with `custom_quotes` set and `preset_quotes` off. **Done
+  when** the screen shows a vibecord or custom quote that stays put rather than flickering, with
+  no crash.
 
 - [S] **Replace Google Search on the real menu.** The link shape and the `open-link` path are
   read from the binary and tested on strings, but **Search with Google** has not been clicked
