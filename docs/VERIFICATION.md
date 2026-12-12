@@ -25,6 +25,20 @@ UI checks happen in the user's test server only (never in their DMs).
   switches to the light theme once and the keyboard matches the attach button's colour while
   off and the theme's red while on.
 
+- [S] **The back arrow beside a plugin's settings heading.** Seen live on its own line above the
+  heading (it drew and did not crash); now laid out in one row with the heading, the
+  description's **Back to all plugins** link dropped. Open a plugin's **Settings** on the vibecord
+  page. **Done when** the arrow sits left of `<Name> settings`, centred on it with a small gap, a
+  click returns to the plugin grid at once, and the description no longer ends in the link; if
+  the arrow sits high or low, size the button to the heading's line height.
+
+- [S] **The Plugins page's search bar.** Built on the text field that Message Logger's text
+  settings use live; every hook still installs on 2.0.101321, but the bar has not been seen.
+  Open the vibecord section's Plugins page and type `message` into the bar. **Done when** the bar
+  shows "Search plugins" while empty, the heading turns into `N plugins match “message”` and the
+  rows narrow keystroke by keystroke without the bar losing focus, and clearing it brings the
+  grid back.
+
 ## Network layer
 
 - [S] **Questify on the real Quests page.** Built and tested on quest objects shaped after

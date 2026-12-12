@@ -38,8 +38,10 @@ const FOLLOWER_DECODE: usize = 0x60;
 const FOLLOWER_WITHIN: usize = 16;
 const CONTEXT_STORE_WITHIN: usize = 3;
 const STATE_COPY_BYTES: usize = 0x1000;
-const PLACEHOLDER_KEY: &str = "VIBECORD_TEXT_SETTING_PLACEHOLDER";
-const PLACEHOLDER_TEXT: &str = "Type a new value";
+pub const SETTING_PLACEHOLDER: Placeholder = Placeholder {
+    key: "VIBECORD_TEXT_SETTING_PLACEHOLDER",
+    text: "Type a new value",
+};
 const READER_REACH: usize = 0x300;
 const READER_SYNC_TRIES: usize = 16;
 const CREATOR_DECODE: usize = 0x400;
@@ -57,6 +59,12 @@ struct Field {
     handle: Handle,
     window: usize,
     seen: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placeholder {
+    pub key: &'static str,
+    pub text: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -739,7 +747,12 @@ fn state(reader: &Reader, app: *mut c_void, handle: &Handle) -> Option<usize> {
     (found == reader.type_id).then_some(state)
 }
 
-fn set_placeholder(kit: &TextFieldKit, app: *mut c_void, handle: &Handle) {
+fn set_placeholder(
+    kit: &TextFieldKit,
+    app: *mut c_void,
+    handle: &Handle,
+    placeholder: Placeholder,
+) {
     let Some(with_placeholder) = kit.with_placeholder else {
         return;
     };
@@ -748,11 +761,11 @@ fn set_placeholder(kit: &TextFieldKit, app: *mut c_void, handle: &Handle) {
     };
 
     let message = Message {
-        key: PLACEHOLDER_KEY.as_ptr(),
-        key_len: PLACEHOLDER_KEY.len(),
-        default: PLACEHOLDER_TEXT.as_ptr(),
-        default_len: PLACEHOLDER_TEXT.len(),
-        hash: message_hash(PLACEHOLDER_KEY),
+        key: placeholder.key.as_ptr(),
+        key_len: placeholder.key.len(),
+        default: placeholder.text.as_ptr(),
+        default_len: placeholder.text.len(),
+        hash: message_hash(placeholder.key),
     };
     let mut moved_copy = Box::new(StateCopy([0; STATE_COPY_BYTES]));
 
@@ -797,6 +810,7 @@ pub fn field(
     kit: &TextFieldKit,
     plugin: &str,
     key: &str,
+    placeholder: Placeholder,
     app: *mut c_void,
     window: *mut c_void,
 ) -> Handle {
@@ -813,7 +827,7 @@ pub fn field(
 
     let handle = create(kit, app, window);
 
-    set_placeholder(kit, app, &handle);
+    set_placeholder(kit, app, &handle, placeholder);
 
     fields.insert(
         name,

@@ -25,8 +25,8 @@ use super::{
         self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, NumberRow, PageLink, Role,
         SETTINGS_ARGUMENT, TextRow,
     },
-    plugin_switches,
-    text_field::{self, FieldKind, Handle, TextFieldKit},
+    plugin_switches, silent_typing_button,
+    text_field::{self, FieldKind, Handle, Placeholder, TextFieldKit},
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -45,6 +45,10 @@ const QUERY_MAX_LEN: usize = 256;
 const SECTION_SPACER: &str = " ";
 const PLUGINS_HEADING: &str = "Plugins";
 const GRID_COLUMNS: usize = 2;
+const GRID_CELL_PADDING: [[f32; 4]; GRID_COLUMNS] =
+    [[0.75, 0.75, 0.75, 0.0], [0.75, 0.0, 0.75, 0.75]];
+const TEXT_FIELD_PADDING: [f32; 4] = [0.75, 0.0, 0.75, 0.0];
+const SEARCH_FIELD_PADDING: [f32; 4] = [0.75, 0.0, 0.25, 0.0];
 const LISTING_THREAD: &str = "vibecord-listing";
 const INJECT_CACHE_KEY: &str = "vibecord/inject";
 const OPENER: &str = "xdg-open";
@@ -71,6 +75,15 @@ const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 const PLUGINS_FRESH_FOR: Duration = Duration::from_secs(2);
 const SHARED_FOREVER: usize = 1 << 40;
 const SCRATCH_BYTES: usize = 0x1000;
+const BACK_ROW_ID: &str = "vibecord-back-row";
+const BACK_GAP_REMS: f32 = 0.5;
+const SEARCH_FIELD_OWNER: &str = "";
+const SEARCH_FIELD_KEY: &str = "plugin-search";
+const SEARCH_FIELD_ID: &str = "vibecord-plugin-search";
+const SEARCH_PLACEHOLDER: Placeholder = Placeholder {
+    key: "VIBECORD_PLUGIN_SEARCH_PLACEHOLDER",
+    text: "Search plugins",
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -722,7 +735,11 @@ impl RowSpec {
             name_key: message_key(&plugin.id, "NAME"),
             name: plugin.name.clone(),
             description_key: message_key(&plugin.id, "OPEN_DESCRIPTION"),
-            description: page_model::open_description(plugin, links_ready(), text_fields_ready()),
+            description: page_model::open_description(
+                plugin,
+                links_ready() && !back_row_available(),
+                text_fields_ready(),
+            ),
             links: vec![(BACK_ARGUMENT, PageLink::Plugins.url())],
         }
     }
@@ -921,6 +938,16 @@ pub fn refresh_window(window: *mut c_void) {
     if refresh != 0 && !window.is_null() {
         function::<Refresh>(refresh)(window);
     }
+}
+
+fn back_row_available() -> bool {
+    KIT.get().is_some_and(|kit| kit.flex.is_some()) && silent_typing_button::back_button_available()
+}
+
+pub fn close_plugin(window: *mut c_void) {
+    *OPEN.lock() = None;
+
+    refresh_window(window);
 }
 
 pub fn redraw() {
@@ -1543,7 +1570,7 @@ impl Page {
 
         function::<Restyle>(picks.column[0])(row.at(), spare.at());
 
-        for index in 0..GRID_COLUMNS {
+        for (index, padding) in GRID_CELL_PADDING.into_iter().enumerate() {
             let mut element = match cells.get(index) {
                 Some(cell) => self.make_row(cell.checked, cell.text, &TOGGLE_VTABLE),
                 None => self.empty_div(),
@@ -1553,12 +1580,51 @@ impl Page {
             function::<Restyle>(flex.full_width)(element.at(), spare.at());
             function::<Restyle>(flex.gutter)(spare.at(), element.at());
             std::mem::swap(&mut element, &mut spare);
+            flex.padding.write_rems(element.at(), padding);
             function::<Restyle>(into_element)(self.keyed.at(), element.at());
             function::<Combine>(picks.child)(spare.at(), row.at(), self.keyed.at());
             std::mem::swap(&mut row, &mut spare);
         }
 
         self.append(id, &mut row);
+    }
+
+    fn add_heading_with_back(&mut self, heading: Heading, text: &str) {
+        let Some(flex) = self.kit.flex else {
+            self.add_heading(heading, text);
+            return;
+        };
+
+        let mut button = Scratch::new();
+
+        if !silent_typing_button::back_button(button.at()) {
+            self.add_heading(heading, text);
+            return;
+        }
+
+        let picks = self.kit.picks;
+        let (key, text) = heading_text(text);
+
+        let mut first = self.empty_div();
+        let mut second = Scratch::new();
+        let mut wrapped = Scratch::new();
+
+        function::<Restyle>(flex.gutter)(second.at(), first.at());
+        flex.padding
+            .write_rems(second.at(), [0.0, BACK_GAP_REMS, 0.0, 0.0]);
+        function::<Combine>(picks.child)(first.at(), second.at(), button.at());
+        function::<Restyle>(self.kit.into_any)(wrapped.at(), first.at());
+
+        let mut row = self.empty_div();
+
+        function::<Restyle>(picks.column[0])(second.at(), row.at());
+        function::<Combine>(picks.child)(row.at(), second.at(), wrapped.at());
+
+        self.translate(key, text);
+        function::<Restyle>(heading.make)(self.element.at(), self.text.at());
+        function::<Combine>(heading.append)(second.at(), row.at(), self.element.at());
+
+        self.append(BACK_ROW_ID, &mut second);
     }
 
     fn add_heading(&mut self, heading: Heading, text: &str) {
@@ -1630,7 +1696,14 @@ impl Page {
             return;
         };
 
-        let handle = text_field::field(&fields, &plugin.id, &setting.key, self.app, self.window);
+        let handle = text_field::field(
+            &fields,
+            &plugin.id,
+            &setting.key,
+            text_field::SETTING_PLACEHOLDER,
+            self.app,
+            self.window,
+        );
 
         if let Some(typed) = text_field::read(&fields.reader, self.app, &handle) {
             text_field::observe(&plugin.id, &setting.key, typed, save_text);
@@ -1644,15 +1717,38 @@ impl Page {
 
         self.add_row(checked, text, &VALUE_VTABLE);
 
-        self.add_field(fields, plugin, setting, &handle);
+        let id = static_id(format!("vibecord-text-{}-{}", plugin.id, setting.key));
+
+        self.add_field(fields, id, &handle, TEXT_FIELD_PADDING);
+    }
+
+    fn add_search_field(&mut self, field: Option<(TextFieldKit, &Handle)>) {
+        if let Some((fields, handle)) = field {
+            self.add_field(fields, SEARCH_FIELD_ID, handle, SEARCH_FIELD_PADDING);
+        }
+    }
+
+    fn plugin_search(&mut self) -> Option<(TextFieldKit, Handle, String)> {
+        let fields = self.kit.text_field?;
+        let handle = text_field::field(
+            &fields,
+            SEARCH_FIELD_OWNER,
+            SEARCH_FIELD_KEY,
+            SEARCH_PLACEHOLDER,
+            self.app,
+            self.window,
+        );
+        let typed = text_field::read(&fields.reader, self.app, &handle).unwrap_or_default();
+
+        Some((fields, handle, typed))
     }
 
     fn add_field(
         &mut self,
         fields: TextFieldKit,
-        plugin: &PluginView,
-        setting: &SettingView,
+        id: &'static str,
         handle: &Handle,
+        padding: [f32; 4],
     ) {
         let mut builder = Scratch::new();
         let mut holder = Scratch::new();
@@ -1663,6 +1759,7 @@ impl Page {
             let mut padded = Scratch::new();
 
             function::<Restyle>(flex.gutter)(padded.at(), div.at());
+            flex.padding.write_rems(padded.at(), padding);
             div = padded;
         }
 
@@ -1672,7 +1769,6 @@ impl Page {
                 function::<Combine>(plain.child)(holder.at(), div.at(), builder.at());
             }
             FieldKind::Search(search) => {
-                let id = static_id(format!("vibecord-text-{}-{}", plugin.id, setting.key));
                 let mut named = Scratch::new();
 
                 function::<FieldBuilder>(search.builder)(builder.at(), handle);
@@ -1838,7 +1934,7 @@ fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *
 
     let app = unsafe { *cx.cast::<*mut c_void>() };
     let plugins = catch_unwind(plugins).unwrap_or_default();
-    let query = QUERY.lock().clone();
+    let sidebar_query = QUERY.lock().clone();
     let open = OPEN.lock().clone();
 
     let mut page = Page::new(kit, app, window);
@@ -1852,17 +1948,32 @@ fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *
         ))
     });
 
+    let search = (role == Role::Plugins && kit.heading.is_some() && opened.is_none())
+        .then(|| page.plugin_search())
+        .flatten();
+    let query = match &search {
+        Some((_, _, typed)) if !typed.trim().is_empty() => typed.clone(),
+        _ => sidebar_query,
+    };
+
     match (role, kit.heading, opened) {
         (Role::Themes, Some(heading), _) => draw_themes_page(&mut page, heading),
         (Role::About, Some(heading), _) => draw_status(&mut page, heading, &plugins),
         (_, None, _) => draw_plain(&mut page, &plugins, &query),
         (_, Some(heading), Some((index, plugin))) => draw_opened(&mut page, heading, index, plugin),
-        (_, Some(heading), None) if !query.trim().is_empty() => {
-            draw_search(&mut page, heading, &plugins, &query)
-        }
         (Role::Plugins, Some(heading), None) => {
-            page.add_heading(heading, &plugins_heading(&plugins, plugins.len(), ""));
-            draw_grid(&mut page, &plugins);
+            let field = search.as_ref().map(|(fields, handle, _)| (*fields, handle));
+
+            if query.trim().is_empty() {
+                page.add_heading(heading, &plugins_heading(&plugins, plugins.len(), ""));
+                page.add_search_field(field);
+                draw_grid(&mut page, &plugins);
+            } else {
+                draw_search(&mut page, heading, &plugins, &query, field);
+            }
+        }
+        (_, Some(heading), None) if !query.trim().is_empty() => {
+            draw_search(&mut page, heading, &plugins, &query, None)
         }
         (_, Some(heading), None) => {
             draw_status(&mut page, heading, &plugins);
@@ -1886,7 +1997,7 @@ fn draw_plain(page: &mut Page, plugins: &[PluginView], query: &str) {
 }
 
 fn draw_opened(page: &mut Page, heading: Heading, index: usize, plugin: &PluginView) {
-    page.add_heading(heading, &settings_heading(plugin));
+    page.add_heading_with_back(heading, &settings_heading(plugin));
     page.add_row(plugin.enabled, opened_row(index, plugin), &TOGGLE_VTABLE);
 
     for setting in &plugin.settings {
@@ -1960,10 +2071,17 @@ fn draw_grid(page: &mut Page, plugins: &[PluginView]) {
     }
 }
 
-fn draw_search(page: &mut Page, heading: Heading, plugins: &[PluginView], query: &str) {
+fn draw_search(
+    page: &mut Page,
+    heading: Heading,
+    plugins: &[PluginView],
+    query: &str,
+    field: Option<(TextFieldKit, &Handle)>,
+) {
     let shown = listed(plugins, query);
 
     page.add_heading(heading, &plugins_heading(plugins, shown.len(), query));
+    page.add_search_field(field);
 
     for listed in &shown {
         page.add_row(

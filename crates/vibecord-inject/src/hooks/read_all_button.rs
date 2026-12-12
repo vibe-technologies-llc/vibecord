@@ -14,7 +14,6 @@ use tracing::warn;
 use vibecord_control::Client;
 
 use super::{
-    flex_style::PaddingFields,
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_page::settings_pages,
@@ -56,10 +55,7 @@ const SHARED_FOREVER: usize = 1 << 40;
 const SCRATCH_BYTES: usize = 0x1000;
 const ELEMENT_BYTES: usize = 32;
 const LABEL_WORDS: usize = 9;
-const ARENA_POINTER_AT: usize = 8;
-const REMS_TAG: u64 = 1;
 const GAP_UNDER_HOME_REMS: f32 = 0.5;
-const NO_LENGTH: u64 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DownloadPath {
@@ -425,26 +421,6 @@ fn read_all_tile(
     function::<Restyle>(path.into_any)(out, tile.at());
 }
 
-fn rems(value: f32) -> u64 {
-    (u64::from(value.to_bits()) << 32) | REMS_TAG
-}
-
-fn space_above(div: *mut u8, padding: PaddingFields) {
-    unsafe {
-        let arena = div.add(ARENA_POINTER_AT).cast::<*mut u8>().read_unaligned();
-        let style = arena.add(padding.style).cast::<*mut u8>().read_unaligned();
-
-        style
-            .add(padding.top)
-            .cast::<u64>()
-            .write_unaligned(rems(GAP_UNDER_HOME_REMS));
-
-        for side in [padding.right(), padding.bottom(), padding.left()] {
-            style.add(side).cast::<u64>().write_unaligned(NO_LENGTH);
-        }
-    }
-}
-
 fn stack_under_home(
     button: &RailButton,
     out: *mut u8,
@@ -471,7 +447,8 @@ fn stack_under_home(
     function::<Make>(picks.div)(first.at(), picks.location as *const c_void);
     function::<Restyle>(picks.column[0])(second.at(), first.at());
     function::<Restyle>(flex.gutter)(first.at(), second.at());
-    space_above(first.at(), flex.padding);
+    flex.padding
+        .write_rems(first.at(), [GAP_UNDER_HOME_REMS, 0.0, 0.0, 0.0]);
     function::<Combine>(picks.child)(second.at(), first.at(), tile.at());
     function::<Restyle>(kit.into_any)(row.at(), second.at());
 

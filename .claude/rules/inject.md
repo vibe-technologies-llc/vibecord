@@ -199,8 +199,9 @@ assumed.
   3. A **Plugins** heading over a two-column grid of the plugins' switch rows, sorted by name.
      A plugin with settings ends its description with a **Settings** link; a faulted one starts
      with "Stopped after a fault this session."
-- Clicking **Settings** opens that plugin's own view: a `<Name> settings` heading, its switch
-  row (whose description links **Back to all plugins**, and names the `text` settings still
+- Clicking **Settings** opens that plugin's own view: a back arrow and the `<Name> settings`
+  heading on one row, its switch row (whose description links **Back to all plugins** only when
+  the arrow cannot be drawn, and names the `text` settings still
   changed with `/vibecord` when the text field below did not resolve), then its settings in
   declared order, shown whether or not the plugin is on. A `bool` is a switch row. A `choice` is one switch row per option (`<Setting>: <option>`,
   on for the chosen one); turning one on sends it with `SetValue`, and turning the chosen one off
@@ -254,7 +255,8 @@ assumed.
     `lea` is `with_id(out, &builder, id, len)`, the first `mov byte [reg+D], 1` after it is a
     flag the sidebar sets (`0xE4`), the first slot call after that loading `rsi` and `rdx` is
     `Div::child(out, div, &builder)` and the next is the conversion to an element. The sidebar's
-    change handler (`0xaafc287`) is skipped. The div gets `p_3` when the flex setters resolved.
+    change handler (`0xaafc287`) is skipped. The div gets `p_3` when the flex setters resolved, rewritten to 0.75 rem above and below
+    only (`PaddingFields::write_rems`), so the field lines up with the rows and headings.
   - **Reading**, from the code before a `lea` of `text-input` (the text-input renderer
     `0x12e281d0`; decoding is retried from 16 starting bytes until it syncs): `lea rdi,
     [app+0x28]` and the entity lookup `(entities, id_low, id_high) -> (data, vtable)`, the
@@ -278,7 +280,8 @@ assumed.
   `display: flex` and leaves the default row direction. Each cell is a plugin's row element
   styled `overflow_hidden` (so its automatic minimum width is zero, since GPUI text reports its
   unwrapped width as its minimum), `w_full` (equal flex bases, so equal shares) and `p_3`
-  (0.75 rem padding, the gutter), then turned into an element with `into_element` rather than
+  (0.75 rem padding, the gutter; its outer side is then rewritten to zero, so the grid's edges
+  line up with the headings above it while the two columns keep a 1.5 rem gap), then turned into an element with `into_element` rather than
   `keyed`, because `keyed` hands the div to an optional wrapper hook (search highlighting)
   whose own element would be the flex item and ignore the cell's styles. An odd last row gets
   an empty filler cell. `into_element` is the one callee the call inside `keyed` makes twice
@@ -306,6 +309,14 @@ assumed.
   The refresh re-renders the page within a frame with the pointer still. `open-link` follows
   page links too (on the worker, with no redraw) in case `page-links` is missing. **Open
   config.toml** and **Open the data folder** run `xdg-open` on the paths `about` gave.
+- **The Plugins page's own search bar.** Under the page's heading, above the grid or the search
+  results, sits a text field of the same kind as a
+  `text` setting's (`text_field::field` under the owner `""` and key `plugin-search`, with its
+  own placeholder `VIBECORD_PLUGIN_SEARCH_PLACEHOLDER`, "Search plugins", and 0.25 rem below it),
+  read on every draw and
+  never saved. When it holds text it is the query; otherwise the sidebar's is. A keystroke
+  redraws the page, as for text settings, so the grid narrows as the user types. Without the
+  text field kit the page has no bar and only the sidebar's search filters it.
 - The settings search filters the page. The sidebar keeps its query in the `UserSettings` view,
   but the page builder's `view` argument is a per-page entity, not that view, so the query is
   read where the sidebar reads it: `settings-search` hooks the function the sidebar calls
@@ -522,6 +533,18 @@ view, so turning Read All on shows the button only after the rail is rebuilt (a 
 Seen live: the tile under Home, aligned with it, with the gap the rail leaves between its items.
 
 ## The Silent Typing button (`hooks/silent_typing_button.rs`)
+
+The back arrow of a plugin's view is built by the same code (`back_button`): a 24 px icon
+button of the composer's variant with Phoenix's `ArrowLargeLeft` icon at 20 px in the fixed grey
+(the theme's colour is read from the composer's frame, which the settings page has none of),
+labelled `VIBECORD_BACK_TO_PLUGINS`. Seen live (December 2026) drawn on a line of its own
+above the heading, it read as stray and indented, so it now sits in a flex row with the
+heading: the button in a `div` whose padding is 0.5 rem on the right only (`p_3`, then
+`PaddingFields::write_rems`), turned into an element with `into_any`, then the heading
+appended with the heading's own `append`. Its click clears the opened plugin and calls
+`Window::refresh` on the window it was given. Without the Silent Typing button's kit, the icon
+or the flex setters, the view draws the plain heading and keeps the **Back to all plugins** link
+in the plugin's description.
 
 The composer collects its right-hand buttons (gift, GIF, sticker, emoji) in a `Vec` of 32-byte
 `AnyElement`s on its stack and hands it to `Div::children(out, div, &vec)` through a GOT slot.

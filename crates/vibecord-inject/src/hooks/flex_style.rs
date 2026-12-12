@@ -21,6 +21,9 @@ const FOUR_SIDES_FIRST_FIELD_AT: usize = 10;
 const FOUR_SIDES_SECOND_FIELD_AT: usize = 17;
 const EDGE_PAIR_BYTES: usize = 16;
 const LENGTH_BYTES: usize = 8;
+const ARENA_POINTER_AT: usize = 8;
+const REMS_TAG: u64 = 1;
+const NO_LENGTH: u64 = 0;
 const GUTTER_SIDES: [u8; 16] = [
     0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x3f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x3f,
 ];
@@ -44,6 +47,30 @@ impl PaddingFields {
 
     pub fn left(self) -> usize {
         self.top + EDGE_PAIR_BYTES + LENGTH_BYTES
+    }
+
+    pub fn write_rems(self, div: *mut u8, [top, right, bottom, left]: [f32; 4]) {
+        let length = |value: f32| {
+            if value == 0.0 {
+                NO_LENGTH
+            } else {
+                (u64::from(value.to_bits()) << 32) | REMS_TAG
+            }
+        };
+
+        unsafe {
+            let arena = div.add(ARENA_POINTER_AT).cast::<*mut u8>().read_unaligned();
+            let style = arena.add(self.style).cast::<*mut u8>().read_unaligned();
+
+            for (side, value) in [
+                (self.top, top),
+                (self.right(), right),
+                (self.bottom(), bottom),
+                (self.left(), left),
+            ] {
+                style.add(side).cast::<u64>().write_unaligned(length(value));
+            }
+        }
     }
 }
 

@@ -50,6 +50,12 @@ const BUTTON_ID: &str = "vibecord-silent-typing";
 const LABEL_KEY: &str = "VIBECORD_SILENT_TYPING_BUTTON";
 const LABEL_TEXT: &str = "Silent Typing";
 const ICON: &str = "Keyboard";
+const BACK_ICON: &str = "ArrowLargeLeft";
+const BACK_ID: &str = "vibecord-back-to-plugins";
+const BACK_LABEL_KEY: &str = "VIBECORD_BACK_TO_PLUGINS";
+const BACK_LABEL_TEXT: &str = "Back to all plugins";
+const BACK_BUTTON_PIXELS: f32 = 24.0;
+const BACK_ICON_PIXELS: f32 = 20.0;
 const ICON_COLOUR: u32 = 0xb5ba_c1ff;
 const SILENT_COLOUR: u32 = 0xf23f_43ff;
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
@@ -85,7 +91,20 @@ pub struct ComposerButton {
     pub push: usize,
     pub kit: ButtonKit,
     pub icon: u16,
+    pub back_icon: Option<u16>,
     pub theme: Option<ThemeFields>,
+}
+
+struct IconButton {
+    id: &'static str,
+    label_key: &'static str,
+    label_text: &'static str,
+    selected: bool,
+    size: f32,
+    icon_size: f32,
+    icon: IconPath,
+    colour: u32,
+    vtable: &'static ClickVtable,
 }
 
 #[repr(C, align(16))]
@@ -143,6 +162,14 @@ static CLICK_VTABLE: ClickVtable = ClickVtable {
     call_once: clicked,
     call_mut: clicked,
     call: clicked,
+};
+static BACK_VTABLE: ClickVtable = ClickVtable {
+    drop: keep,
+    size: size_of::<usize>(),
+    align: align_of::<usize>(),
+    call_once: back_clicked,
+    call_mut: back_clicked,
+    call: back_clicked,
 };
 static BUTTON: OnceLock<ComposerButton> = OnceLock::new();
 static CHILDREN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -395,7 +422,8 @@ pub fn resolve(image: &MainImage) -> Option<ComposerButton> {
     kit.into_any = into_any;
     kit.into_any_location = into_any_location;
 
-    let icon = icon_names(image).and_then(|names| icon_index(names, ICON))?;
+    let names = icon_names(image)?;
+    let icon = icon_index(names, ICON)?;
 
     Some(ComposerButton {
         children,
@@ -403,6 +431,7 @@ pub fn resolve(image: &MainImage) -> Option<ComposerButton> {
         push,
         kit,
         icon,
+        back_icon: icon_index(names, BACK_ICON),
         theme: theme_colours::resolve(image, children),
     })
 }
@@ -447,12 +476,75 @@ extern "C-unwind" fn clicked(
     let _ = catch_unwind(AssertUnwindSafe(|| flip_silent_typing(window)));
 }
 
-fn build(button: &ComposerButton, out: *mut u8, frame: *const u8) {
-    let Some(view) = settings_view::kit() else {
-        return;
+extern "C-unwind" fn back_clicked(
+    _data: *const usize,
+    _event: *const c_void,
+    window: *mut c_void,
+    _app: *mut c_void,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| settings_view::close_plugin(window)));
+}
+
+pub fn back_button_available() -> bool {
+    BUTTON
+        .get()
+        .is_some_and(|button| button.back_icon.is_some())
+}
+
+pub fn back_button(out: *mut u8) -> bool {
+    let Some(button) = BUTTON.get() else {
+        return false;
     };
-    let kit = button.kit;
+    let Some(icon) = button.back_icon else {
+        return false;
+    };
+
+    let spec = IconButton {
+        id: BACK_ID,
+        label_key: BACK_LABEL_KEY,
+        label_text: BACK_LABEL_TEXT,
+        selected: false,
+        size: BACK_BUTTON_PIXELS,
+        icon_size: BACK_ICON_PIXELS,
+        icon: function::<IconPathFn>(button.kit.icon_path)(u32::from(icon)),
+        colour: ICON_COLOUR,
+        vtable: &BACK_VTABLE,
+    };
+
+    build_icon_button(button.kit, out, &spec)
+}
+
+fn build(button: &ComposerButton, out: *mut u8, frame: *const u8) -> bool {
     let silent = plugin_switches::is_on(SILENT_TYPING);
+
+    let icon = if silent && svg_assets::serving() {
+        IconPath {
+            ptr: svg_assets::KEYBOARD_SLASH.as_ptr(),
+            len: svg_assets::KEYBOARD_SLASH.len(),
+        }
+    } else {
+        function::<IconPathFn>(button.kit.icon_path)(u32::from(button.icon))
+    };
+
+    let spec = IconButton {
+        id: BUTTON_ID,
+        label_key: LABEL_KEY,
+        label_text: LABEL_TEXT,
+        selected: silent,
+        size: button.kit.button_size,
+        icon_size: button.kit.icon_size,
+        icon,
+        colour: icon_colour(button, frame, silent),
+        vtable: &CLICK_VTABLE,
+    };
+
+    build_icon_button(button.kit, out, &spec)
+}
+
+fn build_icon_button(kit: ButtonKit, out: *mut u8, spec: &IconButton) -> bool {
+    let Some(view) = settings_view::kit() else {
+        return false;
+    };
 
     let mut label = [0_usize; LABEL_WORDS];
     let mut first = Scratch::new();
@@ -462,46 +554,37 @@ fn build(button: &ComposerButton, out: *mut u8, frame: *const u8) {
 
     function::<Translate>(view.translate)(
         label.as_mut_ptr().cast(),
-        LABEL_KEY.as_ptr(),
-        LABEL_KEY.len(),
-        message_hash(LABEL_KEY),
-        &static_default(LABEL_TEXT),
+        spec.label_key.as_ptr(),
+        spec.label_key.len(),
+        message_hash(spec.label_key),
+        &static_default(spec.label_text),
     );
 
     let scale = function::<ScaleFn>(kit.scale)();
 
     function::<NewFn>(kit.new)(
         first.at(),
-        BUTTON_ID.as_ptr(),
-        BUTTON_ID.len(),
+        spec.id.as_ptr(),
+        spec.id.len(),
         label.as_mut_ptr().cast(),
     );
     function::<VariantFn>(kit.variant)(
         second.at(),
         first.at(),
         COMPOSER_VARIANT,
-        u32::from(silent),
+        u32::from(spec.selected),
     );
-    function::<SizeFn>(kit.size)(first.at(), second.at(), scale * kit.button_size);
+    function::<SizeFn>(kit.size)(first.at(), second.at(), scale * spec.size);
 
     for setter in kit.centring {
         function::<StyleFn>(setter)(second.at(), first.at());
         std::mem::swap(&mut first, &mut second);
     }
 
-    let icon = if silent && svg_assets::serving() {
-        IconPath {
-            ptr: svg_assets::KEYBOARD_SLASH.as_ptr(),
-            len: svg_assets::KEYBOARD_SLASH.len(),
-        }
-    } else {
-        function::<IconPathFn>(kit.icon_path)(u32::from(button.icon))
-    };
-
     function::<MakeFn>(kit.svg)(svg.at(), kit.svg_location as *const c_void);
-    function::<PathFn>(kit.path)(spare.at(), svg.at(), icon.ptr, icon.len);
-    function::<SizeFn>(kit.svg_size)(svg.at(), spare.at(), scale * kit.icon_size);
-    function::<ColourFn>(kit.colour)(spare.at(), svg.at(), icon_colour(button, frame, silent));
+    function::<PathFn>(kit.path)(spare.at(), svg.at(), spec.icon.ptr, spec.icon.len);
+    function::<SizeFn>(kit.svg_size)(svg.at(), spare.at(), scale * spec.icon_size);
+    function::<ColourFn>(kit.colour)(spare.at(), svg.at(), spec.colour);
     function::<CombineFn>(kit.child)(second.at(), first.at(), spare.at());
 
     unsafe {
@@ -514,10 +597,12 @@ fn build(button: &ComposerButton, out: *mut u8, frame: *const u8) {
             .at()
             .add(kit.click_slot + size_of::<usize>())
             .cast::<usize>()
-            .write_unaligned(&CLICK_VTABLE as *const ClickVtable as usize);
+            .write_unaligned(spec.vtable as *const ClickVtable as usize);
     }
 
     function::<IntoAnyFn>(kit.into_any)(out, second.at(), kit.into_any_location as *const c_void);
+
+    true
 }
 
 fn icon_colour(button: &ComposerButton, frame: *const u8, silent: bool) -> u32 {
@@ -553,10 +638,7 @@ extern "C-unwind" fn children_detour(
     if let Some(button) = BUTTON.get() {
         let mut element = Scratch::new();
 
-        let built = catch_unwind(AssertUnwindSafe(|| {
-            build(button, element.at(), frame);
-            true
-        }));
+        let built = catch_unwind(AssertUnwindSafe(|| build(button, element.at(), frame)));
 
         if built.unwrap_or(false) {
             function::<PushFn>(button.push)(buttons, element.at());
