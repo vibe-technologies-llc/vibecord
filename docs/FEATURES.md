@@ -49,12 +49,6 @@
   `gif-button-pulse-{}`) instead of the fixed `0xb5bac1ff` and `0xf23f43ff`. **Done when** the
   button shows a crossed keyboard while Silent Typing is on and a plain one while off, in the
   theme's colours.
-- [S] **Space the Read All button under Home.** The rail button (`read-all-button`) lines up
-  with Home horizontally but touches it, since Phoenix's style setters found so far have no
-  top padding, margin or gap (the column styles are flex flags, and `p_3` pads every side,
-  which pushed the tile right). Find a vertical spacing setter (a `gap_*` or `pt_*` storing one
-  length at a single field near `p_3`'s, `flex_style.rs`) or wrap the tile in a fixed-height
-  `div`. **Done when** the button sits under Home with the gap the rail leaves between servers.
 - [M] **Top-level entries in the message context menu.** Plugins' message commands reach Phoenix
   only under **Apps ▸** today. The user asked again (2026-12-12, with a screenshot of the menu
   of an edited message) for Message Logger's entries, removing an edit history or a kept

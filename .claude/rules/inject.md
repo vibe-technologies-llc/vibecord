@@ -422,11 +422,16 @@ the exit `jmp`'s target). The tile's label struct is nine words (label, id, id l
 length, icon, `cx`) and its state `[&false, &false, window, model]`. While Read All is on, the
 detour draws Home into a scratch buffer, builds the tile (`VIBECORD_RAIL_READ_ALL`, id
 `rail-vibecord-read-all`, `DoubleCheckmark` 163), pushes a leaked `RcBox` with a static vtable
-into the handler `Vec`, and writes a column of Home and a row holding the tile. The row has no
-padding, because the tile carries its own inset (`p_3` pushed it right of Home). The click
+into the handler `Vec`, and writes a column of Home and a row holding the tile. The row gets
+`p_3` and then 0.5 rem above and nothing on its other sides, written at the padding fields `p_3`
+itself stores to (`PaddingFields` in `flex_style.rs`: the style pointer at `[[div+8]+0x410]`,
+`{top, right}` at the lower of its two 16-byte stores, 0x198, then `{bottom, left}`; a length is
+`{tag u32, f32}`, so zero pixels is a zero word). No setter of the `flex_col` shape writes one
+side (the 15 in 2.0.101321 are flags, `w_full`, `size_full`, `p_3`, `border_1` and two
+zero-length stores), and a full `p_3` pushed the tile right of Home. The click
 spawns a thread that sends `act read-all read_all` over the control socket. Home is a cached
 view, so turning Read All on shows the button only after the rail is rebuilt (a relaunch).
-Seen live: the tile under Home, aligned with it but touching it.
+Seen live: the tile under Home, aligned with it, with the gap the rail leaves between its items.
 
 ## The Silent Typing button (`hooks/silent_typing_button.rs`)
 

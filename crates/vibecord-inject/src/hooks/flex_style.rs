@@ -17,6 +17,10 @@ const ENTRY_SEARCH: usize = 0x80;
 const FOUR_SIDES: &str = "0f 28 05 ? ? ? ? 0f 11 80 ? ? ? ? 0f 11 80 ? ? ? ?";
 const FOUR_SIDES_CONSTANT_AT: usize = 3;
 const FOUR_SIDES_LOAD_LEN: usize = 7;
+const FOUR_SIDES_FIRST_FIELD_AT: usize = 10;
+const FOUR_SIDES_SECOND_FIELD_AT: usize = 17;
+const EDGE_PAIR_BYTES: usize = 16;
+const LENGTH_BYTES: usize = 8;
 const GUTTER_SIDES: [u8; 16] = [
     0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x3f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x3f,
 ];
@@ -24,10 +28,31 @@ const SHORT_DISPLACEMENT: usize = 1;
 const NEAR_DISPLACEMENT: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaddingFields {
+    pub style: usize,
+    pub top: usize,
+}
+
+impl PaddingFields {
+    pub fn right(self) -> usize {
+        self.top + LENGTH_BYTES
+    }
+
+    pub fn bottom(self) -> usize {
+        self.top + EDGE_PAIR_BYTES
+    }
+
+    pub fn left(self) -> usize {
+        self.top + EDGE_PAIR_BYTES + LENGTH_BYTES
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellSetters {
     pub full_width: usize,
     pub overflow_hidden: usize,
     pub gutter: usize,
+    pub padding: PaddingFields,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,15 +215,28 @@ fn overflow_hidden(shape: &SetterShape, window: &[u8]) -> Option<usize> {
     starts.first().copied()
 }
 
+fn padding_fields(shape: &SetterShape, window: &[u8], at: usize) -> Option<PaddingFields> {
+    let load_at = at + shape.prefix.len();
+    let first = usize::try_from(field_at(window, load_at + FOUR_SIDES_FIRST_FIELD_AT)?).ok()?;
+    let second = usize::try_from(field_at(window, load_at + FOUR_SIDES_SECOND_FIELD_AT)?).ok()?;
+
+    let top = first.min(second);
+
+    (first.abs_diff(second) == EDGE_PAIR_BYTES).then_some(PaddingFields {
+        style: usize::try_from(shape.style_offset).ok()?,
+        top,
+    })
+}
+
 fn gutter<'a>(
     shape: &SetterShape,
     window: &[u8],
     base: usize,
     read: impl Fn(usize, usize) -> Option<&'a [u8]>,
-) -> Option<usize> {
+) -> Option<(usize, PaddingFields)> {
     let load_at = shape.prefix.len();
 
-    pattern(shape, FOUR_SIDES)?
+    let at = pattern(shape, FOUR_SIDES)?
         .find_all(window)
         .into_iter()
         .find(|at| {
@@ -210,7 +248,9 @@ fn gutter<'a>(
                 .wrapping_add_signed(displacement as i32 as isize);
 
             read(constant, GUTTER_SIDES.len()) == Some(&GUTTER_SIDES[..])
-        })
+        })?;
+
+    Some((at, padding_fields(shape, window, at)?))
 }
 
 pub fn pick_setters<'a>(
@@ -243,10 +283,13 @@ pub fn pick_setters<'a>(
 
     let at = *pattern(shape, &full_width)?.find_all(window).first()?;
 
+    let (gutter, padding) = gutter(shape, window, base, read)?;
+
     Some(CellSetters {
         full_width: base + at,
         overflow_hidden: base + overflow_hidden(shape, window)?,
-        gutter: base + gutter(shape, window, base, read)?,
+        gutter: base + gutter,
+        padding,
     })
 }
 
@@ -366,7 +409,24 @@ mod tests {
                 full_width: 0x10_0000 + starts[3],
                 overflow_hidden: 0x10_0000 + starts[4],
                 gutter: 0x10_0000 + starts[6],
+                padding: PaddingFields {
+                    style: 0x410,
+                    top: 0x198,
+                },
             })
+        );
+    }
+
+    #[test]
+    fn the_padding_sides_follow_the_top_in_edge_order() {
+        let padding = PaddingFields {
+            style: 0x410,
+            top: 0x198,
+        };
+
+        assert_eq!(
+            [padding.right(), padding.bottom(), padding.left()],
+            [0x1a0, 0x1a8, 0x1b0]
         );
     }
 
