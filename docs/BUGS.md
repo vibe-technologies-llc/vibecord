@@ -8,37 +8,11 @@ Something built that was seen misbehaving in the real Phoenix client.
   reacted by hovering a reaction (December 2026). Phoenix draws that itself: on hover it sends
   `GET channels/<c>/messages/<m>/reactions/<emoji>` and shows a card from it (2.0.101321:
   `reaction-tooltip-card-{}`, `reactor-username`, `0xce1870e`). In the nested test client it
-  worked (":fire: reacted by Tecnio" after the fetch went through the proxy untouched; no plugin
-  watches that route). Next: with `VIBECORD_LOG=info,vibecord_proxy=debug`, have the user hover
+  worked (":fire: reacted by Tecnio" after the fetch went through the proxy untouched), and again
+  after Who Reacted began reading that route's answers (it never changes them). Next: with `VIBECORD_LOG=info,vibecord_proxy=debug`, have the user hover
   a reaction where it fails and read whether the fetch went out and what it answered (a 429, a
   slow answer, a custom or burst reaction). **Done when** the failing case is named and the
   card shows reactors there, or it is shown to be Phoenix's own and filed as such.
-- [M] **Always Trust does not skip the masked-link warning.** Clicking `[docs](https://example.org)`
-  in the test server showed **Leaving Discord** with Always Trust and `domain` on (December
-  2026), and a marker in `link-trust`'s detour never printed: the click never reaches the check
-  it hooks (`0x14b8ce7e` in 2.0.101321, keyed by `libdiscord.masked_link.trusted`, called only
-  from `0x14b89cfb` and `0x14b8cc06`). The dialog is `discord_desktop_base::features_ui::
-  masked_link::MaskedLink` (`MASKED_LINK_ALERT_V2_*`), and a second setting key,
-  `masked_link.trusted`, sits apart from the one hooked; the code holding
-  `features_ui/masked_link.rs` `Location`s is `0x125878b1` and `0x1258a199`. The only other
-  reader of the trusted list, `0x11ebcf54 (store, url, len) -> bool` (prologue `41 57 41 56 41
-  55 41 54 53 48 81 ec … 48 89 d3 49 89 f6 49 89 fc 48 8b 3f 48 83 c7 ? ff 15 … 49 89 c7`, the
-  list's `lea` at +0x29, called from the markup click handler `0x11e988bd`), was hooked as a
-  test and is not called by this click either, so the message path decides before any trust
-  lookup or keeps its own copy of the list. The dialog is drawn by the modal host `0x112864c4`
-  (the one `lea` of `MASKED_LINK_ALERT_V2_HEADER`). Ruled out with gdb on the live client
-  (December 2026): the click does not open it through the modal manager that the pin dialog
-  uses (`open_modal` `0xf58e5cc` → manager getter `0x11cd81eb` → its `+0x650` open,
-  `0xf3c8e76`, which fires for **Unpin Message** but not for this click), nor through any of
-  the dialog's own entry points near the host (`0x11009e40`..`0x1100b64f`, `0x1100bd84`,
-  `0x110d3941`, `0x11137f7d`; `0x1100c09d` is **Go Back**), nor `0x125878b1`/`0x1258a199`. Its
-  render `0x1106c971` is called from `0x12b31189` in the frame, so the view is an overlay the
-  window root draws while some state holds it; find who sets that state (the parent render
-  under `0x12b31189`), trace that to the condition that picks it, hook that, and record it in
-  `inject.md`. With `kernel.yama.ptrace_scope` at 0, `gdb -p` attaches to the running client. **Done when** with the
-  plugin and `domain` on the link opens without the dialog, with either off the dialog shows,
-  and `link-trust` either moves to the new target or is removed.
-
 - [M] **The vibecord row on Party Mode's page draws Phoenix's confetti cannon.** Whichever vibecord
   row sits on page 13 (Party Mode; About in the section on a staff account, whether it has three
   rows or two, the single borrowed row before that) shows the cannon instead of its icon, although `settings-icon` answers the

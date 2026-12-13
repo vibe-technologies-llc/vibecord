@@ -7,6 +7,7 @@ mod gif_keep_open;
 mod home_badge;
 mod link_trust;
 mod loading_quotes;
+mod masked_link_alert;
 mod message_menu;
 mod open_dm_bubble;
 mod open_link;
@@ -46,6 +47,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(message_menu::MessageMenu),
         Box::new(page_links::PageLinks),
         Box::new(link_trust::LinkTrust),
+        Box::new(masked_link_alert::MaskedLinkAlert),
         Box::new(download_trust::DownloadTrust),
         Box::new(pin_prompt::PinPrompt),
         Box::new(system_badge::SystemBadge),

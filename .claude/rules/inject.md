@@ -484,8 +484,30 @@ non-web schemes against another list and is left alone. The check is pure (it re
 looks the host up and drops both), so while Always Trust and its `domain` setting are on the
 detour returns `true` without calling it; otherwise it calls the original. The RPC link handler
 asks the same check. A masked link clicked in a message does not (seen live, December 2026: the
-**Leaving Discord** dialog showed with the plugin on and the detour was never called), so the
-message path's own check is still to be found (`docs/BUGS.md`).
+**Leaving Discord** dialog showed with the plugin on and the detour was never called); that path
+is `masked-link-alert` below.
+
+## The masked link dialog (`hooks/masked_link_alert.rs`)
+
+A masked link clicked in chat decides on the dialog before anything vibecord could answer: the
+click queues a chat pane handler (`0xf8f86d2` in 2.0.101321, through two deferred closures), and
+that handler defers one more closure (`0xf4bb11a` boxes it, 0xA0 bytes, vtable `0x182abb38`)
+whose `call_once` (`0xf7a36fc`, `(closure, &mut App)`) calls the dialog's builder through a GOT
+slot (`0x111c9296` → `0x111c8c5c`, which boxes the overlay closure whose `call_once`,
+`0x110c1337`, `lea`s `MASKED_LINK_ALERT_V2_WARNING_WEBSITE`; the window root then draws it each
+frame through `0x1106c971`). The closure holds the link twice as `String`s (`{capacity, ptr,
+len}` at +0x38 and +0x50, both `https://example.org/` for `[docs](https://example.org)`) and a
+boxed callback, all handed to the builder. `masked-link-alert` finds that `call_once` by its bytes
+(unique), verified by following its slot call and the first direct call to the builder, which
+must `lea` a vtable whose `call_once` lies within 0x800 bytes before a `lea` of the warning key;
+the link's offset is its first `movups xmm, [rdi+D]`. While Always Trust and `domain` are on, the
+detour calls Phoenix's link opener (`open_url(out, &App, url, len)`, the address `page-links`
+located, since its patch hides the opener's prologue from a later scan) with that link and returns
+without building the dialog, leaking the closure's fields and the opener's 4 KiB result, which
+holds the spawned task. Otherwise it calls the original. Seen live (December 2026, test server):
+with the plugin and `domain` on, a masked link went straight to the opener (a vibecord page link,
+so `page-links` refused it rather than a browser opening) with no dialog; with `domain` off the
+**Leaving Discord** dialog showed.
 
 ## Skipping the pin prompt (`hooks/pin_prompt.rs`)
 

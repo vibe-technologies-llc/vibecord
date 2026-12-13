@@ -73,7 +73,7 @@ pub fn trust_check(image: &MainImage) -> Located {
     }
 }
 
-fn trusts_everything() -> bool {
+pub fn trusts_everything() -> bool {
     catch_unwind(|| plugin_switches::is_switched_on(ALWAYS_TRUST, DOMAIN_SETTING)).unwrap_or(false)
 }
 

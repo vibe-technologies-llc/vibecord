@@ -25,6 +25,7 @@ const WINDOW_REFRESH: &str = "48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff 
 const REFUSED_LINK: &str = "";
 
 static OPEN_URL_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static OPENER: AtomicUsize = AtomicUsize::new(0);
 
 type OpenUrl = extern "C" fn(*mut u8, *const c_void, *const u8, usize) -> *mut u8;
 
@@ -98,6 +99,10 @@ pub fn url_opener(image: &MainImage) -> Located {
     pick_opener(&candidates)
 }
 
+pub fn located_opener() -> Option<usize> {
+    Some(OPENER.load(Ordering::Acquire)).filter(|start| *start != 0)
+}
+
 pub fn window_refresh(image: &MainImage) -> Located {
     WINDOW_REFRESH
         .parse::<Pattern>()
@@ -147,7 +152,13 @@ impl Hook for PageLinks {
 
         settings_view::install_refresh(refresh);
 
-        url_opener(image)
+        let opener = url_opener(image);
+
+        if let Located::At(start) = opener {
+            OPENER.store(start, Ordering::Release);
+        }
+
+        opener
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
