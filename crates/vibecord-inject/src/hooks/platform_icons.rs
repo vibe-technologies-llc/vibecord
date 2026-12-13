@@ -6,9 +6,10 @@ use std::{
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
 use super::{
+    frames,
     platforms::{
-        PLATFORM_COUNT, Place, STATUS_COUNT, owner_of, platforms_of, refresh_in_background,
-        remember_colours, shows, status_colour, statuses,
+        PLATFORM_COUNT, Place, STATUS_COUNT, drawn_in_chat, owner_of, platforms_of,
+        refresh_in_background, remember_colours, shows, status_colour, statuses,
     },
     settings_icon::{icon_index, icon_names},
     silent_typing_button::button_kit,
@@ -972,6 +973,8 @@ fn icon_item(kit: &Kit, site: &MessageSite, first: u64, frame: *const u8) -> Opt
     let message = unsafe { frame.add(site.message_slot).cast::<u64>().read_unaligned() };
     let platforms = owner_of(message).map_or(0, platforms_of);
 
+    drawn_in_chat(message, platforms);
+
     if platforms == 0 {
         return None;
     }
@@ -1136,6 +1139,8 @@ impl<const INDEX: usize> Hook for MessagePlatforms<INDEX> {
     }
 
     fn locate(&self, image: &MainImage) -> Located {
+        let _ = frames::resolve(image);
+
         resolved(image)
             .and_then(|kit| kit.messages[INDEX])
             .map_or(Located::NotFound, |site| Located::At(site.call))

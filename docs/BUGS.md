@@ -13,16 +13,18 @@ Something built that was seen misbehaving in the real Phoenix client.
   a reaction where it fails and read whether the fetch went out and what it answered (a 429, a
   slow answer, a custom or burst reaction). **Done when** the failing case is named and the
   card shows reactors there, or it is shown to be Phoenix's own and filed as such.
-- [L] **Chat platform icons wait for a redraw.** A message header is drawn once and redrawn only
-  when its own data changes (a hover, an edit, the author's member data), never on a presence
-  change, so icons for an author whose platforms or owner arrive after the draw show only at the
-  next hover, and for someone outside the loaded member list only after their profile is opened
-  (which loads their presence and member data). Seen live in the test server (December 2026).
-  Presence is not a GPUI entity a detour could read: it is a domain of libdiscord's state store
-  (`crates/state-core/src/domains/presence.rs`), which views follow through memoised selectors
-  as the Home count does (`home_badge.rs`), and the header detours get no `cx` to call one with.
-  So the way left is a main-thread `Window::refresh` once an answer brings news for an author
-  drawn without icons, which needs the chat's window: the header and its container get none, so
-  it has to be kept from a render that does (as `page-links` keeps the settings page's) or found
-  from `&App`, which `reaction-avatars` gets beside chat. **Done when** an author's icons appear in chat within a second of
-  their status changing, without a hover.
+- [S] **The user's own member row lags their status change.** Phoenix applies a status the
+  user picks locally and rebuilds their member row at once, before the gateway's
+  `PRESENCE_UPDATE` reaches Platform Indicators, and the echo changes nothing Phoenix shows, so
+  the row is not rebuilt again: the platform icon keeps the previous status's colour until the
+  next rebuild (seen live, December 2026: green dot, red icon after Do Not Disturb → Online, and
+  the reverse). A `Window::refresh` does not rebuild member rows. Chat headers follow at once.
+  **Done when** the user's own row shows the new colour within a second of a status change.
+- [M] **Chat icons wait while nothing that asks is drawn.** Chat catches up through
+  `frames::refresh_main_window_after_frame` (`inject.md`), but only once some render asks
+  Platform Indicators again: the member list, a profile, the DM list, the Friends page or Active
+  Now. With the member list hidden in a server channel, an author's status change reaches the
+  plugin and no render asks, so chat waits for the next hover. Needs a way to wake the main
+  thread from the background (GPUI's foreground dispatcher) for one question and the refresh.
+  **Done when** an author's icons change within a second of their status with the member list
+  hidden.

@@ -15,6 +15,7 @@ use serde_json::Value;
 use tracing::warn;
 use vibecord_control::Client;
 
+use super::frames::{self, FrameCallback, called_through_slot};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -22,18 +23,12 @@ use crate::{
     scan::Pattern,
 };
 
-mod frame;
-
-use frame::Frames;
-
 const VOICE_CONNECTED: &[u8] = b"CONNECTION_STATUS_VOICE_CONNECTED";
 const VIDEO_CONNECTED: &[u8] = b"CONNECTION_STATUS_VIDEO_CONNECTED";
 const STATUS_LOOKUP: &str = "48 8d 0d ? ? ? ? 4c 8b 3c c1 48 89 d7 ff 15 ? ? ? ? 49 89 c4 48 89 \
      04 24 4c 89 ff 4c 89 f6 ff 15 ? ? ? ? 49 89 d0 49 83 c4 10 4c 89 e7 4c 89 fe 4c 89 f2 48 89 \
      c1 ff 15";
 const LOOKUP_CALL_AT: usize = 0x3a;
-const SLOT_DISPLACEMENT_AT: usize = 2;
-const CALL_LEN: usize = 6;
 const MOST_STATUSES: usize = 16;
 const WORD: usize = size_of::<usize>();
 const CALL_TIMER: &str = "call-timer";
@@ -105,17 +100,11 @@ static STATUS: OnceLock<StatusLookup> = OnceLock::new();
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 static ROW_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static FRAMES: OnceLock<Frames> = OnceLock::new();
+static CALLBACK: FrameCallback<Tick> = FrameCallback::new(redraw_tick);
 
 thread_local! {
     static LABEL: RefCell<String> = const { RefCell::new(String::new()) };
     static ROW_TIME: Cell<Option<(Call, i64)>> = const { Cell::new(None) };
-}
-
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, WORD)?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
 }
 
 fn table_entries(image: &MainImage, key: &[u8]) -> Vec<usize> {
@@ -124,14 +113,6 @@ fn table_entries(image: &MainImage, key: &[u8]) -> Vec<usize> {
         .into_iter()
         .flat_map(|text| image.words_within(text..text + 1))
         .collect()
-}
-
-fn called_through_slot(image: &MainImage, call: usize) -> Option<usize> {
-    let displacement = image.code(call + SLOT_DISPLACEMENT_AT, 4)?;
-    let displacement = i32::from_le_bytes(displacement.try_into().ok()?);
-    let slot = (call + CALL_LEN).wrapping_add_signed(displacement as isize);
-
-    read_word(image, slot)
 }
 
 pub fn resolve(image: &MainImage) -> Option<StatusLookup> {
@@ -420,9 +401,9 @@ extern "C-unwind" fn row_detour(
     };
 
     if tick.pending(fetching)
-        && let Some(frames) = FRAMES.get()
+        && let Some(frames) = frames::resolved()
     {
-        let _ = catch_unwind(|| unsafe { frames.enqueue(window, tick) });
+        let _ = catch_unwind(|| unsafe { frames.enqueue(window, &CALLBACK, tick) });
     }
 
     rendered
@@ -433,14 +414,14 @@ extern "C-unwind" fn redraw_tick(tick: *const Tick, window: *mut c_void, _app: *
         let tick = unsafe { tick.read() };
         let (call, fetching) = call_snapshot();
         let next = Tick::new(call, now_millis());
-        let Some(frames) = FRAMES.get() else {
+        let Some(frames) = frames::resolved() else {
             return;
         };
 
         if tick.changed(next) {
             (frames.refresh)(window);
         } else if next.pending(fetching) {
-            unsafe { frames.enqueue(window, next) };
+            unsafe { frames.enqueue(window, &CALLBACK, next) };
         }
     });
 }
@@ -457,9 +438,10 @@ impl Hook for Redraw {
     }
 
     fn locate(&self, image: &MainImage) -> Located {
-        let Some(frames) = Frames::resolve(image) else {
+        if frames::resolve(image).is_none() {
             return Located::NotFound;
-        };
+        }
+
         let Ok(row) = STATUS_ROW.parse::<Pattern>() else {
             return Located::NotFound;
         };
@@ -478,8 +460,6 @@ impl Hook for Redraw {
         {
             return Located::NotFound;
         }
-
-        let _ = FRAMES.set(frames);
 
         Located::At(start)
     }
@@ -500,6 +480,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::hooks::frames::{CALL_LEN, SLOT_DISPLACEMENT_AT};
 
     const CODE_LEN: usize = 0x800;
     const LEA_AT: usize = 0x200;

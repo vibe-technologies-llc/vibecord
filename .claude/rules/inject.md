@@ -700,7 +700,9 @@ waits on the socket.
 is active. The lookup decorates that fresh text during the row render, so timed text does not
 enter Phoenix's status cache. The row queues one GPUI next-frame callback on the supplied
 window. Its layout, vector growth, allocator, frame scheduling and wake functions come from
-the instruction sequence in GPUI's animation-frame queue builder. The callback gets the live
+the instruction sequence in GPUI's animation-frame queue builder (`hooks/frames.rs`, shared
+with the chat refresh above; a callback is a `FrameCallback<T>` vtable with the value it is
+called with, and queueing again while one with the same vtable waits only replaces its value). The callback gets the live
 window from GPUI, compares the current call and displayed unit to the row's last draw, and uses
 `Window::refresh` when they change. It waits for a pending call query and stops when there is no
 timer or when a refresh no longer renders the row.
@@ -943,6 +945,24 @@ connection (50 ms timeout) when the last answer is 100 ms old, or 20 ms old with
 waiting; a draw that finds the connection in use (the install-time background refresh) uses what
 it has, and after a failure it waits a second and logs only the first failure in a row. The
 answers are deltas since the last version, so a question costs one small round trip.
+
+**Chat catches up by itself.** A message header is rebuilt only when its own data changes, so
+an answer that arrives after its draw (an author whose owner or platforms the plugin learned
+later, or a status change) used to wait for the next hover. Every header draw now notes what it
+drew per message (`platforms::drawn_in_chat`, the last 2,000), and each applied answer compares
+that with what the message would show now; on a difference it updates the note and flags chat
+as outdated. The next platform question asked from a render (`refresh_if_due`, on the main
+thread inside a frame) queues one GPUI next-frame callback on the main window
+(`frames::refresh_main_window_after_frame`), which calls `Window::refresh` after the frame,
+since a refresh during a draw does nothing. That rebuilds the chat's headers, which ask again
+and draw the icons. The main window is the one the rail last drew into
+(`read-all-button`'s `rail_item` detour calls `frames::remember_main_window`; GPUI never moves
+a `Window`). The member list's rows are not rebuilt by a refresh, only when Phoenix's own data
+for them changes. Seen live (December 2026, test server, member list shown, with a
+temporary marker in the callback): opening the channel after a relaunch ran one refresh and the
+headers had their icons with the mouse away, and setting the user's status to Online and back
+ran one refresh each, 0.35 and 0.72 seconds after the click, recolouring all their headers
+without a hover.
 
 The plugin's answer also carries `places`, one bit per switch (`member_list`, `messages`,
 `friends_page`, `active_now`, `dm_list`, `profiles`, in that order), and each hook draws only

@@ -1,6 +1,12 @@
-use std::ffi::c_void;
+use std::{
+    ffi::c_void,
+    panic::catch_unwind,
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
-use super::{Tick, called_through_slot, redraw_tick};
 use crate::{
     hooks::page_links::window_refresh,
     image::{Located, MainImage},
@@ -23,12 +29,15 @@ const PLATFORM_VTABLE_AT: usize = 0x92;
 const SCHEDULE_AT: usize = 0x98;
 const INVALIDATOR_AT: usize = 0x9f;
 const WAKE_JUMP: usize = 0xb4;
+pub const SLOT_DISPLACEMENT_AT: usize = 2;
+pub const CALL_LEN: usize = 6;
+const WORD: usize = size_of::<usize>();
 
-type Alloc = extern "C-unwind" fn(usize, usize) -> *mut Tick;
+type Alloc = extern "C-unwind" fn(usize, usize) -> *mut u8;
 type Grow = extern "C-unwind" fn(*mut CallbackVec);
-type WindowFn = extern "C-unwind" fn(*mut c_void);
+pub type WindowFn = extern "C-unwind" fn(*mut c_void);
 
-pub(super) struct Frames {
+pub struct Frames {
     queue: usize,
     platform: usize,
     schedule: usize,
@@ -36,7 +45,7 @@ pub(super) struct Frames {
     allocate: Alloc,
     grow: Grow,
     wake: WindowFn,
-    pub(super) refresh: WindowFn,
+    pub refresh: WindowFn,
 }
 
 #[repr(C)]
@@ -56,24 +65,28 @@ struct CallbackVec {
 
 #[repr(C)]
 struct Callback {
-    tick: *mut Tick,
-    vtable: *const CallbackVtable,
+    data: *mut u8,
+    vtable: *const c_void,
 }
 
 #[repr(C)]
-struct CallbackVtable {
-    drop: Option<extern "C-unwind" fn(*mut Tick)>,
+pub struct FrameCallback<T: 'static> {
+    drop: Option<extern "C-unwind" fn(*mut T)>,
     size: usize,
     align: usize,
-    call: extern "C-unwind" fn(*const Tick, *mut c_void, *mut c_void),
+    call: extern "C-unwind" fn(*const T, *mut c_void, *mut c_void),
 }
 
-static CALLBACK: CallbackVtable = CallbackVtable {
-    drop: None,
-    size: size_of::<Tick>(),
-    align: align_of::<Tick>(),
-    call: redraw_tick,
-};
+impl<T> FrameCallback<T> {
+    pub const fn new(call: extern "C-unwind" fn(*const T, *mut c_void, *mut c_void)) -> Self {
+        Self {
+            drop: None,
+            size: size_of::<T>(),
+            align: align_of::<T>(),
+            call,
+        }
+    }
+}
 
 struct QueueBorrow(*mut isize);
 
@@ -83,8 +96,54 @@ impl Drop for QueueBorrow {
     }
 }
 
+static FRAMES: OnceLock<Option<Frames>> = OnceLock::new();
+static MAIN_WINDOW: AtomicUsize = AtomicUsize::new(0);
+static REFRESH_ONCE: FrameCallback<u8> = FrameCallback::new(refresh_once);
+
+fn read_word(image: &MainImage, address: usize) -> Option<usize> {
+    let bytes = image.readable(address, WORD)?;
+
+    Some(usize::from_le_bytes(bytes.try_into().ok()?))
+}
+
+pub fn called_through_slot(image: &MainImage, call: usize) -> Option<usize> {
+    let displacement = image.code(call + SLOT_DISPLACEMENT_AT, 4)?;
+    let displacement = i32::from_le_bytes(displacement.try_into().ok()?);
+    let slot = (call + CALL_LEN).wrapping_add_signed(displacement as isize);
+
+    read_word(image, slot)
+}
+
+pub fn resolve(image: &MainImage) -> Option<&'static Frames> {
+    FRAMES.get_or_init(|| Frames::resolve(image)).as_ref()
+}
+
+pub fn resolved() -> Option<&'static Frames> {
+    FRAMES.get()?.as_ref()
+}
+
+pub fn remember_main_window(window: *mut c_void) {
+    if !window.is_null() {
+        MAIN_WINDOW.store(window as usize, Ordering::Release);
+    }
+}
+
+pub fn refresh_main_window_after_frame() {
+    let window = MAIN_WINDOW.load(Ordering::Acquire) as *mut c_void;
+
+    if let Some(frames) = resolved() {
+        let _ = catch_unwind(|| unsafe { frames.enqueue(window, &REFRESH_ONCE, 0) });
+    }
+}
+
+extern "C-unwind" fn refresh_once(_: *const u8, window: *mut c_void, _app: *mut c_void) {
+    if let Some(frames) = resolved() {
+        let _ = catch_unwind(|| (frames.refresh)(window));
+    }
+}
+
 impl Frames {
-    pub(super) fn resolve(image: &MainImage) -> Option<Self> {
+    fn resolve(image: &MainImage) -> Option<Self> {
         let shape = ENQUEUE_FRAME.parse::<Pattern>().ok()?;
         let Located::At(site) = image.locate(&shape) else {
             return None;
@@ -121,10 +180,17 @@ impl Frames {
         })
     }
 
-    pub(super) unsafe fn enqueue(&self, window: *mut c_void, tick: Tick) {
+    pub unsafe fn enqueue<T: Copy>(
+        &self,
+        window: *mut c_void,
+        callback: &'static FrameCallback<T>,
+        value: T,
+    ) {
         if window.is_null() {
             return;
         }
+
+        let vtable = (callback as *const FrameCallback<T>).cast::<c_void>();
 
         unsafe {
             let queue = window.byte_add(self.queue).cast::<*mut Queue>().read();
@@ -139,14 +205,14 @@ impl Frames {
             let callbacks = &mut (*queue).callbacks;
 
             for index in 0..callbacks.len {
-                let callback = &*callbacks.data.add(index);
-                if callback.vtable == &raw const CALLBACK {
-                    callback.tick.write(tick);
+                let queued = &*callbacks.data.add(index);
+                if queued.vtable == vtable {
+                    queued.data.cast::<T>().write(value);
                     return;
                 }
             }
 
-            let data = (self.allocate)(CALLBACK.size, CALLBACK.align);
+            let data = (self.allocate)(callback.size, callback.align);
 
             if data.is_null() {
                 return;
@@ -154,16 +220,17 @@ impl Frames {
             if callbacks.len == callbacks.capacity {
                 (self.grow)(callbacks);
             }
-            data.write(tick);
-            callbacks.data.add(callbacks.len).write(Callback {
-                tick: data,
-                vtable: &CALLBACK,
-            });
+            data.cast::<T>().write(value);
+            callbacks
+                .data
+                .add(callbacks.len)
+                .write(Callback { data, vtable });
             callbacks.len += 1;
             drop(guard);
 
-            let [platform, vtable] = window.byte_add(self.platform).cast::<[usize; 2]>().read();
-            let schedule = (vtable as *const u8)
+            let [platform, platform_vtable] =
+                window.byte_add(self.platform).cast::<[usize; 2]>().read();
+            let schedule = (platform_vtable as *const u8)
                 .add(self.schedule)
                 .cast::<WindowFn>()
                 .read();

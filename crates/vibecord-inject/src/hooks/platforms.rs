@@ -10,6 +10,8 @@ use serde_json::Value;
 use tracing::warn;
 use vibecord_control::{Client, ClientError};
 
+use super::frames::refresh_main_window_after_frame;
+
 pub const PLATFORM_COUNT: usize = 4;
 pub const STATUS_COUNT: usize = 3;
 
@@ -26,6 +28,7 @@ const CONTROL_TIMEOUT: Duration = Duration::from_millis(50);
 const REFRESH_THREAD: &str = "vibecord-platforms";
 const OWNERS_KEPT: usize = 50_000;
 const ASK_AT_MOST: usize = 100;
+const DRAWN_KEPT: usize = 2_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -58,12 +61,44 @@ struct Known {
     pending: Vec<u64>,
     fetched: Option<Instant>,
     failed: bool,
+    drawn_in_chat: HashMap<u64, u8>,
+    chat_outdated: bool,
 }
 
 static KNOWN: RwLock<Option<Known>> = RwLock::new(None);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static COLOURS: [AtomicU32; STATUS_COUNT] = [const { AtomicU32::new(0) }; STATUS_COUNT];
+
+impl Known {
+    fn shown_for(&self, message: u64) -> u8 {
+        match self.owners.get(&message) {
+            Some(Owner::User(user)) => self.platforms.users.get(user).copied().unwrap_or_default(),
+            _ => 0,
+        }
+    }
+
+    fn catch_up_with_chat(&mut self) -> bool {
+        let shown: Vec<(u64, u8)> = self
+            .drawn_in_chat
+            .keys()
+            .map(|message| (*message, self.shown_for(*message)))
+            .collect();
+
+        let mut outdated = false;
+
+        for (message, platforms) in shown {
+            if let Some(drawn) = self.drawn_in_chat.get_mut(&message)
+                && *drawn != platforms
+            {
+                *drawn = platforms;
+                outdated = true;
+            }
+        }
+
+        outdated
+    }
+}
 
 impl Platforms {
     pub fn apply(&mut self, answer: &Value) {
@@ -175,6 +210,10 @@ fn refresh(client: &mut Option<Client>) {
         Ok(answer) => {
             known.platforms.apply(answer);
             apply_owners(&mut known.owners, &asked, answer, Instant::now());
+
+            if known.catch_up_with_chat() {
+                known.chat_outdated = true;
+            }
         }
         Err(error) => {
             if !known.failed {
@@ -208,13 +247,37 @@ fn due() -> bool {
 }
 
 fn refresh_if_due() {
-    if !due() {
-        return;
-    }
-
-    if let Some(mut client) = CLIENT.try_lock() {
+    if due()
+        && let Some(mut client) = CLIENT.try_lock()
+    {
         refresh(&mut client);
     }
+
+    let flagged = KNOWN
+        .read()
+        .as_ref()
+        .is_some_and(|known| known.chat_outdated);
+
+    if flagged
+        && KNOWN
+            .write()
+            .as_mut()
+            .is_some_and(|known| std::mem::take(&mut known.chat_outdated))
+    {
+        refresh_main_window_after_frame();
+    }
+}
+
+pub fn drawn_in_chat(message: u64, platforms: u8) {
+    let mut known = KNOWN.write();
+
+    let known = known.get_or_insert_with(Known::default);
+
+    if known.drawn_in_chat.len() >= DRAWN_KEPT && !known.drawn_in_chat.contains_key(&message) {
+        known.drawn_in_chat.clear();
+    }
+
+    known.drawn_in_chat.insert(message, platforms);
 }
 
 pub fn refresh_in_background() {
@@ -369,5 +432,27 @@ mod tests {
             owners,
             HashMap::from([(500, Owner::User(40)), (501, Owner::Unknown(now))])
         );
+    }
+
+    #[test]
+    fn chat_is_outdated_once_until_drawn_again() {
+        let mut known = Known::default();
+
+        known.owners.insert(500, Owner::User(40));
+        known.owners.insert(501, Owner::Unknown(Instant::now()));
+        known.drawn_in_chat.insert(500, 0);
+        known.drawn_in_chat.insert(501, 0);
+
+        assert!(!known.catch_up_with_chat());
+
+        known.platforms.users.insert(40, 1);
+
+        assert!(known.catch_up_with_chat());
+        assert!(!known.catch_up_with_chat());
+
+        known.owners.insert(501, Owner::User(40));
+
+        assert!(known.catch_up_with_chat());
+        assert_eq!(known.drawn_in_chat, HashMap::from([(500, 1), (501, 1)]));
     }
 }

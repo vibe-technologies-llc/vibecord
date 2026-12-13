@@ -14,6 +14,7 @@ use tracing::warn;
 use vibecord_control::Client;
 
 use super::{
+    frames::remember_main_window,
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_page::settings_pages,
@@ -480,6 +481,8 @@ extern "C-unwind" fn rail_item_detour(
     cx: *mut c_void,
 ) -> *mut u8 {
     let original = function::<RailItemFn>(RAIL_ITEM_ORIGINAL.load(Ordering::Acquire));
+
+    remember_main_window(window);
 
     let Some(button) = BUTTON.get().filter(|button| wanted(button, model, index)) else {
         return original(out, model, index, fourth, fifth, sixth, window, cx);

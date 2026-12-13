@@ -2,6 +2,7 @@ mod call_timer;
 mod download_trust;
 mod file_name_toggle;
 mod flex_style;
+mod frames;
 mod gif_favourites;
 mod gif_keep_open;
 mod home_badge;
