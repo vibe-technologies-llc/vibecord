@@ -65,7 +65,10 @@
   pane, then `0xfa65e0b` → `0xfa2e936` → `0xf5d1415` → `0xf852302` → `queue`), which the
   reaction bar's detour does not see. A `Context<Workspace>` carries the handle right after
   `&mut App` (the opener's `cx`: `{app, 0x44_00000001, map Weak, TypeId}`), so the next step is
-  to capture it from a function the Workspace runs every frame (its render), and make each
+  to capture it from a function the Workspace runs every frame (its render). The global
+  `discord_desktop_workspace::window_workspaces` (`0x10e2a29d(cx, &Location)` returns it, a `Vec`
+  of 0x138-byte entries) holds per window the window handle (+0xE8), the Workspace's entity id
+  (+0x98) and its data (+0xA8), but not the map `Weak` and `TypeId` beside them. Then make each
   reactor avatar a button (the Silent Typing button's kit: `Button::new`, `Button::child` with
   the avatar element, a click slot) whose click calls `queue` with the user, the message's
   guild, channel and id, and the click point. **Done when** each pill in the test channel
