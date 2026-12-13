@@ -905,7 +905,8 @@ Typing button's kits (resolved by hooks before these), plus:
   the user. The name carries its element id `profile-name` keyed by the user id at the offset the render's first `add rsi, imm` gives (`0x180`; the key is the word after the id's
   tag), read before calling the original; afterwards the detour wraps the element in `out`.
 
-- `active-now-platforms` hooks the Active Now card's name builder (`0xca75647`), `(out: *mut
+- `active-now-platforms` (finds no code on the real 2.0.101321 yet, `docs/BUGS.md`) hooks the
+  Active Now card's name builder (`0xca75647`), `(out: *mut
   Div, &entry, kind: u8, …, cx)` with `cx` the one stack argument, which makes a `div` with the
   settings view's `div` function, gives it the element id `fsb-name` keyed by the user id, and
   returns that `Div` (0x88 bytes) for its two callers to style and hand to their parent. The card
