@@ -163,8 +163,7 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     `[16, 0, 13]`; another staff account (the user's desktop, December 2026) is shown
     `PhoenixSwitch` too and hides only 0 and 13. Profiles is hidden for every account and nothing
     seen opens it: **Edit Profile** in the user popout and **Edit Profiles** at the top of
-    settings both open the separate profile editor. Party Mode is last because its row keeps
-    Phoenix's confetti cannon whatever icon the hook answers (`docs/BUGS.md`), so it lands on
+    settings both open the separate profile editor. Party Mode is last, so it lands on
     About. The section takes as many rows as Phoenix hides pages, up to three, and
     `Role::section(rows)` names them: three are Plugins, Themes and About, two drop Themes (still
     a stub), and one is the combined page. Only when Phoenix hides none of them does the section
@@ -209,6 +208,15 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   Phoenix's space-separated icon name list, found by its start `A Accessibility Achievements `
   (Fire is 293, PuzzlePiece 506 in 2.0.101321). The detour answers the borrowed page with that
   id and calls the original for every other page.
+- `settings-badge` (same file) keeps Party Mode's confetti cannon off the vibecord row on its
+  page. The icon is not the culprit: after the row is built, the sidebar asks a 21-byte badge
+  lookup, `(page) -> (path, len)` (`0x11c95b73`, `cmp dil, 0xd; lea rcx,
+  [web/poggermode/poggermode_settings_badge.svg]; cmove`), and with a path it replaces the row's
+  icon with that SVG. The lookup is found from the path's `lea` (two code sites use it; the one
+  inside the lookup's byte shape is taken) and its one caller through its GOT slot (`0xac94caa`),
+  whose call is redirected. The detour answers none (`(null, 0)`) for a page with a vibecord role
+  and calls the original otherwise. Seen live by patching the lookup in a running client to
+  answer none: About drew its info icon.
 
 ## The page body (`hooks/settings_view.rs`)
 

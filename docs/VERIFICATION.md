@@ -6,6 +6,12 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client layer
 
+- [S] **The About row's icon through `settings-badge`.** The hook installed under the gdb
+  harness on 2.0.101321 (all 42 hooks), and the cause was seen live: with Phoenix's badge lookup
+  patched in the running client to answer none, the About row on page 13 drew its info icon
+  instead of the confetti cannon. Not yet seen with the hook itself in a launch. **Done when** a
+  launch shows About (or whichever vibecord row sits on Party Mode's page) with its own icon and
+  Party Mode, where Phoenix shows it, keeps its cannon.
 - [S] **A file switched on with `anonymise_by_default` off.** The default path was seen live
   (`inject.md`); the opposite one is unit-tested only. With Anonymise File Names on and
   `anonymise_by_default` off, attach two files in the test channel, switch one on, send. **Done
