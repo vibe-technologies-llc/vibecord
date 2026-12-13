@@ -103,7 +103,29 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
 
 ## Platforms
 
-- [L] **Windows.** The shim is Linux-only. Windows needs DLL-proxy injection hooking `ws2_32`'s
-  resolver and `connect`, plus a way to make the client trust the per-launch authority. **Done
-  when** `vibecord run` on Windows reaches the proxy with plugins active and `vibecord doctor` has
-  Windows probes for each new assumption.
+- [M: blocked decision] **How vibecord gets into Windows Phoenix and is trusted there.** Linux
+  rides two things Windows lacks: `LD_PRELOAD` passing through the launcher to the client, and
+  `SSL_CERT_FILE` adding the name-constrained authority for that one process. Two choices change
+  what touches the user's machine, so they are the user's:
+  - *Loading the shim.* (a) A proxy DLL (`version.dll` or the like) written into the Phoenix
+    install folder, which the launcher's updates may remove and which loads into every launch,
+    vibecord's or not; (b) `vibecord run` starts Phoenix itself, suspended, and loads the shim
+    with a remote `LoadLibraryW` thread, writing nothing into Discord's folder but skipping the
+    launcher's update step and looking like injection to antivirus software.
+    **Recommendation: (b)**, which keeps Discord's folder untouched, matches Linux, where nothing
+    runs outside `vibecord run`, and lets `vibecord run` run the launcher's update first.
+  - *Trust.* (a) Install the authority into the user's `CurrentUser\Root` store, which Windows
+    confirms with a prompt, persists, and every program on the machine then trusts (only for the
+    intercepted names, by its name constraints); (b) the shim answers the client's own root-store
+    reads in-process (`crypt32`'s `CertOpenStore` / `CertOpenSystemStoreW` handing back a
+    collection with the authority added), so only that client process trusts it, as on Linux.
+    **Recommendation: (b)**, the same scope as `SSL_CERT_FILE`; which `crypt32` calls Phoenix
+    makes (`rustls-native-certs` reads the store, `rustls-platform-verifier` builds chains with
+    `CertGetCertificateChain`) has to be read from the Windows binary first, and becomes a doctor
+    probe.
+  **Done when** the user has ruled on both.
+- [L: blocked How vibecord gets into Windows Phoenix and is trusted there] **Windows.** The shim
+  is Linux-only. Windows needs the chosen loading and trust, plus hooks on `ws2_32`'s resolver
+  (`GetAddrInfoW`/`getaddrinfo`) and `connect` for the sentinel scheme. **Done when** `vibecord
+  run` on Windows reaches the proxy with plugins active and `vibecord doctor` has Windows probes
+  for each new assumption.
