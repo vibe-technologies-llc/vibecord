@@ -1,12 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched,
-    GatewayCommand, HookContext, Invocation, Opcode, Plugin, PluginMeta, RequestHead, SendFlow,
-    Snowflake, Timestamp,
+    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch,
+    FetchResponse, Fetched, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, RequestHead,
+    SendFlow, Snowflake, Timestamp,
 };
+
+use crate::background;
 
 const COMMAND: &str = "read-all";
 pub const READ_ALL_ACTION: &str = "read_all";
@@ -14,9 +16,14 @@ const ACK_BULK_ROUTE: &str = "/read-states/ack-bulk";
 const ACK_ROUTE: &[&str] = &["channels", "*", "messages", "*", "ack"];
 const CHUNK: usize = 100;
 const CHANNEL_READ_STATE: u64 = 0;
+const DEFAULT_RETRY_MILLIS: i64 = 5_000;
+const SHORTEST_RETRY_MILLIS: i64 = 250;
+const LONGEST_RETRY_MILLIS: i64 = 60_000;
+const ATTEMPTS_PER_CHUNK: u32 = 5;
 const WATCHED: &[&str] = &[
     "READY",
     "GUILD_CREATE",
+    "GUILD_DELETE",
     "CHANNEL_CREATE",
     "THREAD_CREATE",
     "CHANNEL_DELETE",
@@ -27,6 +34,7 @@ const WATCHED: &[&str] = &[
 ];
 
 type EmptyVersion = fn() -> Value;
+type Ack = (Snowflake, Snowflake);
 
 const CACHE_VERSIONS: &[(&str, EmptyVersion)] = &[
     ("guild_versions", || json!({})),
@@ -55,20 +63,15 @@ static META: PluginMeta = PluginMeta {
 struct Channel {
     last_message: Option<Snowflake>,
     read_up_to: Option<Snowflake>,
-    joined: Option<Snowflake>,
+    guild: Option<Snowflake>,
     private: bool,
 }
 
 impl Channel {
-    fn unread(&self, read_states_complete: bool) -> Option<Snowflake> {
+    fn unread(&self, joined: Option<Snowflake>) -> Option<Snowflake> {
         let last = self.last_message?;
-        let assumed_read = if read_states_complete {
-            self.joined
-        } else {
-            None
-        };
 
-        match self.read_up_to.or(assumed_read) {
+        match self.read_up_to.or(joined) {
             Some(read) if read >= last => None,
             Some(_) => Some(last),
             None if self.private => Some(last),
@@ -77,11 +80,165 @@ impl Channel {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Private,
+    Guild(Option<Snowflake>),
+}
+
+impl Place {
+    fn of_event(data: &Value) -> Self {
+        match Snowflake::field(data, "guild_id") {
+            Some(guild) => Self::Guild(Some(guild)),
+            None => Self::Private,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Chunk {
+    serial: u64,
+    acks: Vec<Ack>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Settled {
+    Accepted(Vec<Ack>),
+    Waiting,
+    Refused,
+}
+
+#[derive(Debug, Default)]
+struct Outbox {
+    chunks: VecDeque<Chunk>,
+    next_serial: u64,
+    in_flight: Option<(u64, Timestamp)>,
+    resume_at: Option<Timestamp>,
+    failures: u32,
+}
+
+impl Outbox {
+    fn chunk(&mut self, acks: Vec<Ack>) -> Chunk {
+        self.next_serial += 1;
+
+        Chunk {
+            serial: self.next_serial,
+            acks,
+        }
+    }
+
+    fn replace(&mut self, acks: &[Ack]) {
+        let chunks: Vec<Chunk> = acks
+            .chunks(CHUNK)
+            .map(|acks| self.chunk(acks.to_vec()))
+            .collect();
+
+        self.chunks = chunks.into();
+        self.failures = 0;
+    }
+
+    fn is_idle(&self) -> bool {
+        self.chunks.is_empty()
+    }
+
+    fn next_fetch(&mut self, now: Timestamp) -> Option<Fetch> {
+        if let Some((_, asked)) = self.in_flight
+            && background::in_flight(asked, now)
+        {
+            return None;
+        }
+
+        if self.resume_at.is_some_and(|at| now < at) {
+            return None;
+        }
+
+        let chunk = self.chunks.front()?;
+
+        self.in_flight = Some((chunk.serial, now));
+        self.resume_at = None;
+
+        Some(
+            Fetch::discord(Method::POST, ACK_BULK_ROUTE)
+                .json(chunk_body(&chunk.acks))
+                .tagged(chunk.serial.to_string()),
+        )
+    }
+
+    fn settle(&mut self, fetched: &Fetched, now: Timestamp) -> Settled {
+        let serial = fetched.fetch.tag.parse::<u64>().ok();
+
+        if self.in_flight.map(|(flying, _)| flying) == serial {
+            self.in_flight = None;
+        }
+
+        let position =
+            serial.and_then(|serial| self.chunks.iter().position(|chunk| chunk.serial == serial));
+
+        if matches!(&fetched.result, Ok(response) if response.is_success()) {
+            if let Some(position) = position {
+                self.chunks.remove(position);
+            }
+
+            self.failures = 0;
+
+            return Settled::Accepted(acked_in(&fetched.fetch));
+        }
+
+        let Some(position) = position else {
+            return Settled::Refused;
+        };
+
+        if background::retry_later(fetched) {
+            self.failures += 1;
+
+            if self.failures < ATTEMPTS_PER_CHUNK {
+                self.resume_at = Some(Timestamp::from_unix_millis(
+                    now.unix_millis + retry_delay(fetched),
+                ));
+
+                return Settled::Waiting;
+            }
+
+            self.failures = 0;
+            self.chunks.remove(position);
+
+            return Settled::Refused;
+        }
+
+        let Some(refused) = self.chunks.remove(position) else {
+            return Settled::Refused;
+        };
+
+        if refused.acks.len() > 1 {
+            let (first, second) = refused.acks.split_at(refused.acks.len() / 2);
+            let second = self.chunk(second.to_vec());
+            let first = self.chunk(first.to_vec());
+
+            self.chunks.insert(position, second);
+            self.chunks.insert(position, first);
+        }
+
+        Settled::Refused
+    }
+}
+
+fn retry_delay(fetched: &Fetched) -> i64 {
+    fetched
+        .response()
+        .and_then(FetchResponse::json)
+        .and_then(|body| body.get("retry_after").and_then(Value::as_f64))
+        .map(|seconds| (seconds * 1000.0).ceil() as i64)
+        .unwrap_or(DEFAULT_RETRY_MILLIS)
+        .clamp(SHORTEST_RETRY_MILLIS, LONGEST_RETRY_MILLIS)
+}
+
 #[derive(Default)]
 pub struct ReadAll {
     seen_ready: bool,
     read_states_complete: bool,
     channels: HashMap<Snowflake, Channel>,
+    joined: HashMap<Snowflake, Snowflake>,
+    outbox: Outbox,
     effects: Vec<Effect>,
 }
 
@@ -94,18 +251,25 @@ fn array<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 }
 
 impl ReadAll {
-    fn observe_channel(&mut self, channel: &Value, private: bool, joined: Option<Snowflake>) {
+    fn learn_channel(&mut self, id: Snowflake, place: Place) -> &mut Channel {
+        let entry = self.channels.entry(id).or_default();
+
+        match place {
+            Place::Private => entry.private = true,
+            Place::Guild(guild) => entry.guild = entry.guild.or(guild),
+        }
+
+        entry
+    }
+
+    fn observe_channel(&mut self, channel: &Value, place: Place) {
         let Some(id) = Snowflake::field(channel, "id") else {
             return;
         };
-        let entry = self.channels.entry(id).or_default();
+        let last = Snowflake::field(channel, "last_message_id");
+        let entry = self.learn_channel(id, place);
 
-        entry.private |= private;
-        entry.joined = entry.joined.or(joined);
-
-        if let Some(last) = Snowflake::field(channel, "last_message_id") {
-            entry.last_message = entry.last_message.max(Some(last));
-        }
+        entry.last_message = entry.last_message.max(last);
     }
 
     fn read_exactly_to(&mut self, channel: Snowflake, message: Snowflake) {
@@ -116,15 +280,34 @@ impl ReadAll {
     }
 
     fn observe_guild(&mut self, guild: &Value) {
+        let id = Snowflake::field(guild, "id");
         let joined = guild
             .get("joined_at")
             .and_then(Value::as_str)
             .and_then(Timestamp::parse_iso8601)
             .map(|moment| Snowflake::minted(moment, 0));
 
-        for channel in array(guild, "channels").chain(array(guild, "threads")) {
-            self.observe_channel(channel, false, joined);
+        if let (Some(id), Some(joined)) = (id, joined) {
+            self.joined.insert(id, joined);
         }
+
+        for channel in array(guild, "channels").chain(array(guild, "threads")) {
+            self.observe_channel(channel, Place::Guild(id));
+        }
+    }
+
+    fn forget_guild(&mut self, guild: &Value) {
+        let unavailable = guild
+            .get("unavailable")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let Some(id) = Snowflake::field(guild, "id").filter(|_| !unavailable) else {
+            return;
+        };
+
+        self.joined.remove(&id);
+        self.channels.retain(|_, channel| channel.guild != Some(id));
     }
 
     fn mark_read(&mut self, channel: Snowflake, message: Snowflake) {
@@ -134,8 +317,32 @@ impl ReadAll {
         entry.last_message = entry.last_message.max(Some(message));
     }
 
+    fn observe_message(&mut self, context: &HookContext<'_>, data: &Value) {
+        let (Some(channel), Some(message)) = (
+            Snowflake::field(data, "channel_id"),
+            Snowflake::field(data, "id"),
+        ) else {
+            return;
+        };
+        let mine = data
+            .pointer("/author/id")
+            .and_then(Snowflake::from_json)
+            .is_some_and(|author| context.session.is_self(author));
+
+        self.learn_channel(channel, Place::of_event(data));
+
+        if mine {
+            self.mark_read(channel, message);
+        } else {
+            let entry = self.channels.entry(channel).or_default();
+
+            entry.last_message = entry.last_message.max(Some(message));
+        }
+    }
+
     fn observe_ready(&mut self, data: &Value) {
         self.channels.clear();
+        self.joined.clear();
         self.seen_ready = true;
 
         for guild in array(data, "guilds") {
@@ -143,7 +350,7 @@ impl ReadAll {
         }
 
         for channel in array(data, "private_channels") {
-            self.observe_channel(channel, true, None);
+            self.observe_channel(channel, Place::Private);
         }
 
         self.read_states_complete = data
@@ -177,33 +384,42 @@ impl ReadAll {
         }
     }
 
-    fn unread(&self) -> Vec<(Snowflake, Snowflake)> {
-        let mut unread: Vec<(Snowflake, Snowflake)> = self
+    fn joined(&self, channel: &Channel) -> Option<Snowflake> {
+        let guild = channel.guild.filter(|_| self.read_states_complete)?;
+
+        self.joined.get(&guild).copied()
+    }
+
+    fn unread(&self) -> Vec<Ack> {
+        let mut unread: Vec<Ack> = self
             .channels
             .iter()
-            .filter_map(|(id, channel)| Some((*id, channel.unread(self.read_states_complete)?)))
+            .filter_map(|(id, channel)| Some((*id, channel.unread(self.joined(channel))?)))
             .collect();
 
         unread.sort();
         unread
     }
-}
 
-impl ReadAll {
-    fn ack_fetches(&self) -> Vec<Fetch> {
-        self.unread()
-            .chunks(CHUNK)
-            .enumerate()
-            .map(|(index, chunk)| {
-                Fetch::discord(Method::POST, ACK_BULK_ROUTE)
-                    .json(chunk_body(chunk))
-                    .tagged(format!("chunk:{index}"))
-            })
-            .collect()
+    fn start(&mut self, now: Timestamp) -> usize {
+        let unread = self.unread();
+
+        if !unread.is_empty() {
+            self.outbox.replace(&unread);
+            self.pump(now);
+        }
+
+        unread.len()
+    }
+
+    fn pump(&mut self, now: Timestamp) {
+        if let Some(fetch) = self.outbox.next_fetch(now) {
+            self.effects.push(Effect::Fetch(vec![fetch]));
+        }
     }
 }
 
-fn chunk_body(chunk: &[(Snowflake, Snowflake)]) -> Value {
+fn chunk_body(chunk: &[Ack]) -> Value {
     json!({
         "read_states": chunk
             .iter()
@@ -231,7 +447,7 @@ fn ask_for_a_full_ready(identify: &mut Value) {
     }
 }
 
-fn acked_in(fetch: &Fetch) -> Vec<(Snowflake, Snowflake)> {
+fn acked_in(fetch: &Fetch) -> Vec<Ack> {
     fetch
         .body
         .as_ref()
@@ -263,37 +479,16 @@ impl Plugin for ReadAll {
         match event.name.as_str() {
             "READY" => self.observe_ready(data),
             "GUILD_CREATE" => self.observe_guild(data),
+            "GUILD_DELETE" => self.forget_guild(data),
             "CHANNEL_CREATE" | "THREAD_CREATE" => {
-                let private = Snowflake::field(data, "guild_id").is_none();
-
-                self.observe_channel(data, private, None);
+                self.observe_channel(data, Place::of_event(data));
             }
             "CHANNEL_DELETE" | "THREAD_DELETE" => {
                 if let Some(id) = Snowflake::field(data, "id") {
                     self.channels.remove(&id);
                 }
             }
-            "MESSAGE_CREATE" => {
-                if let (Some(channel), Some(message)) = (
-                    Snowflake::field(data, "channel_id"),
-                    Snowflake::field(data, "id"),
-                ) {
-                    let mine = data
-                        .pointer("/author/id")
-                        .and_then(Snowflake::from_json)
-                        .is_some_and(|author| context.session.is_self(author));
-                    let private = Snowflake::field(data, "guild_id").is_none();
-
-                    if mine {
-                        self.mark_read(channel, message);
-                    } else {
-                        let entry = self.channels.entry(channel).or_default();
-
-                        entry.private |= private;
-                        entry.last_message = entry.last_message.max(Some(message));
-                    }
-                }
-            }
+            "MESSAGE_CREATE" => self.observe_message(&context, data),
             "MESSAGE_ACK" => {
                 if let (Some(channel), Some(message)) = (
                     Snowflake::field(data, "channel_id"),
@@ -303,12 +498,16 @@ impl Plugin for ReadAll {
                 }
             }
             "CHANNEL_UNREAD_UPDATE" => {
+                let guild = Snowflake::field(data, "guild_id");
+
                 for update in array(data, "channel_unread_updates") {
-                    self.observe_channel(update, false, None);
+                    self.observe_channel(update, Place::Guild(guild));
                 }
             }
             _ => {}
         }
+
+        self.pump(context.now);
 
         DispatchFlow::Forward
     }
@@ -331,17 +530,22 @@ impl Plugin for ReadAll {
     }
 
     fn wants_command(&self, op: Opcode) -> bool {
-        op == Opcode::IDENTIFY
+        op == Opcode::IDENTIFY || (op == Opcode::HEARTBEAT && !self.outbox.is_idle())
     }
 
-    fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
-        ask_for_a_full_ready(&mut command.data);
+    fn on_command(&mut self, context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
+        if command.op == Opcode::IDENTIFY {
+            ask_for_a_full_ready(&mut command.data);
+        }
+
+        self.pump(context.now);
+
         SendFlow::Forward
     }
 
     fn on_chat_command(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         _invocation: &ChatInvocation<'_>,
     ) -> CommandReply {
         if !self.seen_ready {
@@ -350,16 +554,14 @@ impl Plugin for ReadAll {
             );
         }
 
-        let fetches = self.ack_fetches();
-
-        if fetches.is_empty() {
-            return CommandReply::text("Nothing is unread.");
+        match self.start(context.now) {
+            0 => CommandReply::text("Nothing is unread."),
+            1 => CommandReply::text("Marking 1 channel as read."),
+            count => CommandReply::text(format!("Marking {count} channels as read.")),
         }
-
-        CommandReply::fetching(fetches)
     }
 
-    fn on_action(&mut self, _context: HookContext<'_>, action: &str) -> Option<Value> {
+    fn on_action(&mut self, context: HookContext<'_>, action: &str) -> Option<Value> {
         if action != READ_ALL_ACTION {
             return None;
         }
@@ -368,12 +570,7 @@ impl Plugin for ReadAll {
             return Some(json!({ "queued": 0, "logged_in": false }));
         }
 
-        let fetches = self.ack_fetches();
-        let queued = fetches.len();
-
-        if queued > 0 {
-            self.effects.push(Effect::Fetch(fetches));
-        }
+        let queued = self.start(context.now);
 
         Some(json!({ "queued": queued, "logged_in": true }))
     }
@@ -384,57 +581,20 @@ impl Plugin for ReadAll {
 
     fn on_background_fetched(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         fetched: &[Fetched],
     ) -> Vec<Dispatch> {
         for result in fetched {
-            if matches!(&result.result, Ok(response) if response.is_success()) {
-                for (channel, message) in acked_in(&result.fetch) {
+            if let Settled::Accepted(acks) = self.outbox.settle(result, context.now) {
+                for (channel, message) in acks {
                     self.mark_read(channel, message);
                 }
             }
         }
 
+        self.pump(context.now);
+
         Vec::new()
-    }
-
-    fn on_fetched(
-        &mut self,
-        _context: HookContext<'_>,
-        _invocation: Invocation<'_>,
-        fetched: &[Fetched],
-    ) -> CommandReply {
-        let mut marked = 0;
-        let mut refused = Vec::new();
-
-        for result in fetched {
-            let acked = acked_in(&result.fetch);
-
-            match &result.result {
-                Ok(response) if response.is_success() => {
-                    marked += acked.len();
-
-                    for (channel, message) in acked {
-                        self.mark_read(channel, message);
-                    }
-                }
-                Ok(response) => refused.push(format!("HTTP {}", response.status)),
-                Err(error) => refused.push(error.to_string()),
-            }
-        }
-
-        let plural = if marked == 1 { "" } else { "s" };
-        let mut answer = format!("Marked {marked} channel{plural} as read.");
-
-        if !refused.is_empty() {
-            answer.push_str(&format!(
-                " Discord refused {} of the requests ({}); run it again in a moment.",
-                refused.len(),
-                refused.join(", ")
-            ));
-        }
-
-        CommandReply::text(answer)
     }
 }
 
@@ -443,7 +603,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
 
     use super::*;
-    use crate::testing::{context, head};
+    use crate::testing::{NOW, context, head};
 
     fn session() -> Session {
         Session {
@@ -452,10 +612,24 @@ mod tests {
         }
     }
 
+    fn later(millis: i64) -> Timestamp {
+        Timestamp::from_unix_millis(NOW.unix_millis + millis)
+    }
+
     fn dispatch(plugin: &mut ReadAll, name: &str, data: Value) {
+        dispatch_at(plugin, name, data, NOW);
+    }
+
+    fn dispatch_at(plugin: &mut ReadAll, name: &str, data: Value, now: Timestamp) {
         let session = session();
 
-        plugin.on_dispatch(context(&session), &mut Dispatch::new(name, Some(1), data));
+        plugin.on_dispatch(
+            HookContext {
+                session: &session,
+                now,
+            },
+            &mut Dispatch::new(name, Some(1), data),
+        );
     }
 
     fn command(plugin: &mut ReadAll) -> CommandReply {
@@ -470,6 +644,43 @@ mod tests {
                 options: &[],
             },
         )
+    }
+
+    fn sent(plugin: &mut ReadAll) -> Vec<Fetch> {
+        plugin
+            .take_effects()
+            .into_iter()
+            .flat_map(|effect| match effect {
+                Effect::Fetch(fetches) => fetches,
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn answer(plugin: &mut ReadAll, fetch: &Fetch, status: u16, body: Value, now: Timestamp) {
+        let session = session();
+
+        plugin.on_background_fetched(
+            HookContext {
+                session: &session,
+                now,
+            },
+            &[Fetched {
+                fetch: fetch.clone(),
+                result: Ok(FetchResponse {
+                    status,
+                    content_type: Some("application/json".into()),
+                    body: serde_json::to_vec(&body).unwrap(),
+                }),
+            }],
+        );
+    }
+
+    fn joined_at() -> (&'static str, Snowflake) {
+        let text = "2026-01-01T00:00:00.000000+00:00";
+        let moment = Timestamp::parse_iso8601(text).unwrap();
+
+        (text, Snowflake::minted(moment, 0))
     }
 
     fn ready() -> Value {
@@ -494,6 +705,16 @@ mod tests {
                 { "id": "100", "read_state_type": 1, "last_message_id": "1" },
             ], "partial": false },
         })
+    }
+
+    fn many_unread(count: u64) -> Value {
+        let mut many = ready();
+
+        many["private_channels"] = (0..count)
+            .map(|index| json!({ "id": (1_000 + index).to_string(), "type": 1, "last_message_id": "9" }))
+            .collect();
+
+        many
     }
 
     #[test]
@@ -524,6 +745,7 @@ mod tests {
         plugin.on_command(context(&session), &mut bare);
 
         assert!(plugin.wants_command(Opcode::IDENTIFY));
+        assert!(!plugin.wants_command(Opcode::HEARTBEAT));
         assert!(matches!(flow, SendFlow::Forward));
         assert_eq!(
             identify.data["client_state"],
@@ -541,8 +763,7 @@ mod tests {
 
     #[test]
     fn a_channel_never_read_counts_from_the_join_when_read_states_are_complete() {
-        let joined =
-            Snowflake::minted(Timestamp::parse_iso8601("2026-01-01T00:00:00Z").unwrap(), 0);
+        let (text, joined) = joined_at();
         let before = Snowflake(joined.0 - 1);
         let after = Snowflake(joined.0 + 1);
 
@@ -550,7 +771,7 @@ mod tests {
             json!({
                 "guilds": [{
                     "id": "100",
-                    "joined_at": "2026-01-01T00:00:00.000000+00:00",
+                    "joined_at": text,
                     "channels": [
                         { "id": "10", "last_message_id": before.json() },
                         { "id": "11", "last_message_id": after.json() },
@@ -567,6 +788,91 @@ mod tests {
 
         assert_eq!(complete.unread(), vec![(Snowflake(11), after)]);
         assert!(partial.unread().is_empty());
+    }
+
+    #[test]
+    fn channels_learned_after_login_count_from_their_servers_join() {
+        let (text, joined) = joined_at();
+        let after = |offset: u64| Snowflake(joined.0 + offset);
+        let mut plugin = ReadAll::default();
+
+        dispatch(
+            &mut plugin,
+            "READY",
+            json!({
+                "guilds": [{ "id": "100", "joined_at": text, "channels": [] }],
+                "read_state": { "entries": [], "partial": false },
+            }),
+        );
+        dispatch(
+            &mut plugin,
+            "CHANNEL_CREATE",
+            json!({ "id": "30", "guild_id": "100", "type": 0, "last_message_id": null }),
+        );
+        dispatch(
+            &mut plugin,
+            "MESSAGE_CREATE",
+            json!({ "id": after(1).json(), "channel_id": "30", "guild_id": "100", "author": { "id": "2" } }),
+        );
+        dispatch(
+            &mut plugin,
+            "THREAD_CREATE",
+            json!({ "id": "31", "guild_id": "100", "last_message_id": after(2).json() }),
+        );
+        dispatch(
+            &mut plugin,
+            "MESSAGE_CREATE",
+            json!({ "id": after(3).json(), "channel_id": "32", "guild_id": "100", "author": { "id": "2" } }),
+        );
+        dispatch(
+            &mut plugin,
+            "CHANNEL_UNREAD_UPDATE",
+            json!({ "guild_id": "100", "channel_unread_updates": [
+                { "id": "33", "last_message_id": after(4).json() },
+            ] }),
+        );
+        dispatch(
+            &mut plugin,
+            "MESSAGE_CREATE",
+            json!({ "id": after(5).json(), "channel_id": "34", "guild_id": "999", "author": { "id": "2" } }),
+        );
+
+        assert_eq!(
+            plugin.unread(),
+            vec![
+                (Snowflake(30), after(1)),
+                (Snowflake(31), after(2)),
+                (Snowflake(32), after(3)),
+                (Snowflake(33), after(4)),
+            ]
+        );
+    }
+
+    #[test]
+    fn leaving_a_server_forgets_its_channels_but_an_outage_does_not() {
+        let (text, joined) = joined_at();
+        let last = Snowflake(joined.0 + 1);
+        let mut plugin = ReadAll::default();
+
+        dispatch(
+            &mut plugin,
+            "READY",
+            json!({
+                "guilds": [
+                    { "id": "100", "joined_at": text, "channels": [{ "id": "10", "last_message_id": last.json() }] },
+                    { "id": "200", "joined_at": text, "channels": [{ "id": "20", "last_message_id": last.json() }] },
+                ],
+                "read_state": { "entries": [], "partial": false },
+            }),
+        );
+        dispatch(
+            &mut plugin,
+            "GUILD_DELETE",
+            json!({ "id": "100", "unavailable": true }),
+        );
+        dispatch(&mut plugin, "GUILD_DELETE", json!({ "id": "200" }));
+
+        assert_eq!(plugin.unread(), vec![(Snowflake(10), last)]);
     }
 
     #[test]
@@ -609,32 +915,19 @@ mod tests {
         dispatch(&mut plugin, "READY", ready());
 
         let answer = plugin.on_action(context(&session), READ_ALL_ACTION);
-        let effects = plugin.take_effects();
+        let fetches = sent(&mut plugin);
 
         assert_eq!(before, Some(json!({ "queued": 0, "logged_in": false })));
-        assert_eq!(answer, Some(json!({ "queued": 1, "logged_in": true })));
-        assert!(matches!(&effects[..], [Effect::Fetch(fetches)] if fetches.len() == 1));
-        assert!(plugin.take_effects().is_empty());
-        assert_eq!(plugin.on_action(context(&session), "other"), None);
-    }
-
-    #[test]
-    fn unread_channels_are_acked_in_one_request() {
-        let mut plugin = ReadAll::default();
-
-        dispatch(&mut plugin, "READY", ready());
-
-        let reply = command(&mut plugin);
-
-        assert_eq!(reply.fetches.len(), 1);
+        assert_eq!(answer, Some(json!({ "queued": 3, "logged_in": true })));
+        assert_eq!(fetches.len(), 1);
         assert_eq!(
-            reply.fetches[0].target,
+            fetches[0].target,
             FetchTarget::Discord {
                 route: "/read-states/ack-bulk".into()
             }
         );
         assert_eq!(
-            acked_in(&reply.fetches[0]),
+            acked_in(&fetches[0]),
             vec![
                 (Snowflake(11), Snowflake(60)),
                 (Snowflake(13), Snowflake(80)),
@@ -642,9 +935,123 @@ mod tests {
             ]
         );
         assert_eq!(
-            reply.fetches[0].body.as_ref().unwrap()["read_states"][0],
+            fetches[0].body.as_ref().unwrap()["read_states"][0],
             json!({ "channel_id": "11", "message_id": "60", "read_state_type": 0 })
         );
+        assert!(plugin.take_effects().is_empty());
+        assert_eq!(plugin.on_action(context(&session), "other"), None);
+    }
+
+    #[test]
+    fn chunks_go_one_at_a_time_and_wait_out_a_rate_limit() {
+        let session = session();
+        let mut plugin = ReadAll::default();
+
+        dispatch(&mut plugin, "READY", many_unread(150));
+
+        let reply = command(&mut plugin);
+        let first = sent(&mut plugin);
+
+        assert_eq!(reply.content, "Marking 152 channels as read.");
+        assert!(reply.fetches.is_empty());
+        assert_eq!(first.len(), 1);
+        assert_eq!(acked_in(&first[0]).len(), 100);
+        assert!(plugin.wants_command(Opcode::HEARTBEAT));
+
+        dispatch_at(&mut plugin, "MESSAGE_CREATE", json!({}), later(1_000));
+
+        assert!(sent(&mut plugin).is_empty());
+
+        answer(
+            &mut plugin,
+            &first[0],
+            429,
+            json!({ "message": "You are being rate limited.", "retry_after": 2.5, "global": false }),
+            later(1_000),
+        );
+
+        assert!(sent(&mut plugin).is_empty());
+
+        dispatch_at(&mut plugin, "MESSAGE_CREATE", json!({}), later(3_000));
+
+        assert!(sent(&mut plugin).is_empty());
+
+        let mut heartbeat = GatewayCommand {
+            op: Opcode::HEARTBEAT,
+            data: json!(7),
+        };
+
+        plugin.on_command(
+            HookContext {
+                session: &session,
+                now: later(3_500),
+            },
+            &mut heartbeat,
+        );
+
+        let again = sent(&mut plugin);
+
+        assert_eq!(acked_in(&again[0]), acked_in(&first[0]));
+
+        answer(&mut plugin, &again[0], 204, Value::Null, later(4_000));
+
+        let second = sent(&mut plugin);
+
+        assert_eq!(acked_in(&second[0]).len(), 52);
+        assert_eq!(plugin.unread().len(), 52);
+
+        answer(&mut plugin, &second[0], 204, Value::Null, later(4_500));
+
+        assert!(sent(&mut plugin).is_empty());
+        assert!(plugin.unread().is_empty());
+        assert!(!plugin.wants_command(Opcode::HEARTBEAT));
+    }
+
+    #[test]
+    fn a_refused_chunk_is_halved_until_the_bad_channel_stands_alone() {
+        let mut plugin = ReadAll::default();
+        let bad = Snowflake(1_002);
+
+        dispatch(&mut plugin, "READY", many_unread(4));
+        command(&mut plugin);
+
+        let mut refusals = 0;
+
+        while let Some(fetch) = sent(&mut plugin).pop() {
+            let status = if acked_in(&fetch).iter().any(|(channel, _)| *channel == bad) {
+                refusals += 1;
+                403
+            } else {
+                204
+            };
+
+            answer(&mut plugin, &fetch, status, json!({}), NOW);
+        }
+
+        assert_eq!(plugin.unread(), vec![(bad, Snowflake(9))]);
+        assert_eq!(refusals, 4);
+        assert!(plugin.outbox.is_idle());
+    }
+
+    #[test]
+    fn a_chunk_that_keeps_failing_is_given_up() {
+        let mut plugin = ReadAll::default();
+
+        dispatch(&mut plugin, "READY", many_unread(0));
+        command(&mut plugin);
+
+        for attempt in 0..ATTEMPTS_PER_CHUNK {
+            let now = later(i64::from(attempt) * LONGEST_RETRY_MILLIS);
+
+            dispatch_at(&mut plugin, "MESSAGE_CREATE", json!({}), now);
+
+            let fetch = sent(&mut plugin).pop().unwrap();
+
+            answer(&mut plugin, &fetch, 502, json!({}), now);
+        }
+
+        assert!(plugin.outbox.is_idle());
+        assert_eq!(plugin.unread().len(), 2);
     }
 
     #[test]
@@ -673,59 +1080,6 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_counts_what_discord_accepted() {
-        let mut plugin = ReadAll::default();
-        let mut many = ready();
-
-        many["private_channels"] = (0..150)
-            .map(|index| json!({ "id": (1_000 + index).to_string(), "type": 1, "last_message_id": "9" }))
-            .collect();
-
-        dispatch(&mut plugin, "READY", many);
-
-        let fetches = command(&mut plugin).fetches;
-
-        assert_eq!(fetches.len(), 2);
-
-        let fetched = vec![
-            Fetched {
-                fetch: fetches[0].clone(),
-                result: Ok(FetchResponse {
-                    status: 204,
-                    content_type: None,
-                    body: Vec::new(),
-                }),
-            },
-            Fetched {
-                fetch: fetches[1].clone(),
-                result: Ok(FetchResponse {
-                    status: 429,
-                    content_type: None,
-                    body: Vec::new(),
-                }),
-            },
-        ];
-        let session = session();
-
-        let reply = plugin.on_fetched(
-            context(&session),
-            Invocation::Chat(ChatInvocation {
-                command: COMMAND,
-                channel_id: Snowflake(5),
-                guild_id: None,
-                options: &[],
-            }),
-            &fetched,
-        );
-
-        assert_eq!(
-            reply.content,
-            "Marked 100 channels as read. Discord refused 1 of the requests (HTTP 429); run it again in a moment."
-        );
-        assert_eq!(plugin.unread().len(), 52);
-    }
-
-    #[test]
     fn it_waits_for_a_login_and_says_when_all_is_read() {
         let mut plugin = ReadAll::default();
 
@@ -742,5 +1096,6 @@ mod tests {
         );
 
         assert_eq!(command(&mut plugin).content, "Nothing is unread.");
+        assert!(sent(&mut plugin).is_empty());
     }
 }
