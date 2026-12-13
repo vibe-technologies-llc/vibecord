@@ -30,13 +30,17 @@ UI checks happen in the user's test server only (never in their DMs).
   another DM still shows its bubble, and with the plugin off the open DM's bubble pops in and out
   again.
 
-- [S] **Call Timer in a real call.** Both Call Timer hooks install on 2.0.101321. With
-  a synthetic timer tick, Phoenix dispatched the callback and presented a new frame with the
-  pointer still. A real call remains to be checked. With
-  Call Timer on, the user joins a voice channel. **Done when** the voice panel reads `Voice
-  Connected · 0:05` and counts up while the pointer stays still, restarts from `0:00` after
-  moving to another channel, and goes away on leaving. Check minute-only mode too. The
-  `call-timer-redraw` hook recomputes the row's text and queues refreshes through GPUI.
+- [S] **Call Timer through a gateway reconnect.** Seen live (December 2026, test server): joining
+  General drew `Voice Connected · 0:05` counting up with the pointer still, it held for seven
+  minutes with hovers, clicks and channel switches (hovering rolls the line to Phoenix's own
+  **Voice Details**, which is Phoenix's), and leaving cleared it. The user reported the timer
+  vanishing at random mid-call; the likely cause was READY clearing the call when Phoenix
+  re-identifies after a dropped gateway while voice stays up, which READY no longer does.
+  **Done when** a call kept through a gateway reconnect (suspend and wake, or a network drop
+  of under a minute) still shows the timer from the original start, and a long call (an hour
+  or more) never loses it. If it still vanishes, the other suspects are a status line drawn
+  outside `call-timer-redraw`'s row (`ROW_TIME` unset) and an op 4 with a `null` channel for
+  another guild ending the call. Check minute-only mode too.
 
 - [S] **Platform icons in Active Now.** `active-now-platforms` hooks the card's name builder
   (`fsb-name`, `0xca75647` in 2.0.101321) and wraps the name `Div` it returns in a row with the

@@ -91,7 +91,6 @@ impl Plugin for CallTimer {
                 .get("session_id")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            self.call = None;
 
             return DispatchFlow::Forward;
         }
@@ -233,6 +232,37 @@ mod tests {
         );
 
         assert_eq!(started(&mut plugin, &session), None);
+    }
+
+    #[test]
+    fn a_new_gateway_session_keeps_the_call_going() {
+        let session = session();
+        let mut plugin = CallTimer::default();
+
+        command(
+            &mut plugin,
+            at(&session, 1_000),
+            json!({ "channel_id": CHANNEL }),
+        );
+
+        let mut ready = Dispatch::new(READY, None, json!({ "session_id": "after-reconnect" }));
+
+        plugin.on_dispatch(at(&session, 60_000), &mut ready);
+
+        assert_eq!(started(&mut plugin, &session), Some(1_000));
+
+        command(
+            &mut plugin,
+            at(&session, 61_000),
+            json!({ "channel_id": CHANNEL, "self_mute": true }),
+        );
+        voice_state(
+            &mut plugin,
+            at(&session, 62_000),
+            json!({ "user_id": OWN, "session_id": "after-reconnect", "channel_id": CHANNEL }),
+        );
+
+        assert_eq!(started(&mut plugin, &session), Some(1_000));
     }
 
     #[test]
