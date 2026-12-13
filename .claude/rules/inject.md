@@ -84,14 +84,20 @@ empty, while a change to a hook only misses the queries that hook changed. A rec
 checked against the live image before it is used (the needle's bytes at each site, the word's
 value, the `lea` or `call [rip+slot]` decoding to an asked target, the pattern matching); one
 that fails empties the cache for the run and scans again. The file is rewritten only when
-something was scanned or an answer went unused, and then holds just this launch's answers.
+something was scanned or an answer went unused, and then holds just this launch's answers. A
+word holding an address (a GOT slot pointing at a function) is looked up with `words_within`,
+never with `find_data` on the address's bytes: ASLR changes that needle every launch, so it
+always scans and rewrites the file (`settings-icon` did, 40–80 ms a launch).
 
 Measured on 2.0.101321 (December 2026, 27 hooks, a debug shim, under the gdb harness below):
 the engine took about 1.05 s before Phoenix's `main` with every query scanned one by one
 (`words_within` 18 × 22 ms, `call_references` 9 × 41 ms, `find_data` 47 × 6 ms); with the
 indexes and parallel searches a launch without a cache takes about 0.47 s, and one with a warm
 cache a few milliseconds, with an identical `inject-status.json`. Phoenix logs the same number
-as `main init` in the `startup summary` line of `~/.config/discord/phoenix/logs/`. To measure it
+as `main init` in the `startup summary` line of `~/.config/discord/phoenix/logs/`. Seen in real
+launches (December 2026, 32 hooks, debug shim, the user's display): without a cache `main init`
+read 785 ms and `inject-cache.json` was written; with it the engine took 9 ms and `main init`
+37 ms, inside the 22–80 ms Phoenix logs on its own, with all 32 hooks installed both times. To measure it
 without opening a window, run the client under gdb with the shim preloaded and the
 `VIBECORD_INJECT_*` variables set, break at its ELF entry (the hooks are installed by then), and
 time that against a run without the shim. `perf` needs `perf_event_paranoid` below 2; without

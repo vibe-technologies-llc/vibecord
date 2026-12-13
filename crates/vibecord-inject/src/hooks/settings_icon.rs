@@ -71,7 +71,7 @@ fn direct_calls_after(image: &MainImage, site: usize) -> Vec<usize> {
 fn icon_lookup(image: &MainImage, title: usize) -> Option<usize> {
     let pattern: Pattern = ICON_LOOKUP.parse().ok()?;
 
-    let slots = image.find_data(&(title as u64).to_le_bytes());
+    let slots = image.words_within(title..title + 1);
     let mut found: Vec<usize> = image
         .call_references(&slots)
         .into_iter()
