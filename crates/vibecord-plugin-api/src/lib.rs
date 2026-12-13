@@ -16,7 +16,9 @@ pub use command::{
 pub use effect::{Effect, Notice};
 pub use fetch::{Fetch, FetchError, FetchResponse, FetchTarget, Fetched, RawBody};
 pub use gateway::{Dispatch, GatewayCommand, Opcode};
-pub use plugin::{DispatchFlow, HookContext, Plugin, PluginMeta, RequestFlow, SendFlow};
+pub use plugin::{
+    ControlRefusal, DispatchFlow, HookContext, Plugin, PluginMeta, RequestFlow, SendFlow,
+};
 pub use rest::{RequestHead, RestRequest, RestResponse, SyntheticResponse};
 pub use session::{PremiumType, Session};
 pub use settings::{PluginSettings, SettingKind, SettingSpec, SettingValue, SettingsError};

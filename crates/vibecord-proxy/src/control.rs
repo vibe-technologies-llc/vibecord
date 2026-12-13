@@ -16,7 +16,7 @@ use vibecord_control::{
     AboutView, MAX_LINE, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response, Saved,
     SettingKindView, SettingView,
 };
-use vibecord_plugin_api::{Fetch, Fetched, SettingKind, Snowflake, Timestamp};
+use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
 use crate::{
     ControlError, Interaction, PluginState, Shared, StoreError,
@@ -255,6 +255,18 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
                 };
             }
         },
+        Request::Control {
+            plugin,
+            control,
+            input,
+        } => {
+            return match host.control(&plugin, &control, &input) {
+                Ok(answer) => Response::Answer { answer },
+                Err(error) => Response::Refused {
+                    refusal: refusal(error),
+                },
+            };
+        }
         Request::MenuEntries { message } => {
             return Response::Entries {
                 entries: host
@@ -450,6 +462,25 @@ fn refusal(error: ControlError) -> Refusal {
             plugin: plugin.to_owned(),
             key: source.key().to_owned(),
             detail,
+        },
+        ControlError::Off { id } => Refusal::PluginOff {
+            plugin: id.to_owned(),
+        },
+        ControlError::Control {
+            plugin,
+            control,
+            source: ControlRefusal::UnknownControl,
+        } => Refusal::UnknownControl {
+            plugin: plugin.to_owned(),
+            control,
+        },
+        ControlError::Control {
+            plugin,
+            control,
+            source: ControlRefusal::InvalidInput,
+        } => Refusal::InvalidControlInput {
+            plugin: plugin.to_owned(),
+            control,
         },
     }
 }

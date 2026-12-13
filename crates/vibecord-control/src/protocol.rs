@@ -37,6 +37,12 @@ pub enum Request {
     MenuEntries {
         message: u64,
     },
+    Control {
+        plugin: String,
+        control: String,
+        #[serde(default)]
+        input: Value,
+    },
     RunMessageCommand {
         plugin: String,
         command: String,
@@ -116,6 +122,14 @@ pub enum Refusal {
     },
     PluginOff {
         plugin: String,
+    },
+    UnknownControl {
+        plugin: String,
+        control: String,
+    },
+    InvalidControlInput {
+        plugin: String,
+        control: String,
     },
 }
 
@@ -208,6 +222,39 @@ mod tests {
             Request::OpenLink {
                 url: "https://a.example/".to_owned()
             }
+        );
+    }
+
+    #[test]
+    fn a_control_names_its_plugin_and_carries_any_input() {
+        let request = Request::Control {
+            plugin: "anonymise-file-names".to_owned(),
+            control: "file".to_owned(),
+            input: json!({ "filename": "a.png", "file_size": 3, "anonymise": false }),
+        };
+
+        let encoded = serde_json::to_value(&request).unwrap();
+        let bare: Request =
+            serde_json::from_str(r#"{"op":"control","plugin":"p","control":"c"}"#).unwrap();
+        let refusal = Refusal::UnknownControl {
+            plugin: "p".to_owned(),
+            control: "c".to_owned(),
+        };
+
+        assert_eq!(encoded["op"], json!("control"));
+        assert_eq!(encoded["input"]["file_size"], json!(3));
+        assert_eq!(serde_json::from_value::<Request>(encoded).unwrap(), request);
+        assert_eq!(
+            bare,
+            Request::Control {
+                plugin: "p".to_owned(),
+                control: "c".to_owned(),
+                input: Value::Null,
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&refusal).unwrap(),
+            json!({ "reason": "unknown_control", "plugin": "p", "control": "c" })
         );
     }
 

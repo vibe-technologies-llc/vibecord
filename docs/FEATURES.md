@@ -2,18 +2,6 @@
 
 ## In-client integration
 
-- [L] **Keep a file's own name from the composer.** Anonymise File Names renames every upload while
-  it is on. Add a toggle next to the remove (X) button on each attachment tile in the composer, as
-  Equicord's AnonymiseFileNames does, drawn with Phoenix's own icon-button functions found from
-  the tile's remove handler (`REMOVE_ATTACHMENT` and the attachment-utilities strings are the
-  first anchors to try). The click goes over the control socket as a plugin-addressed request (a
-  new `Request` variant routed to a new `Plugin` hook, so later in-client controls reuse it)
-  naming the file by `filename` and `file_size`, which is what `POST channels/*/attachments`
-  carries in `files[]`; the plugin leaves a marked file's name alone in that request and the send
-  that follows, and forgets the mark once used or after a few minutes. Add an
-  `anonymise_by_default` setting (default on) so the toggle can opt files in instead. **Done
-  when** a file toggled off in the composer arrives in the test channel under its own name while
-  the other files of the same message are anonymised, and `vibecord hooks` shows the hook on.
 - [M] **Keep the GIF picker open after sending.** Better GIF Picker's `keep_open` setting, after
   Equicord's BetterGifPicker. The picker does not close itself: `pick(picker, index, flag,
   window, cx)` (`0xce9f14e` in 2.0.101321, reached from the result tile's click and Enter in

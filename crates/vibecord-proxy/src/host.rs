@@ -15,10 +15,10 @@ use serde_json::{Value, json, value::RawValue};
 use tokio::sync::mpsc;
 use tracing::{debug, error, warn};
 use vibecord_plugin_api::{
-    ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched, GatewayCommand,
-    HookContext, Invocation, MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta,
-    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow, Session,
-    SettingValue, SettingsError, Snowflake, SyntheticResponse,
+    ChatInvocation, CommandReply, ControlRefusal, Dispatch, DispatchFlow, Effect, Fetch, Fetched,
+    GatewayCommand, HookContext, Invocation, MessageCommand, MessageInvocation, Opcode, Plugin,
+    PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow,
+    Session, SettingValue, SettingsError, Snowflake, SyntheticResponse,
 };
 
 #[derive(Debug, PartialEq)]
@@ -56,6 +56,15 @@ pub enum ControlError {
         plugin: &'static str,
         #[source]
         source: SettingsError,
+    },
+    #[error("plugin `{id}` is off or stopped after a fault")]
+    Off { id: &'static str },
+    #[error("plugin `{plugin}` refused its in-client control `{control}`")]
+    Control {
+        plugin: &'static str,
+        control: String,
+        #[source]
+        source: ControlRefusal,
     },
 }
 
@@ -684,6 +693,30 @@ impl PluginHost {
         Ok(answer.unwrap_or(Value::Null))
     }
 
+    pub fn control(&self, id: &str, control: &str, input: &Value) -> Result<Value, ControlError> {
+        let slot = self.slot(id)?;
+
+        if !slot.is_active() {
+            return Err(ControlError::Off { id: slot.meta.id });
+        }
+
+        let session = self.session.read().clone();
+
+        let answer = slot.call("on_control", None, |plugin| {
+            Some(plugin.on_control(HookContext::new(&session), control, input))
+        });
+
+        match answer {
+            Some(Ok(answer)) => Ok(answer),
+            Some(Err(source)) => Err(ControlError::Control {
+                plugin: slot.meta.id,
+                control: control.to_owned(),
+                source,
+            }),
+            None => Err(ControlError::Off { id: slot.meta.id }),
+        }
+    }
+
     pub fn query(&self, id: &str, question: &str) -> Result<Value, ControlError> {
         let slot = self.slot(id)?;
 
@@ -949,6 +982,56 @@ mod tests {
         assert!(matches!(
             host.set_enabled("nope", true),
             Err(ControlError::UnknownPlugin { id }) if id == "nope"
+        ));
+    }
+
+    #[test]
+    fn controls_reach_a_running_plugin_and_refusals_say_why() {
+        let host = host(vec![
+            Box::new(vibecord_plugins::AnonymiseFileNames::default()),
+            Box::new(vibecord_plugins::SilentTyping),
+        ]);
+        let file = json!({ "filename": "a.png", "file_size": 3, "anonymise": false });
+
+        let answer = host.control("anonymise-file-names", "file", &file);
+        let unknown = host.control("anonymise-file-names", "rename", &file);
+        let invalid = host.control("anonymise-file-names", "file", &json!("a.png"));
+        let declined = host.control("silent-typing", "file", &file);
+
+        host.set_enabled("anonymise-file-names", false).unwrap();
+
+        let off = host.control("anonymise-file-names", "file", &file);
+
+        assert_eq!(answer.unwrap()["anonymise"], json!(false));
+        assert!(matches!(
+            unknown,
+            Err(ControlError::Control { plugin: "anonymise-file-names", control, source: ControlRefusal::UnknownControl })
+                if control == "rename"
+        ));
+        assert!(matches!(
+            invalid,
+            Err(ControlError::Control {
+                source: ControlRefusal::InvalidInput,
+                ..
+            })
+        ));
+        assert!(matches!(
+            declined,
+            Err(ControlError::Control {
+                plugin: "silent-typing",
+                source: ControlRefusal::UnknownControl,
+                ..
+            })
+        ));
+        assert!(matches!(
+            off,
+            Err(ControlError::Off {
+                id: "anonymise-file-names"
+            })
+        ));
+        assert!(matches!(
+            host.control("nope", "file", &file),
+            Err(ControlError::UnknownPlugin { .. })
         ));
     }
 

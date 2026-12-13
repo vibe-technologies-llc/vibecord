@@ -979,6 +979,42 @@ scratch item and the icon into the section's slot; without the setter or the nam
 drawn as before, without an icon. Seen live (December 2026, test server): **Edit History** with
 a pencil and **Remove From Log** with a bin, like **Edit Message** and **Delete Message**.
 
+## A file's name switch in the message box (`hooks/file_name_toggle.rs`)
+
+Each attachment waiting in the message box is a tile drawn by `tile(out, &item, …)` (eight
+arguments, two on the stack; `0xf900660` in 2.0.101321, `chat/uploads/tray.rs`), whose item is
+the upload the send serialises. Its buttons (spoiler, modify, remove) are built inline in
+`tile_actions` (`0xf5e83f7`), reached from the tile through one wrapper (`0xf5e8268`), each
+called only from there: a button is `make(out, &id, &label, icon)` (`0xf424a94`: id 0x28 bytes at
++0, label 0x18 at +0x28, icon `u16` at +0x50), then `on_click(out, button, data, vtable)`
+(`0xf424acb`, wraps a `Box<dyn Fn(event, window, app)>` into an `Rc` and copies the 0x58-byte
+button), then `child(out, bar, button)` (`0x10c1ec14`, pushes the button into the bar's `Vec`
+and copies the 0x2C8-byte bar out). Phoenix drops a box whose vtable size is 0 without freeing
+it, so vibecord's handler data is a leaked `FileKey` with a static vtable of size 0.
+
+- `upload-tile` hooks the tile's entry and keeps the item in a thread-local while it draws. The
+  item's layout is read from the upload serializer (the function with the `lea`s of `filename`,
+  `file_size` and `is_clip`): the `lea rsi, [item+0x1E8]` passed to `String::clone` before
+  `file_size` gives the name, the clone's own code its pointer (+8) and length (+0x10, the load
+  it tests), and the first `mov r64, [item+D]` after `file_size` the size (0x388). The tile is
+  the last `push rbp … sub rsp, imm32` prologue before the one `lea` of `tile-media`, taken only
+  when it reads at most two stack arguments, copies `rsi` into a callee-saved register and reads
+  the name's pointer and length through it before anything overwrites it.
+- `file-name-toggle` redirects the remove button's `child` call (`0xf5e8947`), the first slot
+  call after `on_click` after the `lea` of `tile-remove`, inside the function two unique slot
+  calls from the tile. The id layout comes from the stack stores around that `lea` (tag 5 at 0,
+  `0x18` at +0x10, name at +0x18, length 11 at +0x20), the translate from the slot call after a
+  `mov rcx, imm64` hash, `make` from the slot call after `mov ecx, imm32` that is followed by
+  `on_click` near a `lea` of `tile-modify` (where the forum composer calls it out of line),
+  checked by its exact bytes, and `on_click` and `child` by theirs. It refuses to install unless
+  `upload-tile` did. While Anonymise File Names is on, the detour builds a button with the remove
+  button's id renamed `vibecord-file-name`, `TextLock` (617) and "Keep File Name" for a file to
+  be anonymised or `Text` (615) and "Anonymise File Name" for one that keeps its name, pushes it
+  into the bar and then the remove button, so it sits just before it. A click sends `control`
+  `file` with the opposite state (150 ms timeout) and calls `Window::refresh`. The state comes
+  from `query` `marks`, refreshed on a background thread at most once a second, or the plugin's
+  `anonymise_by_default` setting before the first answer.
+
 ## What a real hook attaches to
 
 Two facts from the earlier live runs steer the targets:

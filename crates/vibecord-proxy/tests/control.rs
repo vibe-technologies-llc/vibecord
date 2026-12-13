@@ -120,6 +120,10 @@ async fn start(path: &Path, store: RecordingStore) {
         ),
         hosted(Box::new(vibecord_plugins::OpenInApp::default()), true),
         hosted(Box::new(vibecord_plugins::CallTimer::default()), true),
+        hosted(
+            Box::new(vibecord_plugins::AnonymiseFileNames::default()),
+            true,
+        ),
     ]);
 
     let proxy = Proxy::bind(
@@ -183,7 +187,8 @@ async fn lists_every_plugin_with_its_settings() {
             "message-logger",
             "auto-dnd-while-playing",
             "open-in-app",
-            "call-timer"
+            "call-timer",
+            "anonymise-file-names"
         ]
     );
     assert!(plugins[0].enabled);
@@ -449,6 +454,115 @@ async fn questions_reach_the_plugin_they_name() {
             }
         }
     );
+}
+
+#[tokio::test]
+async fn in_client_controls_reach_the_plugin_they_name() {
+    let socket = Socket::new("controls");
+
+    start(&socket.path, RecordingStore::default()).await;
+
+    let client = client(&socket.path).await;
+    let control = |plugin: &str, control: &str, input: serde_json::Value| Request::Control {
+        plugin: plugin.to_owned(),
+        control: control.to_owned(),
+        input,
+    };
+    let file = json!({ "filename": "holiday.png", "file_size": 10, "anonymise": false });
+
+    let (client, kept) = send(
+        client,
+        control("anonymise-file-names", "file", file.clone()),
+    )
+    .await;
+    let (client, marks) = send(
+        client,
+        Request::Query {
+            plugin: "anonymise-file-names".to_owned(),
+            question: "marks".to_owned(),
+        },
+    )
+    .await;
+    let (client, unknown) = send(
+        client,
+        control("anonymise-file-names", "rename", file.clone()),
+    )
+    .await;
+    let (client, invalid) = send(
+        client,
+        control(
+            "anonymise-file-names",
+            "file",
+            json!({ "filename": "holiday.png" }),
+        ),
+    )
+    .await;
+    let (client, off) = send(client, control("message-logger", "file", file.clone())).await;
+    let (client, nobody) = send(client, control("nope", "file", file)).await;
+    let (_, bare) = tokio::task::spawn_blocking(move || {
+        let mut client = client;
+
+        let answer = client.control(
+            "anonymise-file-names",
+            "file",
+            json!({ "filename": "b", "file_size": 1 }),
+        );
+
+        (client, answer)
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(
+        kept,
+        Response::Answer {
+            answer: json!({ "filename": "holiday.png", "file_size": 10, "anonymise": false })
+        }
+    );
+    assert_eq!(
+        marks,
+        Response::Answer {
+            answer: json!({
+                "anonymise_by_default": true,
+                "files": [{ "filename": "holiday.png", "file_size": 10, "anonymise": false }]
+            })
+        }
+    );
+    assert_eq!(
+        unknown,
+        Response::Refused {
+            refusal: Refusal::UnknownControl {
+                plugin: "anonymise-file-names".to_owned(),
+                control: "rename".to_owned()
+            }
+        }
+    );
+    assert_eq!(
+        invalid,
+        Response::Refused {
+            refusal: Refusal::InvalidControlInput {
+                plugin: "anonymise-file-names".to_owned(),
+                control: "file".to_owned()
+            }
+        }
+    );
+    assert_eq!(
+        off,
+        Response::Refused {
+            refusal: Refusal::PluginOff {
+                plugin: "message-logger".to_owned()
+            }
+        }
+    );
+    assert_eq!(
+        nobody,
+        Response::Refused {
+            refusal: Refusal::UnknownPlugin {
+                plugin: "nope".to_owned()
+            }
+        }
+    );
+    assert_eq!(bare.unwrap()["anonymise"], json!(true));
 }
 
 #[tokio::test]

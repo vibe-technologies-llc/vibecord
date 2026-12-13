@@ -6,6 +6,19 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client layer
 
+- [S] **A file's name switch in the message box.** `upload-tile` and `file-name-toggle`
+  (`inject.md`) resolve offline against the 2.0.101321 binary mapped with its relocations (tile
+  `0xf900660`, child call `0xf5e8947`, `make` `0xf424a94`, `on_click` `0xf424acb`, `child`
+  `0x10c1ec14`, translate `0x1335e700`, icons 617 and 615), the control socket's `control` and
+  the plugin's marks are tested, but nothing has been drawn or clicked: the button's struct
+  layout, the click handler's `(data, event, window, app)` call and Phoenix uploading a file only
+  at send time (so a mark set in the box is there for `POST channels/*/attachments`) are read
+  from code. With Anonymise File Names on, attach two files in the test channel's message box.
+  **Done when** `vibecord hooks` shows `upload-tile` and `file-name-toggle` installed, each tile
+  shows a lock-text button just left of its bin, a click on one turns it into the plain text
+  icon, and the message arrives with that file under its own name and the other anonymised;
+  with `anonymise_by_default` off the files keep their names until switched.
+
 - [S] **Better GIF Picker opening on the favourites.** The `gif-picker-favourites` locator
   resolves on the 2.0.101321 binary laid out from the file (render `0xcea3ef7`, `select_tile`
   `0xcea2213`, tiles `0xce9d508`, tile size 0x38, kind 0x31, `view` 0x48e, `result` 0x48f) and is

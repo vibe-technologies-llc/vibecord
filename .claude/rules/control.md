@@ -18,7 +18,8 @@ One JSON object per line each way, one response per request, requests answered i
 connection that stays open. `Request` is tagged by `op`: `list`, `set_enabled { plugin,
 enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
 `set_inject { enabled }`, `query { plugin, question }`, `act { plugin, action }`,
-`menu_entries { message }`, `run_message_command { plugin, command, guild, channel, message }`.
+`menu_entries { message }`, `run_message_command { plugin, command, guild, channel, message }`,
+`control { plugin, control, input }` (`input` any JSON, `null` when left out).
 `Response` is tagged by `result`:
 
 - `plugins { plugins }` answers `list`: every plugin in `builtin()` order as a `PluginView` (id,
@@ -40,7 +41,10 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   `null` when the plugin is off, faulted or has no answer; an unknown plugin is refused. In-client
   code reads plugin state this way (Call Timer's `call`). It also answers `act` with the
   plugin's `on_action` (`PluginHost::act`), which may queue effects such as background fetches
-  (Read All's `read_all`, from the rail button); `null` the same way.
+  (Read All's `read_all`, from the rail button); `null` the same way. It answers `control`
+  with the plugin's `on_control` (`PluginHost::control`), a plugin-addressed request for any
+  in-client control of a plugin's own (Anonymise File Names' `file` switch beside each file in
+  the message box, `Client::control`); a plugin that is off or faulted is refused, not `null`.
 - `entries { entries }` answers `menu_entries` with the `MenuEntry { plugin, command, icon }`s (`icon` is `edit` or `delete`, left out when none, so a peer without it still parses) the
   running plugins offer for that message at the top level of its menu
   (`PluginHost::menu_entries`), in plugin order.
@@ -48,7 +52,9 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
 - `refused { refusal }`: `unknown_plugin`, `required_plugin { plugin }` (turning off a
   plugin that is always on), `invalid_value { plugin, key, detail }` (the
   `SettingsError` text), `plugin_off { plugin }` and `unknown_command { plugin, command }`
-  (running a command of a plugin that is off or faulted, or one it does not declare),
+  (running a command of a plugin that is off or faulted, or one it does not declare; also a
+  `control` for a plugin that is off), `unknown_control { plugin, control }` and
+  `invalid_control_input { plugin, control }` (the plugin's `ControlRefusal`),
   `malformed_request`, `request_too_long` (lines are capped at `MAX_LINE`,
   64 KiB, and the connection closes after an over-long one).
 
@@ -64,7 +70,8 @@ a crashed run (but refuses to delete anything that is not a socket), binds, and 
 `0600`. `ControlServer::run` serves each connection on its own task. `answer` maps a change onto
 `App::set_enabled` / `App::set_value` / `App::set_inject`, the same path the `/vibecord` panel takes, so changes are
 validated, `configure`d and saved to `config.toml` through the one `SettingsStore`;
-`open_link` onto `PluginHost::open_link`, `query` onto `PluginHost::query` and `act` onto `PluginHost::act`.
+`open_link` onto `PluginHost::open_link`, `query` onto `PluginHost::query`, `act` onto `PluginHost::act` and
+`control` onto `PluginHost::control`.
 
 `run_message_command` runs a message command the way **Apps ▸** does, without an interaction
 from the client: it fetches the target with `GET channels/<channel>/messages?around=<id>&limit=3`
@@ -76,4 +83,4 @@ interaction. Seen live (December 2026): Message Logger's **Edit History** run th
 
 `tests/control.rs` drives a real proxy through `Client`: listing, changes and their saves,
 refusals, a failing store, `about` and the in-client switch, link rewriting, menu entries and
-refused menu runs, a malformed line, the socket's mode, and stale-socket replacement.
+refused menu runs, in-client controls (Anonymise File Names' `file` and its refusals), a malformed line, the socket's mode, and stale-socket replacement.

@@ -34,6 +34,10 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   `on_action(action)` is the same for a click in Phoenix that should do something (Read All's
   rail button sends `read_all`): it may push effects, which `take_effects` collects after it,
   and its answer says what it queued.
+  `on_control(control, input)` takes a JSON input from an in-client control of the plugin's own
+  (Anonymise File Names' `file`, from the switch beside a file in the message box) and answers
+  with the new state, or refuses with `ControlRefusal::UnknownControl` (the default, for a
+  control the plugin does not have) or `InvalidInput`.
 - **Hosts of its own:** a plugin that needs a host intercepted that the surface does not
   intercept returns it, taken from the surface, from `intercept_hosts`. The launch adds the hosts
   of the plugins that are on to the surface before it builds the authority and the shim's host

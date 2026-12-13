@@ -40,6 +40,14 @@ pub enum RequestFlow {
     Fetch(Vec<Fetch>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ControlRefusal {
+    #[error("the plugin has no in-client control of that name")]
+    UnknownControl,
+    #[error("the in-client control did not get the input it takes")]
+    InvalidInput,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct HookContext<'a> {
     pub session: &'a Session,
@@ -178,5 +186,14 @@ pub trait Plugin: Send + 'static {
 
     fn on_action(&mut self, _context: HookContext<'_>, _action: &str) -> Option<Value> {
         None
+    }
+
+    fn on_control(
+        &mut self,
+        _context: HookContext<'_>,
+        _control: &str,
+        _input: &Value,
+    ) -> Result<Value, ControlRefusal> {
+        Err(ControlRefusal::UnknownControl)
     }
 }

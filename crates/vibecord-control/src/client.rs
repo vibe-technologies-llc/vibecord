@@ -171,6 +171,27 @@ impl Client {
         }
     }
 
+    pub fn control(
+        &mut self,
+        plugin: &str,
+        control: &str,
+        input: Value,
+    ) -> Result<Value, ClientError> {
+        let request = Request::Control {
+            plugin: plugin.to_owned(),
+            control: control.to_owned(),
+            input,
+        };
+
+        match self.send(&request)? {
+            Response::Answer { answer } => Ok(answer),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "control",
+                response: other.name(),
+            }),
+        }
+    }
+
     pub fn menu_entries(&mut self, message: u64) -> Result<Vec<MenuEntry>, ClientError> {
         match self.send(&Request::MenuEntries { message })? {
             Response::Entries { entries } => Ok(entries),

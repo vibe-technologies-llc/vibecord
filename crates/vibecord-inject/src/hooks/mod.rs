@@ -1,5 +1,6 @@
 mod call_timer;
 mod download_trust;
+mod file_name_toggle;
 mod flex_style;
 mod gif_favourites;
 mod link_trust;
@@ -54,6 +55,8 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(open_dm_bubble::OpenPlace),
         Box::new(open_dm_bubble::RailDmBubble),
         Box::new(silent_typing_button::SilentTypingButton),
+        Box::new(file_name_toggle::UploadTile),
+        Box::new(file_name_toggle::FileNameToggle),
         Box::new(platform_icons::PlatformIcons::<0>),
         Box::new(platform_icons::PlatformIcons::<1>),
         Box::new(platform_icons::PlatformIcons::<2>),
