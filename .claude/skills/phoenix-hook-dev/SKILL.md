@@ -79,6 +79,10 @@ Driving it there:
   and read them from the run log; `RUST_BACKTRACE=1` prints no frames for the stripped binary.
 - Record the PIDs of the KWin and Xwayland you start and stop those PIDs only: `pkill -x
   Xwayland` also kills the desktop's own Xwayland.
+- To attach files without a file dialog, put them on the display's clipboard as a file
+  manager does and paste into the message box: `xclip -selection clipboard -t
+  x-special/gnome-copied-files` with `copy` and one `file://` URI per line (keep its PID and
+  stop it after). A `text/uri-list` alone pastes nothing.
 - The client opens its window at 1600x2400 whatever the display, so a menu near the bottom
   runs off screen: start Xwayland taller (`-geometry 1600x1800`) and
   `xdotool windowsize <wid> 1600 1800` once it is up.

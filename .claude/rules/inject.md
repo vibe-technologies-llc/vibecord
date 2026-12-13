@@ -1253,6 +1253,8 @@ it, so vibecord's handler data is a leaked `FileKey` with a static vtable of siz
   server): both hooks installed, each tile showed the lock-text button just left of its bin, a
   click turned it into the plain text icon, and the message arrived with that file under its own
   name and the other anonymised, once the plugin decided at the send (Phoenix uploads on attach).
+With `anonymise_by_default` off, both tiles showed the plain text icon, a click turned one into
+the lock, and that file arrived under a random name (`mBDe3YA.txt`) and the other under its own.
 
 ## What a real hook attaches to
 

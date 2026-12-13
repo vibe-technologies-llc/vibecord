@@ -12,11 +12,6 @@ UI checks happen in the user's test server only (never in their DMs).
   status change itself was not timed against its gateway event. **Done when** another member's
   status change, timed from the `PRESENCE_UPDATE` the proxy logs, recolours their chat headers
   within a second with the member list hidden.
-- [S] **A file switched on with `anonymise_by_default` off.** The default path was seen live
-  (`inject.md`); the opposite one is unit-tested only. With Anonymise File Names on and
-  `anonymise_by_default` off, attach two files in the test channel, switch one on, send. **Done
-  when** the switched file arrives under a random name and the other under its own.
-
 - [S] **Reaction avatars from other people.** `reaction-avatars` drew the user's own avatar
   after a reaction made before the launch (`inject.md`); several reactors and a live reaction
   were not seen, since the test server has no second account at hand. With Who Reacted on,
