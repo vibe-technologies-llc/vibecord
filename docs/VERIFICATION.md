@@ -78,14 +78,10 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## Network layer
 
-- [S] **Questify on the real Quests page.** Built and tested on quest objects shaped after
-  Equicord's types (snake_case on the wire); the field names are in the 2.0.101321 binary (the
-  `quests` doctor probe), but no live `quests/@me` answer has been read. With Questify on and
-  `VIBECORD_LOG=info,vibecord_proxy=debug`, open the Quests home once with nothing hidden, then
-  with `hide_orbs` or a `hidden_terms` entry naming a listed game. **Done when** the hidden quest
-  is gone from the page and the rest stay, no sponsored quest promo shows over the account panel,
-  and a quest that appears later gives one desktop notice; if a field differs from what
-  `questify.rs` reads, fix it and record the real shape in `surface.md`.
+- [S] **Questify's new-quest notice.** Hiding by name was seen working on the real Quests home
+  (`surface.md`), with no promo over the account panel. Not seen: a quest that Discord adds while
+  vibecord runs, which only time brings. With `notify_new` on, keep a launch running across a
+  day. **Done when** a quest that appears gives exactly one desktop notice naming it.
 
 - [S] **Anonymise File Names on a real upload.** Phoenix's binary points to the upload-URL flow
   for files (`.claude/rules/surface.md`), and the plugin now renames them in
@@ -95,16 +91,6 @@ UI checks happen in the user's test server only (never in their DMs).
   then a JSON message send, the file appears in the channel under the anonymised name, and the
   surface note drops "not yet seen on the wire"; if Phoenix sent multipart instead, the multipart
   parsing goes back into `BUGS.md`.
-
-- [S] **Hide Quests in the member list and the Quests home.** At startup Hide Quests answers
-  `GET /quests/@me` and `GET /quests/get-decisions` itself, the client takes the empty answers
-  without a warning, and the account panel shows no promo (`.claude/rules/surface.md`). Not
-  seen: a server's member list, where quest promos also show, and the Quests home, which needs a
-  click in the DM sidebar's column. With `VIBECORD_LOG=info,vibecord_proxy=debug` and the user's
-  OK for those two views, open them. **Done when** neither shows a quest or orb promo, the log
-  has `answered by a plugin` for every `/quests` request and no `/quests` request without one,
-  and any quest route or event the log shows that `surface.md` lacks is added there and to the
-  plugin.
 
 - [S] **Profile themes in the real client.** No Profile Themes and Fake Profile Themes rewrite
   `GET users/<id>/profile`, whose route and fields come from the binary's strings

@@ -85,6 +85,9 @@ name constraints.
   `client_ad_session_id` named next to it), `/quests/decision`, `/quests/preview`, and per-quest `/quests/{id}/enroll`, `/video-progress`, `/console/stop`,
   `/claim-reward`; gateway `QUESTS_USER_STATUS_UPDATE`, `QUESTS_USER_COMPLETION_UPDATE`,
   `QUEST_PREVIEW_UPDATE`. Hide Quests answers all of them; the `quests` doctor probe watches them.
+  Questify's reading of `GET /quests/@me` held against the real answer (2.0.101321, December 2026):
+  with `hidden_terms = "Warframe"` the Warframe quest left the Quests home and every other stayed,
+  the page asking `quests/@me` again each time it opens.
   Seen on the wire with Hide Quests off (December 2026): `GET /quests/earned-decision` and `GET
   /quests/get-decisions` at startup (a `GET`, not the `POST` the strings suggested, so Hide Quests
   answers both methods), `GET /quests/decision`, and `GET /quests/@me` with
@@ -92,6 +95,11 @@ name constraints.
   home opens. With Hide Quests on (2.0.101321, December 2026), the startup `GET /quests/@me` and
   `GET /quests/get-decisions` were answered locally (`200`), nothing for `/quests` reached
   Discord, the client logged no warning after them, and the account panel showed no promo.
+  Turned on mid-run (December 2026), it answered the Quests home's `GET /quests/@me` and the
+  Claimed tab's `GET /quests/@me/claimed` locally: the home read "there are no Quests for you
+  right now", the Claimed tab its empty state, and a server's member list showed no promo. The
+  orb balance in the Quests header (`users/@me/virtual-currency/balance`) still shows; it is a
+  count, not a promo.
 - Profiles come from `GET users/{id}/profile` (`with_mutual_guilds`, `with_mutual_friends`), whose
   `user_profile` and `guild_member_profile` carry `theme_colors` and `profile_effect` (read from
   the binary's profile customisation strings, not yet seen on the wire). No Profile Themes
