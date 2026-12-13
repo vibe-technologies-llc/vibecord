@@ -1107,6 +1107,16 @@ both the user's from an earlier session, drew one 16 px avatar after the add-rea
 the first redraw after the plugin's fetch, and hovering a pill still opened Phoenix's
 "reacted by" card.
 
+**Clicking a reactor avatar** (`hooks/profile_popout.rs`). When the popout opener resolves,
+each avatar is pushed into a button of the Silent Typing kit (`element_button`, using the push
+`Button::child` makes after converting its `Svg`) whose click calls Phoenix's popout `queue(&WeakEntity<Workspace>, window, app,
+&request)` with the reactor's id. The Workspace handle comes from the per-window lookup reached
+through a `window_workspaces.rs` location, keyed by the window id at the offset `queue`'s boxer
+copies. `queue`'s tail bytes match twice, so the one whose deferred chain reaches a profile
+opener (the function after the `voice user` source's site) is taken. The mapping and what is
+left are in the Who Reacted entry of `docs/FEATURES.md`; a click has opened a popout live, not
+yet for the right user.
+
 ## vibecord's own icons (`hooks/svg_assets.rs`)
 
 GPUI rasterises an SVG in a closure its sprite atlas calls, `render(out, &[owner, &params,

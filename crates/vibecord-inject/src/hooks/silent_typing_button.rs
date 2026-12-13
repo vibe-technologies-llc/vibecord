@@ -37,6 +37,7 @@ const ATTACH_KEY: &[u8] = b"CHAT_ATTACH_PLUS_BUTTON_A11Y_LABEL";
 const STICKER_KEY: &[u8] = b"STICKER_BUTTON_LABEL";
 const RUN_DECODE: usize = 0x500;
 const STICKER_DECODE: usize = 0x200;
+const CHILD_DECODE: usize = 0x80;
 const SETTER_DECODE: usize = 0x100;
 const LOCATION_TO_CALL: usize = 4;
 const CLICK_STORE: &str = "4c 89 bb ? ? ? ? 48 8d 05 ? ? ? ? 48 89 83";
@@ -79,6 +80,7 @@ pub struct ButtonKit {
     pub icon_size: f32,
     pub colour: usize,
     pub child: usize,
+    pub push_child: Option<usize>,
     pub click_slot: usize,
     pub into_any: usize,
     pub into_any_location: usize,
@@ -121,7 +123,7 @@ impl Scratch {
 }
 
 #[repr(C)]
-struct ClickVtable {
+pub struct ClickVtable {
     drop: extern "C" fn(*mut usize),
     size: usize,
     align: usize,
@@ -130,13 +132,35 @@ struct ClickVtable {
     call: Click,
 }
 
+impl ClickVtable {
+    pub const fn new(call: Click) -> Self {
+        Self {
+            drop: keep,
+            size: size_of::<usize>(),
+            align: align_of::<usize>(),
+            call_once: call,
+            call_mut: call,
+            call,
+        }
+    }
+}
+
+pub struct ElementButton {
+    pub id: &'static str,
+    pub label_key: &'static str,
+    pub label_text: &'static str,
+    pub size: f32,
+    pub data: *const usize,
+    pub vtable: &'static ClickVtable,
+}
+
 #[repr(C)]
 struct IconPath {
     ptr: *const u8,
     len: usize,
 }
 
-type Click = extern "C-unwind" fn(*const usize, *const c_void, *mut c_void, *mut c_void);
+pub type Click = extern "C-unwind" fn(*const usize, *const c_void, *mut c_void, *mut c_void);
 type ChildrenFn = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 type PushFn = extern "C-unwind" fn(*mut u8, *mut u8);
 type NewFn = extern "C-unwind" fn(*mut u8, *const u8, usize, *mut u8) -> *mut u8;
@@ -155,22 +179,8 @@ type Translate =
 
 extern "C" fn keep(_: *mut usize) {}
 
-static CLICK_VTABLE: ClickVtable = ClickVtable {
-    drop: keep,
-    size: size_of::<usize>(),
-    align: align_of::<usize>(),
-    call_once: clicked,
-    call_mut: clicked,
-    call: clicked,
-};
-static BACK_VTABLE: ClickVtable = ClickVtable {
-    drop: keep,
-    size: size_of::<usize>(),
-    align: align_of::<usize>(),
-    call_once: back_clicked,
-    call_mut: back_clicked,
-    call: back_clicked,
-};
+static CLICK_VTABLE: ClickVtable = ClickVtable::new(clicked);
+static BACK_VTABLE: ClickVtable = ClickVtable::new(back_clicked);
 static BUTTON: OnceLock<ComposerButton> = OnceLock::new();
 static CHILDREN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static HANDLER: OnceLock<usize> = OnceLock::new();
@@ -327,10 +337,25 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
         icon_size: mulss_constant(image, &run[second_mulss])?,
         colour: target(colour_at)?,
         child: target(child_at)?,
+        push_child: pushed_by(image, target(child_at)?),
         click_slot,
         into_any: 0,
         into_any_location: 0,
     })
+}
+
+fn pushed_by(image: &MainImage, child: usize) -> Option<usize> {
+    let calls: Vec<usize> = decode(image, child, CHILD_DECODE)
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
+        .filter(|instruction| is_slot_call(instruction))
+        .filter_map(|instruction| slot_target(image, instruction))
+        .collect();
+
+    match calls.as_slice() {
+        [_convert, push] => Some(*push),
+        _ => None,
+    }
 }
 
 fn sticker_into_any(image: &MainImage, site: usize) -> Option<(usize, usize)> {
@@ -605,6 +630,65 @@ fn build_icon_button(kit: ButtonKit, out: *mut u8, spec: &IconButton) -> bool {
     }
 
     function::<IntoAnyFn>(kit.into_any)(out, second.at(), kit.into_any_location as *const c_void);
+
+    true
+}
+
+pub fn element_button(out: *mut u8, child: *mut u8, spec: &ElementButton) -> bool {
+    let Some(kit) = button_kit() else {
+        return false;
+    };
+    let Some(push) = kit.push_child else {
+        return false;
+    };
+    let Some(view) = settings_view::kit() else {
+        return false;
+    };
+
+    let mut label = [0_usize; LABEL_WORDS];
+    let mut first = Scratch::new();
+    let mut second = Scratch::new();
+
+    function::<Translate>(view.translate)(
+        label.as_mut_ptr().cast(),
+        spec.label_key.as_ptr(),
+        spec.label_key.len(),
+        message_hash(spec.label_key),
+        &static_default(spec.label_text),
+    );
+
+    let scale = function::<ScaleFn>(kit.scale)();
+
+    function::<NewFn>(kit.new)(
+        first.at(),
+        spec.id.as_ptr(),
+        spec.id.len(),
+        label.as_mut_ptr().cast(),
+    );
+    function::<VariantFn>(kit.variant)(second.at(), first.at(), COMPOSER_VARIANT, 0);
+    function::<SizeFn>(kit.size)(first.at(), second.at(), scale * spec.size);
+
+    for setter in kit.centring {
+        function::<StyleFn>(setter)(second.at(), first.at());
+        std::mem::swap(&mut first, &mut second);
+    }
+
+    function::<PushFn>(push)(first.at(), child);
+
+    unsafe {
+        first
+            .at()
+            .add(kit.click_slot)
+            .cast::<usize>()
+            .write_unaligned(spec.data as usize);
+        first
+            .at()
+            .add(kit.click_slot + size_of::<usize>())
+            .cast::<usize>()
+            .write_unaligned(spec.vtable as *const ClickVtable as usize);
+    }
+
+    function::<IntoAnyFn>(kit.into_any)(out, first.at(), kit.into_any_location as *const c_void);
 
     true
 }

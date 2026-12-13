@@ -21,6 +21,7 @@ mod platform_icons;
 mod platforms;
 mod plugin_switches;
 mod primary_paste;
+mod profile_popout;
 mod reaction_avatars;
 mod read_all_button;
 mod settings_icon;

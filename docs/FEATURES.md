@@ -80,12 +80,15 @@
   (`+0x18`, `lea rsi, [rdi+0x88]; call [slot]`), that function's `lea r8, [vtable]` (`+0x20`),
   its `lea r9, [vtable]` (`+0x18`, possibly a `jmp`) to the closure calling the opener. The
   analytics source slice is a `&[&str]` (`"avatar"`, `"voice user"`), so vibecord passes its
-  own. The click side is mapped too: `Button::child::<Svg>` (`0x11c57b1b`) converts the Svg and
-  pushes the 32-byte `AnyElement` with `0x1289a7b0(&mut button, &element)` (its second slot
-  call), so an avatar's element can be pushed into a Silent-Typing-kit button directly, and a
-  click handler's data pointer is the leaked RcBox's value (the user id). Then make each
-  reactor avatar a button whose click calls `queue` with the user, the message's guild, channel
-  and id, and the click point. **Done when** each pill in the test channel
+  own. Built (`hooks/profile_popout.rs`, resolved by `reaction-avatars`): each reactor avatar
+  after the bar is a button of the Silent Typing kit with the avatar's element pushed into it
+  (`ElementButton`, through `Button::child`'s push), whose click calls `queue` with the
+  reactor's id. Seen live (December 2026, test server): a click opened a profile popout, but
+  at the window's top-left and for a garbage id, since that build handed the button a pointer
+  to the RcBox's value instead of its start (fixed, not yet seen). Left: confirm the right
+  profile opens, take the click point from the event (the first 12 words of the `ClickEvent`
+  hold no coordinates; dump further or read the window's mouse position) and pass the message's
+  guild, channel and id, then place the avatars inside each pill. **Done when** each pill in the test channel
   shows its own reactors' avatars and a click on one opens that person's profile.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more

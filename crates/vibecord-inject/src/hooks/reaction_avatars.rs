@@ -18,7 +18,9 @@ use vibecord_control::{Client, ClientError};
 use super::{
     platform_badges::{avatar_builder, centre_setter},
     platform_icons::{decode, function, gpr, read_usize, synced_before},
+    profile_popout,
     settings_view::{self, ViewKit},
+    silent_typing_button::{ClickVtable, ElementButton, element_button},
     text_field::slot_call,
 };
 use crate::{
@@ -57,6 +59,10 @@ const WORD: i64 = size_of::<usize>() as i64;
 const NO_GUILD: usize = 0;
 const NO_FLAG: usize = 0;
 const SET_FLAG: usize = 1;
+const SHARED_FOREVER: usize = 1 << 40;
+const BUTTON_LABEL_KEY: &str = "VIBECORD_REACTOR_OPEN_PROFILE";
+const BUTTON_LABEL_TEXT: &str = "Open profile";
+const AVATAR_PIXELS: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallerSite {
@@ -77,6 +83,7 @@ struct Kit {
     avatar_any: usize,
     view: ViewKit,
     centre: Option<usize>,
+    popout: bool,
 }
 
 #[repr(C, align(16))]
@@ -138,6 +145,59 @@ static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+static REACTOR_BUTTONS: Mutex<Option<HashMap<u64, ReactorButton>>> = Mutex::new(None);
+static REACTOR_CLICK: ClickVtable = ClickVtable::new(reactor_clicked);
+
+#[derive(Clone, Copy)]
+struct ReactorButton {
+    id: &'static str,
+    data: &'static [usize; 3],
+}
+
+fn reactor_button(user: u64) -> ReactorButton {
+    *REACTOR_BUTTONS
+        .lock()
+        .get_or_insert_with(HashMap::new)
+        .entry(user)
+        .or_insert_with(|| ReactorButton {
+            id: Box::leak(format!("vibecord-reactor-{user}").into_boxed_str()),
+            data: Box::leak(Box::new([SHARED_FOREVER, SHARED_FOREVER, user as usize])),
+        })
+}
+
+extern "C-unwind" fn reactor_clicked(
+    data: *const usize,
+    _event: *const c_void,
+    window: *mut c_void,
+    app: *mut c_void,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let user = unsafe { data.read() } as u64;
+
+        profile_popout::open(window, app, user, 0.0, 0.0);
+    }));
+}
+
+fn clickable(avatar: *mut u8, user: u64, out: *mut u8) -> bool {
+    if !profile_popout::available() {
+        return false;
+    }
+
+    let button = reactor_button(user);
+
+    element_button(
+        out,
+        avatar,
+        &ElementButton {
+            id: button.id,
+            label_key: BUTTON_LABEL_KEY,
+            label_text: BUTTON_LABEL_TEXT,
+            size: AVATAR_PIXELS,
+            data: button.data.as_ptr(),
+            vtable: &REACTOR_CLICK,
+        },
+    )
+}
 
 fn writes(instruction: &Instruction, register: Register) -> bool {
     instruction.op_count() > 0
@@ -414,6 +474,7 @@ fn resolve(image: &MainImage) -> Option<Kit> {
         avatar: avatar_builder(image)?,
         avatar_any: avatar_any(image)?,
         view,
+        popout: profile_popout::prepare(image),
         centre: centre_setter(image),
     })
 }
@@ -597,6 +658,7 @@ fn reactors_of(message: u64) -> Vec<Reactor> {
 fn avatar_element(kit: &Kit, reactor: Reactor, app: *mut c_void) -> Box<Scratch> {
     let mut avatar = Scratch::new();
     let mut element = Scratch::new();
+    let mut button = Scratch::new();
 
     function::<AvatarFn>(kit.avatar)(
         avatar.at(),
@@ -613,6 +675,10 @@ fn avatar_element(kit: &Kit, reactor: Reactor, app: *mut c_void) -> Box<Scratch>
         app,
     );
     function::<RestyleFn>(kit.avatar_any)(element.at(), avatar.at());
+
+    if kit.popout && clickable(element.at(), reactor.id, button.at()) {
+        return button;
+    }
 
     element
 }
