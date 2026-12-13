@@ -22,6 +22,14 @@ pub fn is_attachment_upload(head: &RequestHead) -> bool {
     head.matches(&Method::POST, &["channels", "*", "attachments"])
 }
 
+pub fn is_message_delete(head: &RequestHead) -> bool {
+    head.matches(&Method::DELETE, &["channels", "*", "messages", "*"])
+}
+
+pub fn message_of(head: &RequestHead) -> Option<Snowflake> {
+    head.route_segments()?.get(3)?.parse().ok()
+}
+
 pub fn is_message_edit(head: &RequestHead) -> bool {
     head.matches(&Method::PATCH, &["channels", "*", "messages", "*"])
 }

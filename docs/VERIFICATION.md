@@ -11,10 +11,6 @@ UI checks happen in the user's test server only (never in their DMs).
   `anonymise_by_default` off, attach two files in the test channel, switch one on, send. **Done
   when** the switched file arrives under a random name and the other under its own.
 
-- [S] **Better GIF Picker's `keep_open` turned off.** With it on, a GIF sent from the picker
-  in the test server landed and the picker was open again on Favorites (December 2026). The off
-  path calls Phoenix's send alone and was not seen. Turn `keep_open` off and send a GIF from the
-  picker. **Done when** the GIF lands and the picker closes as before.
 - [S] **Fix Discord in the real client.** Under the gdb harness on 2.0.101321 `open-place`,
   `rail-dm-bubble` and `home-badge` install (`inject.md`) and the locators are unit-tested, but
   no window has been opened with them, and that a DM place is tag 4 with the channel at +8 is
@@ -95,18 +91,15 @@ UI checks happen in the user's test server only (never in their DMs).
   keeps its theme in the profile editor, the bio's hidden colours draw as a theme on a
   profile without Nitro, and the surface note drops "not yet seen on the wire".
 
-- [M] **Message Link Embeds, DeArrow and background fetches in the real client.** Background fetches
-  (`Effect::Fetch`, `.claude/rules/app.md`) are tested end to end against the fake upstream
-  only, and whether Phoenix draws a `rich` embed with an author icon and image pushed in a
-  `MESSAGE_UPDATE` has not been seen. With the plugin on and
-  `VIBECORD_LOG=info,vibecord_proxy=debug`, post a link to an older message with an image in the
-  test channel, then relaunch and scroll back to it. **Done when** the preview (author name and
-  avatar, text, image) appears under the link within a second or two both times, the log shows
-  the background fetch using the client's session, and a link into a channel the account cannot
-  see shows nothing. With DeArrow on, post a popular YouTube video: **done when** its embed's
-  title and thumbnail change to DeArrow's within a few seconds of the unfurl, and stay changed
-  after scrolling away and back.
-
+- [S] **Message Link Embeds into a hidden channel, and DeArrow's thumbnail.** Seen live
+  (December 2026, test server): a posted link to an older message with an image drew the
+  preview (author name and avatar, attachment names, the image, the time) about 1.5 s after the
+  send, from a background fetch with the client's session, and again after a relaunch; a
+  YouTube link's embed title changed to DeArrow's within a few seconds and kept it after a
+  relaunch. Not seen: a link into a channel the account cannot see, and whether the thumbnail
+  changed (Phoenix loads it straight from DeArrow's host, outside the proxy log). **Done when** a
+  link into a hidden channel shows no preview and a video whose DeArrow thumbnail differs from
+  YouTube's shows DeArrow's.
 - [S] **New Guild Settings in the real client.** Tested on events shaped like the web
   client's; whether Phoenix's `GUILD_CREATE` for a server joined while running carries
   `joined_at` has not been seen. Needs the user to join a server (an account action) with the
@@ -166,12 +159,13 @@ UI checks happen in the user's test server only (never in their DMs).
   when** the proxy log shows the fetch and the reply then shows its quote, or the entry records
   that Phoenix never receives such a reply and the plugin is retired.
 
-- [S] **GIF Provider Switcher in the real client.** The routes are read from the binary and
-  the answers built in Discord's web shape; Phoenix's own parsing of them is unseen. **Done
-  when** with `provider = "tenor"` and then `"giphy"` the picker's trending page, a search and
-  its suggestions show the provider's GIFs, picking one sends it, and with a wrong key the
-  picker still shows Discord's own results.
-
+- [S] **GIF Provider Switcher's Giphy trending page and a Giphy pick.** Seen live (December
+  2026, test server): with Tenor the trending page showed Tenor's categories, a search showed
+  Tenor's GIFs and a pick was sent; with Giphy a search showed Giphy's GIFs; with a wrong Giphy
+  key Giphy answered 401 and the search went on to Discord, whose results filled the picker.
+  Phoenix sent no `gifs/suggest` while typing. Not seen: the trending page with Giphy (Phoenix
+  asks for trending once per launch) and a GIF picked from Giphy. **Done when** after a launch
+  with `provider = "giphy"` the trending page shows Giphy's categories and a picked GIF lands.
 - [S] **NSFW Gate Bypass in the real client.** The fields are read from the binary, not seen
   on the wire. Needs an account whose READY says `nsfw_allowed: false` (or none) and an
   age-restricted channel in the test server. **Done when** the channel opens without the age
@@ -223,12 +217,6 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## vibecord application
 
-- [S] **Edit History in the real client.** The `/vibecord` panel (plugin select, toggles, a
-  choice select, **Edit values** and its modal), **View Raw**, **View JSON** and **Remove From
-  Log** were seen answering in the test server (December 2026), every interaction answered
-  locally. **Apps ▸ Edit History** has not been run on a message with logged versions. Have the
-  alt edit a message twice (or set `ignore_own_edits` off and edit one), then run it. **Done
-  when** it lists the earlier texts with their times.
 - [S] **Vencord parity commands in the real client.** Seen answering in the test server
   (December 2026): `/server-info`, `/jump-to-top` in a server channel (its link scrolls to the
   first message in place), `/tag-add` with `{{who=you}}` and `/tag` with and without `values`

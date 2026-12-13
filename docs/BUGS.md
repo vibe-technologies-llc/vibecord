@@ -55,15 +55,3 @@ Something built that was seen misbehaving in the real Phoenix client.
   with it. Another way is a main-thread `Window::refresh` once an answer brings news for an
   author drawn without icons. **Done when** an author's icons appear in chat within a second of
   their status changing, without a hover.
-
-## Network layer
-
-- [S] **An own deletion sometimes vanishes instead of drawing faint.** With Message Logger's
-  `ignore_own_deletes` off, deleting "log check to delete" through the confirmation dialog in the
-  test server (the first message of a group, with another of the user's after it) removed it
-  from view, although the log recorded the deletion and the next launch showed it faint in its
-  place; a second deletion the same way drew faint at once. Reproduce with
-  `VIBECORD_LOG=info,vibecord_proxy=debug` and compare the order of the `DELETE` answer, the
-  tombstone `MESSAGE_UPDATE` and Phoenix's local removal. **Done when** the cause is known and
-  every own deletion draws faint live, or the entry records that Phoenix drops the update in a
-  case vibecord cannot reach.

@@ -9,8 +9,9 @@ use vibecord_plugin_api::{
 };
 use vibecord_surface::Surface;
 
-use crate::{background, logged_images::LoggedImages, markdown, routes};
+use crate::{background, bounded::Bounded, logged_images::LoggedImages, markdown, routes};
 
+const REMOVALS_REMEMBERED: usize = 64;
 const EDIT_HISTORY: &str = "Edit History";
 const REMOVE_FROM_LOG: &str = "Remove From Log";
 const FAINT_STYLE: &str = "faint";
@@ -244,6 +245,7 @@ pub struct MessageLogger {
     log_size: usize,
     log: VecDeque<Logged>,
     images: LoggedImages,
+    removed_by_client: Bounded<Snowflake, ()>,
     pending: Vec<Effect>,
 }
 
@@ -271,6 +273,7 @@ impl MessageLogger {
             log_size: 0,
             log: VecDeque::new(),
             images: LoggedImages::new(surface),
+            removed_by_client: Bounded::new(REMOVALS_REMEMBERED),
             pending: Vec::new(),
         };
 
@@ -675,7 +678,15 @@ impl MessageLogger {
 
         self.record(id);
 
-        Some(Dispatch::new("MESSAGE_UPDATE", seq, message))
+        Some(Dispatch::new(self.tombstone_event(id), seq, message))
+    }
+
+    fn tombstone_event(&self, id: Snowflake) -> &'static str {
+        if self.removed_by_client.contains(&id) {
+            "MESSAGE_CREATE"
+        } else {
+            "MESSAGE_UPDATE"
+        }
     }
 
     fn on_delete(&mut self, context: HookContext<'_>, event: &Dispatch) -> DispatchFlow {
@@ -1085,6 +1096,16 @@ impl Plugin for MessageLogger {
 
     fn intercept_hosts(&self) -> Vec<String> {
         self.images.intercept_hosts()
+    }
+
+    fn wants_request_target(&self, head: &RequestHead) -> bool {
+        self.log_deletes && routes::is_message_delete(head)
+    }
+
+    fn on_request_target(&mut self, _context: HookContext<'_>, head: &mut RequestHead) {
+        if let Some(id) = routes::message_of(head) {
+            self.removed_by_client.insert(id, ());
+        }
     }
 
     fn wants_request(&self, head: &RequestHead) -> bool {
@@ -1535,6 +1556,34 @@ mod tests {
         let events = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
 
         assert_eq!(events[0].data["content"], json!("-# second (deleted)"));
+    }
+
+    #[test]
+    fn a_message_the_client_deleted_itself_comes_back_as_a_new_one() {
+        let session = Session {
+            user_id: Some(Snowflake(9)),
+            ..Session::default()
+        };
+        let mut plugin = configured(
+            MessageLogger::default(),
+            json!({ "ignore_own_deletes": false }),
+        );
+        let mut own_delete = head(Method::DELETE, "/api/v9/channels/5/messages/1");
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "first"));
+        plugin.on_dispatch(context(&session), &mut created("2", "7", "second"));
+
+        assert!(plugin.wants_request_target(&own_delete));
+        assert!(!plugin.wants_request_target(&head(Method::GET, "/api/v9/channels/5/messages/1")));
+
+        plugin.on_request_target(context(&session), &mut own_delete);
+
+        let own = replaced(plugin.on_dispatch(context(&session), &mut delete("1")));
+        let other = replaced(plugin.on_dispatch(context(&session), &mut delete("2")));
+
+        assert_eq!(own[0].name, "MESSAGE_CREATE");
+        assert_eq!(own[0].data["content"], json!("-# first (deleted)"));
+        assert_eq!(other[0].name, "MESSAGE_UPDATE");
     }
 
     #[test]
