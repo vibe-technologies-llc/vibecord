@@ -30,8 +30,16 @@
   (`0xcee4b7d`) and the pill assembled (`0xcf214f8`, `0xcf3803f`, `0xcf210b4`); where the pills
   are pushed into the bar is the next thing to find. The children are by-value elements and
   the GPUI-places kit (`platform_badges.rs`) is the model,
-  plus an image element for the avatars (Phoenix's avatar builder `0x11cd1e09` takes a user
-  Phoenix holds; a reactor it does not hold needs an image from the CDN). Reactors come from
+  plus an image element for the avatars. Phoenix's avatar builder (`0x11cd1e09`, called
+  through the GOT slot `0x18913578`) writes a 0x180-byte element and takes six register
+  arguments (out, then `rsi` the user id in the DM and Friends rows, `edx` 0 there) and six on
+  the stack: three bytes, two words and last `&App`, which it hands to the service getter
+  `0x11cd81eb`; with a service it calls the service's `+0x2D0` with everything, otherwise it
+  builds a fallback from `r8`/`r9` (`0xaad461a`, `0x11bcc856`). The meaning of `rcx`, `r8`,
+  `r9` and the stack words is to be read live under gdb from a DM row's call. GPUI's own
+  `Img` has no code reference to its name outside its `Element` methods (`0x13e5795a`,
+  `0x13dbb380`), so the avatar builder is the way in; a reactor Phoenix holds no user for
+  may draw its fallback. Reactors come from
   `MESSAGE_REACTION_ADD`/`REMOVE` while vibecord runs, and for older reactions from
   `GET channels/<c>/messages/<m>/reactions/<emoji>`, which Phoenix itself sends on hover, so
   the plugin can also learn them from those responses; anything fetched by the plugin is once
