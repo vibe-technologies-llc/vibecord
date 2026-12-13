@@ -52,11 +52,18 @@
   +0x20), the source locations `{ptr, 1}` (+0x30), the user (+0x40), the click point as two
   `f32` (+0x48), `Some` and the avatar's bounds (+0x50: tag, then x, y, w, h as `f32`; 371, 927,
   40, 40), and a `WeakEntity<Workspace>` (+0x68: entity id `0x44_00000001`, the entity map's
-  `Weak` pointer, a 128-bit `TypeId`), the same entity the opener's `cx` carries. Next: queue
-  that task from a reaction avatar's click through `main-thread` (outside any update, as
-  Phoenix's own defer runs it), which needs the `WeakEntity<Workspace>` cloned with Phoenix's own
-  weak-count increment (find the clone the click handler calls before deferring) and the window
-  handle from the window the click gets. **Done when** each pill in the test channel
+  `Weak` pointer, a 128-bit `TypeId`), the same entity the opener's `cx` carries. The click queues it
+  through `queue(&WeakEntity<Workspace>, &mut Window, &mut App, &request)` (`0xf56d75d`, read
+  live): it upgrades the borrowed weak handle (`0x1414a5d0`), downgrades it again for the state
+  (`0xf7a9390`), appends it to the 0x68-byte request (the state's first 0x68 bytes) and boxes the
+  state with the window's own handle, which a `Window` keeps at +0x37A0 (`0xf4e37a5`, then
+  `App::defer`, `0x141837e0`). So Phoenix does all the counting; a caller passes only a borrowed
+  `{entity id, the App's entity map Weak, TypeId}` of the root Workspace, which never changes for
+  the window. Next: read that handle from the window's root view (the offset `update_window`,
+  `0x1412d8f0`, reads the root from) or capture it from one of Phoenix's own calls, and make each
+  reactor avatar a button (the Silent Typing button's kit: `Button::new`, `Button::child` with
+  the avatar element, a click slot) whose click calls `queue` with the user, the message's
+  guild, channel and id, and the click point. **Done when** each pill in the test channel
   shows its own reactors' avatars and a click on one opens that person's profile.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
