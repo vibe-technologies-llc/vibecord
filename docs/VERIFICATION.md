@@ -53,8 +53,8 @@ UI checks happen in the user's test server only (never in their DMs).
   overlapping the time, which stays where the name alone ends, and only about ten seconds after
   the channel opened, then left of the name in the header's first slot (the time still right of
   it). Chat now puts its icon row in the header's first item, seen live right of the name and
-  before the time, and asks again for an unknown author after 100 ms; that icons wait for a
-  redraw is in `BUGS.md`. The GPUI rows get
+  before the time, asks again for an unknown author after 100 ms, and catches up with status
+  changes by itself, the member list hidden or not (`inject.md`). The GPUI rows get
   `items_center` and the hooks ask the plugin during the draw; all 27 hooks install on
   2.0.101321. With Platform Indicators on, in the test server, the
   user looks at someone online from a phone and a desktop. **Done when** the icons follow that
