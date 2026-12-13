@@ -28,18 +28,24 @@
   `0xcec0458` as an `Rc<dyn Fn>` (vtables `0x180c8b48`, `0x180c8b78`) pushed with `0xced0b1e`
   into the render's 24-byte-item `Vec` at `[rsp+0x738]`. Per-pill avatars mean finding where a
   pill's count is drawn and putting the avatars beside it, and the query would answer reactors
-  per emoji (the plugin already keeps them per pill). A click needs the profile popout's opener.
-  What is mapped of it (2.0.101321): Phoenix registers it as the GPUI action
-  `profile::OpenAuthorPopout` (registration `0x11d34692`; its documentation names
-  `nav::profile::open::open_popout_as` and the fields `user`, `target`, `at`, `channel`, `guild`,
-  `message`, `source_locations`), but its `build` (`0x11d4f196`) always fails with "cannot be
-  built from JSON", so it cannot be made from data. `chat::OpenUserPopoutOn` runs
-  `ChatPaneView::open_user_popout_on`. Three functions use `nav/profile/open.rs`'s panic
-  locations: `0xf3564c4`, `0xf34b90e` and `0xf3567ae`, the last
-  `(out, view, user, anchor, cx)` through an entity update closure (`0xf1c5696`), which closes
-  the popout instead when `view+0x7C8` holds one for the same user at `view+0x7C0`. Next: break
-  on the three while clicking a message author's avatar to see which one opens the popout and
-  what the anchor is. **Done when** each pill in the test channel
+  per emoji (the plugin already keeps them per pill). A click needs the profile popout's opener,
+  mapped so far (2.0.101321, under gdb while clicking a message author's avatar in the test
+  channel; `chat::OpenUserPopoutOn` and `profile::OpenAuthorPopout` both refuse to be built from
+  JSON, and the three `nav/profile/open.rs` functions are not on this path): every profile popout
+  goes through `open(host, &request, window, cx)` (`0xfda0eb0`), which builds the popout and
+  hands it to `0xfda1019(host, &built, window, cx)`. The 0x120-byte request holds the guild
+  (`Option<u64>` at +0x00), the channel (+0x10), the message (+0x20), the anchor (+0x40: tag
+  `-1` and the point as two `f32` at +0x48 for a screen point), a source-location slice at
+  +0x108 and the user at +0x118 (seen: the test guild, `#general`, the clicked message, the user's
+  own id). `0xfda144b(host, user, guild tag, guild, channel tag, channel, x, y, [stack] 0,
+  &[Location], 1, window, cx)` fills it from registers and calls `open`; the voice panel's user
+  click (`0xe38c8fd`) calls it with its handler's second argument as `host`. Chat reaches `open`
+  from a deferred closure (`0xf6a79a5`, vtable entry `0x182b8768`) run inside an entity update
+  (`0x1412d5c0`), whose second argument is the host (`0x55d312e9f7c0` in that run, a heap
+  object, not the window). Next: name the host (the chat pane's view or a popout state inside
+  it) by reading what `0xfcfea31`, the first call `0xfda1019` makes with it, writes, and find a
+  way to reach it from the reaction bar's detour (the accessory's frame or a deferred update
+  of the chat pane). **Done when** each pill in the test channel
   shows its own reactors' avatars and a click on one opens that person's profile.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
