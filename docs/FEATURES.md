@@ -42,10 +42,21 @@
   click (`0xe38c8fd`) calls it with its handler's second argument as `host`. Chat reaches `open`
   from a deferred closure (`0xf6a79a5`, vtable entry `0x182b8768`) run inside an entity update
   (`0x1412d5c0`), whose second argument is the host (`0x55d312e9f7c0` in that run, a heap
-  object, not the window). Next: name the host (the chat pane's view or a popout state inside
-  it) by reading what `0xfcfea31`, the first call `0xfda1019` makes with it, writes, and find a
-  way to reach it from the reaction bar's detour (the accessory's frame or a deferred update
-  of the chat pane). **Done when** each pill in the test channel
+  object, not the window). That host is the window's root view, `&mut Workspace`: the click
+  defers a task (`0xf785b2a`, vtable `0x182af3c8`) that calls `0xf60166a(&mut App, &window
+  handle, &state)`, which runs `update_window` (`0x1412d8f0`) with a closure (vtable
+  `0x182a99f8`, `0xf6782e8`) that downcasts the root view to
+  `discord_desktop_workspace::workspace::Workspace`, updates it (`0x1412d5c0`) and calls the
+  closure above. The window handle is `{1u32, 1u32, &'static str (len 0x15), TypeId}`. The
+  0x88-byte state, read live: guild, channel and message as `Option<u64>` (+0x00, +0x10,
+  +0x20), the source locations `{ptr, 1}` (+0x30), the user (+0x40), the click point as two
+  `f32` (+0x48), `Some` and the avatar's bounds (+0x50: tag, then x, y, w, h as `f32`; 371, 927,
+  40, 40), and a `WeakEntity<Workspace>` (+0x68: entity id `0x44_00000001`, the entity map's
+  `Weak` pointer, a 128-bit `TypeId`), the same entity the opener's `cx` carries. Next: queue
+  that task from a reaction avatar's click through `main-thread` (outside any update, as
+  Phoenix's own defer runs it), which needs the `WeakEntity<Workspace>` cloned with Phoenix's own
+  weak-count increment (find the clone the click handler calls before deferring) and the window
+  handle from the window the click gets. **Done when** each pill in the test channel
   shows its own reactors' avatars and a click on one opens that person's profile.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
