@@ -42,17 +42,6 @@ UI checks happen in the user's test server only (never in their DMs).
   outside `call-timer-redraw`'s row (`ROW_TIME` unset) and an op 4 with a `null` channel for
   another guild ending the call. Check minute-only mode too.
 
-- [S] **Platform icons in Active Now.** `active-now-platforms` hooks the card's name builder
-  (`fsb-name`, `0xca75647` in 2.0.101321) and wraps the name `Div` it returns in a row with the
-  icons, keyed by the user id the builder formats its element id from; the locator is
-  unit-tested on the builder's own bytes but the hook has never run in Phoenix. With Platform
-  Indicators on, the user relaunches through vibecord and opens the Friends page. **Done when**
-  `vibecord hooks` shows `active-now-platforms` on, a friend playing a game while online on a
-  phone and a desktop shows both icons after their name on their Active Now card, centred on
-  the name's line and not pushing the card wider than its column (the name wraps or truncates
-  as before), the card's hover and fade still work, and turning the `active_now` switch off
-  takes the icons away at the next redraw.
-
 - [S] **Platform icons beside the name in chat, the friends lists and profiles.** Seen live
   (December 2026): in the member list after names; on the Friends page, in the DM list and on
   profiles beside the name but sitting high, and only after a hover; in chat, under the name with
