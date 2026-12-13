@@ -225,16 +225,19 @@ UI checks happen in the user's test server only (never in their DMs).
   first message in place), `/tag-add` with `{{who=you}}` and `/tag` with and without `values`
   (sent as the user's own message, "hello you" and "hello world"), `/smug` (posts `ಠ_ಠ`),
   **Apps ▸ User Link** and **Apps ▸ Permissions** on the user's own message (owner: every
-  permission). The rest are tested through their plugin hooks only. In the test channel, with
-  each plugin on: **Apps ▸ Reverse Image Search** on a message
-  with an image and on one with an embed; **Apps ▸ View Icons** on a message of someone with a
-  banner and a server avatar, and `/server-icons`; `/create-friend-invite`, `/view-friend-invites`
+  permission) and on another member's message in a channel without overwrites (no roles but
+  @everyone, the server list, "same as server"), **Apps ▸ Reverse Image Search** on an uploaded
+  image (Google Lens, Yandex, SauceNAO and TinEye links), **Apps ▸ View Icons** on the user's
+  own message (avatar and banner) and `/server-icons` in a server with none. The rest are tested
+  through their plugin hooks only. In the test channel, with each plugin on: **Apps ▸ Reverse
+  Image Search** on a message with an embed; **Apps ▸ View Icons** on a message of someone with
+  a server avatar; `/create-friend-invite`, `/view-friend-invites`
   and `/revoke-friend-invites` (opening the link from the alt); `/tag` with `ephemeral`; `/track`, `/album` and `/artist` while Spotify plays on
   the account; `/pause-invites` then `/resume-invites` in the test server
   (an invite from the alt fails in between); **Apps ▸ Unsuppress Embeds** on a message whose
   link preview was removed; **Apps ▸ Emoji Markdown** on a message with custom emojis and
-  reactions; **Apps ▸ Hide Attachments** on a message with an image, a relaunch, and again to
-  show it; **Apps ▸ Friends Since** on a friend's message; **Apps ▸ User Reviews** and
+  reactions; **Apps ▸ Hide Attachments** was seen hiding a message's image and file; left: it
+  stays hidden after a relaunch, and running it again shows it; **Apps ▸ Friends Since** on a friend's message; **Apps ▸ User Reviews** and
   `/server-reviews`; **Apps ▸ Who Reacted** on a message with a unicode and a custom reaction;
   **Apps ▸ Clone Expressions** on a message with another server's emojis and on one with a sticker;
   **Apps ▸ Permissions** on the alt's message in a channel with overwrites and in a thread;
@@ -267,17 +270,18 @@ UI checks happen in the user's test server only (never in their DMs).
   intercepted and resized attachment requests lose `width`/`height` (`.claude/rules/surface.md`).
   The `live-check` skill's curl run confirms the launch adds `media.discordapp.net` to the
   interception (vibecord's issuer, the request reaching Discord); the rewrite is tested against
-  the fake upstream only. Launch with it on and
-  `VIBECORD_LOG=info,vibecord_proxy=debug`, and open a channel with a large image in the test
-  server. **Done when** the log shows the media-proxy request without `width`/`height`, the image
+  the fake upstream only. Phoenix keeps every image it loaded or sent in
+  `~/.config/discord/phoenix/media` and never fetches it again, so an image the account posted
+  or already saw shows no request (seen December 2026). Launch with it on and
+  `VIBECORD_LOG=info,vibecord_proxy=debug`, and open a large image the client has never shown,
+  posted by the alt while Phoenix is closed. **Done when** the log shows the media-proxy request without `width`/`height`, the image
   shows at its original resolution when opened, chat scrolling stays smooth, and the request shape
   in `surface.md` drops "not yet seen on the wire".
 
-- [S] **Media Links in the real client.** **Apps ▸ Media** is tested on message objects shaped
-  like Discord's, never on one Phoenix fetched. In the test channel, post an image, a small
-  `.txt` or `.rs` file, a sticker and a voice message, and run it on each. **Done when** every
-  link opens the file, the sticker link shows the sticker, the voice message is labelled with
-  its length, and the text file's contents show in a code block.
+- [S] **Media Links in the real client.** **Apps ▸ Media** was seen on a message with an
+  image and a `.txt` file (December 2026): both links listed and the file's contents in a code
+  block. Left: a sticker and a voice message. **Done when** the sticker link shows the sticker
+  and the voice message is labelled with its length.
 
 ## Launching
 

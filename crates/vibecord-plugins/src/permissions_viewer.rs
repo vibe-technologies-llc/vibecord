@@ -64,8 +64,11 @@ const PERMISSION_NAMES: &[(u32, &str)] = &[
     (44, "Create Events"),
     (45, "Use External Sounds"),
     (46, "Send Voice Messages"),
+    (48, "Set Voice Channel Status"),
     (49, "Create Polls"),
     (50, "Use External Apps"),
+    (51, "Pin Messages"),
+    (52, "Bypass Slowmode"),
 ];
 const ADMINISTRATOR: u64 = 1 << 3;
 
