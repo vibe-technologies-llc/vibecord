@@ -6,15 +6,10 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client layer
 
-- [S] **A file kept by its switch arrives under its own name.** Seen live (December 2026, test
-  server): `upload-tile` and `file-name-toggle` installed, each attached file's tile showed the
-  lock-text button just left of its bin, a click turned it into the plain text icon, and the
-  send went out as JSON with the other file anonymised. But Phoenix uploads a file as soon as it
-  is attached, so the clicked file arrived anonymised too; the plugin now decides at the send
-  (`builtin-plugins.md`), tested but not seen. With Anonymise File Names on, attach two files in
-  the test channel, switch one, send. **Done when** that file arrives under its own name and the
-  other anonymised, and with `anonymise_by_default` off a file switched on arrives anonymised
-  and the other under its own name.
+- [S] **A file switched on with `anonymise_by_default` off.** The default path was seen live
+  (`inject.md`); the opposite one is unit-tested only. With Anonymise File Names on and
+  `anonymise_by_default` off, attach two files in the test channel, switch one on, send. **Done
+  when** the switched file arrives under a random name and the other under its own.
 
 - [S] **Hide Open DM Bubble in the real client.** Under the gdb harness on 2.0.101321 both
   hooks install (`open-place` at the place apply, `rail-dm-bubble` at the rail's DM filter, as
