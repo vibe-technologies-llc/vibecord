@@ -39,7 +39,11 @@
   Phoenix's pill order), which needs the wrapper's data to be reused per pill rather than leaked
   on every redraw and the original `Rc` released without Phoenix's allocator; or hook the pill
   entity's own render (found through the entity's `TypeId`) and read its emoji from its state,
-  which puts the avatars inside the pill beside its count. **Done when** each pill in the test
+  which puts the avatars inside the pill beside its count. The `TypeId` read live
+  (`0xfdf6b44d6da2d4c7_b1057e4c39d07513`) is loaded as immediates in one function only
+  (`0xcdecc32`, called through three GOT slots), which updates an entity named
+  `discord_desktop_expressions::chat::burst::BurstPillView`; the other candidates for the pill's
+  view are `reaction_motion`'s `BarView`, `Bar`, `HostedBar` and `InlineBar`. **Done when** each pill in the test
   channel shows its own reactors' avatars and a click on one opens that person's profile.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
