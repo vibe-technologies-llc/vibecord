@@ -817,8 +817,11 @@ impl MessageLogger {
                 self.save_log();
             }
 
-            return CommandReply::text("Removed the deleted message from view and from the log.")
-                .with_dispatch(Dispatch::new("MESSAGE_DELETE", None, location));
+            return CommandReply::quiet().with_dispatch(Dispatch::new(
+                "MESSAGE_DELETE",
+                None,
+                location,
+            ));
         }
 
         if let Some(remembered) = self.messages.get_mut(&id) {
@@ -842,8 +845,7 @@ impl MessageLogger {
             }
         }
 
-        CommandReply::text("Removed the earlier versions from view and from the log.")
-            .with_dispatch(Dispatch::new("MESSAGE_UPDATE", None, message))
+        CommandReply::quiet().with_dispatch(Dispatch::new("MESSAGE_UPDATE", None, message))
     }
 
     fn learn_page(&mut self, context: HookContext<'_>, page: &[Value]) {

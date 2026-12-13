@@ -326,14 +326,14 @@ impl Plugin for MessageTags {
             return CommandReply::text("The tag was never sent.");
         };
 
-        CommandReply::text(match result {
-            Ok(response) if response.is_success() => format!("Sent the tag `{name}`."),
-            Ok(response) => format!(
+        match result {
+            Ok(response) if response.is_success() => CommandReply::quiet(),
+            Ok(response) => CommandReply::text(format!(
                 "Discord refused the tag `{name}` (HTTP {}).",
                 response.status
-            ),
-            Err(error) => format!("Sending the tag `{name}` failed: {error}."),
-        })
+            )),
+            Err(error) => CommandReply::text(format!("Sending the tag `{name}` failed: {error}.")),
+        }
     }
 }
 
@@ -486,7 +486,7 @@ mod tests {
             }],
         );
 
-        assert_eq!(answer.content, "Sent the tag `faq`.");
+        assert_eq!(answer, CommandReply::quiet());
         assert_eq!(
             run(&mut plugin, TAG, &[(NAME, "missing")]).content,
             "There is no tag by that name; see /tag-list."

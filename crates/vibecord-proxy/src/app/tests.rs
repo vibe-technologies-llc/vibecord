@@ -422,6 +422,134 @@ impl Plugin for Lookup {
     }
 }
 
+static HUSH: PluginMeta = PluginMeta {
+    id: "hush",
+    name: "Hush",
+    description: "Acts without answering.",
+    authors: &[],
+    enabled_by_default: true,
+    required: false,
+    settings: &[],
+    message_commands: &[MessageCommand {
+        name: "Hush It",
+        description: "Hides the message.",
+        icon: None,
+    }],
+    chat_commands: &[ChatCommand {
+        name: "hush",
+        description: "Hides after a request.",
+        options: &[],
+    }],
+};
+
+struct Hush;
+
+impl Plugin for Hush {
+    fn meta(&self) -> &'static PluginMeta {
+        &HUSH
+    }
+
+    fn on_message_command(
+        &mut self,
+        _context: HookContext<'_>,
+        invocation: &MessageInvocation<'_>,
+    ) -> CommandReply {
+        CommandReply::quiet().with_dispatch(Dispatch::new(
+            "MESSAGE_DELETE",
+            None,
+            json!({ "id": invocation.message_id.json() }),
+        ))
+    }
+
+    fn on_chat_command(
+        &mut self,
+        _context: HookContext<'_>,
+        _invocation: &ChatInvocation<'_>,
+    ) -> CommandReply {
+        CommandReply::fetching(vec![Fetch::web(http::Method::GET, "https://example.com/")])
+    }
+
+    fn on_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        _invocation: Invocation<'_>,
+        _fetched: &[Fetched],
+    ) -> CommandReply {
+        CommandReply::quiet()
+    }
+}
+
+fn hush_fixture() -> (App, PluginHost) {
+    let host = PluginHost::new(vec![HostedPlugin {
+        plugin: Box::new(Hush),
+        settings: PluginSettings::defaults(HUSH.settings),
+        enabled: true,
+    }]);
+
+    (App::new(Box::new(SessionOnlySettings)), host)
+}
+
+fn hush_it(nonce: Option<&str>) -> Interaction {
+    Interaction::MessageCommand {
+        origin: Origin {
+            nonce: nonce.map(str::to_owned),
+            ..origin()
+        },
+        name: "Hush It".into(),
+        target: Snowflake(99),
+    }
+}
+
+#[test]
+fn a_quiet_reply_retires_the_placeholder_and_leaves_no_message() {
+    let (app, host) = hush_fixture();
+    let target = json!({ "id": "99", "content": "hi" });
+
+    let from_apps = app.respond(&hush_it(Some("n")), Some(&target), &host, NOW);
+    let from_menu = app.respond(&hush_it(None), Some(&target), &host, NOW);
+
+    assert_eq!(
+        names(&from_apps.events),
+        vec![
+            "INTERACTION_CREATE",
+            "INTERACTION_SUCCESS",
+            "MESSAGE_CREATE",
+            "MESSAGE_DELETE",
+            "MESSAGE_DELETE"
+        ]
+    );
+    assert_eq!(from_apps.events[2].data["nonce"], json!("n"));
+    assert_eq!(
+        from_apps.events[3].data["id"],
+        from_apps.events[2].data["id"]
+    );
+    assert_eq!(from_apps.events[4].data["id"], json!("99"));
+    assert_eq!(names(&from_menu.events), vec!["MESSAGE_DELETE"]);
+    assert_eq!(from_menu.events[0].data["id"], json!("99"));
+}
+
+#[test]
+fn a_quiet_answer_after_fetches_removes_the_loading_message() {
+    let (app, host) = hush_fixture();
+    let interaction = Interaction::ChatCommand {
+        origin: origin(),
+        name: "hush".into(),
+        options: Vec::new(),
+    };
+
+    let answer = app.respond(&interaction, None, &host, NOW);
+
+    let loading = answer.events[2].data["id"].clone();
+    let mut pending = answer.pending.unwrap();
+
+    let fetch = pending.take_fetches().remove(0);
+    let done = app.resume(pending, vec![answered(fetch, "ok")], &host);
+
+    assert_eq!(names(&done.events), vec!["MESSAGE_DELETE"]);
+    assert_eq!(done.events[0].data["id"], loading);
+    assert_eq!(done.events[0].data["channel_id"], json!("5"));
+}
+
 fn lookup_fixture() -> (App, PluginHost) {
     let host = PluginHost::new(vec![HostedPlugin {
         plugin: Box::new(Lookup),

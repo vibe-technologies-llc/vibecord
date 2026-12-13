@@ -306,6 +306,7 @@ impl App {
                 ),
                 result.dispatches,
             ),
+            Some(result) if result.quiet => followup.withdraw(result.dispatches),
             Some(result) => followup.finish(or_nothing(result.content), result.dispatches),
             None => followup.finish(
                 format!("{} stopped before it could answer.", plugin.name),
@@ -344,6 +345,13 @@ impl App {
                         fetches: result.fetches,
                     }),
                 }
+            }
+            Some(result) if result.quiet => {
+                let mut events = reply.retired(self.mint(now), &shape);
+
+                events.extend(result.dispatches);
+
+                Answer::now(events)
             }
             Some(result) => self.answered(
                 reply,
@@ -677,6 +685,14 @@ impl Followup {
 
         Answer::now(events)
     }
+
+    fn withdraw(self, dispatches: Vec<Dispatch>) -> Answer {
+        let mut events = vec![self.reply.deleted(self.message_id)];
+
+        events.extend(dispatches);
+
+        Answer::now(events)
+    }
 }
 
 fn or_nothing(content: String) -> String {
@@ -771,6 +787,38 @@ impl Reply {
 
         message["timestamp"] = Value::String(rfc3339(message_id.created_at()));
         Dispatch::new("MESSAGE_UPDATE", None, message)
+    }
+
+    fn retired(&self, message_id: Snowflake, shape: &Shape) -> Vec<Dispatch> {
+        if self.origin.nonce.is_none() {
+            return Vec::new();
+        }
+
+        let mut events = self.created(
+            message_id,
+            shape.message_type,
+            &shape.command,
+            shape.command_type,
+            Panel {
+                content: String::new(),
+                components: Vec::new(),
+            },
+        );
+
+        events.push(self.deleted(message_id));
+        events
+    }
+
+    fn deleted(&self, message_id: Snowflake) -> Dispatch {
+        Dispatch::new(
+            "MESSAGE_DELETE",
+            None,
+            json!({
+                "id": message_id.json(),
+                "channel_id": self.origin.channel_id.json(),
+                "guild_id": self.origin.guild_id.map(Snowflake::json),
+            }),
+        )
     }
 
     fn modal(&self, modal: Modal) -> Vec<Dispatch> {

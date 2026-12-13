@@ -108,12 +108,20 @@ pub struct CommandReply {
     pub content: String,
     pub dispatches: Vec<Dispatch>,
     pub fetches: Vec<Fetch>,
+    pub quiet: bool,
 }
 
 impl CommandReply {
     pub fn text(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn quiet() -> Self {
+        Self {
+            quiet: true,
             ..Self::default()
         }
     }

@@ -50,6 +50,7 @@ byte for byte, and plugins' request hooks do not see interactions.
 | Apps ▸ command (type 2, command type 3) | the same with message type 23, then any `CommandReply::dispatches` |
 | A plugin's slash command (type 2, command type 1) | the same as `/vibecord`, then any `CommandReply::dispatches` |
 | A command whose reply has `fetches` | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_CREATE` with `flags` 192 (ephemeral and loading, empty content); later a `MESSAGE_UPDATE` of that message with `flags` 64 and the answer |
+| A command whose reply is `CommandReply::quiet()` | from **Apps ▸** or a slash command: `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, an empty `MESSAGE_CREATE` carrying the nonce and a `MESSAGE_DELETE` of it, then the dispatches; from the top-level menu (no nonce) only the dispatches; after fetches, a `MESSAGE_DELETE` of the loading message |
 | Button or select (type 3) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_UPDATE` of the panel |
 | **Edit values** button | `INTERACTION_CREATE`, `INTERACTION_MODAL_CREATE` |
 | Modal submit (type 5) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_UPDATE` of the panel named in the modal's `custom_id` |
@@ -62,6 +63,12 @@ select and **Edit values** modal each redraw it in place with "Saved." and land 
 A plugin's slash command shows in Phoenix's picker under vibecord, and a fetched answer lands
 in the reply (seen with `/read-all`, December 2026); a plugin turned on mid-run reaches the
 picker only after a relaunch, since Phoenix reads the command index once.
+
+A quiet reply is for a command whose effect already shows in the client (a message removed,
+changed or posted as the user), so no bot message confirms it; refusals and failures still
+answer in text. The empty message exists only to retire the placeholder below. Seen live
+(December 2026, test server): **Remove From Log** from the top-level menu and from **Apps ▸**
+took the deletion out of view with no reply and no placeholder left.
 
 Every injected message carries the interaction's `nonce`. Phoenix draws a local "<app> is
 thinking..." placeholder for a pending command and retires it only when a `MESSAGE_CREATE`

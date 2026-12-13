@@ -179,11 +179,14 @@ impl Plugin for SpotifyShareCommands {
             return CommandReply::text("The link was never sent.");
         };
 
-        CommandReply::text(match result {
-            Ok(response) if response.is_success() => "Sent.".to_owned(),
-            Ok(response) => format!("Discord refused the message (HTTP {}).", response.status),
-            Err(error) => format!("Sending the link failed: {error}."),
-        })
+        match result {
+            Ok(response) if response.is_success() => CommandReply::quiet(),
+            Ok(response) => CommandReply::text(format!(
+                "Discord refused the message (HTTP {}).",
+                response.status
+            )),
+            Err(error) => CommandReply::text(format!("Sending the link failed: {error}.")),
+        }
     }
 }
 

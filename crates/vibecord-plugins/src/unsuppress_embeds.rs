@@ -73,15 +73,16 @@ impl Plugin for UnsuppressEmbeds {
             return CommandReply::text("The change was never sent.");
         };
 
-        CommandReply::text(match result {
-            Ok(response) if response.is_success() => "The embeds are back.".to_owned(),
-            Ok(response) if response.status == 403 => {
-                "Discord refused: only the author or someone who can manage messages may do this."
-                    .to_owned()
+        match result {
+            Ok(response) if response.is_success() => CommandReply::quiet(),
+            Ok(response) if response.status == 403 => CommandReply::text(
+                "Discord refused: only the author or someone who can manage messages may do this.",
+            ),
+            Ok(response) => {
+                CommandReply::text(format!("Discord refused (HTTP {}).", response.status))
             }
-            Ok(response) => format!("Discord refused (HTTP {}).", response.status),
-            Err(error) => format!("Asking Discord failed: {error}."),
-        })
+            Err(error) => CommandReply::text(format!("Asking Discord failed: {error}.")),
+        }
     }
 }
 

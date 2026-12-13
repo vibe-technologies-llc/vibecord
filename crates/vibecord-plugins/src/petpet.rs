@@ -197,11 +197,14 @@ impl Plugin for Petpet {
         };
 
         if let Some(sent) = Fetched::tagged(fetched, SEND_TAG) {
-            return CommandReply::text(match sent.response() {
-                Some(response) if response.is_success() => "Sent.".to_owned(),
-                Some(response) => format!("Discord refused the GIF (HTTP {}).", response.status),
-                None => "Sending the GIF failed.".to_owned(),
-            });
+            return match sent.response() {
+                Some(response) if response.is_success() => CommandReply::quiet(),
+                Some(response) => CommandReply::text(format!(
+                    "Discord refused the GIF (HTTP {}).",
+                    response.status
+                )),
+                None => CommandReply::text("Sending the GIF failed."),
+            };
         }
 
         if Fetched::tagged(fetched, AVATAR_TAG).is_some() {
@@ -380,6 +383,6 @@ mod tests {
             &[answered(send, b"{}".to_vec())],
         );
 
-        assert_eq!(done.content, "Sent.");
+        assert_eq!(done, CommandReply::quiet());
     }
 }

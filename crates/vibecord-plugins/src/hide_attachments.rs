@@ -162,13 +162,7 @@ impl Plugin for HideAttachments {
             message["guild_id"] = guild.json();
         }
 
-        let answer = if now_hidden {
-            "Hid the message's files and embeds; use Hide Attachments again to show them."
-        } else {
-            "The message's files and embeds show again."
-        };
-
-        CommandReply::text(answer).with_dispatch(Dispatch::new("MESSAGE_UPDATE", None, message))
+        CommandReply::quiet().with_dispatch(Dispatch::new("MESSAGE_UPDATE", None, message))
     }
 }
 
