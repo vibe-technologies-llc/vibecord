@@ -380,7 +380,10 @@ assumed.
   read on every draw and
   never saved. When it holds text it is the query; otherwise the sidebar's is. A keystroke
   redraws the page, as for text settings, so the grid narrows as the user types. Without the
-  text field kit the page has no bar and only the sidebar's search filters it.
+  text field kit the page has no bar and only the sidebar's search filters it. Seen live
+  (December 2026): "Search plugins" while empty, the heading reading `53 plugins match “mes”`
+  then `43 plugins match “message”` key by key with the bar keeping focus, and the grid back
+  once cleared.
 - The settings search filters the page. The sidebar keeps its query in the `UserSettings` view,
   but the page builder's `view` argument is a per-page entity, not that view, so the query is
   read where the sidebar reads it: `settings-search` hooks the function the sidebar calls
@@ -660,7 +663,9 @@ above the heading, it read as stray and indented, so it now sits in a flex row w
 heading: the button in a `div` whose padding is 0.5 rem on the right only (`p_3`, then
 `PaddingFields::write_rems`), turned into an element with `into_any`, then the heading
 appended with the heading's own `append`. Its click clears the opened plugin and calls
-`Window::refresh` on the window it was given. Without the Silent Typing button's kit, the icon
+`Window::refresh` on the window it was given. Seen live in the row (December 2026): the arrow
+centred on the heading's capitals with a small gap, the description without the link, and a
+click back on the grid. Without the Silent Typing button's kit, the icon
 or the flex setters, the view draws the plain heading and keeps the **Back to all plugins** link
 in the plugin's description.
 
