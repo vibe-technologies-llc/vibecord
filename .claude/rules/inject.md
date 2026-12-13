@@ -237,8 +237,8 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   icon with that SVG. The lookup is found from the path's `lea` (two code sites use it; the one
   inside the lookup's byte shape is taken) and its one caller through its GOT slot (`0xac94caa`),
   whose call is redirected. The detour answers none (`(null, 0)`) for a page with a vibecord role
-  and calls the original otherwise. Seen live by patching the lookup in a running client to
-  answer none: About drew its info icon.
+  and calls the original otherwise. Seen live in a launch (December 2026, 43 hooks): About, on
+  Party Mode's page, drew its info icon instead of the confetti cannon.
 
 ## The page body (`hooks/settings_view.rs`)
 
