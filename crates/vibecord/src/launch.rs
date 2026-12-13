@@ -431,12 +431,16 @@ fn settings_syncer(
     surface: &Surface,
     settings: ConfigFileSettings,
 ) -> Option<Arc<Syncer>> {
-    let metas = vibecord_plugins::builtin(surface)
-        .iter()
-        .map(|plugin| plugin.meta())
-        .collect();
+    let (metas, documents) = crate::sync::plugin_lists(&vibecord_plugins::builtin(surface));
 
-    match Syncer::new(&paths.data_directory, &paths.config_file, settings, metas) {
+    match Syncer::new(
+        &paths.data_directory,
+        &paths.config_file,
+        &paths.plugin_state,
+        settings,
+        metas,
+        documents,
+    ) {
         Ok(syncer) if syncer.is_set_up() => Some(Arc::new(syncer)),
         Ok(_) => None,
         Err(error) => {

@@ -361,6 +361,7 @@ mod flow {
             generation: 1,
             written_at_ms: 0,
             plugins: serde_json::from_value(json!({ "read-all": { "enabled": true } })).unwrap(),
+            documents: Default::default(),
         };
 
         let envelope = seal(&key, &kdf, USER, &contents).unwrap();

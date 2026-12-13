@@ -5,7 +5,10 @@ mod merge;
 mod protocol;
 
 pub use encoding::{RandomError, challenge_of, decode, encode, random_bytes, random_token, sha256};
-pub use envelope::{Contents, CryptoError, Envelope, FORMAT, KdfParams, SyncKey, open, seal};
+pub use envelope::{
+    Contents, CryptoError, Documents, Envelope, FORMAT, KdfParams, SavedDocument, SyncKey, open,
+    seal,
+};
 pub use https::{HttpError, HttpsClient, Incoming, Outgoing, form_encode, is_loopback_host};
 pub use merge::{Change, Snapshot, changes, merge};
 pub use protocol::{

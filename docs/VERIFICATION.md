@@ -311,5 +311,6 @@ UI checks happen in the user's test server only (never in their DMs).
   (`docs/sync-server.md`). **Done when** `vibecord sync login` there completes Discord's consent
   and the passphrase prompt, a plugin turned on through `/vibecord` on one machine is in the
   other's `config.toml` and running after its next launch, `sync status` shows no waiting
-  changes on both, and an account outside `allowed_users` is turned away on the consent's
+  changes on both, a tag added with `/tag-add` on one machine answers `/tag` on the other after
+  its next launch, and an account outside `allowed_users` is turned away on the consent's
   return.

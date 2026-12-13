@@ -103,14 +103,3 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   user decides whether re-signing is acceptable or macOS waits for another route. **Done when**
   the ruling is recorded and, if accepted, `vibecord run` on macOS reaches the proxy with plugins
   active.
-
-## Settings sync
-
-- [M] **Sync plugins' saved documents.** Sync carries `[plugins.*]` only (`.claude/rules/sync.md`);
-  Message Tags' tags, Text Replace's rules and Edit Users' names live in each plugin's saved
-  document (`plugins/<id>.json`) and stay on one machine, and Message Logger's log and images
-  should stay there anyway (size, other people's messages). Direction: a per-plugin opt-in in
-  `PluginMeta` for documents that are the user's own configuration, sealed into the same
-  envelope as a second map, merged whole-document with the newer `written_at_ms` winning, and
-  handed to the running plugin through `restore`. **Done when** a tag added with `/tag-add` on
-  one machine works with `/tag` on another after its next launch.

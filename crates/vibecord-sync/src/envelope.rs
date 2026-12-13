@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use graviola::aead::XChaCha20Poly1305;
@@ -142,11 +142,21 @@ pub struct Envelope {
     pub ciphertext: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct SavedDocument {
+    pub written_at_ms: i64,
+    pub document: serde_json::Value,
+}
+
+pub type Documents = BTreeMap<String, SavedDocument>;
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Contents {
     pub generation: u64,
     pub written_at_ms: i64,
     pub plugins: Snapshot,
+    #[serde(default)]
+    pub documents: Documents,
 }
 
 fn exact<const N: usize>(field: &'static str, text: &str) -> Result<[u8; N], CryptoError> {
@@ -241,6 +251,7 @@ mod tests {
             generation: 3,
             written_at_ms: 1_765_400_000_000,
             plugins: serde_json::from_value(json!({ "read-all": { "enabled": true } })).unwrap(),
+            documents: Documents::new(),
         }
     }
 

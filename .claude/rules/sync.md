@@ -9,7 +9,8 @@ paths:
 
 # Settings sync
 
-Plugin settings (`[plugins.*]` of `config.toml`, nothing else) follow the user across machines
+Plugin settings (`[plugins.*]` of `config.toml`) and the saved documents of plugins that opt in
+(Message Tags' tags, Text Replace's rules, Edit Users' names) follow the user across machines
 through `vibecord-server`, which the user runs on their own server. The account is the user's
 Discord account, proven through Discord's OAuth2; the settings are encrypted on the machine with a
 passphrase the server never sees. Deploying it is `docs/sync-server.md`.
@@ -69,6 +70,18 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
   (validated by the plugin's specs, `enabled = false` never for a required plugin), one key at a
   time through `ConfigFileSettings`, so comments survive and the file stays valid; a key that
   went away is removed (an emptied table goes with it).
+- **Saved documents** go whole. A plugin opts in with `Plugin::syncs_saved_state` (only for a
+  document that is the user's own configuration; Message Logger's log of other people's messages
+  never does). Contents carry `documents: plugin id → {written_at_ms, document}` (`#[serde(default)]`,
+  so envelopes from before it open), `written_at_ms` being the file's modification time. The
+  profile keeps `documents_base`, a SHA-256 of each document as last agreed. The remote copy is
+  taken when it changed since that hash and the local one did not, or is newer; otherwise the
+  local one is pushed. A deleted local document is not propagated.
+- **A document is written only while no plugin holds it**: by the sync at launch (before
+  `restore_all`), and by `sync login` and `sync now` when Discord is not running through
+  vibecord (`vibecord_is_serving`). The 30-second watcher and the sync after Phoenix exits only
+  push; a remote document they would take stays out of `documents_base`, so the next launch takes
+  it.
 - A push sends the merged snapshot with `if_revision`; the server answers 409 when another
   machine saved first, and the sync starts over from a fresh read, three times at most.
 
@@ -87,5 +100,5 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
 
 ## Not synced
 
-`[inject]`, `[phoenix]`, `[surface]` (machine-specific) and the plugins' saved documents
-(`plugins/<id>.json`: logs, tags, rules), which `docs/FEATURES.md` tracks.
+`[inject]`, `[phoenix]`, `[surface]` (machine-specific) and the saved documents of plugins that
+do not opt in (Message Logger's log and images, caches, notifier snapshots).

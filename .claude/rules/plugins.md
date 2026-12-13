@@ -107,7 +107,9 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   if the client had, through every plugin's `on_command` (the sender's own included). At launch the host
   calls `restore` with the document saved last, after `configure`. The document carries its own
   `version`; a change to its shape bumps it and `restore` upgrades the older shape (or starts
-  fresh only when it cannot), per the migration rule.
+  fresh only when it cannot), per the migration rule. A plugin whose document is the user's own configuration (tags, rules,
+  names) returns `true` from `syncs_saved_state`, and settings sync carries the document whole
+  between the user's machines (`sync.md`); a log, a cache or other people's data never does.
 - **Requests in flight** are remembered with the time they were asked for and forgotten after
   `background::in_flight`'s minute, so a request the host dropped (queue full, proxy restarting)
   is asked again rather than never.

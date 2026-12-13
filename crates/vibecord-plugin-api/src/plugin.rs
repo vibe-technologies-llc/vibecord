@@ -74,6 +74,10 @@ pub trait Plugin: Send + 'static {
 
     fn restore(&mut self, _saved: &Value) {}
 
+    fn syncs_saved_state(&self) -> bool {
+        false
+    }
+
     fn take_effects(&mut self) -> Vec<Effect> {
         Vec::new()
     }

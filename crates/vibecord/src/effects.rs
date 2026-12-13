@@ -40,7 +40,7 @@ pub fn state_file(directory: &Path, plugin: &str) -> PathBuf {
     directory.join(plugin).with_extension(STATE_EXTENSION)
 }
 
-fn save(directory: &Path, plugin: &str, state: &Value) -> io::Result<()> {
+pub fn save(directory: &Path, plugin: &str, state: &Value) -> io::Result<()> {
     let destination = state_file(directory, plugin);
     let staging = destination.with_extension(STAGING_EXTENSION);
 

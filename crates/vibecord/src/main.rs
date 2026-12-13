@@ -259,21 +259,27 @@ async fn main() -> ExitCode {
 fn syncer(paths: &Paths) -> Result<sync::Syncer, Box<dyn Error>> {
     let config = Config::load(&paths.config_file)?;
     let surface = Surface::from_overrides(&config.surface)?;
-    let metas = vibecord_plugins::builtin(&surface)
-        .iter()
-        .map(|plugin| plugin.meta())
-        .collect();
+    let (metas, documents) = sync::plugin_lists(&vibecord_plugins::builtin(&surface));
 
     Ok(sync::Syncer::new(
         &paths.data_directory,
         &paths.config_file,
+        &paths.plugin_state,
         settings_file::ConfigFileSettings::new(paths.config_file.clone()),
         metas,
+        documents,
     )?)
 }
 
 fn describe_outcome(outcome: &sync::Outcome) -> String {
     let mut parts = vec![format!("{} setting(s) changed here", outcome.written)];
+
+    if outcome.documents > 0 {
+        parts.push(format!(
+            "{} plugin document(s) brought in",
+            outcome.documents
+        ));
+    }
 
     if outcome.pushed {
         parts.push("this machine's settings sent".to_owned());
@@ -295,15 +301,22 @@ async fn run_sync(paths: &Paths, command: SyncCommand) -> ExitCode {
         Err(error) => return report(error.as_ref()),
     };
 
+    let discord_closed = !launch::vibecord_is_serving(&paths.control_socket);
     let finished = match command {
-        SyncCommand::Login { server } => sync::login(&syncer, &server).await.map(|(user, outcome)| {
+        SyncCommand::Login { server } => sync::login(&syncer, &server, discord_closed).await.map(|(user, outcome)| {
             println!("Signed in as Discord user {user}: {}.", describe_outcome(&outcome));
             println!(
                 "Settings now sync when vibecord launches and within a minute of a change. A change from another machine takes effect at the next launch."
             );
         }),
-        SyncCommand::Now => syncer.sync().await.map(|outcome| {
+        SyncCommand::Now => syncer.sync(discord_closed).await.map(|outcome| {
             println!("Synced: {}.", describe_outcome(&outcome));
+
+            if !discord_closed {
+                println!(
+                    "Discord is running through vibecord, so other machines' plugin documents (tags, rules, names) come in at its next launch."
+                );
+            }
 
             if outcome.written > 0 {
                 println!("Restart Discord through vibecord for the changes to take effect.");

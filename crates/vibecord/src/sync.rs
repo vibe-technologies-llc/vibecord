@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
@@ -15,13 +16,13 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 use tracing::{info, warn};
-use vibecord_plugin_api::{PluginMeta, PluginSettings, SettingValue};
+use vibecord_plugin_api::{Plugin, PluginMeta, PluginSettings, SettingValue};
 use vibecord_proxy::SettingsChange;
 use vibecord_sync::{
-    ACCOUNT_ROUTE, Contents, CryptoError, Envelope, ErrorBody, HttpError, HttpsClient, KdfParams,
-    LOGIN_ROUTE, LOOPBACK_CALLBACK_PATH, SETTINGS_ROUTE, Snapshot, StoreRequest, Stored, SyncKey,
-    TOKEN_ROUTE, TokenAnswer, TokenRequest, challenge_of, changes, is_loopback_host, merge, open,
-    random_token, seal,
+    ACCOUNT_ROUTE, Contents, CryptoError, Documents, Envelope, ErrorBody, HttpError, HttpsClient,
+    KdfParams, LOGIN_ROUTE, LOOPBACK_CALLBACK_PATH, SETTINGS_ROUTE, SavedDocument, Snapshot,
+    StoreRequest, Stored, SyncKey, TOKEN_ROUTE, TokenAnswer, TokenRequest, challenge_of, changes,
+    encode, is_loopback_host, merge, open, random_token, seal, sha256,
 };
 
 use crate::{
@@ -107,6 +108,12 @@ pub enum SyncError {
     PassphrasesDiffer,
     #[error("the passphrase does not open the settings stored for this account")]
     WrongPassphrase,
+    #[error("writing the synced saved state of {plugin} failed")]
+    DocumentWrite {
+        plugin: String,
+        #[source]
+        source: io::Error,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -118,6 +125,8 @@ struct Profile {
     key: String,
     kdf: KdfParams,
     base: Snapshot,
+    #[serde(default)]
+    documents_base: BTreeMap<String, String>,
     revision: u64,
     generation: u64,
     synced_at_ms: i64,
@@ -125,6 +134,7 @@ struct Profile {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
+    pub documents: usize,
     pub written: usize,
     pub skipped: usize,
     pub pushed: bool,
@@ -134,6 +144,17 @@ pub struct Outcome {
 enum Write {
     Enabled(bool),
     Value(SettingValue),
+}
+
+pub fn plugin_lists(plugins: &[Box<dyn Plugin>]) -> (Vec<&'static PluginMeta>, Vec<&'static str>) {
+    (
+        plugins.iter().map(|plugin| plugin.meta()).collect(),
+        plugins
+            .iter()
+            .filter(|plugin| plugin.syncs_saved_state())
+            .map(|plugin| plugin.meta().id)
+            .collect(),
+    )
 }
 
 pub fn profile_path(data_directory: &Path) -> PathBuf {
@@ -366,23 +387,131 @@ fn opened(profile: &Profile, envelope: Option<&Envelope>) -> Result<Contents, Sy
 pub struct Syncer {
     profile_path: PathBuf,
     config_path: PathBuf,
+    state_directory: PathBuf,
     settings: ConfigFileSettings,
     metas: Vec<&'static PluginMeta>,
+    documents: Vec<&'static str>,
     client: HttpsClient,
+}
+
+struct DocumentMerge {
+    merged: Documents,
+    base: BTreeMap<String, String>,
+    write: Vec<(String, Value)>,
+}
+
+fn document_hash(document: &Value) -> String {
+    encode(&sha256(&serde_json::to_vec(document).unwrap_or_default()))
+}
+
+fn modified_ms(path: &Path) -> i64 {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+
+fn local_documents(directory: &Path, plugins: &[&'static str]) -> Documents {
+    plugins
+        .iter()
+        .filter_map(|plugin| {
+            let path = crate::effects::state_file(directory, plugin);
+            let document = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+
+            Some((
+                (*plugin).to_owned(),
+                SavedDocument {
+                    written_at_ms: modified_ms(&path),
+                    document,
+                },
+            ))
+        })
+        .collect()
+}
+
+fn merge_documents(
+    base: &BTreeMap<String, String>,
+    local: &Documents,
+    remote: &Documents,
+    may_write: bool,
+) -> DocumentMerge {
+    let mut merge = DocumentMerge {
+        merged: Documents::new(),
+        base: BTreeMap::new(),
+        write: Vec::new(),
+    };
+    let plugins: BTreeSet<&String> = local.keys().chain(remote.keys()).collect();
+
+    for plugin in plugins {
+        let ours = local.get(plugin);
+        let theirs = remote.get(plugin);
+        let before = base.get(plugin);
+        let our_hash = ours.map(|saved| document_hash(&saved.document));
+        let their_hash = theirs.map(|saved| document_hash(&saved.document));
+
+        let ours_changed = our_hash.is_some() && our_hash.as_ref() != before;
+        let theirs_changed = their_hash.is_some() && their_hash.as_ref() != before;
+
+        let take_theirs = match (ours, theirs) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(ours), Some(theirs)) => {
+                theirs_changed
+                    && (!ours_changed
+                        || our_hash == their_hash
+                        || theirs.written_at_ms > ours.written_at_ms)
+            }
+        };
+
+        match (take_theirs, ours, theirs) {
+            (true, _, Some(theirs)) => {
+                merge.merged.insert(plugin.clone(), theirs.clone());
+
+                if our_hash == their_hash {
+                    merge
+                        .base
+                        .insert(plugin.clone(), their_hash.unwrap_or_default());
+                } else if may_write {
+                    merge
+                        .base
+                        .insert(plugin.clone(), their_hash.unwrap_or_default());
+                    merge.write.push((plugin.clone(), theirs.document.clone()));
+                } else if let Some(before) = before {
+                    merge.base.insert(plugin.clone(), before.clone());
+                }
+            }
+            (_, Some(ours), _) => {
+                merge.merged.insert(plugin.clone(), ours.clone());
+                merge
+                    .base
+                    .insert(plugin.clone(), our_hash.unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+
+    merge
 }
 
 impl Syncer {
     pub fn new(
         data_directory: &Path,
         config_path: &Path,
+        state_directory: &Path,
         settings: ConfigFileSettings,
         metas: Vec<&'static PluginMeta>,
+        documents: Vec<&'static str>,
     ) -> Result<Self, SyncError> {
         Ok(Self {
             profile_path: profile_path(data_directory),
             config_path: config_path.to_owned(),
+            state_directory: state_directory.to_owned(),
             settings,
             metas,
+            documents,
             client: HttpsClient::new()?,
         })
     }
@@ -396,11 +525,16 @@ impl Syncer {
             return Ok(false);
         };
         let file = file_snapshot(&Config::load(&self.config_path)?);
+        let documents_changed = local_documents(&self.state_directory, &self.documents)
+            .iter()
+            .any(|(plugin, saved)| {
+                profile.documents_base.get(plugin) != Some(&document_hash(&saved.document))
+            });
 
-        Ok(local_view(&file, &profile.base, &self.metas) != profile.base)
+        Ok(documents_changed || local_view(&file, &profile.base, &self.metas) != profile.base)
     }
 
-    pub async fn sync(&self) -> Result<Outcome, SyncError> {
+    pub async fn sync(&self, may_write_documents: bool) -> Result<Outcome, SyncError> {
         let mut profile = load_profile(&self.profile_path)?.ok_or(SyncError::NotLoggedIn)?;
 
         let key = SyncKey::from_encoded(&profile.key)?;
@@ -422,14 +556,33 @@ impl Syncer {
             let merged = merge(&profile.base, &local, &remote.plugins);
 
             let (written, skipped) = apply(&self.settings, &self.metas, &file, &local, &merged)?;
+            let documents = merge_documents(
+                &profile.documents_base,
+                &local_documents(&self.state_directory, &self.documents),
+                &remote.documents,
+                may_write_documents,
+            );
+
+            for (plugin, document) in &documents.write {
+                crate::effects::save(&self.state_directory, plugin, document).map_err(
+                    |source| SyncError::DocumentWrite {
+                        plugin: plugin.clone(),
+                        source,
+                    },
+                )?;
+            }
 
             outcome.written += written;
+            outcome.documents += documents.write.len();
             outcome.skipped = skipped;
 
             let mut generation = remote.generation;
             let mut revision = stored.revision;
 
-            if merged != remote.plugins || stored.envelope.is_none() {
+            if merged != remote.plugins
+                || documents.merged != remote.documents
+                || stored.envelope.is_none()
+            {
                 generation = remote.generation.max(profile.generation) + 1;
 
                 let sealed = seal(
@@ -440,6 +593,7 @@ impl Syncer {
                         generation,
                         written_at_ms: now_ms(),
                         plugins: merged.clone(),
+                        documents: documents.merged.clone(),
                     },
                 )?;
                 let answer = self
@@ -459,6 +613,7 @@ impl Syncer {
 
                 if answer.status == 409 {
                     profile.base = merged;
+                    profile.documents_base = documents.base;
                     save_profile(&self.profile_path, &profile)?;
                     continue;
                 }
@@ -477,6 +632,7 @@ impl Syncer {
             }
 
             profile.base = merged;
+            profile.documents_base = documents.base;
             profile.revision = revision;
             profile.generation = generation;
             profile.synced_at_ms = now_ms();
@@ -493,7 +649,7 @@ impl Syncer {
             return false;
         }
 
-        match timeout(LAUNCH_TIMEOUT, self.sync()).await {
+        match timeout(LAUNCH_TIMEOUT, self.sync(true)).await {
             Ok(Ok(outcome)) => {
                 info!(
                     written = outcome.written,
@@ -517,10 +673,10 @@ impl Syncer {
         }
     }
 
-    async fn push_if_changed(&self) {
+    async fn push_if_changed(&self, may_write_documents: bool) {
         match self.local_differs() {
             Ok(false) => {}
-            Ok(true) => match self.sync().await {
+            Ok(true) => match self.sync(may_write_documents).await {
                 Ok(outcome) => info!(
                     written = outcome.written,
                     pushed = outcome.pushed,
@@ -543,12 +699,16 @@ impl Syncer {
 
         while self.is_set_up() {
             ticks.tick().await;
-            self.push_if_changed().await;
+            self.push_if_changed(false).await;
         }
     }
 
     pub async fn at_exit(&self) {
-        if self.is_set_up() && timeout(EXIT_TIMEOUT, self.push_if_changed()).await.is_err() {
+        if self.is_set_up()
+            && timeout(EXIT_TIMEOUT, self.push_if_changed(false))
+                .await
+                .is_err()
+        {
             warn!("the sync server did not answer in time; the change goes out at the next launch");
         }
     }
@@ -697,7 +857,11 @@ fn ask_new_passphrase() -> Result<String, SyncError> {
     Ok(first)
 }
 
-pub async fn login(syncer: &Syncer, server: &str) -> Result<(String, Outcome), SyncError> {
+pub async fn login(
+    syncer: &Syncer,
+    server: &str,
+    may_write_documents: bool,
+) -> Result<(String, Outcome), SyncError> {
     let server = server_url(server)?;
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -737,6 +901,7 @@ pub async fn login(syncer: &Syncer, server: &str) -> Result<(String, Outcome), S
         key: String::new(),
         kdf: KdfParams::fresh()?,
         base: Snapshot::new(),
+        documents_base: BTreeMap::new(),
         revision: 0,
         generation: 0,
         synced_at_ms: 0,
@@ -759,7 +924,7 @@ pub async fn login(syncer: &Syncer, server: &str) -> Result<(String, Outcome), S
 
     save_profile(&syncer.profile_path, &profile)?;
 
-    let outcome = syncer.sync().await?;
+    let outcome = syncer.sync(may_write_documents).await?;
 
     Ok((signed.user_id, outcome))
 }
@@ -915,6 +1080,41 @@ mod tests {
         assert_eq!(callback_code("GET /favicon.ico HTTP/1.1", "s1"), None);
     }
 
+    fn saved(written_at_ms: i64, document: Value) -> SavedDocument {
+        SavedDocument {
+            written_at_ms,
+            document,
+        }
+    }
+
+    #[test]
+    fn a_document_changed_on_one_side_wins_and_a_clash_goes_to_the_newer() {
+        let old = json!({ "tags": ["a"] });
+        let base = BTreeMap::from([("tags".to_owned(), document_hash(&old))]);
+        let unchanged = Documents::from([("tags".to_owned(), saved(1, old.clone()))]);
+        let theirs = Documents::from([("tags".to_owned(), saved(5, json!({ "tags": ["b"] })))]);
+        let ours = Documents::from([("tags".to_owned(), saved(9, json!({ "tags": ["c"] })))]);
+
+        let pulled = merge_documents(&base, &unchanged, &theirs, true);
+        let held = merge_documents(&base, &unchanged, &theirs, false);
+        let kept = merge_documents(&base, &ours, &unchanged, true);
+        let clash = merge_documents(&base, &ours, &theirs, true);
+        let first = merge_documents(&BTreeMap::new(), &Documents::new(), &theirs, true);
+
+        assert_eq!(pulled.merged, theirs);
+        assert_eq!(
+            pulled.write,
+            vec![("tags".to_owned(), json!({ "tags": ["b"] }))]
+        );
+        assert_eq!(held.merged, theirs);
+        assert!(held.write.is_empty());
+        assert_eq!(held.base, base);
+        assert_eq!(kept.merged, ours);
+        assert!(kept.write.is_empty());
+        assert_eq!(clash.merged, ours);
+        assert_eq!(first.write.len(), 1);
+    }
+
     mod two_machines {
         use std::sync::Arc;
 
@@ -931,6 +1131,7 @@ mod tests {
             syncer: Syncer,
             settings: ConfigFileSettings,
             config: PathBuf,
+            state: PathBuf,
         }
 
         impl Machine {
@@ -995,6 +1196,7 @@ mod tests {
                     key: key.encoded(),
                     kdf: kdf.clone(),
                     base: Snapshot::new(),
+                    documents_base: BTreeMap::new(),
                     revision: 0,
                     generation: 0,
                     synced_at_ms: 0,
@@ -1003,9 +1205,17 @@ mod tests {
             .unwrap();
 
             Machine {
-                syncer: Syncer::new(&directory, &config, settings.clone(), vec![&PLAIN, &ALWAYS])
-                    .unwrap(),
+                syncer: Syncer::new(
+                    &directory,
+                    &config,
+                    &directory.join("plugins"),
+                    settings.clone(),
+                    vec![&PLAIN, &ALWAYS],
+                    vec!["plain"],
+                )
+                .unwrap(),
                 settings,
+                state: directory.join("plugins"),
                 config,
             }
         }
@@ -1041,13 +1251,14 @@ mod tests {
                 })
                 .unwrap();
 
-            let sent = first.syncer.sync().await.unwrap();
-            let met = second.syncer.sync().await.unwrap();
-            let back = first.syncer.sync().await.unwrap();
+            let sent = first.syncer.sync(true).await.unwrap();
+            let met = second.syncer.sync(true).await.unwrap();
+            let back = first.syncer.sync(true).await.unwrap();
 
             assert_eq!(
                 sent,
                 Outcome {
+                    documents: 0,
                     written: 0,
                     skipped: 0,
                     pushed: true
@@ -1056,6 +1267,7 @@ mod tests {
             assert_eq!(
                 met,
                 Outcome {
+                    documents: 0,
                     written: 1,
                     skipped: 0,
                     pushed: true
@@ -1064,6 +1276,7 @@ mod tests {
             assert_eq!(
                 back,
                 Outcome {
+                    documents: 0,
                     written: 1,
                     skipped: 0,
                     pushed: false
@@ -1083,11 +1296,25 @@ mod tests {
             let old = app.store.settings(USER).unwrap();
 
             second.settings.remove("plain", "limit").unwrap();
-            second.syncer.sync().await.unwrap();
-            first.syncer.sync().await.unwrap();
+            second.syncer.sync(true).await.unwrap();
+            first.syncer.sync(true).await.unwrap();
 
             assert!(!first.file().contains("limit"));
             assert!(!first.syncer.local_differs().unwrap());
+
+            let tags = json!({ "version": 1, "tags": [{ "name": "hi", "content": "hello" }] });
+
+            crate::effects::save(&first.state, "plain", &tags).unwrap();
+            first.syncer.sync(true).await.unwrap();
+
+            let brought = second.syncer.sync(true).await.unwrap();
+            let on_second: Value =
+                serde_json::from_slice(&fs::read(second.state.join("plain.json")).unwrap())
+                    .unwrap();
+
+            assert_eq!(brought.documents, 1);
+            assert_eq!(on_second, tags);
+            assert!(!second.syncer.local_differs().unwrap());
 
             let current = app.store.settings(USER).unwrap().revision;
 
@@ -1096,7 +1323,7 @@ mod tests {
                 .unwrap();
 
             assert!(matches!(
-                first.syncer.sync().await,
+                first.syncer.sync(true).await,
                 Err(SyncError::Rollback { .. })
             ));
             assert!(first.file().contains("enabled = true"));

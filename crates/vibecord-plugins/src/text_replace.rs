@@ -278,6 +278,10 @@ impl Plugin for TextReplace {
         &META
     }
 
+    fn syncs_saved_state(&self) -> bool {
+        true
+    }
+
     fn restore(&mut self, saved: &Value) {
         if saved.get("version").and_then(Value::as_u64) != Some(RULES_VERSION) {
             return;
