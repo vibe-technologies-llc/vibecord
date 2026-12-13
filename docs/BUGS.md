@@ -4,15 +4,6 @@ Something built that was seen misbehaving in the real Phoenix client.
 
 ## In-client layer
 
-- [M] **Active Now icons' hook finds no code.** `active-now-platforms` (merged December 2026)
-  reported "pattern matched no code" at its first real launch on 2.0.101321, although its tests
-  resolve `card_id_at` on the builder's real bytes, so the failing step is the prologue walk or
-  the `div` slot-call requirement before the `fsb-name` `lea`. Once it installs, the live check
-  that was filed is still owed: a friend on two platforms shows both icons after their name on
-  the Active Now card, the card keeps its width and long names still truncate, hover and the
-  expanded card work, and the `active_now` switch removes the icons. **Done when** `vibecord
-  hooks` shows it on and that check passes.
-
 - [M] **Always Trust does not skip the masked-link warning.** Clicking `[docs](https://example.org)`
   in the test server showed **Leaving Discord** with Always Trust and `domain` on (December
   2026), and a marker in `link-trust`'s detour never printed: the click never reaches the check

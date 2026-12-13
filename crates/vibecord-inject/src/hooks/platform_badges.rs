@@ -49,7 +49,7 @@ const ANCHORS: [Anchor; CHILD_SITES] = [
 const CHILD_SITES: usize = 2;
 const PROFILE_OPEN_NAME: &[u8] = b"profile-open-name";
 const CARD_NAME_ID: &[u8] = b"fsb-name";
-const CARD_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ?";
+const CARD_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec";
 const CARD_PROLOGUE_SEARCH: usize = 0x200;
 const CARD_AFTER_ID: usize = 0x20;
 const ID_STORE_REACH: usize = 4;
@@ -963,6 +963,17 @@ mod tests {
         );
         assert_eq!(card_id_at(&instructions, CARD_NAME_LEA, 9), None);
         assert_eq!(card_id_at(&instructions, CARD_NAME_LEA + 1, 8), None);
+    }
+
+    #[test]
+    fn the_active_now_builder_is_found_by_its_prologue_before_the_id() {
+        let code = bytes(CARD_NAME_BUILDER);
+        let prologue: Pattern = CARD_PROLOGUE.parse().unwrap();
+
+        assert_eq!(
+            prologue.find_all(&code[..CARD_NAME_LEA - CARD_NAME_AT]),
+            [0]
+        );
     }
 
     #[test]

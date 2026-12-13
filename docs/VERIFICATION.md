@@ -75,6 +75,14 @@ UI checks happen in the user's test server only (never in their DMs).
   redraw; scrolling stays smooth; and the third member row builder (`0x1048c755`, likely the
   group DM member list) shows them too.
 
+- [S] **Platform icons on the Active Now cards.** `active-now-platforms` installs on 2.0.101321
+  (its prologue pattern ended in wildcards and never parsed, which made it `NotFound` at its first
+  launch), but nothing has been drawn: wrapping the returned `fsb-name` `Div` in a row and its
+  callers styling the row instead are read from code. With Platform Indicators on, open the
+  Friends page while a friend on two platforms shows in Active Now. **Done when** both icons
+  follow their name on the card, the card keeps its width and long names still truncate, hover
+  and the expanded card work, and the `active_now` switch removes the icons.
+
 - [S] **The Silent Typing button in the light theme.** Seen in the dark theme in the composer of
   the test server (December 2026): the keyboard sits at the end of the row, after the send
   button, centred and sized like the gift, GIF, sticker and emoji buttons, grey like them while

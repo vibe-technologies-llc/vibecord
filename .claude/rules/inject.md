@@ -24,6 +24,9 @@ skips it with a warning.
 ## Engine pieces
 
 - `scan.rs`: `Pattern` (two-hex-digit bytes or `?`), `find_unique` (reports ambiguity), `find_all`.
+  A pattern may not start or end with `?` (`EdgeWildcard`), so a prologue ends on its last fixed
+  byte (`sub rsp, imm32` is `48 81 ec`, not `48 81 ec ? ? ? ?`); a pattern that fails to parse
+  makes its hook `NotFound` with nothing logged, as `active-now-platforms` was at its first launch.
   A scan looks for the pattern's longest run of fixed bytes with `memchr::memmem` and checks the
   whole pattern only there, since prologue bytes such as `53` or `41 56` occur millions of times
   (a 13-byte pattern starting with `53` took 90 ms over the image on its first byte, 33 ms this
@@ -905,7 +908,7 @@ Typing button's kits (resolved by hooks before these), plus:
   the user. The name carries its element id `profile-name` keyed by the user id at the offset the render's first `add rsi, imm` gives (`0x180`; the key is the word after the id's
   tag), read before calling the original; afterwards the detour wraps the element in `out`.
 
-- `active-now-platforms` (finds no code on the real 2.0.101321 yet, `docs/BUGS.md`) hooks the
+- `active-now-platforms` hooks the
   Active Now card's name builder (`0xca75647`), `(out: *mut
   Div, &entry, kind: u8, …, cx)` with `cx` the one stack argument, which makes a `div` with the
   settings view's `div` function, gives it the element id `fsb-name` keyed by the user id, and
