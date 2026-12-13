@@ -14,8 +14,11 @@ vibecord-inject.path = "crates/vibecord-inject"
 vibecord-plugin-api.path = "crates/vibecord-plugin-api"
 vibecord-plugins.path = "crates/vibecord-plugins"
 vibecord-proxy.path = "crates/vibecord-proxy"
+vibecord-server.path = "crates/vibecord-server"
 vibecord-surface.path = "crates/vibecord-surface"
+vibecord-sync.path = "crates/vibecord-sync"
 
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
 dirs = "7.0.0"
@@ -43,6 +46,7 @@ libc = "0.2.191"
 memchr = "2.8.4"
 parking_lot = "0.13.0"
 png = "0.18.1"
+rpassword = "7.5.5"
 rcgen = { version = "0.14.12", default-features = false, features = ["pem"] }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode"] }
 ruzstd = "0.9.1"

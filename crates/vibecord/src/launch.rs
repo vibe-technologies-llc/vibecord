@@ -6,6 +6,7 @@ use std::{
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::ExitStatus,
+    sync::Arc,
     time::Duration,
 };
 
@@ -35,6 +36,7 @@ use crate::{
     paths::Paths,
     phoenix::{self, Install, LocateError},
     settings_file::ConfigFileSettings,
+    sync::Syncer,
     trust::{self, TrustError},
 };
 
@@ -186,7 +188,7 @@ async fn keep_autostart(entry: PathBuf, binary: PathBuf) {
     }
 }
 
-fn report_chain(error: &dyn std::error::Error) -> String {
+pub fn report_chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
 
@@ -265,6 +267,13 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
 
     check_shim(&paths.shim)?;
 
+    let settings = ConfigFileSettings::new(paths.config_file.clone());
+    let syncer = settings_syncer(paths, &surface, settings.clone());
+    let config = match &syncer {
+        Some(syncer) if syncer.at_launch().await => Config::load(&paths.config_file)?,
+        _ => config,
+    };
+
     let hosted = config.hosted_plugins(vibecord_plugins::builtin(&surface))?;
 
     for plugin in hosted.iter().filter(|plugin| plugin.enabled) {
@@ -311,7 +320,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         authority,
         Upstream::public(Resolver::System),
         plugins,
-        Box::new(ConfigFileSettings::new(paths.config_file.clone())),
+        Box::new(settings),
         surface.clone(),
     )
     .await?;
@@ -390,7 +399,17 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         .clone()
         .map(|binary| tokio::spawn(keep_autostart(paths.autostart_entry.clone(), binary)));
 
+    let sync_task = syncer.clone().map(|syncer| tokio::spawn(syncer.watch()));
+
     let outcome = supervise(&mut child, &mut proxy_task).await;
+
+    if let Some(task) = sync_task {
+        task.abort();
+    }
+
+    if let Some(syncer) = &syncer {
+        syncer.at_exit().await;
+    }
 
     if let Some(task) = autostart_task {
         task.abort();
@@ -405,6 +424,26 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
     }
 
     outcome
+}
+
+fn settings_syncer(
+    paths: &Paths,
+    surface: &Surface,
+    settings: ConfigFileSettings,
+) -> Option<Arc<Syncer>> {
+    let metas = vibecord_plugins::builtin(surface)
+        .iter()
+        .map(|plugin| plugin.meta())
+        .collect();
+
+    match Syncer::new(&paths.data_directory, &paths.config_file, settings, metas) {
+        Ok(syncer) if syncer.is_set_up() => Some(Arc::new(syncer)),
+        Ok(_) => None,
+        Err(error) => {
+            warn!(error = %report_chain(&error), "settings sync is unavailable for this launch");
+            None
+        }
+    }
 }
 
 async fn supervise(

@@ -1,6 +1,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use parking_lot::Mutex;
@@ -44,36 +45,51 @@ pub enum SaveError {
     },
 }
 
+#[derive(Clone)]
 pub struct ConfigFileSettings {
     path: PathBuf,
-    writing: Mutex<()>,
+    writing: Arc<Mutex<()>>,
 }
 
 impl ConfigFileSettings {
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            writing: Mutex::new(()),
+            writing: Arc::new(Mutex::new(())),
+        }
+    }
+
+    fn current_text(&self) -> Result<String, SaveError> {
+        match fs::read_to_string(&self.path) {
+            Ok(text) => Ok(text),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+            Err(source) => Err(SaveError::Read {
+                path: self.path.clone(),
+                source,
+            }),
         }
     }
 
     pub fn apply(&self, change: SettingsChange<'_>) -> Result<(), SaveError> {
         let _writing = self.writing.lock();
-
-        let text = match fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(source) => {
-                return Err(SaveError::Read {
-                    path: self.path.clone(),
-                    source,
-                });
-            }
-        };
+        let text = self.current_text()?;
 
         let updated = updated_document(&self.path, &text, change)?;
 
         write_atomically(&self.path, &updated)
+    }
+
+    pub fn remove(&self, plugin: &str, key: &str) -> Result<(), SaveError> {
+        let _writing = self.writing.lock();
+        let text = self.current_text()?;
+
+        let updated = without_setting(&self.path, &text, plugin, key)?;
+
+        if updated != text {
+            write_atomically(&self.path, &updated)?;
+        }
+
+        Ok(())
     }
 }
 
@@ -83,11 +99,7 @@ impl SettingsStore for ConfigFileSettings {
     }
 }
 
-fn updated_document(
-    path: &Path,
-    text: &str,
-    change: SettingsChange<'_>,
-) -> Result<String, SaveError> {
+fn prepared_document(path: &Path, text: &str) -> Result<DocumentMut, SaveError> {
     let mut document: DocumentMut = text.parse().map_err(|source| SaveError::Parse {
         path: path.to_owned(),
         source,
@@ -119,6 +131,34 @@ fn updated_document(
         }
         Some(_) => {}
     }
+
+    Ok(document)
+}
+
+fn without_setting(path: &Path, text: &str, plugin: &str, key: &str) -> Result<String, SaveError> {
+    let mut document = prepared_document(path, text)?;
+
+    if let Some(plugins) = document
+        .get_mut(PLUGINS_KEY)
+        .and_then(Item::as_table_like_mut)
+        && let Some(table) = plugins.get_mut(plugin).and_then(Item::as_table_like_mut)
+    {
+        table.remove(key);
+
+        if table.is_empty() {
+            plugins.remove(plugin);
+        }
+    }
+
+    Ok(document.to_string())
+}
+
+fn updated_document(
+    path: &Path,
+    text: &str,
+    change: SettingsChange<'_>,
+) -> Result<String, SaveError> {
+    let mut document = prepared_document(path, text)?;
 
     let (plugin, key, stored) = match change {
         SettingsChange::Enabled { plugin, enabled } => (plugin, ENABLED_KEY, value(enabled)),
@@ -213,6 +253,24 @@ mod tests {
         let fresh = update("", SettingsChange::Inject { enabled: false });
 
         assert_eq!(fresh, "version = 6\n\n[inject]\nenabled = false\n");
+    }
+
+    #[test]
+    fn removing_a_setting_keeps_the_rest_and_drops_an_emptied_table() {
+        let original = "version = 6\n\n[plugins.read-all]\nenabled = true\n\n# kept\n[plugins.message-logger]\ncache_size = 900\nlog_size = 10\n";
+        let path = Path::new("config.toml");
+
+        let once = without_setting(path, original, "read-all", "enabled").unwrap();
+        let twice = without_setting(path, &once, "message-logger", "log_size").unwrap();
+
+        assert_eq!(
+            twice,
+            "version = 6\n\n# kept\n[plugins.message-logger]\ncache_size = 900\n"
+        );
+        assert_eq!(
+            without_setting(path, &twice, "absent", "key").unwrap(),
+            twice
+        );
     }
 
     #[test]

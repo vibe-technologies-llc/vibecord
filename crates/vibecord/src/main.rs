@@ -8,6 +8,7 @@ mod launch;
 mod paths;
 mod phoenix;
 mod settings_file;
+mod sync;
 mod trust;
 
 use std::{error::Error, process::ExitCode};
@@ -55,6 +56,34 @@ enum Command {
     Install,
     #[command(about = "Remove what `vibecord install` put in place")]
     Uninstall,
+    #[command(
+        subcommand,
+        about = "Keep plugin settings in step across machines through your own vibecord-server, encrypted end to end"
+    )]
+    Sync(SyncCommand),
+}
+
+#[derive(Subcommand)]
+enum SyncCommand {
+    #[command(
+        about = "Sign in to a vibecord-server with your Discord account and sync for the first time"
+    )]
+    Login {
+        #[arg(help = "The server's address, such as https://sync.example.org")]
+        server: String,
+    },
+    #[command(about = "Show the server, account and whether local changes wait to be sent")]
+    Status,
+    #[command(about = "Sync now: bring in other machines' changes and send this one's")]
+    Now,
+    #[command(about = "Sign this machine out of settings sync")]
+    Logout {
+        #[arg(
+            long,
+            help = "Also delete the stored settings and every device's sign-in on the server"
+        )]
+        forget: bool,
+    },
 }
 
 fn report(error: &dyn Error) -> ExitCode {
@@ -192,6 +221,7 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Hooks => print_hooks(&paths),
+        Command::Sync(command) => run_sync(&paths, command).await,
         Command::Install => match install::install(&paths) {
             Ok(installed) => {
                 println!("installed     {}", installed.binary.display());
@@ -224,6 +254,94 @@ async fn main() -> ExitCode {
             Err(error) => report(&error),
         },
     }
+}
+
+fn syncer(paths: &Paths) -> Result<sync::Syncer, Box<dyn Error>> {
+    let config = Config::load(&paths.config_file)?;
+    let surface = Surface::from_overrides(&config.surface)?;
+    let metas = vibecord_plugins::builtin(&surface)
+        .iter()
+        .map(|plugin| plugin.meta())
+        .collect();
+
+    Ok(sync::Syncer::new(
+        &paths.data_directory,
+        &paths.config_file,
+        settings_file::ConfigFileSettings::new(paths.config_file.clone()),
+        metas,
+    )?)
+}
+
+fn describe_outcome(outcome: &sync::Outcome) -> String {
+    let mut parts = vec![format!("{} setting(s) changed here", outcome.written)];
+
+    if outcome.pushed {
+        parts.push("this machine's settings sent".to_owned());
+    }
+
+    if outcome.skipped > 0 {
+        parts.push(format!(
+            "{} setting(s) this build does not have kept for the others",
+            outcome.skipped
+        ));
+    }
+
+    parts.join(", ")
+}
+
+async fn run_sync(paths: &Paths, command: SyncCommand) -> ExitCode {
+    let syncer = match syncer(paths) {
+        Ok(syncer) => syncer,
+        Err(error) => return report(error.as_ref()),
+    };
+
+    let finished = match command {
+        SyncCommand::Login { server } => sync::login(&syncer, &server).await.map(|(user, outcome)| {
+            println!("Signed in as Discord user {user}: {}.", describe_outcome(&outcome));
+            println!(
+                "Settings now sync when vibecord launches and within a minute of a change. A change from another machine takes effect at the next launch."
+            );
+        }),
+        SyncCommand::Now => syncer.sync().await.map(|outcome| {
+            println!("Synced: {}.", describe_outcome(&outcome));
+
+            if outcome.written > 0 {
+                println!("Restart Discord through vibecord for the changes to take effect.");
+            }
+        }),
+        SyncCommand::Status => sync::status(&syncer).map(|status| {
+            println!("server        {}", status.server);
+            println!("account       Discord user {}", status.user_id);
+            println!("revision      {} (generation {})", status.revision, status.generation);
+            println!("plugins       {}", status.plugins);
+            println!("last synced   {}", describe_time(status.synced_at_ms));
+            println!(
+                "local changes {}",
+                if status.pending { "waiting to be sent" } else { "none" }
+            );
+        }),
+        SyncCommand::Logout { forget } => sync::logout(&syncer, forget).await.map(|reached| {
+            match (forget, reached) {
+                (true, _) => println!("Signed out; the server deleted the stored settings and every sign-in."),
+                (false, true) => println!("Signed out; the server revoked this machine's token."),
+                (false, false) => println!(
+                    "Signed out here; the server could not be reached, so its token for this machine stays until `vibecord sync login` and `logout` run again."
+                ),
+            }
+        }),
+    };
+
+    finished.map_or_else(|error| report(&error), |()| ExitCode::SUCCESS)
+}
+
+fn describe_time(milliseconds: i64) -> String {
+    if milliseconds == 0 {
+        return "never".to_owned();
+    }
+
+    jiff::Timestamp::from_millisecond(milliseconds)
+        .map(|time| time.strftime("%Y-%m-%d %H:%M:%S UTC").to_string())
+        .unwrap_or_else(|_| "unknown".to_owned())
 }
 
 fn print_hooks(paths: &Paths) -> ExitCode {

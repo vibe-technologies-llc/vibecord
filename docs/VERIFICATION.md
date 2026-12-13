@@ -314,3 +314,15 @@ UI checks happen in the user's test server only (never in their DMs).
   open the page, click a switch and a **Settings** link, and leave the pointer still. **Done
   when** the grid's columns are even, the switch flips and the plugin's view opens at once; if
   a redraw lags, file it in `FEATURES.md` with what `Window::refresh` did.
+
+## Settings sync
+
+- [M] **Settings sync through a deployed vibecord-server.** Login, sealing, merge, conflicts and
+  the rollback check are tested against the real server on loopback with a fake Discord
+  (`vibecord-server`'s flow test, the CLI's two-machine test), never against Discord's real
+  OAuth or across machines. The user deploys the server on their own host
+  (`docs/sync-server.md`). **Done when** `vibecord sync login` there completes Discord's consent
+  and the passphrase prompt, a plugin turned on through `/vibecord` on one machine is in the
+  other's `config.toml` and running after its next launch, `sync status` shows no waiting
+  changes on both, and an account outside `allowed_users` is turned away on the consent's
+  return.

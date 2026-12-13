@@ -46,6 +46,8 @@ for now.
 | `vibecord-plugin-api` | The `Plugin` trait, typed events, `Session` model, settings schema |
 | `vibecord-plugins` | Built-in plugins, registered in `builtin()` in `src/lib.rs` |
 | `vibecord-xref` | Dev tool: cross-references and disassembly for the stripped client binary when authoring hooks |
+| `vibecord-sync` | What the settings-sync client and server share: wire types, the end-to-end envelope, the three-way merge, an HTTPS client |
+| `vibecord-server` | The self-hosted settings-sync server: Discord OAuth sign-in, encrypted settings per allowed account (`docs/sync-server.md`) |
 
 ## Invariants
 
@@ -60,7 +62,10 @@ for now.
 - **Plugins only see typed events** (`Dispatch`, `GatewayCommand`, `RestRequest`, `RestResponse`, `Session`,
   `MessageInvocation`), so transport changes are absorbed in the proxy.
 - **The config file is the user's.** vibecord writes it only for a change the user makes on the `/vibecord` panel or
-  through the control socket, one key at a time with comments kept.
+  through the control socket, or one that settings sync the user signed into brings from their other machines,
+  one key at a time with comments kept.
+- **Sync servers learn nothing but the Discord user id.** Settings are sealed on the machine with a key from the
+  user's passphrase; the server holds ciphertext and token hashes (`.claude/rules/sync.md`).
 
 ## Commands
 
@@ -78,6 +83,8 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord-xref --binary <client> string-refs <text>   # find the code behind a string
 ./target/debug/vibecord run -- <phoenix args>
 ./target/debug/vibecord install    # copy to ~/.local/share/vibecord/bin and take over Discord's menu entry
+./target/debug/vibecord sync login https://<server>   # sign in to settings sync; also status, now, logout
+./target/debug/vibecord-server --config <file>        # the sync server (docs/sync-server.md)
 ```
 
 `VIBECORD_LOG` takes an `EnvFilter` (`VIBECORD_LOG=info,vibecord_proxy=debug`). `VIBECORD_SHIM` overrides the shim path.
@@ -104,6 +111,7 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 | `.claude/rules/plugins.md` | Writing a plugin: hooks, gating, settings, session, tests |
 | `.claude/rules/builtin-plugins.md` | What each built-in plugin does and the conventions they share |
 | `.claude/rules/inject.md` | The in-client hook engine, its loading gate and what real hooks attach to |
+| `.claude/rules/sync.md` | Settings sync: privacy and security model, login, envelope, merge, when it runs |
 
 | Skill | Use |
 | --- | --- |

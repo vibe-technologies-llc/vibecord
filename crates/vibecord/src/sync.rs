@@ -1,0 +1,1121 @@
+use std::{
+    fs, io,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use http::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    time::{Instant, timeout, timeout_at},
+};
+use tracing::{info, warn};
+use vibecord_plugin_api::{PluginMeta, PluginSettings, SettingValue};
+use vibecord_proxy::SettingsChange;
+use vibecord_sync::{
+    ACCOUNT_ROUTE, Contents, CryptoError, Envelope, ErrorBody, HttpError, HttpsClient, KdfParams,
+    LOGIN_ROUTE, LOOPBACK_CALLBACK_PATH, SETTINGS_ROUTE, Snapshot, StoreRequest, Stored, SyncKey,
+    TOKEN_ROUTE, TokenAnswer, TokenRequest, challenge_of, changes, is_loopback_host, merge, open,
+    random_token, seal,
+};
+
+use crate::{
+    config::{Config, ConfigError},
+    settings_file::{ConfigFileSettings, SaveError},
+};
+
+const PROFILE_FILE: &str = "sync.json";
+const PROFILE_VERSION: u32 = 1;
+const PRIVATE_FILE: u32 = 0o600;
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const CALLBACK_LIMIT: usize = 8 * 1024;
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(5);
+const SESSION_CHECK: Duration = Duration::from_secs(30);
+const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+const CONFLICT_ATTEMPTS: usize = 3;
+const PASSPHRASE_ATTEMPTS: usize = 3;
+const SHORTEST_PASSPHRASE: usize = 12;
+const ENABLED_KEY: &str = "enabled";
+
+#[derive(Debug, thiserror::Error)]
+pub enum SyncError {
+    #[error("settings sync is not set up; run `vibecord sync login <server>` first")]
+    NotLoggedIn,
+    #[error("reading the sync profile {path} failed")]
+    ProfileRead {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("the sync profile {path} is not one vibecord wrote")]
+    ProfileCorrupt {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("the sync profile {path} is at version {found}, newer than this vibecord reads")]
+    ProfileVersion { path: PathBuf, found: u32 },
+    #[error("writing the sync profile {path} failed")]
+    ProfileWrite {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("`{url}` is not an https address (plain http only for this machine)")]
+    InvalidServer { url: String },
+    #[error(transparent)]
+    Http(#[from] HttpError),
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
+    #[error("the sync server refused the {step} with HTTP {status} ({reason})")]
+    Refused {
+        step: &'static str,
+        status: u16,
+        reason: String,
+    },
+    #[error(
+        "the sync server no longer accepts this device's token; run `vibecord sync login` again"
+    )]
+    SignedOut,
+    #[error("the sync server's answer to the {step} could not be read")]
+    Unreadable { step: &'static str },
+    #[error(
+        "the sync server returned settings older than this device last saw (generation {found}, expected at least {known}); nothing was changed"
+    )]
+    Rollback { found: u64, known: u64 },
+    #[error("another device kept saving at the same moment; try `vibecord sync now` again")]
+    KeptConflicting,
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    Save(#[from] SaveError),
+    #[error("waiting for the browser's sign-in on this machine failed")]
+    Listener(#[source] io::Error),
+    #[error("the sign-in in the browser did not finish within {minutes} minutes")]
+    LoginTimedOut { minutes: u64 },
+    #[error("reading the passphrase failed")]
+    Passphrase(#[source] io::Error),
+    #[error("the passphrase needs at least {SHORTEST_PASSPHRASE} characters")]
+    PassphraseTooShort,
+    #[error("the two passphrases differ")]
+    PassphrasesDiffer,
+    #[error("the passphrase does not open the settings stored for this account")]
+    WrongPassphrase,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+struct Profile {
+    version: u32,
+    server: String,
+    user_id: String,
+    token: String,
+    key: String,
+    kdf: KdfParams,
+    base: Snapshot,
+    revision: u64,
+    generation: u64,
+    synced_at_ms: i64,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    pub written: usize,
+    pub skipped: usize,
+    pub pushed: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum Write {
+    Enabled(bool),
+    Value(SettingValue),
+}
+
+pub fn profile_path(data_directory: &Path) -> PathBuf {
+    data_directory.join(PROFILE_FILE)
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+
+fn load_profile(path: &Path) -> Result<Option<Profile>, SyncError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(SyncError::ProfileRead {
+                path: path.to_owned(),
+                source,
+            });
+        }
+    };
+    let profile: Profile =
+        serde_json::from_slice(&bytes).map_err(|source| SyncError::ProfileCorrupt {
+            path: path.to_owned(),
+            source,
+        })?;
+
+    if profile.version > PROFILE_VERSION {
+        return Err(SyncError::ProfileVersion {
+            path: path.to_owned(),
+            found: profile.version,
+        });
+    }
+
+    Ok(Some(profile))
+}
+
+fn save_profile(path: &Path, profile: &Profile) -> Result<(), SyncError> {
+    let failed = |source| SyncError::ProfileWrite {
+        path: path.to_owned(),
+        source,
+    };
+    let partial = path.with_extension("json.partial");
+    let bytes = serde_json::to_vec_pretty(profile).unwrap_or_default();
+
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory).map_err(failed)?;
+    }
+
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(PRIVATE_FILE)
+        .open(&partial)
+        .and_then(|mut file| io::Write::write_all(&mut file, &bytes))
+        .map_err(failed)?;
+
+    fs::rename(&partial, path).map_err(failed)
+}
+
+pub fn server_url(text: &str) -> Result<String, SyncError> {
+    let trimmed = text.trim().trim_end_matches('/');
+    let invalid = || SyncError::InvalidServer {
+        url: text.to_owned(),
+    };
+
+    let uri: http::Uri = trimmed.parse().map_err(|_| invalid())?;
+    let host = uri.host().ok_or_else(invalid)?;
+
+    match uri.scheme_str() {
+        Some("https") => Ok(trimmed.to_owned()),
+        Some("http") if is_loopback_host(host) => Ok(trimmed.to_owned()),
+        _ => Err(invalid()),
+    }
+}
+
+fn applicable(
+    metas: &[&'static PluginMeta],
+    plugin: &str,
+    key: &str,
+    value: &Value,
+) -> Option<Write> {
+    let meta = metas.iter().find(|meta| meta.id == plugin)?;
+
+    if key == ENABLED_KEY {
+        return value
+            .as_bool()
+            .filter(|enabled| *enabled || !meta.required)
+            .map(Write::Enabled);
+    }
+
+    PluginSettings::defaults(meta.settings)
+        .update(meta.settings, key, value)
+        .ok()
+        .map(Write::Value)
+}
+
+fn file_snapshot(config: &Config) -> Snapshot {
+    config
+        .plugins
+        .iter()
+        .map(|(plugin, table)| {
+            let values = table
+                .iter()
+                .filter_map(|(key, value)| {
+                    serde_json::to_value(value)
+                        .ok()
+                        .map(|value| (key.clone(), value))
+                })
+                .collect();
+
+            (plugin.clone(), values)
+        })
+        .collect()
+}
+
+fn local_view(file: &Snapshot, base: &Snapshot, metas: &[&'static PluginMeta]) -> Snapshot {
+    let mut view = file.clone();
+
+    for (plugin, values) in base {
+        for (key, value) in values {
+            let in_file = file
+                .get(plugin)
+                .is_some_and(|table| table.contains_key(key));
+
+            if !in_file && applicable(metas, plugin, key, value).is_none() {
+                view.entry(plugin.clone())
+                    .or_default()
+                    .insert(key.clone(), value.clone());
+            }
+        }
+    }
+
+    view
+}
+
+fn apply(
+    settings: &ConfigFileSettings,
+    metas: &[&'static PluginMeta],
+    file: &Snapshot,
+    local: &Snapshot,
+    merged: &Snapshot,
+) -> Result<(usize, usize), SyncError> {
+    let mut written = 0;
+    let mut skipped = 0;
+
+    for change in changes(local, merged) {
+        match &change.value {
+            Some(value) => match applicable(metas, &change.plugin, &change.key, value) {
+                Some(Write::Enabled(enabled)) => {
+                    settings.apply(SettingsChange::Enabled {
+                        plugin: &change.plugin,
+                        enabled,
+                    })?;
+                    written += 1;
+                }
+                Some(Write::Value(value)) => {
+                    settings.apply(SettingsChange::Value {
+                        plugin: &change.plugin,
+                        key: &change.key,
+                        value: &value,
+                    })?;
+                    written += 1;
+                }
+                None => skipped += 1,
+            },
+            None if file
+                .get(&change.plugin)
+                .is_some_and(|table| table.contains_key(&change.key)) =>
+            {
+                settings.remove(&change.plugin, &change.key)?;
+                written += 1;
+            }
+            None => {}
+        }
+    }
+
+    Ok((written, skipped))
+}
+
+fn refusal(step: &'static str, answer: &vibecord_sync::Incoming) -> SyncError {
+    if answer.status == 401 {
+        return SyncError::SignedOut;
+    }
+
+    SyncError::Refused {
+        step,
+        status: answer.status,
+        reason: answer.json::<ErrorBody>().map_or_else(
+            || String::from_utf8_lossy(&answer.body).into_owned(),
+            |body| body.error,
+        ),
+    }
+}
+
+async fn fetch(client: &HttpsClient, profile: &Profile) -> Result<Stored, SyncError> {
+    let answer = client
+        .send(
+            vibecord_sync::Outgoing::new(
+                Method::GET,
+                format!("{}{SETTINGS_ROUTE}", profile.server),
+            )
+            .bearer(&profile.token),
+        )
+        .await?;
+
+    if !answer.is_success() {
+        return Err(refusal("settings read", &answer));
+    }
+
+    answer.json().ok_or(SyncError::Unreadable {
+        step: "settings read",
+    })
+}
+
+fn opened(profile: &Profile, envelope: Option<&Envelope>) -> Result<Contents, SyncError> {
+    let Some(envelope) = envelope else {
+        return Ok(Contents::default());
+    };
+    let key = SyncKey::from_encoded(&profile.key)?;
+
+    Ok(open(&key, &profile.user_id, envelope)?)
+}
+
+pub struct Syncer {
+    profile_path: PathBuf,
+    config_path: PathBuf,
+    settings: ConfigFileSettings,
+    metas: Vec<&'static PluginMeta>,
+    client: HttpsClient,
+}
+
+impl Syncer {
+    pub fn new(
+        data_directory: &Path,
+        config_path: &Path,
+        settings: ConfigFileSettings,
+        metas: Vec<&'static PluginMeta>,
+    ) -> Result<Self, SyncError> {
+        Ok(Self {
+            profile_path: profile_path(data_directory),
+            config_path: config_path.to_owned(),
+            settings,
+            metas,
+            client: HttpsClient::new()?,
+        })
+    }
+
+    pub fn is_set_up(&self) -> bool {
+        self.profile_path.is_file()
+    }
+
+    fn local_differs(&self) -> Result<bool, SyncError> {
+        let Some(profile) = load_profile(&self.profile_path)? else {
+            return Ok(false);
+        };
+        let file = file_snapshot(&Config::load(&self.config_path)?);
+
+        Ok(local_view(&file, &profile.base, &self.metas) != profile.base)
+    }
+
+    pub async fn sync(&self) -> Result<Outcome, SyncError> {
+        let mut profile = load_profile(&self.profile_path)?.ok_or(SyncError::NotLoggedIn)?;
+
+        let key = SyncKey::from_encoded(&profile.key)?;
+        let mut outcome = Outcome::default();
+
+        for _ in 0..CONFLICT_ATTEMPTS {
+            let stored = fetch(&self.client, &profile).await?;
+            let remote = opened(&profile, stored.envelope.as_ref())?;
+
+            if remote.generation < profile.generation {
+                return Err(SyncError::Rollback {
+                    found: remote.generation,
+                    known: profile.generation,
+                });
+            }
+
+            let file = file_snapshot(&Config::load(&self.config_path)?);
+            let local = local_view(&file, &profile.base, &self.metas);
+            let merged = merge(&profile.base, &local, &remote.plugins);
+
+            let (written, skipped) = apply(&self.settings, &self.metas, &file, &local, &merged)?;
+
+            outcome.written += written;
+            outcome.skipped = skipped;
+
+            let mut generation = remote.generation;
+            let mut revision = stored.revision;
+
+            if merged != remote.plugins || stored.envelope.is_none() {
+                generation = remote.generation.max(profile.generation) + 1;
+
+                let sealed = seal(
+                    &key,
+                    &profile.kdf,
+                    &profile.user_id,
+                    &Contents {
+                        generation,
+                        written_at_ms: now_ms(),
+                        plugins: merged.clone(),
+                    },
+                )?;
+                let answer = self
+                    .client
+                    .send(
+                        vibecord_sync::Outgoing::new(
+                            Method::PUT,
+                            format!("{}{SETTINGS_ROUTE}", profile.server),
+                        )
+                        .bearer(&profile.token)
+                        .json(&StoreRequest {
+                            if_revision: stored.revision,
+                            envelope: sealed,
+                        }),
+                    )
+                    .await?;
+
+                if answer.status == 409 {
+                    profile.base = merged;
+                    save_profile(&self.profile_path, &profile)?;
+                    continue;
+                }
+
+                if !answer.is_success() {
+                    return Err(refusal("settings save", &answer));
+                }
+
+                revision = answer
+                    .json::<Stored>()
+                    .ok_or(SyncError::Unreadable {
+                        step: "settings save",
+                    })?
+                    .revision;
+                outcome.pushed = true;
+            }
+
+            profile.base = merged;
+            profile.revision = revision;
+            profile.generation = generation;
+            profile.synced_at_ms = now_ms();
+            save_profile(&self.profile_path, &profile)?;
+
+            return Ok(outcome);
+        }
+
+        Err(SyncError::KeptConflicting)
+    }
+
+    pub async fn at_launch(&self) -> bool {
+        if !self.is_set_up() {
+            return false;
+        }
+
+        match timeout(LAUNCH_TIMEOUT, self.sync()).await {
+            Ok(Ok(outcome)) => {
+                info!(
+                    written = outcome.written,
+                    pushed = outcome.pushed,
+                    skipped = outcome.skipped,
+                    "settings synced"
+                );
+                outcome.written > 0
+            }
+            Ok(Err(error)) => {
+                warn!(error = %crate::launch::report_chain(&error), "syncing settings failed; launching with the local ones");
+                false
+            }
+            Err(_) => {
+                warn!(
+                    seconds = LAUNCH_TIMEOUT.as_secs(),
+                    "the sync server did not answer in time; launching with the local settings"
+                );
+                false
+            }
+        }
+    }
+
+    async fn push_if_changed(&self) {
+        match self.local_differs() {
+            Ok(false) => {}
+            Ok(true) => match self.sync().await {
+                Ok(outcome) => info!(
+                    written = outcome.written,
+                    pushed = outcome.pushed,
+                    "settings synced after a change"
+                ),
+                Err(error) => {
+                    warn!(error = %crate::launch::report_chain(&error), "syncing a settings change failed; trying again later");
+                }
+            },
+            Err(error) => {
+                warn!(error = %crate::launch::report_chain(&error), "reading the settings to sync failed");
+            }
+        }
+    }
+
+    pub async fn watch(self: std::sync::Arc<Self>) {
+        let mut ticks = tokio::time::interval(SESSION_CHECK);
+
+        ticks.tick().await;
+
+        while self.is_set_up() {
+            ticks.tick().await;
+            self.push_if_changed().await;
+        }
+    }
+
+    pub async fn at_exit(&self) {
+        if self.is_set_up() && timeout(EXIT_TIMEOUT, self.push_if_changed()).await.is_err() {
+            warn!("the sync server did not answer in time; the change goes out at the next launch");
+        }
+    }
+}
+
+fn query_value<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find_map(|(key, value)| (key == name).then_some(value))
+}
+
+async fn answer_browser(stream: &mut TcpStream, status: &str, text: &str) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{text}",
+        text.len()
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+}
+
+async fn read_request_line(stream: &mut TcpStream) -> Option<String> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0; 1024];
+
+    while !buffer.windows(4).any(|window| window == b"\r\n\r\n") && buffer.len() < CALLBACK_LIMIT {
+        let read = timeout(CALLBACK_READ_TIMEOUT, stream.read(&mut chunk))
+            .await
+            .ok()?
+            .ok()?;
+
+        if read == 0 {
+            break;
+        }
+
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+
+    let text = String::from_utf8_lossy(&buffer);
+
+    text.lines().next().map(str::to_owned)
+}
+
+fn callback_code(request_line: &str, state: &str) -> Option<Result<String, String>> {
+    let target = request_line.strip_prefix("GET ")?.split(' ').next()?;
+    let query = target
+        .strip_prefix(LOOPBACK_CALLBACK_PATH)?
+        .strip_prefix('?')?;
+
+    if query_value(query, "state") != Some(state) {
+        return Some(Err("state".to_owned()));
+    }
+
+    Some(
+        query_value(query, "code")
+            .map(str::to_owned)
+            .ok_or_else(|| "code".to_owned()),
+    )
+}
+
+async fn wait_for_code(listener: TcpListener, state: &str) -> Result<String, SyncError> {
+    let deadline = Instant::now() + LOGIN_TIMEOUT;
+
+    loop {
+        let (mut stream, _) = timeout_at(deadline, listener.accept())
+            .await
+            .map_err(|_| SyncError::LoginTimedOut {
+                minutes: LOGIN_TIMEOUT.as_secs() / 60,
+            })?
+            .map_err(SyncError::Listener)?;
+        let Some(line) = read_request_line(&mut stream).await else {
+            continue;
+        };
+
+        match callback_code(&line, state) {
+            Some(Ok(code)) => {
+                answer_browser(
+                    &mut stream,
+                    "200 OK",
+                    "vibecord is signed in to settings sync. You can close this tab and return to the terminal.",
+                )
+                .await;
+                return Ok(code);
+            }
+            Some(Err(_)) => {
+                answer_browser(
+                    &mut stream,
+                    "400 Bad Request",
+                    "This sign-in does not belong to the vibecord waiting on this machine.",
+                )
+                .await;
+            }
+            None => answer_browser(&mut stream, "404 Not Found", "").await,
+        }
+    }
+}
+
+fn open_in_browser(url: &str) {
+    let opened = std::process::Command::new("xdg-open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+
+    if opened.is_err() {
+        println!("Open the address above in a browser to continue.");
+    }
+}
+
+fn ask_existing_passphrase(user_id: &str, envelope: &Envelope) -> Result<String, SyncError> {
+    for _ in 0..PASSPHRASE_ATTEMPTS {
+        let passphrase =
+            rpassword::prompt_password("Sync passphrase: ").map_err(SyncError::Passphrase)?;
+        let key = envelope.kdf.derive(&passphrase)?;
+
+        match open(&key, user_id, envelope) {
+            Ok(_) => return Ok(key.encoded()),
+            Err(CryptoError::Decrypt) => {
+                println!("That passphrase does not open the stored settings.")
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    Err(SyncError::WrongPassphrase)
+}
+
+fn ask_new_passphrase() -> Result<String, SyncError> {
+    println!(
+        "Choose a passphrase for your synced settings. They are encrypted with it on this machine, and the server never sees it; every device you sign in asks for it, and it cannot be recovered."
+    );
+
+    let first =
+        rpassword::prompt_password("New sync passphrase: ").map_err(SyncError::Passphrase)?;
+
+    if first.chars().count() < SHORTEST_PASSPHRASE {
+        return Err(SyncError::PassphraseTooShort);
+    }
+
+    let second = rpassword::prompt_password("Repeat it: ").map_err(SyncError::Passphrase)?;
+
+    if first != second {
+        return Err(SyncError::PassphrasesDiffer);
+    }
+
+    Ok(first)
+}
+
+pub async fn login(syncer: &Syncer, server: &str) -> Result<(String, Outcome), SyncError> {
+    let server = server_url(server)?;
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(SyncError::Listener)?;
+    let port = listener.local_addr().map_err(SyncError::Listener)?.port();
+    let state = random_token().map_err(CryptoError::from)?;
+    let verifier = random_token().map_err(CryptoError::from)?;
+    let url = format!(
+        "{server}{LOGIN_ROUTE}?port={port}&state={state}&challenge={}",
+        challenge_of(&verifier)
+    );
+
+    println!("Sign in with Discord to {server}:\n\n  {url}\n");
+    open_in_browser(&url);
+
+    let code = wait_for_code(listener, &state).await?;
+    let answer = syncer
+        .client
+        .send(
+            vibecord_sync::Outgoing::new(Method::POST, format!("{server}{TOKEN_ROUTE}"))
+                .json(&TokenRequest { code, verifier }),
+        )
+        .await?;
+
+    if !answer.is_success() {
+        return Err(refusal("sign-in", &answer));
+    }
+
+    let signed: TokenAnswer = answer
+        .json()
+        .ok_or(SyncError::Unreadable { step: "sign-in" })?;
+    let mut profile = Profile {
+        version: PROFILE_VERSION,
+        server,
+        user_id: signed.user_id.clone(),
+        token: signed.token,
+        key: String::new(),
+        kdf: KdfParams::fresh()?,
+        base: Snapshot::new(),
+        revision: 0,
+        generation: 0,
+        synced_at_ms: 0,
+    };
+
+    let stored = fetch(&syncer.client, &profile).await?;
+
+    match &stored.envelope {
+        Some(envelope) => {
+            profile.key = ask_existing_passphrase(&profile.user_id, envelope)?;
+            profile.kdf = envelope.kdf.clone();
+        }
+        None => {
+            let passphrase = ask_new_passphrase()?;
+
+            println!("Deriving the key…");
+            profile.key = profile.kdf.derive(&passphrase)?.encoded();
+        }
+    }
+
+    save_profile(&syncer.profile_path, &profile)?;
+
+    let outcome = syncer.sync().await?;
+
+    Ok((signed.user_id, outcome))
+}
+
+pub struct Status {
+    pub server: String,
+    pub user_id: String,
+    pub revision: u64,
+    pub generation: u64,
+    pub synced_at_ms: i64,
+    pub plugins: usize,
+    pub pending: bool,
+}
+
+pub fn status(syncer: &Syncer) -> Result<Status, SyncError> {
+    let profile = load_profile(&syncer.profile_path)?.ok_or(SyncError::NotLoggedIn)?;
+
+    Ok(Status {
+        pending: syncer.local_differs()?,
+        server: profile.server,
+        user_id: profile.user_id,
+        revision: profile.revision,
+        generation: profile.generation,
+        synced_at_ms: profile.synced_at_ms,
+        plugins: profile.base.len(),
+    })
+}
+
+pub async fn logout(syncer: &Syncer, forget: bool) -> Result<bool, SyncError> {
+    let profile = load_profile(&syncer.profile_path)?.ok_or(SyncError::NotLoggedIn)?;
+    let route = if forget { ACCOUNT_ROUTE } else { TOKEN_ROUTE };
+    let answer = syncer
+        .client
+        .send(
+            vibecord_sync::Outgoing::new(Method::DELETE, format!("{}{route}", profile.server))
+                .bearer(&profile.token),
+        )
+        .await;
+    let reached = match answer {
+        Ok(answer) if answer.is_success() || answer.status == 401 => true,
+        Ok(answer) if forget => return Err(refusal("account removal", &answer)),
+        Ok(_) => false,
+        Err(error) if forget => return Err(error.into()),
+        Err(_) => false,
+    };
+
+    match fs::remove_file(&syncer.profile_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(SyncError::ProfileWrite {
+                path: syncer.profile_path.clone(),
+                source,
+            });
+        }
+    }
+
+    Ok(reached)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use vibecord_plugin_api::{SettingKind, SettingSpec};
+
+    use super::*;
+
+    static SPECS: [SettingSpec; 1] = [SettingSpec {
+        key: "limit",
+        description: "",
+        kind: SettingKind::Integer {
+            default: 5,
+            min: 1,
+            max: 10,
+        },
+    }];
+    static PLAIN: PluginMeta = PluginMeta {
+        id: "plain",
+        name: "Plain",
+        description: "",
+        authors: &[],
+        enabled_by_default: false,
+        required: false,
+        settings: &SPECS,
+        message_commands: &[],
+        chat_commands: &[],
+    };
+    static ALWAYS: PluginMeta = PluginMeta {
+        id: "always",
+        name: "Always",
+        description: "",
+        authors: &[],
+        enabled_by_default: true,
+        required: true,
+        settings: &[],
+        message_commands: &[],
+        chat_commands: &[],
+    };
+
+    fn snapshot(value: Value) -> Snapshot {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn only_what_this_build_accepts_is_written() {
+        let metas = [&PLAIN, &ALWAYS];
+
+        assert_eq!(
+            applicable(&metas, "plain", "enabled", &json!(true)),
+            Some(Write::Enabled(true))
+        );
+        assert_eq!(
+            applicable(&metas, "plain", "limit", &json!(7)),
+            Some(Write::Value(SettingValue::Integer(7)))
+        );
+        assert_eq!(applicable(&metas, "plain", "limit", &json!(70)), None);
+        assert_eq!(applicable(&metas, "plain", "newer", &json!(1)), None);
+        assert_eq!(applicable(&metas, "missing", "enabled", &json!(true)), None);
+        assert_eq!(applicable(&metas, "always", "enabled", &json!(false)), None);
+    }
+
+    #[test]
+    fn what_this_build_cannot_write_is_kept_for_the_others() {
+        let metas = [&PLAIN];
+        let base = snapshot(json!({
+            "plain": { "limit": 3, "newer": "x" },
+            "future-plugin": { "enabled": true }
+        }));
+        let file = snapshot(json!({ "plain": { "limit": 4 } }));
+
+        let view = local_view(&file, &base, &metas);
+
+        assert_eq!(
+            view,
+            snapshot(json!({
+                "plain": { "limit": 4, "newer": "x" },
+                "future-plugin": { "enabled": true }
+            }))
+        );
+        assert_eq!(merge(&base, &view, &base), view);
+    }
+
+    #[test]
+    fn the_login_callback_needs_its_own_state() {
+        assert_eq!(
+            callback_code("GET /callback?code=abc&state=s1 HTTP/1.1", "s1"),
+            Some(Ok("abc".to_owned()))
+        );
+        assert_eq!(
+            callback_code("GET /callback?code=abc&state=other HTTP/1.1", "s1"),
+            Some(Err("state".to_owned()))
+        );
+        assert_eq!(callback_code("GET /favicon.ico HTTP/1.1", "s1"), None);
+    }
+
+    mod two_machines {
+        use std::sync::Arc;
+
+        use tokio::net::TcpListener;
+        use vibecord_server::{
+            accept, config::ServerConfig, logins::Logins, oauth::Discord, routes::App, store::Store,
+        };
+
+        use super::*;
+
+        const USER: &str = "123456789012345678";
+
+        struct Machine {
+            syncer: Syncer,
+            settings: ConfigFileSettings,
+            config: PathBuf,
+        }
+
+        impl Machine {
+            fn file(&self) -> String {
+                fs::read_to_string(&self.config).unwrap_or_default()
+            }
+        }
+
+        async fn server(root: &Path) -> (String, Arc<App>) {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let config = ServerConfig::parse(
+                Path::new("server.toml"),
+                &format!(
+                    r#"
+                    listen = "{address}"
+                    public_url = "http://{address}"
+                    data_dir = "{}"
+                    allowed_users = ["{USER}"]
+
+                    [discord]
+                    client_id = "1"
+                    client_secret_file = "/nonexistent"
+                    "#,
+                    root.join("server").display()
+                ),
+            )
+            .unwrap();
+            let app = Arc::new(App {
+                discord: Discord::new(HttpsClient::new().unwrap(), &config, String::new()),
+                store: Store::open(&root.join("server")).unwrap(),
+                logins: Logins::default(),
+                config,
+            });
+
+            tokio::spawn(accept(listener, Arc::clone(&app), None));
+
+            (format!("http://{address}"), app)
+        }
+
+        fn machine(
+            root: &Path,
+            name: &str,
+            server: &str,
+            app: &App,
+            kdf: &KdfParams,
+            key: &SyncKey,
+        ) -> Machine {
+            let directory = root.join(name);
+            let config = directory.join("config.toml");
+            let token = format!("token-of-{name}");
+            let settings = ConfigFileSettings::new(config.clone());
+
+            app.store.add_token(&token, USER).unwrap();
+            save_profile(
+                &profile_path(&directory),
+                &Profile {
+                    version: PROFILE_VERSION,
+                    server: server.to_owned(),
+                    user_id: USER.to_owned(),
+                    token,
+                    key: key.encoded(),
+                    kdf: kdf.clone(),
+                    base: Snapshot::new(),
+                    revision: 0,
+                    generation: 0,
+                    synced_at_ms: 0,
+                },
+            )
+            .unwrap();
+
+            Machine {
+                syncer: Syncer::new(&directory, &config, settings.clone(), vec![&PLAIN, &ALWAYS])
+                    .unwrap(),
+                settings,
+                config,
+            }
+        }
+
+        #[tokio::test]
+        async fn changes_meet_through_the_server_which_sees_only_ciphertext() {
+            let root =
+                std::env::temp_dir().join(format!("vibecord-sync-{}", random_token().unwrap()));
+            let (url, app) = server(&root).await;
+            let kdf = KdfParams {
+                memory_kib: 64,
+                iterations: 1,
+                ..KdfParams::fresh().unwrap()
+            };
+            let key = kdf.derive("a long enough passphrase").unwrap();
+
+            let first = machine(&root, "first", &url, &app, &kdf, &key);
+            let second = machine(&root, "second", &url, &app, &kdf, &key);
+
+            first
+                .settings
+                .apply(SettingsChange::Value {
+                    plugin: "plain",
+                    key: "limit",
+                    value: &SettingValue::Integer(4),
+                })
+                .unwrap();
+            second
+                .settings
+                .apply(SettingsChange::Enabled {
+                    plugin: "plain",
+                    enabled: true,
+                })
+                .unwrap();
+
+            let sent = first.syncer.sync().await.unwrap();
+            let met = second.syncer.sync().await.unwrap();
+            let back = first.syncer.sync().await.unwrap();
+
+            assert_eq!(
+                sent,
+                Outcome {
+                    written: 0,
+                    skipped: 0,
+                    pushed: true
+                }
+            );
+            assert_eq!(
+                met,
+                Outcome {
+                    written: 1,
+                    skipped: 0,
+                    pushed: true
+                }
+            );
+            assert_eq!(
+                back,
+                Outcome {
+                    written: 1,
+                    skipped: 0,
+                    pushed: false
+                }
+            );
+            assert_eq!(
+                file_snapshot(&Config::load(&first.config).unwrap()),
+                file_snapshot(&Config::load(&second.config).unwrap())
+            );
+            assert!(first.file().contains("limit = 4") && first.file().contains("enabled = true"));
+
+            let stored =
+                fs::read_to_string(root.join(format!("server/accounts/{USER}.json"))).unwrap();
+
+            assert!(!stored.contains("limit") && !stored.contains("plain"));
+
+            let old = app.store.settings(USER).unwrap();
+
+            second.settings.remove("plain", "limit").unwrap();
+            second.syncer.sync().await.unwrap();
+            first.syncer.sync().await.unwrap();
+
+            assert!(!first.file().contains("limit"));
+            assert!(!first.syncer.local_differs().unwrap());
+
+            let current = app.store.settings(USER).unwrap().revision;
+
+            app.store
+                .save_settings(USER, current, old.envelope.unwrap())
+                .unwrap();
+
+            assert!(matches!(
+                first.syncer.sync().await,
+                Err(SyncError::Rollback { .. })
+            ));
+            assert!(first.file().contains("enabled = true"));
+
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn servers_must_be_https_unless_on_this_machine() {
+        assert_eq!(
+            server_url("https://sync.example.org/").unwrap(),
+            "https://sync.example.org"
+        );
+        assert_eq!(
+            server_url("http://127.0.0.1:8471").unwrap(),
+            "http://127.0.0.1:8471"
+        );
+        assert!(server_url("http://sync.example.org").is_err());
+        assert!(server_url("sync.example.org").is_err());
+    }
+}

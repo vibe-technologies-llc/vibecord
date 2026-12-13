@@ -3,7 +3,9 @@
 - Errors are enums derived with `thiserror`, one per module that can fail: `PathsError`,
   `ConfigError`, `LocateError`, `TrustError`, `LaunchError`, `InstallError`, `AutostartError` in the CLI; `AuthorityError` and
   `ProxyError` in the proxy; `HookError`, `PatternError`, `ImageError` in the hook engine;
-  `SurfaceError`, `HostPatternError`, `SettingsError` in the data crates.
+  `SurfaceError`, `HostPatternError`, `SettingsError` in the data crates; `SyncError` in the
+  CLI's `sync.rs`; `CryptoError`, `HttpError`, `RandomError` in `vibecord-sync`; `ServerError`,
+  `ConfigError`, `StoreError`, `OAuthError`, `LoginRefusal` in `vibecord-server`.
 - One variant per failure, named for what went wrong and carrying typed data:
   `ShimMissing { path }`, `AlreadyRunning { pids }`, `UnsupportedVersion { path, found,
   supported }`. Never a catch-all such as `Other(String)`; a new failure mode gets a new variant.

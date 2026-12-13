@@ -13,7 +13,8 @@ paths:
 ## Commands
 
 `run` (the default with no subcommand; arguments after `--` go to Phoenix), `plugins`, `doctor`,
-`paths`, `hooks`, `install` and `uninstall`. Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
+`paths`, `hooks`, `install`, `uninstall` and `sync` (`login`, `status`, `now`, `logout`;
+`sync.md`). Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
 `info`). Any error is printed by `report` with its `caused by:` chain (`errors.md`), and `run`
 exits with Phoenix's own exit code.
 
@@ -22,7 +23,7 @@ exits with Phoenix's own exit code.
 Config at `<config dir>/vibecord/config.toml`; data under `<local data dir>/vibecord/`:
 `authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`, `inject-cache.json`
 (the hook engine's scan cache, `inject.md`), `plugins/<id>.json`
-for each plugin's saved document, and `bin/` for the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`;
+for each plugin's saved document, `sync.json` for the settings-sync profile (0600, `sync.md`), and `bin/` for the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`;
 Phoenix's own start-at-login entry is `<config dir>/autostart/discord.desktop`. The control
 socket is `$XDG_RUNTIME_DIR/vibecord/control.sock`, or `control.sock` in the data directory when
 the platform has no runtime directory. The shim is `libvibecord_shim.so` next to the running `vibecord` binary unless `VIBECORD_SHIM` names it, which
@@ -44,7 +45,9 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    `vibecord-inject`'s sources (its `build.rs`); both binaries carry it, so `cargo build -p
    vibecord`, which relinks only the CLI, can no longer launch an old shim whose hooks silently
    differ.
-3. Resolve every plugin as on or off from the config, and add the `intercept_hosts` of those
+3. When settings sync is set up (`sync.json` exists), sync once (5 s, failing open) and reload
+   the config if that wrote anything, so changes from other machines apply in this launch.
+   Resolve every plugin as on or off from the config, and add the `intercept_hosts` of those
    that are on to the surface (`Surface::intercept_also`), so the authority's name constraints
    and the shim's host list below include them.
 4. Load or create the authority, write `authority.pem`, and write `trust-bundle.pem` as the system
@@ -70,7 +73,9 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    When vibecord is installed (`install::installed_binary`), a task points Phoenix's
    start-at-login entry at the installed copy every 2 s while Phoenix runs, and once more after
    it exits (see below); at the first failure it warns and stops trying.
-8. Wait: Phoenix exiting ends the run; the proxy task ending kills Phoenix (`ProxyStopped`), since
+8. With sync set up, a task syncs whenever the file's plugin settings differ from the last
+   synced ones (checked every 30 s), and once more after Phoenix exits.
+   Wait: Phoenix exiting ends the run; the proxy task ending kills Phoenix (`ProxyStopped`), since
    a client without its proxy would fail every request; `SIGTERM` is forwarded to Phoenix;
    `SIGINT` only logs, because the terminal already delivered it to Phoenix's process group.
    Once Phoenix has exited the control socket file is removed.
