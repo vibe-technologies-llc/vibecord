@@ -10,7 +10,10 @@ use serde_json::Value;
 use tracing::warn;
 use vibecord_control::{Client, ClientError};
 
-use super::frames::refresh_main_window_after_frame;
+use super::{
+    frames::refresh_main_window_after_frame,
+    main_thread::{self, Job},
+};
 
 pub const PLATFORM_COUNT: usize = 4;
 pub const STATUS_COUNT: usize = 3;
@@ -29,6 +32,8 @@ const REFRESH_THREAD: &str = "vibecord-platforms";
 const OWNERS_KEPT: usize = 50_000;
 const ASK_AT_MOST: usize = 100;
 const DRAWN_KEPT: usize = 2_000;
+const WATCH_EVERY: Duration = Duration::from_millis(500);
+const WATCH_THREAD: &str = "vibecord-chat-icons";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -67,6 +72,7 @@ struct Known {
 
 static KNOWN: RwLock<Option<Known>> = RwLock::new(None);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
+static WATCHING: AtomicBool = AtomicBool::new(false);
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static COLOURS: [AtomicU32; STATUS_COUNT] = [const { AtomicU32::new(0) }; STATUS_COUNT];
 
@@ -76,6 +82,32 @@ impl Known {
             Some(Owner::User(user)) => self.platforms.users.get(user).copied().unwrap_or_default(),
             _ => 0,
         }
+    }
+
+    fn drawn_without_an_owner(&self, now: Instant) -> impl Iterator<Item = u64> + '_ {
+        self.drawn_in_chat
+            .keys()
+            .copied()
+            .filter(move |message| match self.owners.get(message) {
+                Some(Owner::User(_)) => false,
+                Some(Owner::Unknown(asked)) => now.duration_since(*asked) >= ASK_AGAIN_AFTER,
+                None => true,
+            })
+    }
+
+    fn take_question(&mut self, now: Instant) -> Vec<u64> {
+        let take = self.pending.len().min(ASK_AT_MOST);
+        let mut asked: Vec<u64> = self.pending.drain(..take).collect();
+
+        let again: Vec<u64> = self
+            .drawn_without_an_owner(now)
+            .filter(|message| !asked.contains(message))
+            .take(ASK_AT_MOST - asked.len())
+            .collect();
+
+        asked.extend(again);
+
+        asked
     }
 
     fn catch_up_with_chat(&mut self) -> bool {
@@ -194,8 +226,7 @@ fn refresh(client: &mut Option<Client>) {
 
         let known = known.get_or_insert_with(Known::default);
 
-        let take = known.pending.len().min(ASK_AT_MOST);
-        let asked: Vec<u64> = known.pending.drain(..take).collect();
+        let asked = known.take_question(Instant::now());
 
         (known.platforms.question(&asked), asked)
     };
@@ -265,6 +296,48 @@ fn refresh_if_due() {
             .is_some_and(|known| std::mem::take(&mut known.chat_outdated))
     {
         refresh_main_window_after_frame();
+    }
+}
+
+fn chat_needs_watching() -> bool {
+    KNOWN.read().as_ref().is_some_and(|known| {
+        known.platforms.shows(Place::Messages) && !known.drawn_in_chat.is_empty()
+    })
+}
+
+fn watch_chat() {
+    loop {
+        thread::sleep(WATCH_EVERY);
+
+        if !main_thread::available() || !chat_needs_watching() || !due() {
+            continue;
+        }
+
+        refresh(&mut CLIENT.lock());
+
+        let outdated = KNOWN
+            .write()
+            .as_mut()
+            .is_some_and(|known| std::mem::take(&mut known.chat_outdated));
+
+        if outdated {
+            main_thread::run_on_main_thread(Job::RefreshMainWindow);
+        }
+    }
+}
+
+pub fn watch_chat_in_background() {
+    if WATCHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    let spawned = thread::Builder::new()
+        .name(WATCH_THREAD.into())
+        .spawn(watch_chat);
+
+    if let Err(error) = spawned {
+        warn!(%error, "starting the chat icon watch failed");
+        WATCHING.store(false, Ordering::Release);
     }
 }
 
@@ -454,5 +527,30 @@ mod tests {
 
         assert!(known.catch_up_with_chat());
         assert_eq!(known.drawn_in_chat, HashMap::from([(500, 1), (501, 1)]));
+    }
+
+    #[test]
+    fn drawn_messages_without_an_owner_are_asked_again() {
+        let start = Instant::now();
+        let mut known = Known::default();
+
+        known.pending.push(7);
+        known.drawn_in_chat.insert(500, 0);
+        known.drawn_in_chat.insert(501, 0);
+        known.drawn_in_chat.insert(502, 0);
+        known.owners.insert(500, Owner::User(40));
+        known.owners.insert(501, Owner::Unknown(start));
+
+        let mut asked = known.take_question(start);
+
+        asked.sort_unstable();
+
+        assert_eq!(asked, [7, 502]);
+
+        let mut asked = known.take_question(start + ASK_AGAIN_AFTER);
+
+        asked.sort_unstable();
+
+        assert_eq!(asked, [501, 502]);
     }
 }

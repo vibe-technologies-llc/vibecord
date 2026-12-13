@@ -8,6 +8,7 @@ mod gif_keep_open;
 mod home_badge;
 mod link_trust;
 mod loading_quotes;
+mod main_thread;
 mod masked_link_alert;
 mod message_menu;
 mod open_dm_bubble;
@@ -35,6 +36,7 @@ use crate::registry::Hook;
 
 pub fn builtin() -> Vec<Box<dyn Hook>> {
     vec![
+        Box::new(main_thread::MainThread),
         Box::new(svg_assets::SvgAssets),
         Box::new(settings_page::SettingsTitle),
         Box::new(settings_page::SettingsBody::<0>),

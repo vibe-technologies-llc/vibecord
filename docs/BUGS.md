@@ -20,11 +20,3 @@ Something built that was seen misbehaving in the real Phoenix client.
   next rebuild (seen live, December 2026: green dot, red icon after Do Not Disturb → Online, and
   the reverse). A `Window::refresh` does not rebuild member rows. Chat headers follow at once.
   **Done when** the user's own row shows the new colour within a second of a status change.
-- [M] **Chat icons wait while nothing that asks is drawn.** Chat catches up through
-  `frames::refresh_main_window_after_frame` (`inject.md`), but only once some render asks
-  Platform Indicators again: the member list, a profile, the DM list, the Friends page or Active
-  Now. With the member list hidden in a server channel, an author's status change reaches the
-  plugin and no render asks, so chat waits for the next hover. Needs a way to wake the main
-  thread from the background (GPUI's foreground dispatcher) for one question and the refresh.
-  **Done when** an author's icons change within a second of their status with the member list
-  hidden.

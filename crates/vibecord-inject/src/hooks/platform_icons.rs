@@ -10,6 +10,7 @@ use super::{
     platforms::{
         PLATFORM_COUNT, Place, STATUS_COUNT, drawn_in_chat, owner_of, platforms_of,
         refresh_in_background, remember_colours, shows, status_colour, statuses,
+        watch_chat_in_background,
     },
     settings_icon::{icon_index, icon_names},
     silent_typing_button::button_kit,
@@ -1151,7 +1152,11 @@ impl<const INDEX: usize> Hook for MessagePlatforms<INDEX> {
             return Err(HookError::Unresolved { ip: target as u64 });
         }
 
-        unsafe { InlineHook::redirect_call(target, container_entry as *const u8) }
+        let installed = unsafe { InlineHook::redirect_call(target, container_entry as *const u8) }?;
+
+        watch_chat_in_background();
+
+        Ok(installed)
     }
 }
 

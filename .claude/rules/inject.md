@@ -106,7 +106,29 @@ without opening a window, run the client under gdb with the shim preloaded and t
 time that against a run without the shim. `perf` needs `perf_event_paranoid` below 2; without
 it, time the scans with `Instant` around them.
 
-## The settings sidebar entry (`hooks/settings_page.rs`)
+## Running on the main thread (`hooks/main_thread.rs`)
+
+GPUI state may only be touched on the main thread, which sleeps in `epoll_pwait` until its
+eventfd is written. Phoenix's background threads wake it by scheduling foreground async tasks:
+async-task's schedule closure (`0x14086150` in 2.0.101321) upgrades a `Weak` of the platform
+dispatcher and calls `dispatch_on_main_thread(dispatcher, runnable, priority)` through its
+`dyn` vtable (`+0x28`, `0x12237b50`), which pushes the runnable onto a per-priority queue
+(`0x121af0b0`; priority 2 is what tasks use) and pings the eventfd. The main loop
+(`0x12239b10`) pops `{1, runnable, …}`, hands `[runnable+0x20]` (a `&'static Location`) and the
+two words after it to a tracer that only stores them, and calls `Runnable::run`
+(`mov rax, [rdi+0x18]; jmp [rax+0x28]`). So a runnable is async-task's header: the awaiter
+(two words), `state` at +0x10 (Runnable's drop stops at once when `COMPLETED | CLOSED` are
+set, and reads the awaiter only with `AWAITER`), the task vtable at +0x18 (`run` its sixth
+entry), then GPUI's metadata. All of this was read from a live dispatch under gdb.
+
+`main-thread` hooks `dispatch_on_main_thread` (its 47 bytes are unique) to remember the
+dispatcher from Phoenix's own calls (the watchdog's every few seconds), and
+`main_thread::run_on_main_thread(job)` dispatches one static task of vibecord's through the
+original: `state` `COMPLETED | CLOSED`, a vtable whose `run` takes the queued jobs (a bit set)
+and whose other entries do nothing, and a `Location` of its own in Phoenix's layout. Only one
+dispatch is in flight; a job queued meanwhile rides with it. Jobs run inside `catch_unwind`.
+
+
 
 Phoenix 2.0.101321's user settings pages are a `u8` enum (32 values). The sidebar reads a static
 table of six sections (General, Billing, Experience, Games & Apps, Staff Only, Other), each a
@@ -963,6 +985,19 @@ temporary marker in the callback): opening the channel after a relaunch ran one 
 headers had their icons with the mouse away, and setting the user's status to Online and back
 ran one refresh each, 0.35 and 0.72 seconds after the click, recolouring all their headers
 without a hover.
+
+With the member list hidden nothing else asks, so a change by someone in chat waited for a
+hover. `message-platforms` therefore starts a `vibecord-chat-icons` thread at install that,
+every 500 ms while the `messages` place is shown, chat has drawn a header and `main-thread`
+(above) has a dispatcher, asks the plugin itself when an answer is due and, when that flags
+chat as outdated, runs `frames::refresh_main_window_after_frame` on the main thread through
+`main_thread::run_on_main_thread`. A question also asks again, every 100 ms, about drawn
+messages whose author the plugin did not know (`Known::take_question`), since a channel drawn
+from Phoenix's cache before its page reached the plugin otherwise kept no icons until a hover.
+Seen live (December 2026, test server, member list hidden, pointer still, with a temporary
+marker in the job): about 100 seconds after the user went Online the job ran, a frame drew
+7 ms later, and a member's phone icon left their header; after a relaunch the headers had
+their icons without a hover.
 
 The plugin's answer also carries `places`, one bit per switch (`member_list`, `messages`,
 `friends_page`, `active_now`, `dm_list`, `profiles`, in that order), and each hook draws only

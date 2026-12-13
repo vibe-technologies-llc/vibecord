@@ -12,6 +12,12 @@ UI checks happen in the user's test server only (never in their DMs).
   instead of the confetti cannon. Not yet seen with the hook itself in a launch. **Done when** a
   launch shows About (or whichever vibecord row sits on Party Mode's page) with its own icon and
   Party Mode, where Phoenix shows it, keeps its cannon.
+- [S] **How soon chat follows someone else's status with nothing drawing.** With the member list
+  hidden and the pointer still, `main-thread` dispatched its job and a frame drew 7 ms later,
+  taking a member's platform icon off their chat header (test server, December 2026), but the
+  status change itself was not timed against its gateway event. **Done when** another member's
+  status change, timed from the `PRESENCE_UPDATE` the proxy logs, recolours their chat headers
+  within a second with the member list hidden.
 - [S] **A file switched on with `anonymise_by_default` off.** The default path was seen live
   (`inject.md`); the opposite one is unit-tested only. With Anonymise File Names on and
   `anonymise_by_default` off, attach two files in the test channel, switch one on, send. **Done
