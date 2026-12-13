@@ -69,12 +69,11 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## Network layer
 
-- [S] **Read All on server channels learned after login and past 100 unread.** Read All left
-  server channels unread now and then: a channel, thread or message learned after READY had no
-  join to count from and was skipped, and chunks sent in parallel drew 429s that were dropped.
-  Both are fixed against tests only (`read_all.rs`). **Done when** a click on the rail button,
-  with a channel created or first seen after login unread and well over 100 channels unread in
-  all (a long time closed is enough), leaves no server or DM badge.
+- [S] **Read All past 100 unread.** Pressed once on the user's account (December 2026): 86
+  channels went out in one `ack-bulk`, Discord answered 204 and no server or DM badge was left.
+  Not seen: more than 100 unread, where chunks go one at a time and a 429 waits out its
+  `retry_after` (`read_all.rs`). **Done when** a press with well over 100 channels unread (a long
+  time closed is enough) leaves no badge and the log shows the chunks in turn.
 - [S] **Questify's new-quest notice.** Hiding by name was seen working on the real Quests home
   (`surface.md`), with no promo over the account panel. Not seen: a quest that Discord adds while
   vibecord runs, which only time brings. With `notify_new` on, keep a launch running across a

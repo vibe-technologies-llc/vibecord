@@ -112,8 +112,3 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   resolver and `connect`, plus a way to make the client trust the per-launch authority. **Done
   when** `vibecord run` on Windows reaches the proxy with plugins active and `vibecord doctor` has
   Windows probes for each new assumption.
-- [L: blocked decision] **macOS.** `DYLD_INSERT_LIBRARIES` is blocked by the hardened runtime
-  unless Discord is re-signed ad hoc, which breaks its own updater and code-signature checks. The
-  user decides whether re-signing is acceptable or macOS waits for another route. **Done when**
-  the ruling is recorded and, if accepted, `vibecord run` on macOS reaches the proxy with plugins
-  active.

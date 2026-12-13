@@ -15,7 +15,7 @@ functions, changes sent over the control socket), theming later. Plugin settings
 still ride the network layer as a virtual Discord application the proxy answers itself (`/vibecord`, **Apps ▸** on
 messages). Neither layer depends on any address, offset or symbol
 inside the stripped binary; hooks find their targets by string anchors and byte patterns at startup. Linux only
-for now.
+for now; Windows is planned and macOS was ruled out by the user (re-signing Discord breaks its updater).
 
 ## How a launch works
 
