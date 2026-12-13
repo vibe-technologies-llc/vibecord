@@ -54,7 +54,8 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   media process as `play_sound` requests with a gain, so the hook belongs where Phoenix builds
   that request; ShowHiddenThings' discovery part does not apply, since Phoenix's discovery sends
   no Algolia filters; NoMaskedUrlPaste found no masked-link-on-paste code in Phoenix, so check
-  the composer before building it): NoPendingCount (badge counts), ReplyTimestamp, ImageLink (keep an image's
+  the composer before building it): NoPendingCount (the counts beside Friends and Message Requests; the Home
+  button's is Fix Discord's `hide_pending_count`), ReplyTimestamp, ImageLink (keep an image's
   link text), RevealAllSpoilers, ImageZoom, NoMosaic, MentionAvatars, RoleColorEverywhere,
   IrcColors, ShowTimeoutDuration, TypingTweaks, NoTypingAnimation, PreviewMessage,
   CharacterCounter, QuickReply and QuickMention keybinds, MessageClickActions, PinDMs,

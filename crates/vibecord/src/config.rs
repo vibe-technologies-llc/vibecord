@@ -10,13 +10,14 @@ use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError};
 use vibecord_proxy::HostedPlugin;
 use vibecord_surface::SurfaceOverrides;
 
-pub const CURRENT_VERSION: i64 = 5;
+pub const CURRENT_VERSION: i64 = 6;
 
 const MIGRATIONS: &[fn(&mut toml_edit::Table)] = &[
     split_own_message_logging,
     rename_last_fm_rich_presence,
     drop_switches_of_required_plugins,
     drop_removed_plugins,
+    rename_hide_open_dm_bubble,
 ];
 
 const MESSAGE_LOGGER: &str = "message-logger";
@@ -26,6 +27,8 @@ const RETIRED_LAST_FM: &str = "last-fm-rich-presence";
 const MUSIC_RICH_PRESENCE: &str = "music-rich-presence";
 const MADE_REQUIRED_IN_VERSION_4: [&str; 2] = ["no-track", "hide-client-mods"];
 const REMOVED_IN_VERSION_5: [&str; 1] = ["platform-spoof"];
+const RETIRED_HIDE_OPEN_DM_BUBBLE: &str = "hide-open-dm-bubble";
+const FIX_DISCORD: &str = "fix-discord";
 
 pub const VERSION_KEY: &str = "version";
 pub const PLUGINS_KEY: &str = "plugins";
@@ -64,7 +67,7 @@ fn split_own_message_logging(table: &mut toml_edit::Table) {
     }
 }
 
-fn rename_last_fm_rich_presence(table: &mut toml_edit::Table) {
+fn rename_plugin(table: &mut toml_edit::Table, retired: &str, current: &str) {
     let Some(plugins) = table
         .get_mut(PLUGINS_KEY)
         .and_then(toml_edit::Item::as_table_like_mut)
@@ -72,13 +75,21 @@ fn rename_last_fm_rich_presence(table: &mut toml_edit::Table) {
         return;
     };
 
-    if plugins.contains_key(MUSIC_RICH_PRESENCE) {
+    if plugins.contains_key(current) {
         return;
     }
 
-    if let Some(retired) = plugins.remove(RETIRED_LAST_FM) {
-        plugins.insert(MUSIC_RICH_PRESENCE, retired);
+    if let Some(moved) = plugins.remove(retired) {
+        plugins.insert(current, moved);
     }
+}
+
+fn rename_last_fm_rich_presence(table: &mut toml_edit::Table) {
+    rename_plugin(table, RETIRED_LAST_FM, MUSIC_RICH_PRESENCE);
+}
+
+fn rename_hide_open_dm_bubble(table: &mut toml_edit::Table) {
+    rename_plugin(table, RETIRED_HIDE_OPEN_DM_BUBBLE, FIX_DISCORD);
 }
 
 fn drop_switches_of_required_plugins(table: &mut toml_edit::Table) {
@@ -363,7 +374,8 @@ mod tests {
                 "clear-urls",
                 "view-raw",
                 "unit-converter",
-                "media-links"
+                "media-links",
+                "fix-discord"
             ]
         );
     }
@@ -428,6 +440,27 @@ mod tests {
             both.plugins["music-rich-presence"]["username"],
             toml::Value::String("new".into())
         );
+    }
+
+    #[test]
+    fn version_five_moves_hide_open_dm_bubble_to_fix_discord() {
+        let config = parse(
+            r#"
+            version = 5
+
+            [plugins.hide-open-dm-bubble]
+            enabled = false
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(config.version, CURRENT_VERSION);
+        assert!(!config.plugins.contains_key("hide-open-dm-bubble"));
+        assert_eq!(
+            config.plugins["fix-discord"]["enabled"],
+            toml::Value::Boolean(false)
+        );
+        assert!(!ids(&enabled(&config).unwrap()).contains(&"fix-discord"));
     }
 
     #[test]
@@ -532,7 +565,8 @@ mod tests {
                 "fake-nitro",
                 "view-raw",
                 "unit-converter",
-                "media-links"
+                "media-links",
+                "fix-discord"
             ]
         );
         assert_eq!(enabled[3].settings.integer("emoji_size"), 96);

@@ -26,7 +26,8 @@ const FILTER_SHAPE: &str = "41 56 53 48 83 ec ? 48 89 e3 48 89 33 48 8b 37 48 8d
 const CALL_OPCODE: u8 = 0xe8;
 const CALL_LEN: usize = 5;
 const GUILDLESS_PLACES: RangeInclusive<u64> = 2..=4;
-const HIDE_OPEN_DM_BUBBLE: &str = "hide-open-dm-bubble";
+const FIX_DISCORD: &str = "fix-discord";
+const HIDE_OPEN_DM_BUBBLE: &str = "hide_open_dm_bubble";
 
 static APPLY_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static FILTER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -140,7 +141,8 @@ fn remember_place(place: *const u64) {
 }
 
 fn hides_open_dm_bubble() -> bool {
-    catch_unwind(|| plugin_switches::is_on(HIDE_OPEN_DM_BUBBLE)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_switched_on(FIX_DISCORD, HIDE_OPEN_DM_BUBBLE))
+        .unwrap_or(false)
 }
 
 extern "C" fn apply_detour(model: *mut c_void, place: *const u64, cx: *mut c_void) -> usize {
@@ -171,8 +173,8 @@ impl Hook for OpenPlace {
     }
 
     fn summary(&self) -> &'static str {
-        "remembers the channel open in Phoenix, so the rail can leave out its DM bubble (Hide Open DM \
-         Bubble)"
+        "remembers the channel open in Phoenix, so the rail can leave out its DM bubble (Fix \
+         Discord)"
     }
 
     fn locate(&self, image: &MainImage) -> Located {
@@ -200,7 +202,7 @@ impl Hook for RailDmBubble {
     }
 
     fn summary(&self) -> &'static str {
-        "leaves the open DM out of the server rail's unread DM bubbles (Hide Open DM Bubble)"
+        "leaves the open DM out of the server rail's unread DM bubbles (Fix Discord)"
     }
 
     fn locate(&self, image: &MainImage) -> Located {

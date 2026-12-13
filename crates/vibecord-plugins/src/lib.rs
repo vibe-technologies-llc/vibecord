@@ -23,13 +23,13 @@ mod experiments;
 mod expression_cloner;
 mod fake_nitro;
 mod fake_profile_themes;
+mod fix_discord;
 mod friend_invites;
 mod friends_since;
 mod gif_provider_switcher;
 mod greet_sticker_picker;
 mod hide_attachments;
 mod hide_client_mods;
-mod hide_open_dm_bubble;
 mod hide_quests;
 mod i_love_spam;
 mod ignore_activities;
@@ -106,13 +106,12 @@ pub use self::{
     copy_emoji_markdown::CopyEmojiMarkdown, copy_user_urls::CopyUserUrls, custom_idle::CustomIdle,
     custom_rpc::CustomRpc, dearrow::Dearrow, edit_users::EditUsers, experiments::Experiments,
     expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
-    fake_profile_themes::FakeProfileThemes, friend_invites::FriendInvites,
+    fake_profile_themes::FakeProfileThemes, fix_discord::FixDiscord, friend_invites::FriendInvites,
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
     greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
-    hide_client_mods::HideClientMods, hide_open_dm_bubble::HideOpenDmBubble,
-    hide_quests::HideQuests, i_love_spam::ILoveSpam, ignore_activities::IgnoreActivities,
-    jump_to_top::JumpToTop, loading_quotes::LoadingQuotes, media_links::MediaLinks,
-    message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
+    hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
+    ignore_activities::IgnoreActivities, jump_to_top::JumpToTop, loading_quotes::LoadingQuotes,
+    media_links::MediaLinks, message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
     mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
     no_blocked_messages::NoBlockedMessages, no_middle_click_paste::NoMiddleClickPaste,
@@ -211,7 +210,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(JumpToTop::new(surface)),
         Box::new(UserMessagesPronouns::default()),
         Box::new(NoSystemBadge),
-        Box::new(HideOpenDmBubble),
+        Box::new(FixDiscord),
         Box::new(LoadingQuotes),
         Box::new(NoMiddleClickPaste),
         Box::new(BetterGifPicker),

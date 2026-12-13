@@ -15,16 +15,15 @@ UI checks happen in the user's test server only (never in their DMs).
   in the test server landed and the picker was open again on Favorites (December 2026). The off
   path calls Phoenix's send alone and was not seen. Turn `keep_open` off and send a GIF from the
   picker. **Done when** the GIF lands and the picker closes as before.
-- [S] **Hide Open DM Bubble in the real client.** Under the gdb harness on 2.0.101321 both
-  hooks install (`open-place` at the place apply, `rail-dm-bubble` at the rail's DM filter, as
-  `inject.md` describes) and the locators are unit-tested, but no window has been opened with it,
-  and that a DM place is tag 4 with the channel at +8 is read from `open_place.rs`'s
-  open-a-private-channel path, not seen. DMs are off limits for live checks, so the user turns the
-  plugin on (it is off by default) and runs it themselves after a relaunch through vibecord.
-  **Done when** `vibecord hooks` shows `open-place` and `rail-dm-bubble` installed, a message from
-  someone else in the DM or group DM the user has open shows no bubble in the rail, a message in
-  another DM still shows its bubble, and with the plugin off the open DM's bubble pops in and out
-  again.
+- [S] **Fix Discord in the real client.** Under the gdb harness on 2.0.101321 `open-place`,
+  `rail-dm-bubble` and `home-badge` install (`inject.md`) and the locators are unit-tested, but
+  no window has been opened with them, and that a DM place is tag 4 with the channel at +8 is
+  read from `open_place.rs`'s open-a-private-channel path, not seen. DMs are off limits for live
+  checks, so the user runs it after a relaunch through vibecord (it is on by default now).
+  **Done when** `vibecord hooks` shows the three hooks installed, the Home button carries no
+  count (it showed a stuck 29), a message from someone else in the DM or group DM the user has
+  open shows no bubble in the rail, a message in another DM still shows its bubble, and with
+  each setting off its old behaviour comes back after a relaunch.
 
 - [S] **Call Timer through a gateway reconnect.** Seen live (December 2026, test server): joining
   General drew `Voice Connected · 0:05` counting up with the pointer still, it held for seven

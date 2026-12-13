@@ -712,8 +712,8 @@ rail until Phoenix's ack cleared it again. `rail-dm-bubble` finds the check from
 `Location` of `discord-desktop-guild-rail/src/rail/dms.rs` the rebuild passes to its insert: the
 last `call rel32; test al, al; jz` within 0x80 bytes before that `lea`, taken when the callee has
 the check's shape (prologue, the store borrow, `mov edi, imm32; add rdi, [r14]`, the lookup).
-While Hide Open DM Bubble is on, the detour answers `false` for the private channel open;
-otherwise it calls the original.
+While Fix Discord's `hide_open_dm_bubble` is on, the detour answers `false` for the private
+channel open; otherwise it calls the original.
 
 The open channel comes from `discord_desktop_shared::open_place::PlaceModel`. Every place change
 goes through one apply function, `(model, &place, cx)` (`0x11f91494`), which hands the 32-byte
@@ -725,6 +725,26 @@ finds the apply as the direct call, within 0x200 bytes after a `lea` of a `Locat
 the apply's prologue (`… mov rbx, rdx; mov r15, rsi; mov r12, rdi; mov ecx, [rsi]; add ecx, -3`).
 The detour keeps the first field of a place without a guild as the open private channel (0 for any
 other place) and calls the original. `rail-dm-bubble` refuses to install unless `open-place` did.
+
+## The Home button's count (`hooks/home_badge.rs`)
+
+The number on the rail's Home button is `libdiscord_api::selectors::badges::HomeBadge`
+(`crates/api/src/selectors/badges.rs`), a memoised selector whose compute (`0x1245d440` in
+2.0.101321, `(cx, _, store) -> u32`, called through a GOT slot) adds two counts with
+saturation: a Nitro offer count (`billing.rs`, `nitro_subscriber_home.rs`) and the pending
+count, itself the sum of two friend request counts and the message request count (the same
+function the DM list's **Message Requests** row and `message_request_analytics.rs` call). Unread
+DMs are not in it; they are the rail's own bubbles. So a Home count that reading never clears
+is pending requests or offers. `home-badge` takes the one `lea` of a `Location` naming
+`badges.rs` that is followed at once by the sum (`mov rdi, rbx; call [slot]; add eax, ebp;
+mov ecx, -1; cmovb eax, ecx`) and walks back at most 0x80 bytes to the prologue (`push rbp;
+push r14; push rbx; sub rsp, imm8; mov r14, rdx; mov rbx, rdi`). The selector's other
+`badges.rs` reference (its dependency list) is a `mov`, not a `lea`. While Fix Discord's
+`hide_pending_count` is on, the detour answers 0 without calling the original; otherwise it
+calls it. The selector caches its answer until a store it depends on changes, so a switch
+flipped mid-session shows at the next friend request, message request or relaunch. Seen
+installing under the gdb harness on 2.0.101321 (all 39 hooks); the badge itself is not yet
+seen gone (`VERIFICATION.md`).
 
 ## The Silent Typing button (`hooks/silent_typing_button.rs`)
 
