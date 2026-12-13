@@ -60,5 +60,6 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(platform_badges::ListPlatforms::<0>),
         Box::new(platform_badges::ListPlatforms::<1>),
         Box::new(platform_badges::ProfilePlatforms),
+        Box::new(platform_badges::ActiveNowPlatforms),
     ]
 }

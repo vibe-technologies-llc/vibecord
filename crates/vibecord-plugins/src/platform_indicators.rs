@@ -62,8 +62,7 @@ static META: PluginMeta = PluginMeta {
         },
         SettingSpec {
             key: "active_now",
-            description: "Show the icons in the Active Now sidebar. Not drawn yet: where \
-                          Phoenix builds that card's name is still being traced.",
+            description: "Show the icons after people's names in the Active Now sidebar.",
             kind: SettingKind::Bool { default: true },
         },
         SettingSpec {
