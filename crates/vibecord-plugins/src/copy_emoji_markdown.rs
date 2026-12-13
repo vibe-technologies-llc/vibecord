@@ -20,6 +20,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: EMOJI_MARKDOWN,
         description: "Lists the message's custom emojis as markdown.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

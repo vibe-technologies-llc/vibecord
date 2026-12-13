@@ -42,6 +42,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: MEDIA,
         description: "Lists the message's media links and shows small text files.",
+        icon: None,
     }],
     chat_commands: &[],
 };

@@ -32,6 +32,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: MUTUAL_GROUPS,
         description: "Lists the group DMs you share with the author.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

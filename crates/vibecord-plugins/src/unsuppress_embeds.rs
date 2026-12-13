@@ -21,6 +21,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: UNSUPPRESS_EMBEDS,
         description: "Shows the message's link previews again.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

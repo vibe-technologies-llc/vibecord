@@ -29,6 +29,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: CONVERT,
         description: "Converts the units in the message into your system.",
+        icon: None,
     }],
     chat_commands: &[],
 };

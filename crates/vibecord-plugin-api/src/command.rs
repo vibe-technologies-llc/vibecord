@@ -6,6 +6,13 @@ use crate::{Dispatch, Fetch, Snowflake};
 pub struct MessageCommand {
     pub name: &'static str,
     pub description: &'static str,
+    pub icon: Option<MenuIcon>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuIcon {
+    Edit,
+    Delete,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

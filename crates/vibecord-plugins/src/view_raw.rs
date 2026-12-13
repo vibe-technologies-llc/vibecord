@@ -22,10 +22,12 @@ static META: PluginMeta = PluginMeta {
         MessageCommand {
             name: VIEW_RAW,
             description: "Shows the message's markdown source.",
+            icon: None,
         },
         MessageCommand {
             name: VIEW_JSON,
             description: "Shows the message object Discord sent.",
+            icon: None,
         },
     ],
     chat_commands: &[],

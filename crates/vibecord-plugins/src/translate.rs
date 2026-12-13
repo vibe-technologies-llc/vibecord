@@ -39,6 +39,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: TRANSLATE,
         description: "Translates the message into your language.",
+        icon: None,
     }],
     chat_commands: &[],
 };

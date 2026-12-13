@@ -66,6 +66,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: REVERSE_IMAGE_SEARCH,
         description: "Lists search links for every image in the message.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[

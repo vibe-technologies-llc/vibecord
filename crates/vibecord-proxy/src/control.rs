@@ -13,8 +13,8 @@ use tokio::{
 };
 use tracing::{debug, info, warn};
 use vibecord_control::{
-    AboutView, MAX_LINE, MenuEntry, PluginView, Refusal, Request, Response, Saved, SettingKindView,
-    SettingView,
+    AboutView, MAX_LINE, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response, Saved,
+    SettingKindView, SettingView,
 };
 use vibecord_plugin_api::{Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
@@ -262,7 +262,8 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
                     .into_iter()
                     .map(|(plugin, command)| MenuEntry {
                         plugin: plugin.to_owned(),
-                        command: command.to_owned(),
+                        command: command.name.to_owned(),
+                        icon: command.icon.map(menu_icon),
                     })
                     .collect(),
             };
@@ -427,6 +428,13 @@ fn saved_view(saved: Result<(), StoreError>) -> Saved {
         Err(error) => Saved::SessionOnly {
             detail: describe(error.as_ref()),
         },
+    }
+}
+
+fn menu_icon(icon: vibecord_plugin_api::MenuIcon) -> MenuIcon {
+    match icon {
+        vibecord_plugin_api::MenuIcon::Edit => MenuIcon::Edit,
+        vibecord_plugin_api::MenuIcon::Delete => MenuIcon::Delete,
     }
 }
 

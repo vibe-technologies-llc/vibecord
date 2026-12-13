@@ -21,6 +21,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: FRIENDS_SINCE,
         description: "Says since when you are friends with the author.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

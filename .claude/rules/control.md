@@ -41,7 +41,7 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   code reads plugin state this way (Call Timer's `call`). It also answers `act` with the
   plugin's `on_action` (`PluginHost::act`), which may queue effects such as background fetches
   (Read All's `read_all`, from the rail button); `null` the same way.
-- `entries { entries }` answers `menu_entries` with the `MenuEntry { plugin, command }`s the
+- `entries { entries }` answers `menu_entries` with the `MenuEntry { plugin, command, icon }`s (`icon` is `edit` or `delete`, left out when none, so a peer without it still parses) the
   running plugins offer for that message at the top level of its menu
   (`PluginHost::menu_entries`), in plugin order.
 - `started` answers `run_message_command` once the command is checked and its run spawned.

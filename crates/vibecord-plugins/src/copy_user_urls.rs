@@ -17,6 +17,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: USER_LINK,
         description: "Shows the author's profile link to copy.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

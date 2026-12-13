@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetched,
-    HookContext, MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings,
+    HookContext, MenuIcon, MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings,
     RequestFlow, RequestHead, RestRequest, RestResponse, SettingKind, SettingSpec, Snowflake,
     Timestamp, TimestampStyle,
 };
@@ -39,10 +39,12 @@ static META: PluginMeta = PluginMeta {
         MessageCommand {
             name: EDIT_HISTORY,
             description: "Lists every version of the message Message Logger saw.",
+            icon: Some(MenuIcon::Edit),
         },
         MessageCommand {
             name: REMOVE_FROM_LOG,
             description: "Removes a kept deletion, or an edited message's earlier versions, from view and from the log.",
+            icon: Some(MenuIcon::Delete),
         },
     ],
     chat_commands: &[ChatCommand {

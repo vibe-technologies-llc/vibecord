@@ -64,6 +64,15 @@ pub enum Response {
 pub struct MenuEntry {
     pub plugin: String,
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<MenuIcon>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuIcon {
+    Edit,
+    Delete,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

@@ -27,6 +27,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: USER_REVIEWS,
         description: "Shows the author's ReviewDB reviews.",
+        icon: None,
     }],
     chat_commands: &[ChatCommand {
         name: SERVER_REVIEWS,

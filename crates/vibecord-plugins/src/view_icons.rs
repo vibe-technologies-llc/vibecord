@@ -26,6 +26,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: VIEW_ICONS,
         description: "Links the author's avatar and banner at full size.",
+        icon: None,
     }],
     chat_commands: &[ChatCommand {
         name: SERVER_ICONS,

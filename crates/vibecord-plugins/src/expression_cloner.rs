@@ -37,6 +37,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: CLONE_EXPRESSIONS,
         description: "Copies the message's custom emojis and sticker into this server.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

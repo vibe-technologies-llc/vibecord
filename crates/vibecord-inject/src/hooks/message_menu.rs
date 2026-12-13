@@ -9,10 +9,11 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 use tracing::warn;
-use vibecord_control::{Client, MenuEntry, Request};
+use vibecord_control::{Client, MenuEntry, MenuIcon, Request};
 
 use super::{
     platform_icons::{decode, function, read_usize},
+    settings_icon::{icon_index, icon_names},
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };
 use crate::{
@@ -39,6 +40,7 @@ const ITEM_ALIGN: usize = 8;
 const LABEL_WORDS: usize = 4;
 const STRING_WORDS: usize = 3;
 const NO_STRING: usize = usize::MAX;
+const ICON_ARGUMENTS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MenuKit {
@@ -54,6 +56,39 @@ pub struct MenuKit {
     pub search_url: usize,
     pub search_item: usize,
     pub set_id: usize,
+    pub set_icon: Option<usize>,
+    pub icons: MenuIcons,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MenuIcons {
+    pub edit: Option<u32>,
+    pub delete: Option<u32>,
+}
+
+impl MenuIcons {
+    fn from_names(names: &[u8]) -> Self {
+        let id = |icon| icon_index(names, phoenix_icon(icon)).map(u32::from);
+
+        Self {
+            edit: id(MenuIcon::Edit),
+            delete: id(MenuIcon::Delete),
+        }
+    }
+
+    fn id(self, icon: MenuIcon) -> Option<u32> {
+        match icon {
+            MenuIcon::Edit => self.edit,
+            MenuIcon::Delete => self.delete,
+        }
+    }
+}
+
+pub fn phoenix_icon(icon: MenuIcon) -> &'static str {
+    match icon {
+        MenuIcon::Edit => "Pencil",
+        MenuIcon::Delete => "Trash",
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +121,7 @@ type TranslateFn = extern "C-unwind" fn(*mut u8, *const u8, usize, u64, *const M
 type SearchUrlFn = extern "C-unwind" fn(*mut usize, *const u8, usize) -> *mut usize;
 type ItemFn = extern "C-unwind" fn(*mut u8, usize, *mut u8, *mut usize) -> *mut u8;
 type SetIdFn = extern "C-unwind" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
+type SetIconFn = extern "C-unwind" fn(*mut u8, *mut u8, u32) -> *mut u8;
 type AllocFn = extern "C-unwind" fn(usize, usize) -> *mut u8;
 type PushFn = extern "C-unwind" fn(*mut u8, *mut Section);
 
@@ -184,11 +220,16 @@ pub fn kit_in(image: &MainImage, before: &[Instruction], after: &[Instruction]) 
         .enumerate()
         .filter(|(_, instruction)| is_slot_call(instruction))
         .map(|(at, _)| at)
-        .take(3)
+        .take(4)
         .collect();
-    let [translate_at, item_at, set_id_at] = calls[..] else {
+    let [translate_at, item_at, set_id_at, ..] = calls[..] else {
         return None;
     };
+
+    let set_icon = calls
+        .get(3)
+        .filter(|&&at| takes_an_icon(&after[set_id_at + 1..at]))
+        .and_then(|&at| slot_target(image, &after[at]));
 
     let translate = slot_target(image, &after[translate_at])?;
     let search_item = slot_target(image, &after[item_at])?;
@@ -217,7 +258,17 @@ pub fn kit_in(image: &MainImage, before: &[Instruction], after: &[Instruction]) 
         search_url,
         search_item,
         set_id,
+        set_icon,
+        icons: MenuIcons::default(),
     })
+}
+
+fn takes_an_icon(between: &[Instruction]) -> bool {
+    between
+        .iter()
+        .rev()
+        .take(ICON_ARGUMENTS)
+        .any(|instruction| immediate_into(instruction, Register::EDX).is_some())
 }
 
 fn decode_up_to(image: &MainImage, site: usize) -> Option<Vec<Instruction>> {
@@ -249,10 +300,16 @@ pub fn resolve(image: &MainImage) -> Option<MenuKit> {
 
     found.dedup();
 
-    match found[..] {
-        [kit] => Some(kit),
-        _ => None,
-    }
+    let [kit] = found[..] else {
+        return None;
+    };
+
+    Some(MenuKit {
+        icons: icon_names(image)
+            .map(MenuIcons::from_names)
+            .unwrap_or_default(),
+        ..kit
+    })
 }
 
 fn digits(text: &str) -> Option<u64> {
@@ -332,6 +389,10 @@ fn build_item(
     let key = label_key(&entry);
     let id = static_id(format!("vibecord-{}-{}", entry.plugin, entry.command));
     let default = static_default(static_id(entry.command.clone()));
+    let icon = entry
+        .icon
+        .and_then(|icon| kit.icons.id(icon))
+        .zip(kit.set_icon);
     let text = marker(number_for(entry, target));
 
     let mut label = [0_u64; LABEL_WORDS];
@@ -355,7 +416,19 @@ fn build_item(
     let built = built.as_mut_ptr().cast::<u8>();
 
     function::<ItemFn>(kit.search_item)(built, window, label.as_mut_ptr().cast(), url.as_mut_ptr());
-    function::<SetIdFn>(kit.set_id)(into, built, id.as_ptr(), id.len());
+
+    let Some((icon, set_icon)) = icon else {
+        function::<SetIdFn>(kit.set_id)(into, built, id.as_ptr(), id.len());
+
+        return true;
+    };
+
+    let mut named = scratch(kit);
+
+    let named = named.as_mut_ptr().cast::<u8>();
+
+    function::<SetIdFn>(kit.set_id)(named, built, id.as_ptr(), id.len());
+    function::<SetIconFn>(set_icon)(into, named, icon);
 
     true
 }
@@ -572,10 +645,31 @@ mod tests {
     }
 
     #[test]
+    fn menu_icons_are_found_by_their_place_in_the_name_list() {
+        let icons = MenuIcons::from_names(b"A Accessibility Pencil PencilSparkle Trash \0rest");
+
+        assert_eq!(icons.id(MenuIcon::Edit), Some(2));
+        assert_eq!(icons.id(MenuIcon::Delete), Some(4));
+        assert_eq!(MenuIcons::from_names(b"A B ").id(MenuIcon::Edit), None);
+    }
+
+    #[test]
+    fn the_icon_setter_is_the_call_given_an_icon_id() {
+        let code = [
+            0x48, 0x8d, 0x7c, 0x24, 0x08, 0x48, 0x89, 0xc6, 0xba, 0x84, 0x01, 0x00, 0x00,
+        ];
+        let without = [0x48, 0x8d, 0x7c, 0x24, 0x08, 0x48, 0x89, 0xc6];
+
+        assert!(takes_an_icon(&decode(&code, 0x1000)));
+        assert!(!takes_an_icon(&decode(&without, 0x1000)));
+    }
+
+    #[test]
     fn the_same_entry_keeps_its_number_across_frames() {
         let entry = MenuEntry {
             plugin: "message-logger".to_owned(),
             command: "Edit History".to_owned(),
+            icon: Some(MenuIcon::Edit),
         };
         let target = Target {
             channel: 5,

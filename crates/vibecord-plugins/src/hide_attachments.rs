@@ -26,6 +26,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: TOGGLE,
         description: "Hides or shows the message's files and embeds.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

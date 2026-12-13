@@ -339,7 +339,7 @@ impl PluginHost {
             .collect()
     }
 
-    pub fn menu_entries(&self, message: Snowflake) -> Vec<(&'static str, &'static str)> {
+    pub fn menu_entries(&self, message: Snowflake) -> Vec<(&'static str, MessageCommand)> {
         self.slots
             .iter()
             .filter(|slot| slot.is_active())
@@ -350,13 +350,13 @@ impl PluginHost {
 
                 offered
                     .into_iter()
-                    .filter(|command| {
+                    .filter_map(|command| {
                         slot.meta
                             .message_commands
                             .iter()
-                            .any(|declared| declared.name == *command)
+                            .find(|declared| declared.name == command)
                     })
-                    .map(|command| (slot.meta.id, command))
+                    .map(|declared| (slot.meta.id, *declared))
                     .collect::<Vec<_>>()
             })
             .collect()

@@ -32,11 +32,6 @@
   (`GIF_PICKER_RESULT_TYPE_TRENDING_GIFS`, `FAVORITE_GIF_CATEGORIES_*`) and the state the picker
   starts with. A `keep_open` setting keeps the picker open after a GIF is sent. **Done when** the
   GIF picker opens straight on the favourites and `vibecord hooks` shows the hook on.
-- [S] **Icons for the message menu's own entries.** The `message-menu` hook draws plugins'
-  entries (Message Logger's **Edit History**, **Remove From Log**) without icons. Give each an
-  icon through the item icon setter the Search with Google item calls after its id (a pencil
-  and a bin, found from the icons the Edit Message and Delete Message items use). **Done when**
-  the entries show icons beside their labels in the live menu.
 - [L] **GPUI theming and message decorations.** The vibecord page shows a hook can run inside
   a render path and build native elements (`hooks/settings_view.rs`). Draw decorations the wire
   cannot express and read Discord's design tokens, confirming each struct layout live before

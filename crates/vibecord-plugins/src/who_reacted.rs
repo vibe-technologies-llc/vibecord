@@ -24,6 +24,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: WHO_REACTED,
         description: "Lists who added each reaction.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

@@ -79,6 +79,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: PERMISSIONS,
         description: "Shows the author's roles and permissions here.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

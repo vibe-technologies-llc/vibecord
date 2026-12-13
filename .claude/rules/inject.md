@@ -915,7 +915,16 @@ catalog and draws the command's name. A click opens the marked URL; `open-link` 
 `message_menu::follow`, which refuses the link and sends `run_message_command` from its own
 thread. Seen live (December 2026, test server): a kept deletion's menu showed **Edit History**
 and **Remove From Log** in their own section, a message the logger holds nothing for showed
-none, and **Edit History** answered in the channel. The entries have no icons yet.
+none, and **Edit History** answered in the channel.
+
+An entry whose command declares a `MenuIcon` gets Phoenix's own icon: the item icon setter
+`set_icon(out, item, icon: u32)` is the slot call after `set_id` with a `mov edx, imm32` among
+the three instructions before it (`0xfd30b6b` in 2.0.101321, which Search with Google calls with
+`MagnifyingGlass`, 388), and the ids are the positions of `Pencil` (485) and `Trash` (641) in
+Phoenix's icon name list (`settings_icon::icon_names`). The detour then sets the id into a
+scratch item and the icon into the section's slot; without the setter or the name the entry is
+drawn as before, without an icon. Seen live (December 2026, test server): **Edit History** with
+a pencil and **Remove From Log** with a bin, like **Edit Message** and **Delete Message**.
 
 ## What a real hook attaches to
 

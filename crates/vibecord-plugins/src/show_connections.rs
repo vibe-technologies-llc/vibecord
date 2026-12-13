@@ -51,6 +51,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: CONNECTIONS,
         description: "Lists the author's linked accounts.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],

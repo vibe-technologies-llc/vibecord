@@ -36,6 +36,7 @@ static ECHO: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: "Echo It",
         description: "Echoes the message.",
+        icon: None,
     }],
     chat_commands: &[],
 };

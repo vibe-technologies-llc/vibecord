@@ -271,6 +271,7 @@ static FETCHING: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: "Fetch It",
         description: "Fetches a greeting and the current user.",
+        icon: None,
     }],
     chat_commands: &[],
 };

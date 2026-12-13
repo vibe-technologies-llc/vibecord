@@ -10,7 +10,7 @@ mod snowflake;
 mod time;
 
 pub use command::{
-    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Invocation,
+    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Invocation, MenuIcon,
     MessageCommand, MessageInvocation,
 };
 pub use effect::{Effect, Notice};

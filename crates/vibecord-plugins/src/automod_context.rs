@@ -26,6 +26,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[MessageCommand {
         name: AUTOMOD_CONTEXT,
         description: "Shows what was said around an AutoMod alert.",
+        icon: None,
     }],
     chat_commands: &[],
     settings: &[],
