@@ -13,10 +13,3 @@ Something built that was seen misbehaving in the real Phoenix client.
   a reaction where it fails and read whether the fetch went out and what it answered (a 429, a
   slow answer, a custom or burst reaction). **Done when** the failing case is named and the
   card shows reactors there, or it is shown to be Phoenix's own and filed as such.
-- [S] **The user's own member row lags their status change.** Phoenix applies a status the
-  user picks locally and rebuilds their member row at once, before the gateway's
-  `PRESENCE_UPDATE` reaches Platform Indicators, and the echo changes nothing Phoenix shows, so
-  the row is not rebuilt again: the platform icon keeps the previous status's colour until the
-  next rebuild (seen live, December 2026: green dot, red icon after Do Not Disturb → Online, and
-  the reverse). A `Window::refresh` does not rebuild member rows. Chat headers follow at once.
-  **Done when** the user's own row shows the new colour within a second of a status change.

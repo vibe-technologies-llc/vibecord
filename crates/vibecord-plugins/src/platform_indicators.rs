@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestHead,
-    RestResponse, SettingKind, SettingSpec, Snowflake,
+    Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta,
+    PluginSettings, RequestHead, RestResponse, SendFlow, SettingKind, SettingSpec, Snowflake,
 };
 
 use crate::{bounded::Bounded, routes};
@@ -32,6 +32,8 @@ const PLACES: [&str; 6] = [
 const OWNERS_KEPT: usize = 20_000;
 const PLATFORMS: [&str; 4] = ["desktop", "mobile", "web", "embedded"];
 const STATUS_BITS: u32 = 2;
+const STATUS_MASK: u8 = 0b11;
+const DESKTOP: u8 = 0;
 
 static META: PluginMeta = PluginMeta {
     id: "platform-indicators",
@@ -135,6 +137,12 @@ impl PlatformIndicators {
         );
     }
 
+    fn chose_status(&mut self, user: Snowflake, status: &str) {
+        let shown = self.users.get(&user).map_or(0, |known| known.platforms);
+
+        self.record(user, restatused(shown, status_code(status)));
+    }
+
     fn walk(&mut self, value: &Value) {
         match value {
             Value::Object(object) => match object.get("client_status") {
@@ -210,6 +218,20 @@ impl Plugin for PlatformIndicators {
         DispatchFlow::Forward
     }
 
+    fn wants_command(&self, op: Opcode) -> bool {
+        op == Opcode::PRESENCE_UPDATE
+    }
+
+    fn on_command(&mut self, context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
+        let status = command.data.get("status").and_then(Value::as_str);
+
+        if let (Some(user), Some(status)) = (context.session.user_id, status) {
+            self.chose_status(user, status);
+        }
+
+        SendFlow::Forward
+    }
+
     fn on_query(&mut self, _context: HookContext<'_>, question: &str) -> Option<Value> {
         let mut words = question.split_whitespace();
 
@@ -255,6 +277,22 @@ fn status_code(status: &str) -> u8 {
         "dnd" => 3,
         _ => 0,
     }
+}
+
+fn restatused(platforms: u8, code: u8) -> u8 {
+    let online: Vec<u32> = (0..PLATFORMS.len() as u32)
+        .filter(|index| platforms >> (index * STATUS_BITS) & STATUS_MASK != 0)
+        .collect();
+
+    let shown = if online.is_empty() {
+        vec![DESKTOP as u32]
+    } else {
+        online
+    };
+
+    shown
+        .iter()
+        .fold(0, |packed, index| packed | code << (index * STATUS_BITS))
 }
 
 fn packed(client_status: &Value) -> u8 {
@@ -450,5 +488,41 @@ mod tests {
             plugin.on_query(HookContext::new(&Session::default()), "call"),
             None
         );
+    }
+
+    #[test]
+    fn the_user_s_own_status_applies_from_the_command_they_send() {
+        let mut plugin = PlatformIndicators::default();
+        let session = Session {
+            user_id: Some(Snowflake(1)),
+            ..Session::default()
+        };
+
+        dispatch(&mut plugin, READY, json!({ "user": { "id": "1" } }));
+        dispatch(
+            &mut plugin,
+            "PRESENCE_UPDATE",
+            json!({ "user": { "id": "1" }, "client_status": { "desktop": "online", "mobile": "online" } }),
+        );
+
+        let mut command = GatewayCommand {
+            op: Opcode::PRESENCE_UPDATE,
+            data: json!({ "status": "dnd", "since": 0, "activities": [], "afk": false }),
+        };
+
+        let flow = plugin.on_command(HookContext::new(&session), &mut command);
+
+        assert_eq!(flow, SendFlow::Forward);
+        assert_eq!(users(&ask(&mut plugin, "platforms 1 0")), [(1, 0b11_11)]);
+
+        command.data["status"] = json!("invisible");
+        plugin.on_command(HookContext::new(&session), &mut command);
+
+        assert_eq!(users(&ask(&mut plugin, "platforms 1 0")), [(1, 0)]);
+
+        command.data["status"] = json!("idle");
+        plugin.on_command(HookContext::new(&session), &mut command);
+
+        assert_eq!(users(&ask(&mut plugin, "platforms 1 0")), [(1, 0b10)]);
     }
 }
