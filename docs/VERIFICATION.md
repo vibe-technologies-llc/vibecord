@@ -236,8 +236,7 @@ UI checks happen in the user's test server only (never in their DMs).
   the account; `/pause-invites` then `/resume-invites` in the test server
   (an invite from the alt fails in between); **Apps ▸ Unsuppress Embeds** on a message whose
   link preview was removed; **Apps ▸ Emoji Markdown** on a message with custom emojis and
-  reactions; **Apps ▸ Hide Attachments** was seen hiding a message's image and file; left: it
-  stays hidden after a relaunch, and running it again shows it; **Apps ▸ Friends Since** on a friend's message; **Apps ▸ User Reviews** and
+  reactions; **Apps ▸ Friends Since** on a friend's message; **Apps ▸ User Reviews** and
   `/server-reviews`; **Apps ▸ Who Reacted** on a message with a unicode and a custom reaction;
   **Apps ▸ Clone Expressions** on a message with another server's emojis and on one with a sticker;
   **Apps ▸ Permissions** on the alt's message in a channel with overwrites and in a thread;
