@@ -59,8 +59,13 @@
   state with the window's own handle, which a `Window` keeps at +0x37A0 (`0xf4e37a5`, then
   `App::defer`, `0x141837e0`). So Phoenix does all the counting; a caller passes only a borrowed
   `{entity id, the App's entity map Weak, TypeId}` of the root Workspace, which never changes for
-  the window. Next: read that handle from the window's root view (the offset `update_window`,
-  `0x1412d8f0`, reads the root from) or capture it from one of Phoenix's own calls, and make each
+  the window. The window's root view (`Window+0x39B8`, which `update_window`, `0x1412d8f0`,
+  clones) is `gpui_base::root::Root` (entity `0x6_00000001`, the window handle's `TypeId`), not
+  the Workspace, and chat gets its handle from the chat pane's state (`0xfa75b47` updating the
+  pane, then `0xfa65e0b` → `0xfa2e936` → `0xf5d1415` → `0xf852302` → `queue`), which the
+  reaction bar's detour does not see. A `Context<Workspace>` carries the handle right after
+  `&mut App` (the opener's `cx`: `{app, 0x44_00000001, map Weak, TypeId}`), so the next step is
+  to capture it from a function the Workspace runs every frame (its render), and make each
   reactor avatar a button (the Silent Typing button's kit: `Button::new`, `Button::child` with
   the avatar element, a click slot) whose click calls `queue` with the user, the message's
   guild, channel and id, and the click point. **Done when** each pill in the test channel
