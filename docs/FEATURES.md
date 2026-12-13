@@ -18,14 +18,20 @@
   test it, so a ClientTheme plugin would rewrite the parsed theme locally. **Done when** a
   deleted message shows as faint text in Discord's danger colour, keeping its markdown, tinted by
   an in-client hook, with no code block.
-- [L: blocked GPUI theming and message decorations] **Who reacted.** After Equicord's
-  WhoReacted. The Who Reacted plugin lists reactors under **Apps ▸** today; this entry is the
-  drawn version, built into that plugin. Draw the avatars of the first few reactors beside each reaction, clickable to
-  their profile. Reactors come from `MESSAGE_REACTION_ADD`/`REMOVE` while vibecord runs, and for
-  older reactions from the reactions route (`/reactions/`) Phoenix's own reactor list uses,
-  fetched once per message on first draw and capped so it never floods Discord. **Done when**
-  reactions in the test channel show their reactors' avatars, including reactions added before
-  the launch, and a new reaction adds its avatar at once.
+- [L] **Who reacted: reactor avatars on the reactions.** After Equicord's WhoReacted; the user
+  asked for it (December 2026) after finding the **Apps ▸ Who Reacted** list was not it. Draw
+  the avatars of the first few reactors inside each reaction pill, clickable to their profile.
+  The reaction bar is a GPUI render (2.0.101321: `0xcf1c811`, 18 KB, the one function holding
+  the `lea`s of `reaction-add-tree` and the `reaction-{}-{}` element ids), so the pill's
+  children are by-value elements and the GPUI-places kit (`platform_badges.rs`) is the model,
+  plus an image element for the avatars (Phoenix's avatar builder `0x11cd1e09` takes a user
+  Phoenix holds; a reactor it does not hold needs an image from the CDN). Reactors come from
+  `MESSAGE_REACTION_ADD`/`REMOVE` while vibecord runs, and for older reactions from
+  `GET channels/<c>/messages/<m>/reactions/<emoji>`, which Phoenix itself sends on hover, so
+  the plugin can also learn them from those responses; anything fetched by the plugin is once
+  per message on first draw and capped so it never floods Discord. **Done when** reactions in
+  the test channel show their reactors' avatars, including reactions added before the launch,
+  and a new reaction adds its avatar at once.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
   exactly than the client and serve it over the control socket, the way Platform Indicators

@@ -91,15 +91,6 @@ UI checks happen in the user's test server only (never in their DMs).
   keeps its theme in the profile editor, the bio's hidden colours draw as a theme on a
   profile without Nitro, and the surface note drops "not yet seen on the wire".
 
-- [S] **Message Link Embeds into a hidden channel, and DeArrow's thumbnail.** Seen live
-  (December 2026, test server): a posted link to an older message with an image drew the
-  preview (author name and avatar, attachment names, the image, the time) about 1.5 s after the
-  send, from a background fetch with the client's session, and again after a relaunch; a
-  YouTube link's embed title changed to DeArrow's within a few seconds and kept it after a
-  relaunch. Not seen: a link into a channel the account cannot see, and whether the thumbnail
-  changed (Phoenix loads it straight from DeArrow's host, outside the proxy log). **Done when** a
-  link into a hidden channel shows no preview and a video whose DeArrow thumbnail differs from
-  YouTube's shows DeArrow's.
 - [S] **New Guild Settings in the real client.** Tested on events shaped like the web
   client's; whether Phoenix's `GUILD_CREATE` for a server joined while running carries
   `joined_at` has not been seen. Needs the user to join a server (an account action) with the
@@ -159,13 +150,6 @@ UI checks happen in the user's test server only (never in their DMs).
   when** the proxy log shows the fetch and the reply then shows its quote, or the entry records
   that Phoenix never receives such a reply and the plugin is retired.
 
-- [S] **GIF Provider Switcher's Giphy trending page and a Giphy pick.** Seen live (December
-  2026, test server): with Tenor the trending page showed Tenor's categories, a search showed
-  Tenor's GIFs and a pick was sent; with Giphy a search showed Giphy's GIFs; with a wrong Giphy
-  key Giphy answered 401 and the search went on to Discord, whose results filled the picker.
-  Phoenix sent no `gifs/suggest` while typing. Not seen: the trending page with Giphy (Phoenix
-  asks for trending once per launch) and a GIF picked from Giphy. **Done when** after a launch
-  with `provider = "giphy"` the trending page shows Giphy's categories and a picked GIF lands.
 - [S] **NSFW Gate Bypass in the real client.** The fields are read from the binary, not seen
   on the wire. Needs an account whose READY says `nsfw_allowed: false` (or none) and an
   age-restricted channel in the test server. **Done when** the channel opens without the age
@@ -224,24 +208,27 @@ UI checks happen in the user's test server only (never in their DMs).
   **Apps ▸ User Link** and **Apps ▸ Permissions** on the user's own message (owner: every
   permission) and on another member's message in a channel without overwrites (no roles but
   @everyone, the server list, "same as server"), **Apps ▸ Reverse Image Search** on an uploaded
-  image (Google Lens, Yandex, SauceNAO and TinEye links), **Apps ▸ View Icons** on the user's
-  own message (avatar and banner) and `/server-icons` in a server with none. The rest are tested
-  through their plugin hooks only. In the test channel, with each plugin on: **Apps ▸ Reverse
-  Image Search** on a message with an embed; **Apps ▸ View Icons** on a message of someone with
+  image and on a YouTube link's embed ("Embedded image", the same four), **Apps ▸ View Icons**
+  on the user's own message (avatar and banner), `/server-icons` in a server with none, `/tag`
+  with `ephemeral` (answered only to the user, nothing sent), `/sessions` and `/session-name`
+  (the named session listed under its name), **Apps ▸ Who Reacted** with two unicode reactions
+  (each emoji with its reactor) and **Unsuppress Embeds** on the user's own link message whose
+  preview Phoenix's remove button had taken off (the preview came back; run over the control
+  socket, as the **Apps ▸** submenu search closed under the pointer). The rest are tested
+  through their plugin hooks only. In the test channel, with each plugin on: **Apps ▸ View Icons** on a message of someone with
   a server avatar; `/create-friend-invite`, `/view-friend-invites`
-  and `/revoke-friend-invites` (opening the link from the alt); `/tag` with `ephemeral`; `/track`, `/album` and `/artist` while Spotify plays on
+  and `/revoke-friend-invites` (opening the link from the alt); `/track`, `/album` and `/artist` while Spotify plays on
   the account; `/pause-invites` then `/resume-invites` in the test server
-  (an invite from the alt fails in between); **Apps ▸ Unsuppress Embeds** on a message whose
-  link preview was removed; **Apps ▸ Emoji Markdown** on a message with custom emojis and
+  (an invite from the alt fails in between); **Apps ▸ Emoji Markdown** on a message with custom emojis and
   reactions; **Apps ▸ Friends Since** on a friend's message; **Apps ▸ User Reviews** and
-  `/server-reviews`; **Apps ▸ Who Reacted** on a message with a unicode and a custom reaction;
+  `/server-reviews`; **Apps ▸ Who Reacted** on a message with a custom reaction;
   **Apps ▸ Clone Expressions** on a message with another server's emojis and on one with a sticker;
   **Apps ▸ Permissions** on the alt's message in a channel with overwrites and in a thread;
   **Apps ▸ Mutual Group DMs**, **Apps ▸ Connections** on the alt's
   message; `/petpet` on the alt (the GIF animates and its transparent corners show the
   channel behind them); `/edit-user` on the alt with a name, then a relaunch (the alt shows under it in
-  messages, the member list and its profile); **Apps ▸ AutoMod Context** on an AutoMod alert in the test server's alert channel; `/sessions`, then `/session-name` on one (the startup notice of Better Sessions needs a new
-  login on the user's account, an account action to ask the user for);
+  messages, the member list and its profile); **Apps ▸ AutoMod Context** on an AutoMod alert in the test server's alert channel; the startup notice of Better Sessions (it needs a new login on the user's account, an account
+  action to ask the user for);
   `/jump-to-top` in a DM with the alt.
   **Done when** each answers in the client as its row in
   `.claude/rules/builtin-plugins.md` says and every link opens the search it names.
@@ -274,10 +261,10 @@ UI checks happen in the user's test server only (never in their DMs).
   shows at its original resolution when opened, chat scrolling stays smooth, and the request shape
   in `surface.md` drops "not yet seen on the wire".
 
-- [S] **Media Links in the real client.** **Apps ▸ Media** was seen on a message with an
-  image and a `.txt` file (December 2026): both links listed and the file's contents in a code
-  block. Left: a sticker and a voice message. **Done when** the sticker link shows the sticker
-  and the voice message is labelled with its length.
+- [S] **Media Links on a voice message.** **Apps ▸ Media** was seen on an image, a `.txt`
+  file and a Lottie sticker (December 2026). Left: a voice message, which only Discord's mobile
+  app records, so it needs the user's phone or the alt. **Done when** the voice message is
+  listed under **Voice message** with its length.
 
 ## Launching
 
