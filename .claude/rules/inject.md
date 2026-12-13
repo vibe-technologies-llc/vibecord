@@ -1102,8 +1102,14 @@ Reactors come over the control socket (`query` `reactors <ids…>`, answered
 `{messages: [[id, [[user, name]…], channel, guild]…]}`, the guild `null` outside a server and
 `null` for the whole answer while the plugin or its `avatars` setting is
 off). As for the platform icons, a draw asks over a kept-open connection (50 ms timeout) when the
-last question is 100 ms old, batching the ids drawn since; an answer arriving after the draw
-shows at the next redraw. Seen live (December 2026, test server): the test message's 🔥 and 🐸,
+last question is 100 ms old, batching the ids drawn since. A message drawn without reactors
+(Who Reacted fetches those of a reaction made before the launch in the background) is kept
+waiting for ten seconds: a `vibecord-reactors` thread asks about the waiting messages every
+500 ms while `main-thread` has a dispatcher, and when reactors arrive for one it runs
+`Job::RefreshMainWindow` on the main thread, since hovering the message does not rebuild the
+bar. Seen live (December 2026, test server, pointer still, with temporary markers): the bar drew
+empty on opening the channel, the plugin's fetch finished 0.9 s later and the bar redrew with the
+avatar 40 ms after that. Seen live (December 2026, test server): the test message's 🔥 and 🐸,
 both the user's from an earlier session, drew one 16 px avatar after the add-reaction button on
 the first redraw after the plugin's fetch, and hovering a pill still opened Phoenix's
 "reacted by" card.

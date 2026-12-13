@@ -4,8 +4,9 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         OnceLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -16,6 +17,7 @@ use tracing::warn;
 use vibecord_control::{Client, ClientError};
 
 use super::{
+    main_thread::{self, Job},
     platform_badges::{avatar_builder, centre_setter},
     platform_icons::{decode, function, gpr, read_usize, synced_before},
     profile_popout::{self, Place},
@@ -52,6 +54,9 @@ const FAILED_PAUSE: Duration = Duration::from_secs(1);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(50);
 const ASK_AT_MOST: usize = 100;
 const NAMES_KEPT: usize = 10_000;
+const WATCH_EVERY: Duration = Duration::from_millis(500);
+const WAIT_AT_MOST: Duration = Duration::from_secs(10);
+const WATCH_THREAD: &str = "vibecord-reactors";
 const DISCORD_EPOCH_MILLIS: u64 = 1_420_070_400_000;
 const TIMESTAMP_SHIFT: u32 = 22;
 const DAY_MILLIS: u64 = 86_400_000;
@@ -116,6 +121,7 @@ pub struct Answered {
 struct Known {
     reactors: HashMap<u64, Vec<Reactor>>,
     places: HashMap<u64, Place>,
+    waiting: HashMap<u64, Instant>,
     wanted: Vec<u64>,
     asked: Option<Instant>,
     failed: bool,
@@ -126,6 +132,51 @@ impl Known {
         let pause = if self.failed { FAILED_PAUSE } else { FRESH_FOR };
 
         self.asked.is_none_or(|asked| asked.elapsed() >= pause)
+    }
+
+    fn want(&mut self, message: u64) {
+        if !self.wanted.contains(&message) && self.wanted.len() < ASK_AT_MOST {
+            self.wanted.push(message);
+        }
+    }
+
+    fn drew(&mut self, message: u64, showed_reactors: bool, now: Instant) {
+        if showed_reactors {
+            self.waiting.remove(&message);
+        } else {
+            self.waiting.entry(message).or_insert(now);
+        }
+    }
+
+    fn still_waiting(&mut self, now: Instant) -> Vec<u64> {
+        self.waiting
+            .retain(|_, since| now.duration_since(*since) < WAIT_AT_MOST);
+
+        let waiting: Vec<u64> = self.waiting.keys().copied().collect();
+
+        for &message in &waiting {
+            self.want(message);
+        }
+
+        waiting
+    }
+
+    fn arrived(&mut self, waited_for: &[u64]) -> bool {
+        let arrived: Vec<u64> = waited_for
+            .iter()
+            .copied()
+            .filter(|message| {
+                self.reactors
+                    .get(message)
+                    .is_some_and(|reactors| !reactors.is_empty())
+            })
+            .collect();
+
+        for message in &arrived {
+            self.waiting.remove(message);
+        }
+
+        !arrived.is_empty()
     }
 }
 
@@ -155,6 +206,7 @@ static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
 static REACTOR_IDS: Mutex<Option<HashMap<u64, &'static str>>> = Mutex::new(None);
 static REACTOR_DATA: Mutex<Option<HashMap<(u64, u64), &'static ClickData>>> = Mutex::new(None);
+static WATCHING: AtomicBool = AtomicBool::new(false);
 static REACTOR_CLICK: ClickVtable = ClickVtable::new(reactor_clicked);
 
 fn reactor_id(user: u64) -> &'static str {
@@ -685,11 +737,7 @@ fn reactors_of(message: u64) -> Vec<Reactor> {
     {
         let mut known = KNOWN.lock();
 
-        let known = known.get_or_insert_with(Known::default);
-
-        if !known.wanted.contains(&message) && known.wanted.len() < ASK_AT_MOST {
-            known.wanted.push(message);
-        }
+        known.get_or_insert_with(Known::default).want(message);
     }
 
     if let Some(mut client) = CLIENT.try_lock() {
@@ -747,10 +795,63 @@ fn avatars_for(
         return Vec::new();
     }
 
-    reactors_of(message)
+    let reactors = reactors_of(message);
+
+    KNOWN.lock().get_or_insert_with(Known::default).drew(
+        message,
+        !reactors.is_empty(),
+        Instant::now(),
+    );
+
+    reactors
         .into_iter()
         .map(|reactor| avatar_element(kit, reactor, message, app))
         .collect()
+}
+
+fn watch_waiting() {
+    loop {
+        thread::sleep(WATCH_EVERY);
+
+        if !main_thread::available() {
+            continue;
+        }
+
+        let waited_for = KNOWN
+            .lock()
+            .get_or_insert_with(Known::default)
+            .still_waiting(Instant::now());
+
+        if waited_for.is_empty() {
+            continue;
+        }
+
+        refresh(&mut CLIENT.lock());
+
+        let arrived = KNOWN
+            .lock()
+            .as_mut()
+            .is_some_and(|known| known.arrived(&waited_for));
+
+        if arrived {
+            main_thread::run_on_main_thread(Job::RefreshMainWindow);
+        }
+    }
+}
+
+fn watch_waiting_in_background() {
+    if WATCHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    let spawned = thread::Builder::new()
+        .name(WATCH_THREAD.into())
+        .spawn(watch_waiting);
+
+    if let Err(error) = spawned {
+        warn!(%error, "starting the reactor avatar watch failed");
+        WATCHING.store(false, Ordering::Release);
+    }
 }
 
 fn row(kit: &Kit, out: &mut Box<Scratch>, spare: &mut Box<Scratch>) {
@@ -878,7 +979,11 @@ impl Hook for ReactionAvatars {
 
         ORIGINAL.store(kit.original, Ordering::Release);
 
-        unsafe { InlineHook::redirect_call(target, kit.entry as *const u8) }
+        let hook = unsafe { InlineHook::redirect_call(target, kit.entry as *const u8) }?;
+
+        watch_waiting_in_background();
+
+        Ok(hook)
     }
 }
 
@@ -1001,6 +1106,42 @@ mod tests {
         );
         assert_eq!(parsed[&11], Answered::default());
         assert!(parse_answer(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_message_drawn_without_reactors_is_asked_about_until_they_arrive() {
+        let start = Instant::now();
+        let mut known = Known::default();
+
+        known.drew(9, false, start);
+        known.drew(10, true, start);
+
+        assert_eq!(known.still_waiting(start), vec![9]);
+        assert_eq!(known.wanted, vec![9]);
+        assert!(!known.arrived(&[9]));
+
+        known.reactors.insert(
+            9,
+            vec![Reactor {
+                id: 7,
+                name: "Alice",
+            }],
+        );
+
+        assert!(known.arrived(&[9]));
+        assert!(known.still_waiting(start).is_empty());
+    }
+
+    #[test]
+    fn a_message_whose_reactors_never_come_is_given_up() {
+        let start = Instant::now();
+        let mut known = Known::default();
+
+        known.drew(9, false, start);
+        known.drew(9, false, start + WAIT_AT_MOST / 2);
+
+        assert_eq!(known.still_waiting(start + WAIT_AT_MOST / 2), vec![9]);
+        assert!(known.still_waiting(start + WAIT_AT_MOST).is_empty());
     }
 
     #[test]
