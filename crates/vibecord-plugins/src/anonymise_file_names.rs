@@ -13,9 +13,9 @@ use vibecord_plugin_api::{
 use crate::routes;
 
 const SPOILER_PREFIX: &str = "SPOILER_";
-const ISSUED_CAPACITY: usize = 64;
+const UPLOAD_CAPACITY: usize = 64;
 const MARK_CAPACITY: usize = 64;
-const MARK_LIFETIME_MILLIS: i64 = 5 * 60 * 1000;
+const MARK_LIFETIME_MILLIS: i64 = 30 * 60 * 1000;
 const FILE_CONTROL: &str = "file";
 const MARKS_QUESTION: &str = "marks";
 
@@ -84,17 +84,18 @@ struct Mark {
 }
 
 #[derive(Clone, Debug)]
-struct Kept {
-    filename: String,
+struct Upload {
+    stored: String,
+    file: Option<FileKey>,
+    issued: bool,
     at: Timestamp,
 }
 
 pub struct AnonymiseFileNames {
     method: Method,
     by_default: bool,
-    issued: VecDeque<String>,
     marks: Vec<Mark>,
-    kept: VecDeque<Kept>,
+    uploads: VecDeque<Upload>,
 }
 
 impl Default for AnonymiseFileNames {
@@ -102,9 +103,8 @@ impl Default for AnonymiseFileNames {
         Self {
             method: Method::Random { length: 7 },
             by_default: true,
-            issued: VecDeque::with_capacity(ISSUED_CAPACITY),
             marks: Vec::new(),
-            kept: VecDeque::new(),
+            uploads: VecDeque::with_capacity(UPLOAD_CAPACITY),
         }
     }
 }
@@ -158,30 +158,9 @@ impl AnonymiseFileNames {
         name
     }
 
-    fn issue(&mut self, original: &str) -> String {
-        let name = self.anonymise(original);
-
-        if self.issued.len() == ISSUED_CAPACITY {
-            self.issued.pop_front();
-        }
-
-        self.issued.push_back(name.clone());
-
-        name
-    }
-
-    fn issued_name_of(&self, uploaded_filename: &str) -> Option<&str> {
-        let stored = stored_name(uploaded_filename);
-
-        self.issued
-            .iter()
-            .map(String::as_str)
-            .find(|issued| *issued == stored)
-    }
-
     fn forget_expired(&mut self, now: Timestamp) {
         self.marks.retain(|mark| alive(mark.at, now));
-        self.kept.retain(|kept| alive(kept.at, now));
+        self.uploads.retain(|upload| alive(upload.at, now));
     }
 
     fn marked(&self, file: &FileKey) -> Option<bool> {
@@ -213,29 +192,30 @@ impl AnonymiseFileNames {
         });
     }
 
-    fn keep(&mut self, filename: &str, now: Timestamp) {
-        if self.kept.len() == ISSUED_CAPACITY {
-            self.kept.pop_front();
+    fn remember(&mut self, upload: Upload) {
+        if self.uploads.len() == UPLOAD_CAPACITY {
+            self.uploads.pop_front();
         }
 
-        self.kept.push_back(Kept {
-            filename: filename.to_owned(),
-            at: now,
-        });
+        self.uploads.push_back(upload);
     }
 
-    fn take_kept(&mut self, names: &[&str]) -> bool {
-        let found = self
-            .kept
-            .iter()
-            .position(|kept| names.contains(&kept.filename.as_str()));
+    fn take_upload(&mut self, filename: &str, stored: Option<&str>) -> Option<Upload> {
+        let found = self.uploads.iter().position(|upload| {
+            stored == Some(upload.stored.as_str())
+                || (!upload.issued
+                    && upload
+                        .file
+                        .as_ref()
+                        .is_some_and(|file| file.filename == filename))
+        })?;
 
-        found.and_then(|at| self.kept.remove(at)).is_some()
+        self.uploads.remove(found)
     }
 
     fn rename_uploads(&mut self, body: &mut Value, now: Timestamp) {
         let files = body.get_mut("files").and_then(Value::as_array_mut);
-        let mut used = Vec::new();
+        let mut uploads = Vec::new();
 
         for file in files.into_iter().flatten() {
             let file_size = file.get("file_size").and_then(Value::as_u64);
@@ -248,58 +228,61 @@ impl AnonymiseFileNames {
                 filename: filename.clone(),
                 file_size,
             });
-            let anonymise = key
+            let issued = key
                 .as_ref()
                 .map_or(self.by_default, |key| self.anonymises(key));
 
-            if anonymise {
-                *filename = self.issue(filename);
-            } else {
-                self.keep(filename, now);
+            if issued {
+                *filename = self.anonymise(filename);
             }
 
-            used.extend(key);
+            uploads.push(Upload {
+                stored: filename.clone(),
+                file: key,
+                issued,
+                at: now,
+            });
         }
 
-        self.marks.retain(|mark| !used.contains(&mark.file));
+        for upload in uploads {
+            self.remember(upload);
+        }
     }
 
     fn rename_attachments(&mut self, body: &mut Value) {
         let attachments = body.get_mut("attachments").and_then(Value::as_array_mut);
+        let mut used = Vec::new();
 
         for attachment in attachments.into_iter().flatten() {
             let uploaded = attachment
                 .get("uploaded_filename")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            let issued = uploaded
-                .as_deref()
-                .and_then(|uploaded| self.issued_name_of(uploaded))
-                .map(str::to_owned);
 
             let Some(Value::String(filename)) = attachment.get_mut("filename") else {
                 continue;
             };
 
-            if let Some(issued) = issued {
-                *filename = issued;
-                continue;
+            let upload = self.take_upload(filename, uploaded.as_deref().map(stored_name));
+            let anonymise = match &upload {
+                Some(Upload {
+                    file: Some(file), ..
+                }) => self.anonymises(file),
+                Some(upload) => upload.issued,
+                None => self.by_default,
+            };
+
+            if anonymise {
+                *filename = match &upload {
+                    Some(upload) if upload.issued => upload.stored.clone(),
+                    _ => self.anonymise(filename),
+                };
             }
 
-            let stored = uploaded.as_deref().map(stored_name);
-            let names: Vec<&str> = [Some(filename.as_str()), stored]
-                .into_iter()
-                .flatten()
-                .collect();
-
-            if self.take_kept(&names) {
-                continue;
-            }
-
-            if self.by_default {
-                *filename = self.anonymise(filename);
-            }
+            used.extend(upload.and_then(|upload| upload.file));
         }
+
+        self.marks.retain(|mark| !used.contains(&mark.file));
     }
 
     fn marks_answer(&self, now: Timestamp) -> Value {
@@ -547,12 +530,10 @@ mod tests {
         plugin.on_request(context(&session), &mut first);
 
         let uploaded = names(first, "files");
-        let marks = plugin.on_query(context(&session), MARKS_QUESTION).unwrap();
 
         assert_eq!(answer.unwrap()["anonymise"], json!(false));
         assert_eq!(uploaded[0], "holiday.png");
         assert!(uploaded[1].ends_with(".txt") && uploaded[1] != "notes.txt");
-        assert_eq!(marks["files"], json!([]));
 
         let mut message = send(json!([
             { "id": "0", "filename": "holiday.png", "uploaded_filename": "4f0c/holiday.png" },
@@ -561,16 +542,85 @@ mod tests {
 
         plugin.on_request(context(&session), &mut message);
 
+        let marks = plugin.on_query(context(&session), MARKS_QUESTION).unwrap();
+
         assert_eq!(
             names(message, "attachments"),
             ["holiday.png", uploaded[1].as_str()]
         );
+        assert_eq!(marks["files"], json!([]));
 
         let mut again = upload(json!([{ "id": "0", "filename": "holiday.png", "file_size": 10 }]));
 
         plugin.on_request(context(&session), &mut again);
 
         assert_ne!(names(again, "files")[0], "holiday.png");
+    }
+
+    #[test]
+    fn a_file_switched_after_its_upload_keeps_its_name_in_the_send() {
+        let session = Session::default();
+        let mut plugin = AnonymiseFileNames::default();
+
+        let mut first = upload(json!([
+            { "id": "0", "filename": "gradient.png", "file_size": 15545 },
+            { "id": "1", "filename": "notes.txt", "file_size": 22 }
+        ]));
+
+        plugin.on_request(context(&session), &mut first);
+
+        let uploaded = names(first, "files");
+
+        switch(
+            &mut plugin,
+            &session,
+            json!({ "filename": "notes.txt", "file_size": 22, "anonymise": false }),
+        )
+        .unwrap();
+
+        let mut message = send(json!([
+            { "id": "0", "filename": "gradient.png", "uploaded_filename": format!("1/{}", uploaded[0]) },
+            { "id": "1", "filename": "notes.txt", "uploaded_filename": format!("2/{}", uploaded[1]) }
+        ]));
+
+        plugin.on_request(context(&session), &mut message);
+
+        assert_ne!(uploaded[1], "notes.txt");
+        assert_eq!(
+            names(message, "attachments"),
+            [uploaded[0].as_str(), "notes.txt"]
+        );
+    }
+
+    #[test]
+    fn a_file_switched_on_after_its_upload_is_anonymised_in_the_send() {
+        let session = Session::default();
+        let mut plugin = configured(
+            AnonymiseFileNames::default(),
+            json!({ "anonymise_by_default": false }),
+        );
+
+        let mut first = upload(json!([{ "id": "0", "filename": "secret.pdf", "file_size": 2 }]));
+
+        plugin.on_request(context(&session), &mut first);
+
+        switch(
+            &mut plugin,
+            &session,
+            json!({ "filename": "secret.pdf", "file_size": 2, "anonymise": true }),
+        )
+        .unwrap();
+
+        let mut message = send(json!([
+            { "id": "0", "filename": "secret.pdf", "uploaded_filename": "1/secret.pdf" }
+        ]));
+
+        plugin.on_request(context(&session), &mut message);
+
+        let sent = names(message, "attachments");
+
+        assert_eq!(names(first, "files"), ["secret.pdf"]);
+        assert!(sent[0].ends_with(".pdf") && sent[0] != "secret.pdf");
     }
 
     #[test]

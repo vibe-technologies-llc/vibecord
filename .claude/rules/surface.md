@@ -53,7 +53,10 @@ name constraints.
   the message send is JSON whose `attachments[]` carry `filename` and `uploaded_filename`. Read
   from the binary (`upload_url`, `uploaded_filename`, `get_upload_url_time_ms`,
   `num_upload_attempts`; its one `multipart/form-data` builder sits with the feedback-report
-  `files[`/`logs[` parts), not yet seen on the wire (`docs/VERIFICATION.md`). The `upload` doctor
+  `files[`/`logs[` parts). Seen on the wire (2.0.101321, December 2026): two files pasted into
+  the message box went out as one `POST channels/{id}/attachments` each **the moment they were
+  attached**, long before the send, which was one JSON `POST channels/{id}/messages`; Discord
+  showed each file under the `filename` of that send. The `upload` doctor
   probe watches it.
 - Attachment and embed images load from the media proxy (`media.discordapp.net`) with
   `width=`, `&height=` and `format=webp` appended (read from the binary next to

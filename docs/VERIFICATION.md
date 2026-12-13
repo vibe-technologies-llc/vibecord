@@ -6,18 +6,15 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client layer
 
-- [S] **A file's name switch in the message box.** `upload-tile` and `file-name-toggle`
-  (`inject.md`) resolve offline against the 2.0.101321 binary mapped with its relocations (tile
-  `0xf900660`, child call `0xf5e8947`, `make` `0xf424a94`, `on_click` `0xf424acb`, `child`
-  `0x10c1ec14`, translate `0x1335e700`, icons 617 and 615), the control socket's `control` and
-  the plugin's marks are tested, but nothing has been drawn or clicked: the button's struct
-  layout, the click handler's `(data, event, window, app)` call and Phoenix uploading a file only
-  at send time (so a mark set in the box is there for `POST channels/*/attachments`) are read
-  from code. With Anonymise File Names on, attach two files in the test channel's message box.
-  **Done when** `vibecord hooks` shows `upload-tile` and `file-name-toggle` installed, each tile
-  shows a lock-text button just left of its bin, a click on one turns it into the plain text
-  icon, and the message arrives with that file under its own name and the other anonymised;
-  with `anonymise_by_default` off the files keep their names until switched.
+- [S] **A file kept by its switch arrives under its own name.** Seen live (December 2026, test
+  server): `upload-tile` and `file-name-toggle` installed, each attached file's tile showed the
+  lock-text button just left of its bin, a click turned it into the plain text icon, and the
+  send went out as JSON with the other file anonymised. But Phoenix uploads a file as soon as it
+  is attached, so the clicked file arrived anonymised too; the plugin now decides at the send
+  (`builtin-plugins.md`), tested but not seen. With Anonymise File Names on, attach two files in
+  the test channel, switch one, send. **Done when** that file arrives under its own name and the
+  other anonymised, and with `anonymise_by_default` off a file switched on arrives anonymised
+  and the other under its own name.
 
 - [S] **Hide Open DM Bubble in the real client.** Under the gdb harness on 2.0.101321 both
   hooks install (`open-place` at the place apply, `rail-dm-bubble` at the rail's DM filter, as
@@ -82,15 +79,6 @@ UI checks happen in the user's test server only (never in their DMs).
   (`surface.md`), with no promo over the account panel. Not seen: a quest that Discord adds while
   vibecord runs, which only time brings. With `notify_new` on, keep a launch running across a
   day. **Done when** a quest that appears gives exactly one desktop notice naming it.
-
-- [S] **Anonymise File Names on a real upload.** Phoenix's binary points to the upload-URL flow
-  for files (`.claude/rules/surface.md`), and the plugin now renames them in
-  `POST channels/*/attachments` and the message send that follows, but no file has been sent
-  during a vibecord run. With the plugin on and `VIBECORD_LOG=info,vibecord_proxy=debug`, have the
-  user send a file in their test channel. **Done when** the log shows the `attachments` request
-  then a JSON message send, the file appears in the channel under the anonymised name, and the
-  surface note drops "not yet seen on the wire"; if Phoenix sent multipart instead, the multipart
-  parsing goes back into `BUGS.md`.
 
 - [S] **Profile themes in the real client.** No Profile Themes and Fake Profile Themes rewrite
   `GET users/<id>/profile`, whose route and fields come from the binary's strings
