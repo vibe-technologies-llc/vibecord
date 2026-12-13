@@ -606,7 +606,10 @@ whose `je` arm starts with `mov byte [r14+view], 4` and holds `mov byte [r14+res
 render as the last prologue (`push rbp … sub rsp, 0x1000; mov qword [rsp], 0; sub rsp, imm32;
 mov r14, rcx; mov r15, rsi`) before the one `lea` of `gif-front-list`, taken only when its first
 0x100 bytes test `cmp byte [r15+view], 0`. The plugin switch is read with
-`plugin_switches::is_on_without_waiting`, since the render runs every frame. When the render's
+`plugin_switches::is_on_without_waiting`, since the render runs every frame. Seen live (December 2026,
+test server): right after a relaunch and again with the front page cached, the picker opened on
+Favorites; **Back** showed the tiles and stayed, Trending and **Back** worked, and with the plugin
+off it opened on the tiles. That build drew the classic picker, not the refreshed one. When the render's
 `[picker+0x480]` is set it draws the refreshed picker (`0xceb2b8b`, `gif-refresh-front` strips)
 instead; the hook runs before that choice either way.
 
@@ -908,25 +911,20 @@ Typing button's kits (resolved by hooks before these), plus:
   the user. The name carries its element id `profile-name` keyed by the user id at the offset the render's first `add rsi, imm` gives (`0x180`; the key is the word after the id's
   tag), read before calling the original; afterwards the detour wraps the element in `out`.
 
-- `active-now-platforms` hooks the
-  Active Now card's name builder (`0xca75647`), `(out: *mut
-  Div, &entry, kind: u8, …, cx)` with `cx` the one stack argument, which makes a `div` with the
-  settings view's `div` function, gives it the element id `fsb-name` keyed by the user id, and
-  returns that `Div` (0x88 bytes) for its two callers to style and hand to their parent. The card
-  (`friends-sidebar-row`, `0xcad3e5e`) formats `fsb-row-{}-{}` and draws the avatar from the
-  user id at `[entry+0x238]`, and passes `entry+0x10` to the name through a closure
-  (`0xca0582f` → `0xca01090` → the builder; `0xca71143`, reached from the card's skin
-  `0xca2f96c`, calls it too). The avatar with its status dot is the generic row component
-  `0xc9e5e3b` → `0xc9e5cb7` → `0x11d036fb` the card calls first, which holds no name. The builder
-  is found from the one `lea` of `fsb-name`: the last `push rbp … sub rsp, imm32` prologue within
-  0x200 bytes before it, a slot call to the settings view's `div` before the `lea`, and the key
-  offset from the code (`card_id_at`): the first `mov r, rsi`, the last `mov rX, [r+D]` before
-  the `lea` with `r` untouched since, and the store of `rX` into the id right after the `lea`
-  (with the id's length, 8, stored beside it) with `rX` untouched since the load (`D` 0x228). The
-  detour reads the key at `entry + D` before calling the original, then turns the returned `Div`
-  into an element with `into_any`, puts it in the row with the icons and writes the row `Div`
-  back over `out` (its size the `mov edx` of the settings view's `Div::child`, 0x88), so the
-  callers style the row instead of the name.
+- `active-now-platforms` draws on the Active Now cards. Their header is built inline by the
+  Active Now render (`0xca976c5` in 2.0.101321): the name gets the element id `active-now-name`
+  keyed by the user id (the avatar's `active-now-avatar` takes the same key), a name component
+  is filled by `component(out, &id, text, user, size, flag)` (`0xff2d920`, through a GOT slot;
+  it stores the user at `+0xA8` with `mov [rax+0xA8], rcx`) and turned into an `AnyElement` by
+  `element(out, &component, …)` (`0x11ca1ee2`, a GOT slot eight sites share). The hook redirects
+  that one call (`redirect_call`), found from the one `lea` of `active-now-name`: the first slot
+  call after it whose target stores `rcx` exactly once (the offset is the key) and the next slot
+  call whose `rsi` is the register the component's `rdi` came from, untouched in between. The
+  detour reads the user from the component before calling the original (which moves it), then
+  wraps `out` in the row with the icons as `profile-platforms` does. Seen live (December 2026):
+  icons after the names on every card, the cards keeping their width, hover and the card's
+  popout working, and the `active_now` switch removing them. The friends sidebar's `fsb-name`
+  builder (`0xca75647`), an earlier target, never runs while the Active Now column draws.
 
 ## vibecord's own icons (`hooks/svg_assets.rs`)
 

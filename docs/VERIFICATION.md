@@ -19,19 +19,6 @@ UI checks happen in the user's test server only (never in their DMs).
   icon, and the message arrives with that file under its own name and the other anonymised;
   with `anonymise_by_default` off the files keep their names until switched.
 
-- [S] **Better GIF Picker opening on the favourites.** The `gif-picker-favourites` locator
-  resolves on the 2.0.101321 binary laid out from the file (render `0xcea3ef7`, `select_tile`
-  `0xcea2213`, tiles `0xce9d508`, tile size 0x38, kind 0x31, `view` 0x48e, `result` 0x48f) and is
-  unit-tested, but it has never run in Phoenix: calling `select_tile` from inside the picker's
-  render, and `result` starting at `0xff`, are read from the code only. With Better GIF Picker
-  on, open the GIF picker from the composer in the test channel, close it and open it again,
-  once with the front page cached and once right after a relaunch (tiles still loading), then
-  press **Back**, open Trending and go back. **Done when** `vibecord hooks` shows
-  `gif-picker-favourites` installed, the picker opens on Favorites (after the tiles load on the
-  first open) without a crash or a stuck frame, **Back** shows the tiles and stays there, and
-  with the plugin off the picker opens on the tiles as before. If the picker draws the refreshed
-  design (`gif-refresh-front` strips), note whether it still opens on Favorites.
-
 - [S] **Hide Open DM Bubble in the real client.** Under the gdb harness on 2.0.101321 both
   hooks install (`open-place` at the place apply, `rail-dm-bubble` at the rail's DM filter, as
   `inject.md` describes) and the locators are unit-tested, but no window has been opened with it,
@@ -75,13 +62,10 @@ UI checks happen in the user's test server only (never in their DMs).
   redraw; scrolling stays smooth; and the third member row builder (`0x1048c755`, likely the
   group DM member list) shows them too.
 
-- [S] **Platform icons on the Active Now cards.** `active-now-platforms` installs on 2.0.101321
-  (its prologue pattern ended in wildcards and never parsed, which made it `NotFound` at its first
-  launch), but nothing has been drawn: wrapping the returned `fsb-name` `Div` in a row and its
-  callers styling the row instead are read from code. With Platform Indicators on, open the
-  Friends page while a friend on two platforms shows in Active Now. **Done when** both icons
-  follow their name on the card, the card keeps its width and long names still truncate, hover
-  and the expanded card work, and the `active_now` switch removes the icons.
+- [S] **A long name on an Active Now card with platform icons.** The icons were seen on the cards
+  (December 2026), but no card had a name long enough to truncate. With Platform Indicators on,
+  look at a card whose name fills its line. **Done when** the name still ends in an ellipsis and
+  the icons stay visible after it, inside the card.
 
 - [S] **The Silent Typing button in the light theme.** Seen in the dark theme in the composer of
   the test server (December 2026): the keyboard sits at the end of the row, after the send
