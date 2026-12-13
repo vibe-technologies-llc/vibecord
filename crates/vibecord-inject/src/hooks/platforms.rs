@@ -32,6 +32,7 @@ pub enum Place {
     MemberList = 0,
     Messages = 1,
     FriendsPage = 2,
+    ActiveNow = 3,
     DmList = 4,
     Profiles = 5,
 }

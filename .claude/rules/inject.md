@@ -825,9 +825,9 @@ The plugin's answer also carries `places`, one bit per switch (`member_list`, `m
 `friends_page`, `active_now`, `dm_list`, `profiles`, in that order), and each hook draws only
 while its place's bit is set (`platforms::shows`).
 
-**GPUI places** (`platform_badges.rs`). The Direct Messages list, the Friends page and profiles
-are GPUI elements built by value, not the node builder. Each wraps the name element in a flex row
-of the name and one cell per platform, both with the settings column's first style (`display:
+**GPUI places** (`platform_badges.rs`). The Direct Messages list, the Friends page, profiles and
+the Active Now cards are GPUI elements built by value, not the node builder. Each wraps the name
+element in a flex row of the name and one cell per platform, both with the settings column's first style (`display:
 flex`, row direction; the DM row's own style after its `div`, `0x13dd9e50`, stacks its children
 and drew the icons under the name on the Friends page and profiles, seen live December 2026) and
 `items_center` (without it the icons sat at the top of the line, seen live). `items_center` for
@@ -869,8 +869,24 @@ Typing button's kits (resolved by hooks before these), plus:
   the user. The name carries its element id `profile-name` keyed by the user id at the offset the render's first `add rsi, imm` gives (`0x180`; the key is the word after the id's
   tag), read before calling the original; afterwards the detour wraps the element in `out`.
 
-The Active Now card (`fsb-row-{}-{}`, `0xcad3e5e`) draws its name through a generic row component
-and is open in `docs/FEATURES.md`.
+- `active-now-platforms` hooks the Active Now card's name builder (`0xca75647`), `(out: *mut
+  Div, &entry, kind: u8, …, cx)` with `cx` the one stack argument, which makes a `div` with the
+  settings view's `div` function, gives it the element id `fsb-name` keyed by the user id, and
+  returns that `Div` (0x88 bytes) for its two callers to style and hand to their parent. The card
+  (`friends-sidebar-row`, `0xcad3e5e`) formats `fsb-row-{}-{}` and draws the avatar from the
+  user id at `[entry+0x238]`, and passes `entry+0x10` to the name through a closure
+  (`0xca0582f` → `0xca01090` → the builder; `0xca71143`, reached from the card's skin
+  `0xca2f96c`, calls it too). The avatar with its status dot is the generic row component
+  `0xc9e5e3b` → `0xc9e5cb7` → `0x11d036fb` the card calls first, which holds no name. The builder
+  is found from the one `lea` of `fsb-name`: the last `push rbp … sub rsp, imm32` prologue within
+  0x200 bytes before it, a slot call to the settings view's `div` before the `lea`, and the key
+  offset from the code (`card_id_at`): the first `mov r, rsi`, the last `mov rX, [r+D]` before
+  the `lea` with `r` untouched since, and the store of `rX` into the id right after the `lea`
+  (with the id's length, 8, stored beside it) with `rX` untouched since the load (`D` 0x228). The
+  detour reads the key at `entry + D` before calling the original, then turns the returned `Div`
+  into an element with `into_any`, puts it in the row with the icons and writes the row `Div`
+  back over `out` (its size the `mov edx` of the settings view's `Div::child`, 0x88), so the
+  callers style the row instead of the name.
 
 ## vibecord's own icons (`hooks/svg_assets.rs`)
 

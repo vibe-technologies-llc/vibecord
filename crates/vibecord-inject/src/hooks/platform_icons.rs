@@ -516,7 +516,7 @@ pub fn calls_into(
     })
 }
 
-fn gpr(register: Register) -> Option<usize> {
+pub fn gpr(register: Register) -> Option<usize> {
     let from = |first: Register| (register as usize).checked_sub(first as usize);
 
     let index = if register.is_gpr64() {

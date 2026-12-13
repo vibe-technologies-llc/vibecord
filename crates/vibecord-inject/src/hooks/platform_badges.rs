@@ -12,7 +12,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
     platform_icons::{
-        PLATFORM_ICONS, crown_call, decode, function, id_slot, is_stack_read, read_usize,
+        PLATFORM_ICONS, crown_call, decode, function, gpr, id_slot, is_stack_read, read_usize,
         stored_by, synced_before,
     },
     platforms::{
@@ -48,6 +48,11 @@ const ANCHORS: [Anchor; CHILD_SITES] = [
 ];
 const CHILD_SITES: usize = 2;
 const PROFILE_OPEN_NAME: &[u8] = b"profile-open-name";
+const CARD_NAME_ID: &[u8] = b"fsb-name";
+const CARD_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ?";
+const CARD_PROLOGUE_SEARCH: usize = 0x200;
+const CARD_AFTER_ID: usize = 0x20;
+const ID_STORE_REACH: usize = 4;
 const ANCHOR_REACH: usize = 0x1000;
 const KEY_BEFORE_REACH: usize = 0x40;
 const AVATAR_BEFORE: usize = 0x4000;
@@ -99,6 +104,13 @@ pub struct ProfileSite {
     pub id_at: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardNameSite {
+    pub builder: usize,
+    pub id_at: usize,
+    pub div_bytes: usize,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Kit {
     view: ViewKit,
@@ -108,6 +120,7 @@ struct Kit {
     icons: [Option<u16>; PLATFORM_COUNT],
     sites: [Option<ChildSite>; CHILD_SITES],
     profile: Option<ProfileSite>,
+    card_name: Option<CardNameSite>,
 }
 
 #[repr(C)]
@@ -129,9 +142,12 @@ type SizeFn = extern "C-unwind" fn(*mut u8, *mut u8, f32) -> *mut u8;
 type ColourFn = extern "C-unwind" fn(*mut u8, *mut u8, u32) -> *mut u8;
 type ScaleFn = extern "C-unwind" fn() -> f32;
 type ProfileFn = extern "C-unwind" fn(*mut u8, *mut u8, usize, usize, usize, usize) -> *mut u8;
+type CardNameFn =
+    extern "C-unwind" fn(*mut u8, *const u8, usize, usize, usize, usize, usize) -> *mut u8;
 
 static KIT: OnceLock<Option<Kit>> = OnceLock::new();
 static PROFILE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static CARD_NAME_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 impl Scratch {
     fn new() -> Box<Self> {
@@ -337,6 +353,154 @@ fn profile_site(image: &MainImage) -> Option<ProfileSite> {
     Some(ProfileSite { builder, id_at })
 }
 
+fn writes(instruction: &Instruction, register: Register) -> bool {
+    instruction.op_count() > 0
+        && instruction.op0_kind() == OpKind::Register
+        && gpr(instruction.op0_register()).is_some_and(|index| gpr(register) == Some(index))
+        && !matches!(
+            instruction.mnemonic(),
+            Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push
+        )
+}
+
+fn register_copy_of(instruction: &Instruction, source: Register) -> Option<Register> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register().is_gpr64()
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op1_register() == source)
+        .then(|| instruction.op0_register())
+}
+
+fn field_load(instruction: &Instruction, base: Register) -> Option<(Register, usize)> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register().is_gpr64()
+        && instruction.op1_kind() == OpKind::Memory
+        && instruction.memory_base() == base
+        && instruction.memory_index() == Register::None)
+        .then(|| {
+            usize::try_from(instruction.memory_displacement64())
+                .ok()
+                .map(|offset| (instruction.op0_register(), offset))
+        })
+        .flatten()
+}
+
+fn stores_register(instruction: &Instruction, value: Register) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Memory
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op1_register() == value
+}
+
+fn stores_length(instruction: &Instruction, len: usize) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Memory
+        && matches!(
+            instruction.op1_kind(),
+            OpKind::Immediate32to64 | OpKind::Immediate32
+        )
+        && instruction.immediate(1) == len as u64
+}
+
+pub fn card_id_at(instructions: &[Instruction], id_lea: usize, id_len: usize) -> Option<usize> {
+    let at = instructions
+        .iter()
+        .position(|instruction| instruction.ip() as usize == id_lea)?;
+    let (before, after) = instructions.split_at(at);
+    let after = after.get(1..)?;
+    let after = &after[..after.len().min(ID_STORE_REACH)];
+
+    let holder_at = before
+        .iter()
+        .position(|instruction| register_copy_of(instruction, Register::RSI).is_some())?;
+    let holder = register_copy_of(&before[holder_at], Register::RSI)?;
+
+    if before[..holder_at]
+        .iter()
+        .any(|instruction| writes(instruction, Register::RSI))
+    {
+        return None;
+    }
+
+    let load_at = before
+        .iter()
+        .rposition(|instruction| field_load(instruction, holder).is_some())?;
+    let (value, id_at) = field_load(&before[load_at], holder)?;
+
+    if load_at < holder_at
+        || before[holder_at + 1..load_at]
+            .iter()
+            .any(|instruction| writes(instruction, holder))
+    {
+        return None;
+    }
+
+    if !after
+        .iter()
+        .any(|instruction| stores_length(instruction, id_len))
+    {
+        return None;
+    }
+
+    let mut carried = before[load_at + 1..].iter().chain(after);
+
+    carried
+        .find(|instruction| stores_register(instruction, value) || writes(instruction, value))
+        .filter(|instruction| stores_register(instruction, value))
+        .map(|_| id_at)
+}
+
+fn makes_div(image: &MainImage, instructions: &[Instruction], until: usize, div: usize) -> bool {
+    instructions
+        .iter()
+        .take_while(|instruction| (instruction.ip() as usize) < until)
+        .filter_map(slot_call)
+        .filter_map(|slot| read_usize(image, slot))
+        .any(|target| target == div)
+}
+
+fn card_name_site(image: &MainImage, view: &ViewKit) -> Option<CardNameSite> {
+    let prologue: Pattern = CARD_PROLOGUE.parse().ok()?;
+    let div_bytes = copy_size(&decode(
+        image.code(view.picks.child, CALLEE_DECODE)?,
+        view.picks.child,
+    ))? as usize;
+
+    if div_bytes > SCRATCH_BYTES {
+        return None;
+    }
+
+    let mut sites: Vec<CardNameSite> = image
+        .lea_references(&image.find_data(CARD_NAME_ID))
+        .into_iter()
+        .filter_map(|lea| {
+            let (from, window) = image.code_before(lea, CARD_PROLOGUE_SEARCH)?;
+
+            let builder = from + prologue.find_all(window).last()?;
+            let instructions = decode(image.code(builder, lea - builder + CARD_AFTER_ID)?, builder);
+
+            let id_at = card_id_at(&instructions, lea, CARD_NAME_ID.len())?;
+
+            makes_div(image, &instructions, lea, view.picks.div).then_some(CardNameSite {
+                builder,
+                id_at,
+                div_bytes,
+            })
+        })
+        .collect();
+
+    sites.sort_unstable_by_key(|site| site.builder);
+    sites.dedup();
+
+    let [site] = sites[..] else {
+        return None;
+    };
+
+    Some(site)
+}
+
 pub fn copy_size(instructions: &[Instruction]) -> Option<u32> {
     instructions.iter().find_map(|instruction| {
         (instruction.mnemonic() == Mnemonic::Mov
@@ -400,6 +564,7 @@ fn resolve(image: &MainImage) -> Option<Kit> {
         icons: PLATFORM_ICONS.map(|name| icon_index(names, name)),
         sites,
         profile: profile_site(image),
+        card_name: card_name_site(image, &view),
     })
 }
 
@@ -460,7 +625,7 @@ fn icon_cell(kit: &Kit, icon: u16, colour: u32, out: *mut u8) {
     function::<RestyleFn>(kit.view.into_any)(out, second.at());
 }
 
-fn wrap(kit: &Kit, name: *mut u8, platforms: u8, out: *mut u8) {
+fn row_with_icons(kit: &Kit, name: *mut u8, platforms: u8) -> Box<Scratch> {
     let picks = kit.view.picks;
 
     let mut current = Scratch::new();
@@ -482,7 +647,23 @@ fn wrap(kit: &Kit, name: *mut u8, platforms: u8, out: *mut u8) {
         std::mem::swap(&mut current, &mut spare);
     }
 
-    function::<RestyleFn>(kit.view.into_any)(out, current.at());
+    current
+}
+
+fn wrap(kit: &Kit, name: *mut u8, platforms: u8, out: *mut u8) {
+    let mut row = row_with_icons(kit, name, platforms);
+
+    function::<RestyleFn>(kit.view.into_any)(out, row.at());
+}
+
+fn wrap_div(kit: &Kit, site: CardNameSite, div: *mut u8, platforms: u8) {
+    let mut name = Scratch::new();
+
+    function::<RestyleFn>(kit.view.into_any)(name.at(), div);
+
+    let mut row = row_with_icons(kit, name.at(), platforms);
+
+    unsafe { std::ptr::copy_nonoverlapping(row.at(), div, site.div_bytes) };
 }
 
 fn wrapped_child(index: usize, element: *mut u8, frame: *const u8) -> Option<Box<Scratch>> {
@@ -588,6 +769,45 @@ extern "C-unwind" fn profile_detour(
     built
 }
 
+fn card_platforms(entry: *const u8) -> u8 {
+    let Some(site) = kit().and_then(|kit| kit.card_name) else {
+        return 0;
+    };
+
+    if !shows(Place::ActiveNow) {
+        return 0;
+    }
+
+    let user = unsafe { entry.add(site.id_at).cast::<u64>().read_unaligned() };
+
+    platforms_of(user)
+}
+
+extern "C-unwind" fn card_name_detour(
+    out: *mut u8,
+    entry: *const u8,
+    kind: usize,
+    fourth: usize,
+    fifth: usize,
+    sixth: usize,
+    seventh: usize,
+) -> *mut u8 {
+    let original = function::<CardNameFn>(CARD_NAME_ORIGINAL.load(Ordering::Acquire));
+
+    let platforms = catch_unwind(AssertUnwindSafe(|| card_platforms(entry))).unwrap_or(0);
+
+    let built = original(out, entry, kind, fourth, fifth, sixth, seventh);
+
+    if platforms != 0
+        && let Some(kit) = kit()
+        && let Some(site) = kit.card_name
+    {
+        let _ = catch_unwind(AssertUnwindSafe(|| wrap_div(kit, site, out, platforms)));
+    }
+
+    built
+}
+
 pub struct ListPlatforms<const INDEX: usize>;
 
 impl<const INDEX: usize> Hook for ListPlatforms<INDEX> {
@@ -661,6 +881,41 @@ impl Hook for ProfilePlatforms {
     }
 }
 
+pub struct ActiveNowPlatforms;
+
+impl Hook for ActiveNowPlatforms {
+    fn id(&self) -> &'static str {
+        "active-now-platforms"
+    }
+
+    fn summary(&self) -> &'static str {
+        "draws people's platforms as icons after their name on the Active Now cards (Platform \
+         Indicators)"
+    }
+
+    fn locate(&self, image: &MainImage) -> Located {
+        resolved(image)
+            .and_then(|kit| kit.card_name)
+            .map_or(Located::NotFound, |site| Located::At(site.builder))
+    }
+
+    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+        if kit().and_then(|kit| kit.card_name).is_none() {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        }
+
+        let installed = unsafe {
+            InlineHook::install_with(target, card_name_detour as *const u8, |trampoline| {
+                CARD_NAME_ORIGINAL.store(trampoline as usize, Ordering::Release);
+            })
+        }?;
+
+        refresh_in_background();
+
+        Ok(installed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,6 +938,46 @@ mod tests {
         );
 
         assert_eq!(profile_id_at(&decode(&code, AT)), Some(0x180));
+    }
+
+    const CARD_NAME_BUILDER: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec 58 07 00 00 4c 89 4c 24 10 4d 89 c6 49 89 cd 89 \
+         d3 49 89 f4 48 89 7c 24 18 48 8b ac 24 90 07 00 00 48 89 ef ff 15 9a 8f e7 0b 48 83 c0 \
+         10 48 8d bc 24 80 00 00 00 48 89 c6 e8 ba 4c 2e fe 48 8d 35 f7 1b 62 0b 48 8d bc 24 38 \
+         01 00 00 ff 15 81 8f e7 0b 48 8d bc 24 48 04 00 00 48 8d b4 24 38 01 00 00 ff 15 73 2d \
+         e8 0b 48 8d bc 24 38 01 00 00 48 8d b4 24 48 04 00 00 ff 15 65 2d e8 0b 48 8d bc 24 48 \
+         04 00 00 48 8d b4 24 38 01 00 00 ff 15 27 9d e7 0b 48 8d bc 24 b0 00 00 00 48 8d b4 24 \
+         48 04 00 00 ff 15 11 27 e8 0b 49 8b 84 24 28 02 00 00 4c 8d bc 24 38 01 00 00 41 c6 47 \
+         10 18 48 8d 0d dd 77 e8 f4 49 89 4f 18 49 c7 47 20 08 00 00 00 49 89 47 08";
+    const CARD_NAME_AT: usize = 0x0ca7_5647;
+    const CARD_NAME_LEA: usize = 0x0ca7_5714;
+
+    #[test]
+    fn the_active_now_name_is_keyed_by_the_user_its_id_is_formatted_from() {
+        let code = bytes(CARD_NAME_BUILDER);
+
+        let instructions = decode(&code, CARD_NAME_AT);
+
+        assert_eq!(
+            card_id_at(&instructions, CARD_NAME_LEA, CARD_NAME_ID.len()),
+            Some(0x228)
+        );
+        assert_eq!(card_id_at(&instructions, CARD_NAME_LEA, 9), None);
+        assert_eq!(card_id_at(&instructions, CARD_NAME_LEA + 1, 8), None);
+    }
+
+    #[test]
+    fn an_active_now_key_overwritten_before_its_id_is_not_taken() {
+        let mut code = bytes(CARD_NAME_BUILDER);
+        let lea_at = CARD_NAME_LEA - CARD_NAME_AT;
+
+        code.splice(lea_at..lea_at, bytes("48 31 c0"));
+
+        let instructions = decode(&code, CARD_NAME_AT);
+
+        assert_eq!(
+            card_id_at(&instructions, CARD_NAME_LEA + 3, CARD_NAME_ID.len()),
+            None
+        );
     }
 
     #[test]
