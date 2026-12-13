@@ -18,7 +18,7 @@ use vibecord_control::{Client, ClientError};
 use super::{
     platform_badges::{avatar_builder, centre_setter},
     platform_icons::{decode, function, gpr, read_usize, synced_before},
-    profile_popout,
+    profile_popout::{self, Place},
     settings_view::{self, ViewKit},
     silent_typing_button::{ClickVtable, ElementButton, element_button},
     text_field::slot_call,
@@ -105,9 +105,17 @@ struct Reactor {
     name: &'static str,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answered {
+    reactors: Vec<(u64, String)>,
+    channel: Option<u64>,
+    guild: Option<u64>,
+}
+
 #[derive(Default)]
 struct Known {
     reactors: HashMap<u64, Vec<Reactor>>,
+    places: HashMap<u64, Place>,
     wanted: Vec<u64>,
     asked: Option<Instant>,
     failed: bool,
@@ -145,23 +153,43 @@ static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
-static REACTOR_BUTTONS: Mutex<Option<HashMap<u64, ReactorButton>>> = Mutex::new(None);
+static REACTOR_IDS: Mutex<Option<HashMap<u64, &'static str>>> = Mutex::new(None);
+static REACTOR_DATA: Mutex<Option<HashMap<(u64, u64), &'static ClickData>>> = Mutex::new(None);
 static REACTOR_CLICK: ClickVtable = ClickVtable::new(reactor_clicked);
 
-#[derive(Clone, Copy)]
-struct ReactorButton {
-    id: &'static str,
-    data: &'static [usize; 3],
-}
-
-fn reactor_button(user: u64) -> ReactorButton {
-    *REACTOR_BUTTONS
+fn reactor_id(user: u64) -> &'static str {
+    REACTOR_IDS
         .lock()
         .get_or_insert_with(HashMap::new)
         .entry(user)
-        .or_insert_with(|| ReactorButton {
-            id: Box::leak(format!("vibecord-reactor-{user}").into_boxed_str()),
-            data: Box::leak(Box::new([SHARED_FOREVER, SHARED_FOREVER, user as usize])),
+        .or_insert_with(|| Box::leak(format!("vibecord-reactor-{user}").into_boxed_str()))
+}
+
+type ClickData = [usize; 4];
+
+fn reactor_data(user: u64, message: u64) -> &'static ClickData {
+    REACTOR_DATA
+        .lock()
+        .get_or_insert_with(HashMap::new)
+        .entry((user, message))
+        .or_insert_with(|| {
+            Box::leak(Box::new([
+                SHARED_FOREVER,
+                SHARED_FOREVER,
+                user as usize,
+                message as usize,
+            ]))
+        })
+}
+
+fn place_of(message: u64) -> Place {
+    KNOWN
+        .lock()
+        .as_ref()
+        .and_then(|known| known.places.get(&message).copied())
+        .unwrap_or(Place {
+            message: Some(message),
+            ..Place::default()
         })
 }
 
@@ -172,28 +200,26 @@ extern "C-unwind" fn reactor_clicked(
     app: *mut c_void,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let user = unsafe { data.read() } as u64;
+        let (user, message) = unsafe { (data.read() as u64, data.add(1).read() as u64) };
 
-        profile_popout::open(window, app, user, 0.0, 0.0);
+        profile_popout::open(window, app, user, place_of(message));
     }));
 }
 
-fn clickable(avatar: *mut u8, user: u64, out: *mut u8) -> bool {
+fn clickable(avatar: *mut u8, user: u64, message: u64, out: *mut u8) -> bool {
     if !profile_popout::available() {
         return false;
     }
-
-    let button = reactor_button(user);
 
     element_button(
         out,
         avatar,
         &ElementButton {
-            id: button.id,
+            id: reactor_id(user),
             label_key: BUTTON_LABEL_KEY,
             label_text: BUTTON_LABEL_TEXT,
             size: AVATAR_PIXELS,
-            data: button.data.as_ptr(),
+            data: reactor_data(user, message).as_ptr(),
             vtable: &REACTOR_CLICK,
         },
     )
@@ -518,7 +544,11 @@ fn interned(name: &str) -> &'static str {
     leaked
 }
 
-pub fn parse_answer(answer: &Value) -> HashMap<u64, Vec<(u64, String)>> {
+fn snowflake(value: Option<&Value>) -> Option<u64> {
+    value?.as_str()?.parse().ok()
+}
+
+pub fn parse_answer(answer: &Value) -> HashMap<u64, Answered> {
     answer
         .get("messages")
         .and_then(Value::as_array)
@@ -538,7 +568,14 @@ pub fn parse_answer(answer: &Value) -> HashMap<u64, Vec<(u64, String)>> {
                 })
                 .collect();
 
-            Some((message, reactors))
+            Some((
+                message,
+                Answered {
+                    reactors,
+                    channel: snowflake(entry.get(2)),
+                    guild: snowflake(entry.get(3)),
+                },
+            ))
         })
         .collect()
 }
@@ -575,12 +612,14 @@ fn apply(known: &mut Known, asked: &[u64], answer: &Value) {
 
     if answer.is_null() {
         known.reactors.clear();
+        known.places.clear();
     }
 
     for id in asked {
         match answered.get(id) {
-            Some(reactors) => {
-                let reactors = reactors
+            Some(answer) => {
+                let reactors = answer
+                    .reactors
                     .iter()
                     .map(|(user, name)| Reactor {
                         id: *user,
@@ -589,9 +628,18 @@ fn apply(known: &mut Known, asked: &[u64], answer: &Value) {
                     .collect();
 
                 known.reactors.insert(*id, reactors);
+                known.places.insert(
+                    *id,
+                    Place {
+                        guild: answer.guild,
+                        channel: answer.channel,
+                        message: Some(*id),
+                    },
+                );
             }
             None => {
                 known.reactors.remove(id);
+                known.places.remove(id);
             }
         }
     }
@@ -655,7 +703,7 @@ fn reactors_of(message: u64) -> Vec<Reactor> {
         .unwrap_or_default()
 }
 
-fn avatar_element(kit: &Kit, reactor: Reactor, app: *mut c_void) -> Box<Scratch> {
+fn avatar_element(kit: &Kit, reactor: Reactor, message: u64, app: *mut c_void) -> Box<Scratch> {
     let mut avatar = Scratch::new();
     let mut element = Scratch::new();
     let mut button = Scratch::new();
@@ -676,7 +724,7 @@ fn avatar_element(kit: &Kit, reactor: Reactor, app: *mut c_void) -> Box<Scratch>
     );
     function::<RestyleFn>(kit.avatar_any)(element.at(), avatar.at());
 
-    if kit.popout && clickable(element.at(), reactor.id, button.at()) {
+    if kit.popout && clickable(element.at(), reactor.id, message, button.at()) {
         return button;
     }
 
@@ -701,7 +749,7 @@ fn avatars_for(
 
     reactors_of(message)
         .into_iter()
-        .map(|reactor| avatar_element(kit, reactor, app))
+        .map(|reactor| avatar_element(kit, reactor, message, app))
         .collect()
 }
 
@@ -927,15 +975,31 @@ mod tests {
 
     #[test]
     fn an_answer_lists_each_message_s_reactors() {
-        let answer = json!({ "messages": [["9", [["7", "Alice"], ["8", ""]]], ["10", []]] });
+        let answer = json!({ "messages": [
+            ["9", [["7", "Alice"], ["8", ""]], "50", "70"],
+            ["10", [], "51", null],
+            ["11", []]
+        ] });
 
         let parsed = parse_answer(&answer);
 
         assert_eq!(
             parsed[&9],
-            vec![(7, "Alice".to_owned()), (8, String::new())]
+            Answered {
+                reactors: vec![(7, "Alice".to_owned()), (8, String::new())],
+                channel: Some(50),
+                guild: Some(70),
+            }
         );
-        assert!(parsed[&10].is_empty());
+        assert_eq!(
+            parsed[&10],
+            Answered {
+                reactors: Vec::new(),
+                channel: Some(51),
+                guild: None,
+            }
+        );
+        assert_eq!(parsed[&11], Answered::default());
         assert!(parse_answer(&Value::Null).is_empty());
     }
 

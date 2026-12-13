@@ -13,3 +13,12 @@ Something built that was seen misbehaving in the real Phoenix client.
   a reaction where it fails and read whether the fetch went out and what it answered (a 429, a
   slow answer, a custom or burst reaction). **Done when** the failing case is named and the
   card shows reactors there, or it is shown to be Phoenix's own and filed as such.
+
+- [S] **Reactor avatars wait for a scroll.** Who Reacted fetches a reaction's reactors in the
+  background when `reaction-avatars` first asks about a message (a reaction made before the
+  launch), and the answer only reaches a later draw of the bar. Hovering the message does not
+  rebuild the bar, so the avatars showed only after scrolling the chat (seen December 2026, test
+  server, three launches). Ask again from outside the render while a drawn message's answer is
+  pending, as `message-platforms`' `vibecord-chat-icons` thread does, and refresh the main window
+  after the frame when the answer changes what was drawn. **Done when** the avatar of a reaction
+  made before the launch appears within a second of opening the channel with the pointer still.

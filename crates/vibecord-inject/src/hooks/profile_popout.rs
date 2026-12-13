@@ -4,13 +4,17 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
     download_trust::locations_naming,
-    platform_icons::{decode, function, read_usize, until_return},
+    platform_icons::{decode, function, read_usize, synced_before, until_return},
     text_field::slot_call,
 };
 use crate::{image::MainImage, scan::Pattern};
 
 const WINDOW_WORKSPACES: &[u8] = b"workspace/src/window_workspaces.rs";
 const VOICE_SOURCE: &[u8] = b"voice user";
+const CONTAINS: &str = "8b 16 8b 0f 89 d0 c1 f8 1f d1 e8 31 d0 89 ca c1 fa 1f d1 ea 31 ca 39 d0 7c ? \
+     66 0f 6e c1 f3 0f 58 47 08";
+const CONTAINS_REACH: usize = 0x30;
+const QUORUM: usize = 3;
 const QUEUE_TAIL: &str = "6a 68 59 48 89 d7 4c 89 fe f3 a4 4c 89 f7 48 89 de ff 15";
 const QUEUE_PROLOGUE: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec];
 const QUEUE_REACH: usize = 0x100;
@@ -32,6 +36,14 @@ struct Popout {
     queue: usize,
     workspace_of: usize,
     window_id_at: usize,
+    mouse_at: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub guild: Option<u64>,
+    pub channel: Option<u64>,
+    pub message: Option<u64>,
 }
 
 #[repr(C)]
@@ -196,6 +208,84 @@ fn queue_entry(image: &MainImage, tail: usize) -> Option<usize> {
         .map(|at| start + at)
 }
 
+fn point_load(run: &[Instruction]) -> Option<usize> {
+    let argument = run.iter().rev().find(|instruction| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && instruction.op0_register() == Register::RSI
+            && instruction.memory_base() == Register::RSP
+    })?;
+    let at = run
+        .iter()
+        .position(|instruction| instruction.ip() == argument.ip())?;
+
+    let spill = run[..at].iter().rev().find(|instruction| {
+        instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RSP
+            && instruction.memory_displacement64() == argument.memory_displacement64()
+    })?;
+
+    if spill.mnemonic() != Mnemonic::Movsd || !spill.op1_register().is_xmm() {
+        return None;
+    }
+
+    let held = spill.op1_register();
+    let spill_at = run
+        .iter()
+        .position(|instruction| instruction.ip() == spill.ip())?;
+
+    let load = run[..spill_at]
+        .iter()
+        .rev()
+        .find(|instruction| instruction.op0_register() == held)?;
+
+    let loads_point = matches!(
+        load.mnemonic(),
+        Mnemonic::Movsd | Mnemonic::Movups | Mnemonic::Movq
+    ) && load.op1_kind() == OpKind::Memory
+        && load.memory_index() == Register::None
+        && !matches!(load.memory_base(), Register::RSP | Register::RIP);
+
+    loads_point.then(|| load.memory_displacement64() as usize)
+}
+
+fn agreed(offsets: impl IntoIterator<Item = usize>) -> Option<usize> {
+    let mut counts: Vec<(usize, usize)> = Vec::new();
+
+    for offset in offsets {
+        match counts.iter_mut().find(|(seen, _)| *seen == offset) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((offset, 1)),
+        }
+    }
+
+    counts.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+
+    match counts.as_slice() {
+        [(offset, count)] if *count >= QUORUM => Some(*offset),
+        [(offset, count), (_, runner_up), ..] if *count >= QUORUM && *count > 2 * runner_up => {
+            Some(*offset)
+        }
+        _ => None,
+    }
+}
+
+fn mouse_position_offset(image: &MainImage) -> Option<usize> {
+    let pattern = CONTAINS.parse::<Pattern>().ok()?;
+
+    let [contains] = image.find_all(&pattern)[..] else {
+        return None;
+    };
+
+    let slots = image.words_within(contains..contains + 1);
+
+    agreed(
+        image
+            .call_references(&slots)
+            .into_iter()
+            .filter_map(|site| point_load(&synced_before(image, site, CONTAINS_REACH)?)),
+    )
+}
+
 fn resolve(image: &MainImage) -> Option<Popout> {
     let openers = profile_openers(image);
     let tail = QUEUE_TAIL.parse::<Pattern>().ok()?;
@@ -213,6 +303,7 @@ fn resolve(image: &MainImage) -> Option<Popout> {
         queue,
         workspace_of: workspace_of(image)?,
         window_id_at,
+        mouse_at: mouse_position_offset(image),
     })
 }
 
@@ -224,16 +315,26 @@ pub fn available() -> bool {
     matches!(POPOUT.get(), Some(Some(_)))
 }
 
-pub fn request(user: u64, x: f32, y: f32) -> [usize; REQUEST_WORDS] {
+fn optional(id: Option<u64>) -> [usize; 2] {
+    match id {
+        Some(id) => [1, id as usize],
+        None => [0, 0],
+    }
+}
+
+pub fn request(user: u64, place: Place, x: f32, y: f32) -> [usize; REQUEST_WORDS] {
     let point = (x.to_bits() as usize) | ((y.to_bits() as usize) << 32);
+    let [guild_tag, guild] = optional(place.guild);
+    let [channel_tag, channel] = optional(place.channel);
+    let [message_tag, message] = optional(place.message);
 
     [
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
+        guild_tag,
+        guild,
+        channel_tag,
+        channel,
+        message_tag,
+        message,
         SOURCES.as_ptr() as usize,
         SOURCES.len(),
         user as usize,
@@ -244,7 +345,19 @@ pub fn request(user: u64, x: f32, y: f32) -> [usize; REQUEST_WORDS] {
     ]
 }
 
-pub fn open(window: *mut c_void, app: *mut c_void, user: u64, x: f32, y: f32) -> bool {
+fn mouse_position(window: *mut c_void, popout: &Popout) -> (f32, f32) {
+    let Some(at) = popout.mouse_at else {
+        return (0.0, 0.0);
+    };
+
+    unsafe {
+        let point = window.cast::<u8>().add(at).cast::<f32>();
+
+        (point.read_unaligned(), point.add(1).read_unaligned())
+    }
+}
+
+pub fn open(window: *mut c_void, app: *mut c_void, user: u64, place: Place) -> bool {
     let Some(Some(popout)) = POPOUT.get() else {
         return false;
     };
@@ -263,7 +376,9 @@ pub fn open(window: *mut c_void, app: *mut c_void, user: u64, x: f32, y: f32) ->
         return false;
     }
 
-    let request = request(user, x, y);
+    let (x, y) = mouse_position(window, popout);
+
+    let request = request(user, place, x, y);
 
     function::<QueueFn>(popout.queue)(workspace.as_ptr(), window, app, request.as_ptr());
 
@@ -274,14 +389,51 @@ pub fn open(window: *mut c_void, app: *mut c_void, user: u64, x: f32, y: f32) ->
 mod tests {
     use super::*;
 
+    fn bytes(hex: &str) -> Vec<u8> {
+        hex.split_whitespace()
+            .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+            .collect()
+    }
+
     #[test]
-    fn the_queue_tail_parses() {
+    fn the_patterns_parse() {
         assert!(QUEUE_TAIL.parse::<Pattern>().is_ok());
+        assert!(CONTAINS.parse::<Pattern>().is_ok());
+    }
+
+    #[test]
+    fn a_hover_check_loads_the_window_s_mouse_position() {
+        let run = decode(
+            &bytes(
+                "4d 89 ce 48 83 c1 08 f2 41 0f 10 87 68 40 00 00 f2 0f 11 44 24 08 48 8d 74 24 08 \
+                 48 89 cf",
+            ),
+            0x129f_679d,
+        );
+
+        assert_eq!(point_load(&run), Some(0x4068));
+    }
+
+    #[test]
+    fn a_point_built_on_the_stack_is_not_a_load() {
+        let run = decode(
+            &bytes("f3 0f 11 44 24 08 f3 0f 11 4c 24 0c 48 8d 74 24 08 48 89 cf"),
+            0x1000,
+        );
+
+        assert_eq!(point_load(&run), None);
+    }
+
+    #[test]
+    fn the_offset_most_hover_checks_load_wins_only_clearly() {
+        assert_eq!(agreed([0x4068, 0xac, 0x4068, 0x4068, 0x154]), Some(0x4068));
+        assert_eq!(agreed([0x4068, 0x4068]), None);
+        assert_eq!(agreed([0x4068, 0x4068, 0x4068, 0xac, 0xac]), None);
     }
 
     #[test]
     fn a_request_carries_the_user_and_the_point_with_nothing_else() {
-        let request = request(1078, 392.0, 936.0);
+        let request = request(1078, Place::default(), 392.0, 936.0);
 
         assert_eq!(request.len() * size_of::<usize>(), 0x68);
         assert_eq!(request[..6], [0; 6]);
@@ -289,5 +441,30 @@ mod tests {
         assert_eq!(request[8], 1078);
         assert_eq!(request[9], 0x446a_0000_43c4_0000);
         assert_eq!(request[10..], [0; 3]);
+    }
+
+    #[test]
+    fn a_request_names_the_place_as_options() {
+        let place = Place {
+            guild: Some(70),
+            channel: Some(50),
+            message: Some(9),
+        };
+
+        let in_a_server = request(1078, place, 0.0, 0.0);
+
+        assert_eq!(in_a_server[..6], [1, 70, 1, 50, 1, 9]);
+
+        let in_a_dm = request(
+            1078,
+            Place {
+                guild: None,
+                ..place
+            },
+            0.0,
+            0.0,
+        );
+
+        assert_eq!(in_a_dm[..6], [0, 0, 1, 50, 1, 9]);
     }
 }

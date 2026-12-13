@@ -1099,7 +1099,8 @@ the bar and one cell per avatar (0.25 rem on the left) is written to `out`. Name
 and leaked, since the builder may keep them.
 
 Reactors come over the control socket (`query` `reactors <ids…>`, answered
-`{messages: [[id, [[user, name]…]]…]}`, `null` while the plugin or its `avatars` setting is
+`{messages: [[id, [[user, name]…], channel, guild]…]}`, the guild `null` outside a server and
+`null` for the whole answer while the plugin or its `avatars` setting is
 off). As for the platform icons, a draw asks over a kept-open connection (50 ms timeout) when the
 last question is 100 ms old, batching the ids drawn since; an answer arriving after the draw
 shows at the next redraw. Seen live (December 2026, test server): the test message's 🔥 and 🐸,
@@ -1107,15 +1108,52 @@ both the user's from an earlier session, drew one 16 px avatar after the add-rea
 the first redraw after the plugin's fetch, and hovering a pill still opened Phoenix's
 "reacted by" card.
 
-**Clicking a reactor avatar** (`hooks/profile_popout.rs`). When the popout opener resolves,
-each avatar is pushed into a button of the Silent Typing kit (`element_button`, using the push
-`Button::child` makes after converting its `Svg`) whose click calls Phoenix's popout `queue(&WeakEntity<Workspace>, window, app,
-&request)` with the reactor's id. The Workspace handle comes from the per-window lookup reached
-through a `window_workspaces.rs` location, keyed by the window id at the offset `queue`'s boxer
-copies. `queue`'s tail bytes match twice, so the one whose deferred chain reaches a profile
-opener (the function after the `voice user` source's site) is taken. The mapping and what is
-left are in the Who Reacted entry of `docs/FEATURES.md`; a click has opened a popout live, not
-yet for the right user.
+**Clicking a reactor avatar** (`hooks/profile_popout.rs`). Every profile popout goes through
+one `open(host, &request, window, cx)` (`0xfda0eb0` in 2.0.101321), which a click reaches by
+queueing it: `queue(&WeakEntity<Workspace>, &mut Window, &mut App, &request)` (`0xf56d75d`)
+upgrades the borrowed weak handle, downgrades it again into a 0x88-byte state (the 0x68-byte
+request, then the handle), boxes that with the window's own handle and defers it (`App::defer`);
+the deferred task runs `update_window`, downcasts the root view to
+`discord_desktop_workspace::workspace::Workspace` and calls `open`. So a caller passes only a
+borrowed `{entity id, the App's entity map Weak, TypeId}` of the window's Workspace and the
+request, and Phoenix does every reference count. The request, read live from an author avatar
+click: guild, channel and message as `Option<u64>` (tag word, value; +0x00, +0x10, +0x20), the
+analytics source slice `&[&str]` (+0x30, Phoenix's own say `"avatar"` or `"voice user"`;
+vibecord passes `"reaction"`), the user (+0x40), the click point as two `f32` (+0x48) and an
+optional anchor rectangle (+0x50, left `None`). Without the guild the popout is the global profile;
+with it, the server's (seen: its **Add role** row).
+
+How each part is found:
+- `queue`'s tail (`6a 68 59 48 89 d7 4c 89 fe f3 a4 4c 89 f7 48 89 de ff 15`, the request copy
+  and the boxer's slot call) matches twice: `queue` and a twin (`0xda3f3d9`) whose deferred task
+  ends in another opener. The one taken follows the boxer's `lea rdx, [vtable]` (`call_once` at
+  `+0x18`) to the window update, its `lea r8, [vtable]` (`+0x20`), that closure's
+  `lea r9, [vtable]` (`+0x20`) and a closure that calls a profile opener, the last slot call of
+  the function behind the site of the `"voice user"` source slice. `queue`'s entry is the last
+  `push r15; push r14; push r12; push rbx; sub rsp` within 0x100 bytes before the tail.
+- The window id is the first two `u32`s at the offset the boxer copies from the `Window` with
+  `movups xmm, [rdi+D]` (0x37A0). The Workspace handle comes from
+  `workspace_of(out, id low, id high, &App)` (`0xfd74ad8`), which looks the window up in the
+  `discord_desktop_workspace::window_workspaces` global: from a `window_workspaces.rs`
+  `Location`'s `lea`, its helper's second slot call (collect), that function's first direct call
+  (the iterator), the slot it loads into `r13`, a `jmp [slot]` to a thunk reading the id at
+  `+0xE8`/`+0xEC` of an entry, and that thunk's `jmp [slot]`.
+- The click point is the window's mouse position, read from the `Window` at the offset GPUI's
+  hover checks load it from: `Bounds::contains(&bounds, &point)` (`0x14106c70`, found by its
+  bytes, unique) is called through its GOT slot from 216 sites, and the offset most of them load
+  the point from (`movsd`/`movups xmm, [reg+D]`, spilled with `movsd [rsp+X]`, then
+  `lea rsi, [rsp+X]`) is taken when it has at least three votes and twice the runner-up's
+  (0x4068: 17 votes, no other offset more than two). The `ClickEvent` the button's handler gets
+  holds no coordinates in its first 32 words. Without the offset the popout opens at the
+  window's top-left.
+- The place comes from Who Reacted's answer (the message's channel and the guild `Session`
+  knows for it), kept per message; each button's data is a leaked `RcBox` of the reactor and
+  the message, its element id `vibecord-reactor-<user>`.
+
+When the opener resolves, each avatar is pushed into a button of the Silent Typing kit
+(`element_button`, with the push `Button::child` makes after converting its `Svg`) whose click
+queues the request. Seen live (December 2026, test server): a click on the reactor avatar opened
+that reactor's server profile popout beside the avatar.
 
 ## vibecord's own icons (`hooks/svg_assets.rs`)
 

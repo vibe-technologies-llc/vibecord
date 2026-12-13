@@ -18,78 +18,18 @@
   test it, so a ClientTheme plugin would rewrite the parsed theme locally. **Done when** a
   deleted message shows as faint text in Discord's danger colour, keeping its markdown, tinted by
   an in-client hook, with no code block.
-- [M] **Who reacted: avatars inside each pill, clickable.** After Equicord's WhoReacted, whose
-  avatars sit inside each reaction pill and open the reactor's profile. `reaction-avatars`
-  (`inject.md`) draws the message's reactors as one group after the bar, not clickable. Each pill
-  is a custom element whose ids are formatted in a run at `0xcf1dc17`..`0xcf1dd5f` of the render
-  (2.0.101321; `reaction-`, `-skin-`, `-confetti-`, `-pop-`, `-count-in-`, `-count-`, each
-  through the formatter `0xcde405f`), then the `animate_emojis` setting is read (`0xcee4b7d`) and
-  the pill assembled (`0xcf214f8`, `0xcf3803f`, `0xcf210b4`) and boxed through `0xcec04c4` /
-  `0xcec0458` as an `Rc<dyn Fn>` (vtables `0x180c8b48`, `0x180c8b78`) pushed with `0xced0b1e`
-  into the render's 24-byte-item `Vec` at `[rsp+0x738]`. Per-pill avatars mean finding where a
-  pill's count is drawn and putting the avatars beside it, and the query would answer reactors
-  per emoji (the plugin already keeps them per pill). A click needs the profile popout's opener,
-  mapped so far (2.0.101321, under gdb while clicking a message author's avatar in the test
-  channel; `chat::OpenUserPopoutOn` and `profile::OpenAuthorPopout` both refuse to be built from
-  JSON, and the three `nav/profile/open.rs` functions are not on this path): every profile popout
-  goes through `open(host, &request, window, cx)` (`0xfda0eb0`), which builds the popout and
-  hands it to `0xfda1019(host, &built, window, cx)`. The 0x120-byte request holds the guild
-  (`Option<u64>` at +0x00), the channel (+0x10), the message (+0x20), the anchor (+0x40: tag
-  `-1` and the point as two `f32` at +0x48 for a screen point), a source-location slice at
-  +0x108 and the user at +0x118 (seen: the test guild, `#general`, the clicked message, the user's
-  own id). `0xfda144b(host, user, guild tag, guild, channel tag, channel, x, y, [stack] 0,
-  &[Location], 1, window, cx)` fills it from registers and calls `open`; the voice panel's user
-  click (`0xe38c8fd`) calls it with its handler's second argument as `host`. Chat reaches `open`
-  from a deferred closure (`0xf6a79a5`, vtable entry `0x182b8768`) run inside an entity update
-  (`0x1412d5c0`), whose second argument is the host (`0x55d312e9f7c0` in that run, a heap
-  object, not the window). That host is the window's root view, `&mut Workspace`: the click
-  defers a task (`0xf785b2a`, vtable `0x182af3c8`) that calls `0xf60166a(&mut App, &window
-  handle, &state)`, which runs `update_window` (`0x1412d8f0`) with a closure (vtable
-  `0x182a99f8`, `0xf6782e8`) that downcasts the root view to
-  `discord_desktop_workspace::workspace::Workspace`, updates it (`0x1412d5c0`) and calls the
-  closure above. The window handle is `{1u32, 1u32, &'static str (len 0x15), TypeId}`. The
-  0x88-byte state, read live: guild, channel and message as `Option<u64>` (+0x00, +0x10,
-  +0x20), the source locations `{ptr, 1}` (+0x30), the user (+0x40), the click point as two
-  `f32` (+0x48), `Some` and the avatar's bounds (+0x50: tag, then x, y, w, h as `f32`; 371, 927,
-  40, 40), and a `WeakEntity<Workspace>` (+0x68: entity id `0x44_00000001`, the entity map's
-  `Weak` pointer, a 128-bit `TypeId`), the same entity the opener's `cx` carries. The click queues it
-  through `queue(&WeakEntity<Workspace>, &mut Window, &mut App, &request)` (`0xf56d75d`, read
-  live): it upgrades the borrowed weak handle (`0x1414a5d0`), downgrades it again for the state
-  (`0xf7a9390`), appends it to the 0x68-byte request (the state's first 0x68 bytes) and boxes the
-  state with the window's own handle, which a `Window` keeps at +0x37A0 (`0xf4e37a5`, then
-  `App::defer`, `0x141837e0`). So Phoenix does all the counting; a caller passes only a borrowed
-  `{entity id, the App's entity map Weak, TypeId}` of the root Workspace, which never changes for
-  the window. The window's root view (`Window+0x39B8`, which `update_window`, `0x1412d8f0`,
-  clones) is `gpui_base::root::Root` (entity `0x6_00000001`, the window handle's `TypeId`), not
-  the Workspace, and chat gets its handle from the chat pane's state (`0xfa75b47` updating the
-  pane, then `0xfa65e0b` → `0xfa2e936` → `0xf5d1415` → `0xf852302` → `queue`), which the
-  reaction bar's detour does not see. A `Context<Workspace>` carries the handle right after
-  `&mut App` (the opener's `cx`: `{app, 0x44_00000001, map Weak, TypeId}`), so the next step is
-  to capture it from a function the Workspace runs every frame (its render). The global
-  `discord_desktop_workspace::window_workspaces` (`0x10e2a29d(cx, &Location)` returns it, a `Vec`
-  of 0x138-byte entries) holds per window the window handle (+0xE8), the Workspace's entity id
-  (+0x98) and its data (+0xA8), and `0xfd74ad8(out, window id low, window id high, &App)`
-  answers a window's `Option<WeakEntity<Workspace>>` from it (owned; reached from a
-  `window_workspaces.rs` location's helper `0xf1c7c93` → collect `0xf37ab03` → its first direct
-  call, the iterator `0xb1cb4fc` → the slot it loads into `r13`, `0xb1cd223` → `jmp [slot]`
-  `0xfd74748`, which reads the id at entry +0xE8/+0xEC → `jmp [slot]`). The window id is the
-  first two `u32`s of `Window+0x37A0`. Finding `queue` itself: its tail (`6a 68 59 48 89 d7 4c 89
-  fe f3 a4 4c 89 f7 48 89 de ff 15`) matches twice in 2.0.101321, `queue` and a twin
-  (`0xda3f3d9`) of the same shape whose deferred task ends in another opener (`0xd98a1d7`
-  instead of `0xfd078c2` + `0xfda0eb0`), so it is told apart by following the boxer's vtable
-  (`+0x18`, `lea rsi, [rdi+0x88]; call [slot]`), that function's `lea r8, [vtable]` (`+0x20`),
-  its `lea r9, [vtable]` (`+0x18`, possibly a `jmp`) to the closure calling the opener. The
-  analytics source slice is a `&[&str]` (`"avatar"`, `"voice user"`), so vibecord passes its
-  own. Built (`hooks/profile_popout.rs`, resolved by `reaction-avatars`): each reactor avatar
-  after the bar is a button of the Silent Typing kit with the avatar's element pushed into it
-  (`ElementButton`, through `Button::child`'s push), whose click calls `queue` with the
-  reactor's id. Seen live (December 2026, test server): a click opened a profile popout, but
-  at the window's top-left and for a garbage id, since that build handed the button a pointer
-  to the RcBox's value instead of its start (fixed, not yet seen). Left: confirm the right
-  profile opens, take the click point from the event (the first 12 words of the `ClickEvent`
-  hold no coordinates; dump further or read the window's mouse position) and pass the message's
-  guild, channel and id, then place the avatars inside each pill. **Done when** each pill in the test channel
-  shows its own reactors' avatars and a click on one opens that person's profile.
+- [M] **Who reacted: avatars inside each pill.** After Equicord's WhoReacted, whose avatars sit
+  inside each reaction pill. `reaction-avatars` (`inject.md`) draws the message's reactors as one
+  group of clickable avatars after the bar (each opens the reactor's profile popout, seen live).
+  Each pill is a custom element whose ids are formatted in a run at `0xcf1dc17`..`0xcf1dd5f` of
+  the render (2.0.101321; `reaction-`, `-skin-`, `-confetti-`, `-pop-`, `-count-in-`, `-count-`,
+  each through the formatter `0xcde405f`), then the `animate_emojis` setting is read
+  (`0xcee4b7d`) and the pill assembled (`0xcf214f8`, `0xcf3803f`, `0xcf210b4`) and boxed through
+  `0xcec04c4` / `0xcec0458` as an `Rc<dyn Fn>` (vtables `0x180c8b48`, `0x180c8b78`) pushed with
+  `0xced0b1e` into the render's 24-byte-item `Vec` at `[rsp+0x738]`. Per-pill avatars mean
+  finding where a pill's count is drawn and putting the avatars beside it, with the plugin
+  answering reactors per emoji (it keeps them per pill already). **Done when** each pill in the
+  test channel shows its own reactors' avatars and a click on one opens that person's profile.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
   exactly than the client and serve it over the control socket, the way Platform Indicators

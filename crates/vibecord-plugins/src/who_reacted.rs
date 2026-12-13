@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use vibecord_plugin_api::{
     CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Invocation,
     MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, RequestHead,
-    RestResponse, SettingKind, SettingSpec, Snowflake, Timestamp, percent_decode,
+    RestResponse, Session, SettingKind, SettingSpec, Snowflake, Timestamp, percent_decode,
 };
 
 use crate::{background, bounded::Bounded, encoding::percent_encode, routes};
@@ -408,7 +408,7 @@ impl WhoReacted {
         }
     }
 
-    fn answer(&mut self, question: &str, now: Timestamp) -> Value {
+    fn answer(&mut self, question: &str, session: &Session, now: Timestamp) -> Value {
         let asked: Vec<Snowflake> = question
             .split_whitespace()
             .skip(1)
@@ -453,7 +453,16 @@ impl WhoReacted {
                 .map(|reactor| reactor.json())
                 .collect();
 
-            messages.push(json!([message.json(), reactors]));
+            let guild = session
+                .guild_of_channel(tracked.channel)
+                .map(|guild| guild.json());
+
+            messages.push(json!([
+                message.json(),
+                reactors,
+                tracked.channel.json(),
+                guild
+            ]));
         }
 
         background::queue(&mut self.effects, fetches);
@@ -580,7 +589,7 @@ impl Plugin for WhoReacted {
     fn on_query(&mut self, context: HookContext<'_>, question: &str) -> Option<Value> {
         let asks_reactors = question.split_whitespace().next() == Some(REACTORS_QUESTION);
 
-        (self.avatars && asks_reactors).then(|| self.answer(question, context.now))
+        (self.avatars && asks_reactors).then(|| self.answer(question, context.session, context.now))
     }
 
     fn on_background_fetched(
@@ -826,6 +835,33 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_names_the_message_s_channel_and_server() {
+        let mut session = Session::default();
+        let mut plugin = plugin();
+
+        session
+            .channel_guilds
+            .insert("50".parse().unwrap(), "70".parse().unwrap());
+
+        let mut created = Dispatch::new(
+            "MESSAGE_CREATE",
+            None,
+            json!({ "id": "9", "channel_id": "50", "content": "hi" }),
+        );
+
+        plugin.on_dispatch(context(&session), &mut created);
+        plugin.on_dispatch(
+            context(&session),
+            &mut reaction("🔥", "MESSAGE_REACTION_ADD", 7, 9),
+        );
+
+        assert_eq!(
+            plugin.on_query(context(&session), "reactors 9"),
+            Some(json!({ "messages": [["9", [["7", "user7"]], "50", "70"]] }))
+        );
+    }
+
+    #[test]
     fn reactions_seen_on_the_gateway_answer_who_reacted() {
         let session = Session::default();
         let mut plugin = plugin();
@@ -852,7 +888,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9 10"),
-            json!({ "messages": [["9", [["7", "user7"], ["8", "user8"]]]] })
+            json!({ "messages": [["9", [["7", "user7"], ["8", "user8"]], "50", null]] })
         );
         assert!(fetches(&mut plugin).is_empty());
 
@@ -867,7 +903,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9"),
-            json!({ "messages": [["9", [["7", "user7"]]]] })
+            json!({ "messages": [["9", [["7", "user7"]], "50", null]] })
         );
     }
 
@@ -891,7 +927,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9"),
-            json!({ "messages": [["9", []]] })
+            json!({ "messages": [["9", [], "50", null]] })
         );
     }
 
@@ -917,7 +953,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9"),
-            json!({ "messages": [["9", []]] })
+            json!({ "messages": [["9", [], "50", null]] })
         );
 
         let sent = fetches(&mut plugin);
@@ -951,7 +987,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9"),
-            json!({ "messages": [["9", [["7", "Alice"], ["8", "bob"]]]] })
+            json!({ "messages": [["9", [["7", "Alice"], ["8", "bob"]], "50", null]] })
         );
     }
 
@@ -976,7 +1012,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9"),
-            json!({ "messages": [["9", [["7", "alice"]]]] })
+            json!({ "messages": [["9", [["7", "alice"]], "50", null]] })
         );
         assert!(fetches(&mut plugin).is_empty());
     }
