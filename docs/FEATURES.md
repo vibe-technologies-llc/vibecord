@@ -14,12 +14,20 @@
   `anonymise_by_default` setting (default on) so the toggle can opt files in instead. **Done
   when** a file toggled off in the composer arrives in the test channel under its own name while
   the other files of the same message are anonymised, and `vibecord hooks` shows the hook on.
-- [M] **Open the GIF picker on favourites.** After Equicord's BetterGifPicker. Phoenix's
-  picker (`gif-picker-page`) opens on its trending and category view; open it on the
-  favourites category instead, found from the picker's category keys
-  (`GIF_PICKER_RESULT_TYPE_TRENDING_GIFS`, `FAVORITE_GIF_CATEGORIES_*`) and the state the picker
-  starts with. A `keep_open` setting keeps the picker open after a GIF is sent. **Done when** the
-  GIF picker opens straight on the favourites and `vibecord hooks` shows the hook on.
+- [M] **Keep the GIF picker open after sending.** Better GIF Picker's `keep_open` setting, after
+  Equicord's BetterGifPicker. The picker does not close itself: `pick(picker, index, flag,
+  window, cx)` (`0xce9f14e` in 2.0.101321, reached from the result tile's click and Enter in
+  `0xce9f9e1`) resolves the GIF, reports it, spawns the send (`GifPicker::pick::{{closure}}`) and
+  then defers one of its owner's callbacks through a window update, chosen by the picker's
+  target at `+0x270`: the `Rc<dyn Fn>` at `+0x288` with the URL `String` when `+0x270` holds a
+  string (`0xcda91f9`), the one at `+0x278` with the whole GIF when it is
+  `0x8000000000000002` (`0xcda903e`), and the hangout vibe path otherwise (`0xcda90d1`). The
+  closing is in those callbacks, set by whoever made the picker (`GifPicker::new`, `0xcea09e7`,
+  through the expression picker's view builder `0xcee424f`), so find the chat composer's
+  callback (its closure behind `+0x288` or `+0x278`) and the call in it that dismisses the
+  expression picker, and skip that call while the setting is on. **Done when** with `keep_open`
+  on a GIF sent from the picker lands in the test channel and the picker stays open on the same
+  page, and with it off the picker closes as before.
 - [L] **GPUI theming and message decorations.** The vibecord page shows a hook can run inside
   a render path and build native elements (`hooks/settings_view.rs`). Draw decorations the wire
   cannot express and read Discord's design tokens, confirming each struct layout live before

@@ -463,7 +463,9 @@ is turned on elsewhere already sees it; a refresh already running elsewhere is n
 At install a hook starts a refresh on a background thread instead, since that runs before
 Phoenix's `main`. The settings page feeds the list too: every listing it fetches and every
 plugin its switches change. Before the first answer arrives every plugin counts as off, and a
-failed refresh keeps the last list for another two seconds.
+failed refresh keeps the last list for another two seconds. A hook on a path that runs every
+frame asks `is_on_without_waiting(id)` instead, which answers from the last list at once and
+starts a background refresh when it is stale, so the render thread never waits on the socket.
 
 ## Trusting every link (`hooks/link_trust.rs`)
 
@@ -570,6 +572,40 @@ function (`lea rax, [name]; mov edx, len; ret`), the vtable slot holding it, the
 r14; mov r8, rbx; call`, and the prologue before it. While No Middle Click Paste is on the
 detour returns without calling it. Seen live in the settings search: with the plugin off a
 middle click pasted the selection, with it on nothing, and off again it pasted.
+
+## The GIF picker's favourites (`hooks/gif_favourites.rs`)
+
+Phoenix's GIF picker (`discord_desktop_expressions::chat::gif_picker::GifPicker`, a 0x490-byte
+view) keeps its page in a byte, `view` (`0x48e` in 2.0.101321: 0 the front page of tiles, 1 a
+search, 2 a category, 3 Trending, 4 Favorites), and next to it `result` (`0x48f`), the result
+type its analytics report, which `GifPicker::new` (`0xcea09e7`) starts at `0xff` and every tile
+choice sets (Trending 0, Favorites 1, a category 2); **Back** (`0xceb1e63`) puts `view` back to
+0 and leaves `result`. The front page's tiles are a `Vec` of 0x38-byte tiles read through
+`tiles(picker) -> (ptr, len)` (`0xce9d508`, empty until the front page has loaded, from cache or
+the fetch); a tile's kind byte (`0x31`) is 0 Favorites, 1 Trending and 2 a category, and the
+front-page builder (`0x15753490`) puts Favorites first and Trending second. A click on a tile
+runs `select_tile(picker, index, window, cx)` (`0xcea2213`): it clones the tile and, for
+Favorites, sets `view` 4, clears the favourite category, resets the scroll, sets `result` 1,
+loads the favourites and notifies. The picker renders with `render(out, picker, window, cx)`
+(`0xcea3ef7`), whose `cx` has the same shape as the one `select_tile` takes (`&mut App` first).
+
+`gif-picker-favourites` hooks the render and, while Better GIF Picker is on, calls
+`select_tile` on the Favorites tile before Phoenix draws a picker nobody has moved yet
+(`view` 0 and `result` `0xff`) once its tiles have loaded, so it opens straight on the
+favourites; **Back** then shows the tiles as usual, since `result` no longer reads `0xff`. Every
+part is found from the code: the tile kind offset from the title function (the `lea` of
+`GIF_PICKER_RESULT_TYPE_TRENDING_GIFS` after `movzx eax, byte [rsi+K]; test eax, eax; je; cmp
+eax, 1; jne`, whose `je` arm holds the `lea` of `CATEGORY_FAVORITE`, `0xcefe568`);
+`select_tile` from its prologue (`41 57 … 49 89 fe e8 ? ? ? ? 49 6b cc`, unique), which gives
+the tiles getter (the direct call, checked by `mov rax, [rdi+D]; cmp eax, 1`) and the tile size
+(the `imul` immediate), then its kind switch (`movzx eax, byte [rsp+X]; test eax, eax; je`)
+whose `je` arm starts with `mov byte [r14+view], 4` and holds `mov byte [r14+result], 1`; the
+render as the last prologue (`push rbp … sub rsp, 0x1000; mov qword [rsp], 0; sub rsp, imm32;
+mov r14, rcx; mov r15, rsi`) before the one `lea` of `gif-front-list`, taken only when its first
+0x100 bytes test `cmp byte [r15+view], 0`. The plugin switch is read with
+`plugin_switches::is_on_without_waiting`, since the render runs every frame. When the render's
+`[picker+0x480]` is set it draws the refreshed picker (`0xceb2b8b`, `gif-refresh-front` strips)
+instead; the hook runs before that choice either way.
 
 ## The voice panel's status (`hooks/call_timer.rs`)
 

@@ -86,6 +86,17 @@ pub fn is_on(plugin: &str) -> bool {
     ask(|on| on.iter().any(|running| running.id == plugin))
 }
 
+pub fn is_on_without_waiting(plugin: &str) -> bool {
+    if is_stale() {
+        refresh_in_background();
+    }
+
+    KNOWN
+        .lock()
+        .as_ref()
+        .is_some_and(|known| known.on.iter().any(|running| running.id == plugin))
+}
+
 pub fn is_switched_on(plugin: &str, setting: &str) -> bool {
     ask(|on| {
         on.iter().any(|running| {

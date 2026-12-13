@@ -6,6 +6,19 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client layer
 
+- [S] **Better GIF Picker opening on the favourites.** The `gif-picker-favourites` locator
+  resolves on the 2.0.101321 binary laid out from the file (render `0xcea3ef7`, `select_tile`
+  `0xcea2213`, tiles `0xce9d508`, tile size 0x38, kind 0x31, `view` 0x48e, `result` 0x48f) and is
+  unit-tested, but it has never run in Phoenix: calling `select_tile` from inside the picker's
+  render, and `result` starting at `0xff`, are read from the code only. With Better GIF Picker
+  on, open the GIF picker from the composer in the test channel, close it and open it again,
+  once with the front page cached and once right after a relaunch (tiles still loading), then
+  press **Back**, open Trending and go back. **Done when** `vibecord hooks` shows
+  `gif-picker-favourites` installed, the picker opens on Favorites (after the tiles load on the
+  first open) without a crash or a stuck frame, **Back** shows the tiles and stays there, and
+  with the plugin off the picker opens on the tiles as before. If the picker draws the refreshed
+  design (`gif-refresh-front` strips), note whether it still opens on Favorites.
+
 - [S] **Hide Open DM Bubble in the real client.** Under the gdb harness on 2.0.101321 both
   hooks install (`open-place` at the place apply, `rail-dm-bubble` at the rail's DM filter, as
   `inject.md` describes) and the locators are unit-tested, but no window has been opened with it,
