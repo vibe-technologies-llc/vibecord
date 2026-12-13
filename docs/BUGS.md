@@ -18,9 +18,11 @@ Something built that was seen misbehaving in the real Phoenix client.
   change, so icons for an author whose platforms or owner arrive after the draw show only at the
   next hover, and for someone outside the loaded member list only after their profile is opened
   (which loads their presence and member data). Seen live in the test server (December 2026).
-  Phoenix's member list redraws on presence because it reads the presence store during its
-  render; GPUI marks a view dirty when an entity it read is notified, so reading that store's
-  entity from the header detour (found through the member list's render) would make chat redraw
-  with it. Another way is a main-thread `Window::refresh` once an answer brings news for an
-  author drawn without icons. **Done when** an author's icons appear in chat within a second of
+  Presence is not a GPUI entity a detour could read: it is a domain of libdiscord's state store
+  (`crates/state-core/src/domains/presence.rs`), which views follow through memoised selectors
+  as the Home count does (`home_badge.rs`), and the header detours get no `cx` to call one with.
+  So the way left is a main-thread `Window::refresh` once an answer brings news for an author
+  drawn without icons, which needs the chat's window: the header and its container get none, so
+  it has to be kept from a render that does (as `page-links` keeps the settings page's) or found
+  from `&App`, which `reaction-avatars` gets beside chat. **Done when** an author's icons appear in chat within a second of
   their status changing, without a hover.
