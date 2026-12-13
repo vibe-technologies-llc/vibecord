@@ -2,29 +2,6 @@
 
 ## In-client integration
 
-- [M] **Keep the GIF picker open after sending.** Better GIF Picker's `keep_open` setting, after
-  Equicord's BetterGifPicker. Traced live in 2.0.101321 (December 2026, test server): in chat the
-  picker's target at `+0x270` is `0x8000000000000000`, so `pick` (`0xce9f14e`) takes none of the
-  three callback branches but builds a payload from `picker+0x308` and defers it with `0xcda9166`
-  (closure `0xce91292` → window update `0xce37d9a` → `0xcd894e8` → `ChatPaneView` update
-  `0xce49d72` → `0xf84494f`), which calls a global handler (`0xf5903f4` returns it; its function
-  at `+0xa8` is `0xfa35d5a`) that forwards to the composer's `0xf924823(composer, …, window on the
-  stack)`. That function takes the expression picker's state out of the composer
-  (`composer+0x888`, 0x5E8 bytes, replaced with 2 = `None`): taking it is the close, and the
-  state carries the callback (`call [r10+0x38]`) that sends the GIF, so skipping it sends nothing
-  (seen: with the deferral skipped the picker stayed open and no GIF went out) and the state
-  cannot be put back, since its copy is consumed and dropped. The way left is to open the picker
-  again after the send: find the function the GIF button's click runs (the button is built in
-  `0xcf09d01`, `GIF_BUTTON_LABEL`, `gif-prefetch`, "Open GIF picker"; its click is an `Rc<dyn Fn>`
-  set by `0xcd6feb6` at `button+0x6B0` with vtable `0x180b4328`, capturing a 0x20-byte weak
-  handle the builder gets from `0xf7d7a03(r14)`, and calling `0xcde0165` →
-  `0xcde1a63(handle, event, window, cx)`, so the reopen needs that handle, reachable from
-  whatever `r14` is in the builder), hook `0xf924823` (found
-  from its slot's callers, `0xfa35d5a` among them) and, while the setting is on, call it after
-  the original with the composer and window. A reopened picker starts on Favorites (or the tiles
-  with the plugin's main switch off), so a search or category is not kept. **Done when** with
-  `keep_open` on a GIF sent from the picker lands in the test channel and the picker is open
-  again at once, and with it off the picker closes as before.
 - [L] **GPUI theming and message decorations.** The vibecord page shows a hook can run inside
   a render path and build native elements (`hooks/settings_view.rs`). Draw decorations the wire
   cannot express and read Discord's design tokens, confirming each struct layout live before

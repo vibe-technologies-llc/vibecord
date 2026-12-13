@@ -11,6 +11,10 @@ UI checks happen in the user's test server only (never in their DMs).
   `anonymise_by_default` off, attach two files in the test channel, switch one on, send. **Done
   when** the switched file arrives under a random name and the other under its own.
 
+- [S] **Better GIF Picker's `keep_open` turned off.** With it on, a GIF sent from the picker
+  in the test server landed and the picker was open again on Favorites (December 2026). The off
+  path calls Phoenix's send alone and was not seen. Turn `keep_open` off and send a GIF from the
+  picker. **Done when** the GIF lands and the picker closes as before.
 - [S] **Hide Open DM Bubble in the real client.** Under the gdb harness on 2.0.101321 both
   hooks install (`open-place` at the place apply, `rail-dm-bubble` at the rail's DM filter, as
   `inject.md` describes) and the locators are unit-tested, but no window has been opened with it,

@@ -3,6 +3,7 @@ mod download_trust;
 mod file_name_toggle;
 mod flex_style;
 mod gif_favourites;
+mod gif_keep_open;
 mod link_trust;
 mod loading_quotes;
 mod message_menu;
@@ -49,6 +50,8 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(loading_quotes::LoadingQuotes),
         Box::new(primary_paste::PrimaryPaste),
         Box::new(gif_favourites::GifFavourites),
+        Box::new(gif_keep_open::GifPickerAnchor),
+        Box::new(gif_keep_open::GifPickerKeepOpen),
         Box::new(call_timer::CallTimer),
         Box::new(call_timer::Redraw),
         Box::new(read_all_button::ReadAllButton),

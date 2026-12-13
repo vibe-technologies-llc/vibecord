@@ -467,7 +467,7 @@ At install a hook starts a refresh on a background thread instead, since that ru
 Phoenix's `main`. The settings page feeds the list too: every listing it fetches and every
 plugin its switches change. Before the first answer arrives every plugin counts as off, and a
 failed refresh keeps the last list for another two seconds. A hook on a path that runs every
-frame asks `is_on_without_waiting(id)` instead, which answers from the last list at once and
+frame asks `is_on_without_waiting(id)` (or `is_switched_on_without_waiting(id, key)`) instead, which answers from the last list at once and
 starts a background refresh when it is stale, so the render thread never waits on the socket.
 
 ## Trusting every link (`hooks/link_trust.rs`)
@@ -612,6 +612,37 @@ Favorites; **Back** showed the tiles and stayed, Trending and **Back** worked, a
 off it opened on the tiles. That build drew the classic picker, not the refreshed one. When the render's
 `[picker+0x480]` is set it draws the refreshed picker (`0xceb2b8b`, `gif-refresh-front` strips)
 instead; the hook runs before that choice either way.
+
+## Keeping the GIF picker open (`hooks/gif_keep_open.rs`)
+
+A GIF picked in chat cannot be sent with the picker left open: the picker's pick (`0xce9f14e` in
+2.0.101321; its target at `+0x270` is `0x8000000000000000` in chat) defers the send, which
+reaches the chat pane's `send(pane, …, flag, window, &Context)` (`0xf84494f`, seven arguments,
+the `Context` on the stack; its only caller is the deferred `ChatPaneView` update `0xce49d72`,
+whose window is the pointer the window update `0xce37d9a` stored in the closure). That calls
+the pane's handler table (`0xf5903f4` returns a copy of the static table `0x182cdd68`; entry
+`+0xa8` is the send, `0xfa35d5a` → `0xf924823`), which takes the expression picker's state out
+of the pane (`pane+0x888`, 2 = `None`): taking it is the close, and the state carries the
+callback that sends the GIF, so the picker can only be opened again afterwards. Skipping the
+deferral left the picker open and sent nothing (seen).
+
+The GIF button's click (`Rc<dyn Fn>` vtable `0x180b4328` → `0xcde0165` → `0xce60c15`) updates
+the `ChatPaneView` through a weak handle with a closure (`0xce5faa5`) that computes the click's
+point and tail-calls `open(pane, tab, window, window, &Context, x, y)` (`0xf844bf1`, the point
+in `xmm0`/`xmm1`, tab 3 the GIFs; the emoji and sticker buttons have closures of the same shape
+with other tabs). `open` passes everything to handler entry `+0` (`0xf926784` →
+`0xf925598`), which opens the picker on that tab.
+
+`gif-picker-anchor` hooks `open`, found by its prologue (unique), and keeps the point of the last
+open on the GIF tab. `gif-picker-keep-open` hooks `send`, found by its prologue (unique), and
+after the original returns, while Better GIF Picker's `keep_open` is on and a point was kept,
+calls `open` with the GIF tab, the window it got and its `Context`. Both are taken only when the
+GIF button's closure (`… 6a 03 5e … ff 25`, unique) jumps through a slot holding `open`, and
+`open` and `send` call the handler lookup through the same GOT slot. The keep-open hook refuses
+to install unless the anchor did. A reopened picker starts fresh, on Favorites with the plugin on
+(`gif-picker-favourites`), so a search or category is not kept. Seen live (December 2026, test
+server): a favourite GIF sent from the picker landed and the picker was open again on Favorites;
+Escape went back to the tiles and closed it as usual.
 
 ## The voice panel's status (`hooks/call_timer.rs`)
 
