@@ -68,10 +68,24 @@
   to capture it from a function the Workspace runs every frame (its render). The global
   `discord_desktop_workspace::window_workspaces` (`0x10e2a29d(cx, &Location)` returns it, a `Vec`
   of 0x138-byte entries) holds per window the window handle (+0xE8), the Workspace's entity id
-  (+0x98) and its data (+0xA8), but not the map `Weak` and `TypeId` beside them. Then make each
-  reactor avatar a button (the Silent Typing button's kit: `Button::new`, `Button::child` with
-  the avatar element, a click slot) whose click calls `queue` with the user, the message's
-  guild, channel and id, and the click point. **Done when** each pill in the test channel
+  (+0x98) and its data (+0xA8), and `0xfd74ad8(out, window id low, window id high, &App)`
+  answers a window's `Option<WeakEntity<Workspace>>` from it (owned; reached from a
+  `window_workspaces.rs` location's helper `0xf1c7c93` → collect `0xf37ab03` → its first direct
+  call, the iterator `0xb1cb4fc` → the slot it loads into `r13`, `0xb1cd223` → `jmp [slot]`
+  `0xfd74748`, which reads the id at entry +0xE8/+0xEC → `jmp [slot]`). The window id is the
+  first two `u32`s of `Window+0x37A0`. Finding `queue` itself: its tail (`6a 68 59 48 89 d7 4c 89
+  fe f3 a4 4c 89 f7 48 89 de ff 15`) matches twice in 2.0.101321, `queue` and a twin
+  (`0xda3f3d9`) of the same shape whose deferred task ends in another opener (`0xd98a1d7`
+  instead of `0xfd078c2` + `0xfda0eb0`), so it is told apart by following the boxer's vtable
+  (`+0x18`, `lea rsi, [rdi+0x88]; call [slot]`), that function's `lea r8, [vtable]` (`+0x20`),
+  its `lea r9, [vtable]` (`+0x18`, possibly a `jmp`) to the closure calling the opener. The
+  analytics source slice is a `&[&str]` (`"avatar"`, `"voice user"`), so vibecord passes its
+  own. The click side is mapped too: `Button::child::<Svg>` (`0x11c57b1b`) converts the Svg and
+  pushes the 32-byte `AnyElement` with `0x1289a7b0(&mut button, &element)` (its second slot
+  call), so an avatar's element can be pushed into a Silent-Typing-kit button directly, and a
+  click handler's data pointer is the leaked RcBox's value (the user id). Then make each
+  reactor avatar a button whose click calls `queue` with the user, the message's guild, channel
+  and id, and the click point. **Done when** each pill in the test channel
   shows its own reactors' avatars and a click on one opens that person's profile.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
