@@ -1014,7 +1014,10 @@ it, so vibecord's handler data is a leaked `FileKey` with a static vtable of siz
   into the bar and then the remove button, so it sits just before it. A click sends `control`
   `file` with the opposite state (150 ms timeout) and calls `Window::refresh`. The state comes
   from `query` `marks`, refreshed on a background thread at most once a second, or the plugin's
-  `anonymise_by_default` setting before the first answer.
+  `anonymise_by_default` setting before the first answer. Seen live (December 2026, test
+  server): both hooks installed, each tile showed the lock-text button just left of its bin, a
+  click turned it into the plain text icon, and the message arrived with that file under its own
+  name and the other anonymised, once the plugin decided at the send (Phoenix uploads on attach).
 
 ## What a real hook attaches to
 
