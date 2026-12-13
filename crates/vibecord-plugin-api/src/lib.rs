@@ -19,7 +19,7 @@ pub use gateway::{Dispatch, GatewayCommand, Opcode};
 pub use plugin::{
     ControlRefusal, DispatchFlow, HookContext, Plugin, PluginMeta, RequestFlow, SendFlow,
 };
-pub use rest::{RequestHead, RestRequest, RestResponse, SyntheticResponse};
+pub use rest::{RequestHead, RestRequest, RestResponse, SyntheticResponse, percent_decode};
 pub use session::{PremiumType, Session};
 pub use settings::{PluginSettings, SettingKind, SettingSpec, SettingValue, SettingsError};
 pub use snowflake::Snowflake;

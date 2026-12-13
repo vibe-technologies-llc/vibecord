@@ -83,7 +83,7 @@ fn escaped_byte(bytes: &[u8], percent: usize) -> Option<u8> {
     Some(high << 4 | low)
 }
 
-fn percent_decode(text: &str) -> String {
+pub fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;

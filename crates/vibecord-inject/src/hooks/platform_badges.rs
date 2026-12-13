@@ -94,6 +94,7 @@ pub struct ChildSite {
     pub call: usize,
     pub original: usize,
     pub key_slot: usize,
+    pub avatar_slot: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,7 +193,10 @@ fn rsp_rise(instruction: &Instruction) -> i64 {
     }
 }
 
-pub fn avatar_key(leading: &[Instruction], is_shared: impl Fn(usize) -> bool) -> Option<usize> {
+pub fn avatar_call(
+    leading: &[Instruction],
+    is_shared: impl Fn(usize) -> bool,
+) -> Option<(usize, usize)> {
     let mut loads = leading.iter().enumerate().filter_map(|(at, instruction)| {
         let slot = slot_call(instruction).filter(|slot| is_shared(*slot))?;
         let setup = &leading[at.saturating_sub(ARGUMENT_SETUP)..at];
@@ -208,15 +212,16 @@ pub fn avatar_key(leading: &[Instruction], is_shared: impl Fn(usize) -> bool) ->
         Some((slot, at.saturating_sub(ARGUMENT_SETUP) + load))
     });
 
-    let (_, load) = loads.next()?;
+    let (slot, load) = loads.next()?;
 
     if loads.next().is_some() {
         return None;
     }
 
     let rise: i64 = leading[load..].iter().map(rsp_rise).sum();
+    let key = usize::try_from(leading[load].memory_displacement64() as i64 - rise).ok()?;
 
-    usize::try_from(leading[load].memory_displacement64() as i64 - rise).ok()
+    Some((slot, key))
 }
 
 fn slots_near(image: &MainImage, text: &[u8]) -> HashSet<usize> {
@@ -269,21 +274,22 @@ fn child_site(
                 .position(|instruction| instruction.ip() as usize == call)?;
             let original = target_of(slot_call(&after[at])?)?;
 
-            let key_slot = match anchor.key {
-                KeyAt::Before => key_slot,
+            let (key_slot, avatar_slot) = match anchor.key {
+                KeyAt::Before => (key_slot, None),
                 KeyAt::Avatar { shared_with } => {
                     let shared = slots_near(image, shared_with);
                     let mut leading = synced_before(image, lea, AVATAR_BEFORE)?;
 
                     leading.extend_from_slice(&after[..at]);
 
-                    let key_slot = avatar_key(&leading, |slot| shared.contains(&slot))?;
+                    let (avatar_slot, key_slot) =
+                        avatar_call(&leading, |slot| shared.contains(&slot))?;
 
                     let still = crown_call(after, key_slot, |slot| {
                         target_of(slot).is_some_and(is_child)
                     });
 
-                    (still == Some(call)).then_some(key_slot)?
+                    (still == Some(call)).then_some((key_slot, Some(avatar_slot)))?
                 }
             };
 
@@ -291,6 +297,7 @@ fn child_site(
                 call,
                 original,
                 key_slot,
+                avatar_slot,
             })
         });
 
@@ -532,6 +539,20 @@ fn resolve(image: &MainImage) -> Option<Kit> {
 
 fn resolved(image: &MainImage) -> Option<Kit> {
     *KIT.get_or_init(|| resolve(image))
+}
+
+pub fn avatar_builder(image: &MainImage) -> Option<usize> {
+    let slot = resolved(image)?
+        .sites
+        .iter()
+        .flatten()
+        .find_map(|site| site.avatar_slot)?;
+
+    read_usize(image, slot).filter(|target| image.is_code(*target))
+}
+
+pub fn centre_setter(image: &MainImage) -> Option<usize> {
+    resolved(image)?.centre
 }
 
 fn kit() -> Option<&'static Kit> {
@@ -967,7 +988,10 @@ mod tests {
 
         let leading = decode(&code, AT);
 
-        assert_eq!(avatar_key(&leading, |slot| slot == AVATAR_SLOT), Some(0x80));
-        assert_eq!(avatar_key(&leading, |_| false), None);
+        assert_eq!(
+            avatar_call(&leading, |slot| slot == AVATAR_SLOT),
+            Some((AVATAR_SLOT, 0x80))
+        );
+        assert_eq!(avatar_call(&leading, |_| false), None);
     }
 }

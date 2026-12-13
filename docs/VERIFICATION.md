@@ -11,6 +11,13 @@ UI checks happen in the user's test server only (never in their DMs).
   `anonymise_by_default` off, attach two files in the test channel, switch one on, send. **Done
   when** the switched file arrives under a random name and the other under its own.
 
+- [S] **Reaction avatars from other people.** `reaction-avatars` drew the user's own avatar
+  after a reaction made before the launch (`inject.md`); several reactors and a live reaction
+  were not seen, since the test server has no second account at hand. With Who Reacted on,
+  have the alt account (or a friend) react in the test channel to a message the user reacted to.
+  **Done when** the new reactor's avatar joins the user's within a redraw, two different
+  reactions show both people once each, and removing the reaction takes the avatar away.
+
 - [S] **Fix Discord in the real client.** Under the gdb harness on 2.0.101321 `open-place`,
   `rail-dm-bubble` and `home-badge` install (`inject.md`) and the locators are unit-tested, but
   no window has been opened with them, and that a DM place is tag 4 with the channel at +8 is

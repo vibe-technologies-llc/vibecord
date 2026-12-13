@@ -18,6 +18,7 @@ mod platform_icons;
 mod platforms;
 mod plugin_switches;
 mod primary_paste;
+mod reaction_avatars;
 mod read_all_button;
 mod settings_icon;
 mod settings_page;
@@ -71,5 +72,6 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(platform_badges::ListPlatforms::<1>),
         Box::new(platform_badges::ProfilePlatforms),
         Box::new(platform_badges::ActiveNowPlatforms),
+        Box::new(reaction_avatars::ReactionAvatars),
     ]
 }

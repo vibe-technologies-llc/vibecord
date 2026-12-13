@@ -18,34 +18,19 @@
   test it, so a ClientTheme plugin would rewrite the parsed theme locally. **Done when** a
   deleted message shows as faint text in Discord's danger colour, keeping its markdown, tinted by
   an in-client hook, with no code block.
-- [L] **Who reacted: reactor avatars on the reactions.** After Equicord's WhoReacted; the user
-  asked for it (December 2026) after finding the **Apps ▸ Who Reacted** list was not it. Draw
-  the avatars of the first few reactors inside each reaction pill, clickable to their profile.
-  The reaction bar is a GPUI render in `discord-desktop-expressions/src/chat/accessories/
-  reactions.rs` (2.0.101321: `0xcf1c811`, 18 KB, reached only through the vtable word
-  `0x180c3418` from `0xce9aab6`; the one function holding the `lea`s of `reaction-add-tree` and
-  the `reaction-{}-{}` element ids). Each pill is a custom element whose ids are formatted in a
-  run at `0xcf1dc17`..`0xcf1dd5f` (`reaction-`, `-skin-`, `-confetti-`, `-pop-`, `-count-in-`,
-  `-count-`, each through the formatter `0xcde405f`), then the `animate_emojis` setting is read
-  (`0xcee4b7d`) and the pill assembled (`0xcf214f8`, `0xcf3803f`, `0xcf210b4`); where the pills
-  are pushed into the bar is the next thing to find. The children are by-value elements and
-  the GPUI-places kit (`platform_badges.rs`) is the model,
-  plus an image element for the avatars. Phoenix's avatar builder (`0x11cd1e09`, called
-  through the GOT slot `0x18913578`) writes a 0x180-byte element and takes six register
-  arguments (out, then `rsi` the user id in the DM and Friends rows, `edx` 0 there) and six on
-  the stack: three bytes, two words and last `&App`, which it hands to the service getter
-  `0x11cd81eb`; with a service it calls the service's `+0x2D0` with everything, otherwise it
-  builds a fallback from `r8`/`r9` (`0xaad461a`, `0x11bcc856`). The meaning of `rcx`, `r8`,
-  `r9` and the stack words is to be read live under gdb from a DM row's call. GPUI's own
-  `Img` has no code reference to its name outside its `Element` methods (`0x13e5795a`,
-  `0x13dbb380`), so the avatar builder is the way in; a reactor Phoenix holds no user for
-  may draw its fallback. Reactors come from
-  `MESSAGE_REACTION_ADD`/`REMOVE` while vibecord runs, and for older reactions from
-  `GET channels/<c>/messages/<m>/reactions/<emoji>`, which Phoenix itself sends on hover, so
-  the plugin can also learn them from those responses; anything fetched by the plugin is once
-  per message on first draw and capped so it never floods Discord. **Done when** reactions in
-  the test channel show their reactors' avatars, including reactions added before the launch,
-  and a new reaction adds its avatar at once.
+- [M] **Who reacted: avatars inside each pill, clickable.** After Equicord's WhoReacted, whose
+  avatars sit inside each reaction pill and open the reactor's profile. `reaction-avatars`
+  (`inject.md`) draws the message's reactors as one group after the bar, not clickable. Each pill
+  is a custom element whose ids are formatted in a run at `0xcf1dc17`..`0xcf1dd5f` of the render
+  (2.0.101321; `reaction-`, `-skin-`, `-confetti-`, `-pop-`, `-count-in-`, `-count-`, each
+  through the formatter `0xcde405f`), then the `animate_emojis` setting is read (`0xcee4b7d`) and
+  the pill assembled (`0xcf214f8`, `0xcf3803f`, `0xcf210b4`) and boxed through `0xcec04c4` /
+  `0xcec0458` as an `Rc<dyn Fn>` (vtables `0x180c8b48`, `0x180c8b78`) pushed with `0xced0b1e`
+  into the render's 24-byte-item `Vec` at `[rsp+0x738]`. Per-pill avatars mean finding where a
+  pill's count is drawn and putting the avatars beside it, and the query would answer reactors
+  per emoji (the plugin already keeps them per pill). A click needs the profile popout's opener,
+  which the user popout hooks have not mapped yet. **Done when** each pill in the test channel
+  shows its own reactors' avatars and a click on one opens that person's profile.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
   exactly than the client and serve it over the control socket, the way Platform Indicators

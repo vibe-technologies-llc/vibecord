@@ -977,6 +977,51 @@ Typing button's kits (resolved by hooks before these), plus:
   popout working, and the `active_now` switch removing them. The friends sidebar's `fsb-name`
   builder (`0xca75647`), an earlier target, never runs while the Active Now column draws.
 
+## Reactor avatars (`hooks/reaction_avatars.rs`)
+
+The reaction bar under a message is built by the chat accessories
+(`discord-desktop-chat/src/ui/accessories.rs`, `0xf740d3f` in 2.0.101321). It fills a context on
+its stack (`lea rdi, [rsp+0x68]`), calls a short thunk through a GOT slot (`0xf8f6451`:
+`push rax; mov rax, [rdi+D]; movzx r8d, byte [rax+D]; mov [rsp], rcx; push 4; pop rcx; push 1;
+pop r9; call [slot]; pop rcx; ret`, with `rcx` the `&App` it got in `r15`), which looks the
+renderer up and returns the bar as a `Box<dyn …>` in `rax:rdx`, null when the message has no
+reactions. The renderer is `discord-desktop-expressions/src/chat/accessories/reactions.rs`
+(`0xcf1c811`); its box's vtable (`0x180b36a0`) is the one it `lea`s into `rdx` just before
+`mov rax, rbx; add rsp, …`. The accessory applies three setters to the box and turns it into an
+element with `0x11d69e2b` (`jmp [rdx+0x18]`, the vtable's `into_element(out, box)`), writing the
+`AnyElement` its caller returns.
+
+`reaction-avatars` redirects that conversion call. The thunk is found by its bytes (unique in
+2.0.101321) and its one call site through its GOT slot; the conversion is the last slot call
+before the `je` of the null check after it, taken only with `mov rsi, rax` among the three
+instructions before it, the stack balanced and the `&App` register (the `mov rcx, R` before the
+thunk call, callee-saved) untouched in between. The message id is read from the context the
+render gets: the render formats each pill's id with `reaction-{}-{}` (the one `lea` of
+`reaction-{}-{}reaction-skin-`) from a stack copy of `[ctx+0xC8]`, so the field is the
+`mov r, [base+D]` before the one store into the stack slot that the formatter's `rcx` argument is
+copied from. A naked stub per possible register (`mov rcx, R; lea r8, [rsp+8]; jmp detour`)
+hands the detour `&App` and the accessory's frame. The detour checks the vtable is the bar's
+and the id is a plausible snowflake, asks Who Reacted for the message's reactors, and with any
+builds each avatar with Phoenix's avatar builder (`0x11cd1e09`, the slot the DM and Friends rows
+share, `platform_badges::avatar_builder`): `(out 0x180, user, Option guild tag 0, guild, name,
+name len, size, flag, flag, 1, 1, &App)`, size 0 the smallest of its table of
+`[16, 20, 24, 32, 40, 44, 48, 56, 72, 80, 96, 120, 152, 30, 60, 100]` pixels (read through
+`[0x1954c38 + size * 4]`). The avatar becomes an `AnyElement` with `into_any(out, &avatar)`
+(`0x134c31e0`, the function whose prologue `push rbx; sub rsp, imm32; mov rbx, rdi` lies within
+0x80 bytes before a `lea` of `mana_gpui::components::avatar::Avatar`; it copies 0x180 bytes and
+consumes the avatar). The bar is converted into a scratch, then a flex row (`items_center`) of
+the bar and one cell per avatar (0.25 rem on the left) is written to `out`. Names are interned
+and leaked, since the builder may keep them.
+
+Reactors come over the control socket (`query` `reactors <ids…>`, answered
+`{messages: [[id, [[user, name]…]]…]}`, `null` while the plugin or its `avatars` setting is
+off). As for the platform icons, a draw asks over a kept-open connection (50 ms timeout) when the
+last question is 100 ms old, batching the ids drawn since; an answer arriving after the draw
+shows at the next redraw. Seen live (December 2026, test server): the test message's 🔥 and 🐸,
+both the user's from an earlier session, drew one 16 px avatar after the add-reaction button on
+the first redraw after the plugin's fetch, and hovering a pill still opened Phoenix's
+"reacted by" card.
+
 ## vibecord's own icons (`hooks/svg_assets.rs`)
 
 GPUI rasterises an SVG in a closure its sprite atlas calls, `render(out, &[owner, &params,

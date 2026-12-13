@@ -178,7 +178,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(HideAttachments::default()),
         Box::new(FriendsSince),
         Box::new(ReviewDb::default()),
-        Box::new(WhoReacted),
+        Box::new(WhoReacted::default()),
         Box::new(MoreKaomoji),
         Box::new(OverrideForumDefaults::default()),
         Box::new(ExpressionCloner::new(surface)),
