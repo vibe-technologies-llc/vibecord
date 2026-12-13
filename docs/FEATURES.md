@@ -18,18 +18,29 @@
   test it, so a ClientTheme plugin would rewrite the parsed theme locally. **Done when** a
   deleted message shows as faint text in Discord's danger colour, keeping its markdown, tinted by
   an in-client hook, with no code block.
-- [M] **Who reacted: avatars inside each pill.** After Equicord's WhoReacted, whose avatars sit
+- [L] **Who reacted: avatars inside each pill.** After Equicord's WhoReacted, whose avatars sit
   inside each reaction pill. `reaction-avatars` (`inject.md`) draws the message's reactors as one
   group of clickable avatars after the bar (each opens the reactor's profile popout, seen live).
-  Each pill is a custom element whose ids are formatted in a run at `0xcf1dc17`..`0xcf1dd5f` of
-  the render (2.0.101321; `reaction-`, `-skin-`, `-confetti-`, `-pop-`, `-count-in-`, `-count-`,
-  each through the formatter `0xcde405f`), then the `animate_emojis` setting is read
-  (`0xcee4b7d`) and the pill assembled (`0xcf214f8`, `0xcf3803f`, `0xcf210b4`) and boxed through
-  `0xcec04c4` / `0xcec0458` as an `Rc<dyn Fn>` (vtables `0x180c8b48`, `0x180c8b78`) pushed with
-  `0xced0b1e` into the render's 24-byte-item `Vec` at `[rsp+0x738]`. Per-pill avatars mean
-  finding where a pill's count is drawn and putting the avatars beside it, with the plugin
-  answering reactors per emoji (it keeps them per pill already). **Done when** each pill in the
-  test channel shows its own reactors' avatars and a click on one opens that person's profile.
+  The reaction render (`0xcf1c811` in 2.0.101321) formats each pill's ids (`reaction-`, `-skin-`,
+  `-confetti-`, `-pop-`, `-count-in-`, `-count-`, through `0xcde405f`, at
+  `0xcf1dc17`..`0xcf1dd5f`), assembles the pill (`0xcf214f8`, `0xcf3803f`, `0xcf210b4`), boxes
+  it as an `Rc<dyn …>` (`0xcec04c4` or `0xcec0458`, vtables `0x180c8b48` with 0x30 bytes of
+  data and `0x180c8b78` with 0x38) and pushes `{index, Rc, vtable}` with `push(&vec, &item)`
+  (`0xced0b1e`, two direct call sites, `0xcf1f768` and `0xcf1f7fd`) into the 24-byte-item `Vec`
+  at `[rsp+0x738]`. Read live under gdb (December 2026, test server, the 🔥 and 🐸 pills): the
+  index counts the pills from 0, and the `Rc`'s value starts with a handle to a per-pill entity
+  (`{entity id 0x573 / 0x574 tagged 1, the entity map's Weak, a TypeId}`, the same ids on every
+  redraw, a fresh `Rc` each time), so the emoji lives in the entity's state and the item holds no
+  id string. The item's call is `(out, data)` returning the pill's 32-byte `AnyElement`
+  (`0xce856a7` jumps to the builder `0xcebe71c`; the 0x38 variant `0xce8552d` builds the same and
+  wraps it in a div with its `Rc` at `+0x30`). Two ways in: redirect the pushes and push a
+  wrapper whose call builds Phoenix's pill and adds the avatars beside it, matching pills to
+  reactions by index (burst reactions may make their own pills, so the plugin would answer in
+  Phoenix's pill order), which needs the wrapper's data to be reused per pill rather than leaked
+  on every redraw and the original `Rc` released without Phoenix's allocator; or hook the pill
+  entity's own render (found through the entity's `TypeId`) and read its emoji from its state,
+  which puts the avatars inside the pill beside its count. **Done when** each pill in the test
+  channel shows its own reactors' avatars and a click on one opens that person's profile.
 - [L: blocked GPUI theming and message decorations] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
   exactly than the client and serve it over the control socket, the way Platform Indicators
