@@ -1,4 +1,5 @@
 mod call_timer;
+mod code_block;
 mod download_trust;
 mod file_name_toggle;
 mod flex_style;
@@ -59,6 +60,8 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(system_badge::SystemBadge),
         Box::new(loading_quotes::LoadingQuotes),
         Box::new(primary_paste::PrimaryPaste),
+        Box::new(code_block::CodeBlockToggle),
+        Box::new(code_block::CodeBlockState),
         Box::new(gif_favourites::GifFavourites),
         Box::new(gif_keep_open::GifPickerAnchor),
         Box::new(gif_keep_open::GifPickerKeepOpen),

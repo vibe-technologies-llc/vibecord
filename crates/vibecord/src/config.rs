@@ -375,7 +375,8 @@ mod tests {
                 "view-raw",
                 "unit-converter",
                 "media-links",
-                "fix-discord"
+                "fix-discord",
+                "code-block-button"
             ]
         );
     }
@@ -566,7 +567,8 @@ mod tests {
                 "view-raw",
                 "unit-converter",
                 "media-links",
-                "fix-discord"
+                "fix-discord",
+                "code-block-button"
             ]
         );
         assert_eq!(enabled[3].settings.integer("emoji_size"), 96);

@@ -1256,6 +1256,32 @@ it, so vibecord's handler data is a leaked `FileKey` with a static vtable of siz
 With `anonymise_by_default` off, both tiles showed the plain text icon, a click turned one into
 the lock, and that file arrived under a random name (`mBDe3YA.txt`) and the other under its own.
 
+## The text toolbar's code button (`hooks/code_block.rs`)
+
+Selecting text in a `rich_text` field shows a toolbar (Bold, Italic, Underline, Strikethrough,
+Quote, Code, Spoiler; `format_toolbar.rs`). Its inline buttons are kinds 0–5 of the markup
+crate's style enum (Bold, Italic, Underline, Strikethrough, Code, Spoiler; Quote is `0xFF` and
+goes elsewhere), and two functions read each kind's marker from a table of `&'static str`
+pointers (`**`, `*`, `__`, `~~`, `` ` ``, `||`) and a byte table of their lengths:
+`toggle(out: *mut Edit, text, len, anchor, head, kind)` (`0x16c91430` in 2.0.101321) wraps or
+unwraps the selection and writes `Edit { capacity, ptr, len, start, end }` (a `String` of
+Phoenix's allocator with the whole new text, then the new selection; `capacity == usize::MAX`
+is no change), and `is_active(text, len, anchor, head, kind) -> bool` (`0x16c913a0`) tells the
+toolbar which buttons to draw pressed.
+
+`code-block-toggle` finds the toggle by its prologue and the two table `lea`s, and installs only
+when the tables hold exactly those six markers, which also proves Code is kind 4.
+`code-block-state` is the other `lea` of the marker table, checked against the state function's
+tail, with its entry the last `mov rax, rdx; cmp rdx, rcx; ...` head within 0x80 bytes before.
+While Code Block Button is on, kind 4 is handled in Rust: the selection is fenced as
+`` ```\n…\n``` `` on lines of its own (a newline is added before or after when the selection
+sits inside a line), a selection that is already fenced, or that includes its fences, is
+unfenced, and the new text is allocated with Phoenix's allocator, the one `frames.rs` resolves. Every other kind,
+and kind 4 with the plugin off, calls the original. Seen live (December 2026, test server,
+composer only, nothing sent): `run cargo test now` with `cargo test` selected became
+`run`, `` ``` ``, `cargo test`, `` ``` ``, `now` on five lines with the button pressed, and a
+second click took the fences off.
+
 ## What a real hook attaches to
 
 Two facts from the earlier live runs steer the targets:

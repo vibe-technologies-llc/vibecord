@@ -180,6 +180,10 @@ impl Frames {
         })
     }
 
+    pub fn allocate(&self, size: usize, align: usize) -> *mut u8 {
+        (self.allocate)(size, align)
+    }
+
     pub unsafe fn enqueue<T: Copy>(
         &self,
         window: *mut c_void,
