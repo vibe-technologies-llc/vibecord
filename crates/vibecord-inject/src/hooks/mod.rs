@@ -11,6 +11,7 @@ mod loading_quotes;
 mod main_thread;
 mod masked_link_alert;
 mod message_menu;
+mod no_call_disconnect;
 mod open_dm_bubble;
 mod open_link;
 mod page_links;
@@ -63,6 +64,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(gif_keep_open::GifPickerKeepOpen),
         Box::new(call_timer::CallTimer),
         Box::new(call_timer::Redraw),
+        Box::new(no_call_disconnect::NoCallDisconnect),
         Box::new(read_all_button::ReadAllButton),
         Box::new(open_dm_bubble::OpenPlace),
         Box::new(open_dm_bubble::RailDmBubble),

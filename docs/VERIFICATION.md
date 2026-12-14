@@ -6,6 +6,11 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client layer
 
+- [S] **No Call Disconnect in a live call.** On Phoenix 2.0.101321, the debugger confirmed that the
+  hook installs at the decision before `BOT_CALL_IDLE_DISCONNECT_2`. With the switch on, the
+  expired timer takes Phoenix's cleanup branch. With the switch off, it calls the original
+  decision. **Done when** a solo call that normally times out stays connected past that timeout
+  with the switch on, and the hang-up button still disconnects immediately.
 - [S] **How soon chat follows someone else's status with nothing drawing.** With the member list
   hidden and the pointer still, `main-thread` dispatched its job and a frame drew 7 ms later,
   taking a member's platform icon off their chat header (test server, December 2026), but the
