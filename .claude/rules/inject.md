@@ -866,6 +866,33 @@ colour there; a null pointer or an unknown tag falls back to the fixed colours. 
 offsets resolve on 2.0.101321 as above; the colours themselves wait on the composer check
 (`docs/VERIFICATION.md`).
 
+## Hiding the user's own typing (`hooks/own_typing.rs`)
+
+Swallowing `POST channels/*/typing` keeps others from seeing the user type, but Phoenix still
+drew typing dots on the user's own avatar in the member list (seen live, December 2026, test
+server, with the 204 answered by the plugin). That state is Phoenix's own, not the wire's: the
+client ops in `crates/client/src/ops/typing.rs` keep the user's typing as an optional
+`{ channel, throttle }` behind a mutex in the client state. `start_typing(client, kind, channel,
+_, _, flag)` (`0x1564d390` in 2.0.101321, called on each keystroke from the composer and through
+a thunk) sets it, notifies the channel's observers and only then decides, with its throttle,
+whether to send the request; `stop_typing(client, channel)` (`0x1564d170`) clears it and
+notifies, which is why emptying the composer took the dots away at once. No `TYPING_START`
+reached Phoenix for the user's own typing, so a network-side fix cannot reach it.
+
+`own-typing` finds `start_typing` from the panic `Location`s naming `ops/typing.rs`
+(`locations_naming`), the `lea`s of them, and the last match of its six-argument prologue
+`55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ? 44 89 4c 24 ? 4d 89 c5 49 89 cc 49 89 d7 89 f3`
+within 0x400 bytes before each `lea` (one in the whole binary; three of the file's `Location`s
+sit in it, the other functions using the file do not have it). While Silent Typing is on
+(`is_on_without_waiting`, since it runs on every keystroke) the detour returns without calling
+it, so the state is never set and no request leaves either; otherwise it calls the original
+with its six arguments unchanged. The function returns nothing, so skipping it needs no answer.
+Seen live (December 2026, test server, composer only, nothing sent): with the plugin on, typing
+drew no dots on the user's avatar and the proxy logged no typing request; turned off with the
+composer button, the dots showed at once and the request went to Discord; turned on again, no
+dots, without a relaunch. The chat's "is typing" line never shows the user's own typing
+(Phoenix's staff option `preview_own_typing_indicator` exists to preview it).
+
 ## Platform icons (`hooks/platform_icons.rs`, `hooks/platform_badges.rs`)
 
 Phoenix's member list rows are not GPUI elements but a retained-node builder: every builder

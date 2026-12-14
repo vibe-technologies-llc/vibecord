@@ -6,7 +6,8 @@ use vibecord_plugin_api::{
 static META: PluginMeta = PluginMeta {
     id: "silent-typing",
     name: "Silent Typing",
-    description: "Stops the client from telling others that you are typing.",
+    description: "Stops the client from telling others that you are typing, and from showing you \
+                  as typing yourself.",
     authors: &["vibecord"],
     enabled_by_default: false,
     required: false,

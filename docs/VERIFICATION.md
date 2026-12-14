@@ -79,6 +79,11 @@ UI checks happen in the user's test server only (never in their DMs).
   light theme, which needs the user's appearance setting changed. **Done when** the user
   switches to the light theme once and the keyboard matches the attach button's colour while
   off and the theme's red while on.
+- [S] **Own typing in the DM list.** `own-typing` was seen live only in the test server's member
+  list (`inject.md`): with Silent Typing on, no typing dots on the user's avatar and no typing
+  request. The DM list's typing status was not seen, since DMs are off limits for live checks.
+  **Done when** the user types in a DM with Silent Typing on and neither the DM list nor the
+  conversation shows them as typing, and with it off Phoenix shows what it did before.
 
 ## Network layer
 

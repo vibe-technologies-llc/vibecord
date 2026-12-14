@@ -15,6 +15,7 @@ mod message_menu;
 mod no_call_disconnect;
 mod open_dm_bubble;
 mod open_link;
+mod own_typing;
 mod page_links;
 mod page_model;
 mod pin_prompt;
@@ -73,6 +74,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(open_dm_bubble::RailDmBubble),
         Box::new(home_badge::HomeBadge),
         Box::new(silent_typing_button::SilentTypingButton),
+        Box::new(own_typing::OwnTyping),
         Box::new(file_name_toggle::UploadTile),
         Box::new(file_name_toggle::FileNameToggle),
         Box::new(platform_icons::PlatformIcons::<0>),
