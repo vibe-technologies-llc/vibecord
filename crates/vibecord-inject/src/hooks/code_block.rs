@@ -15,6 +15,7 @@ use crate::{
 };
 
 const PLUGIN: &str = "code-block-button";
+const DETECT_LANGUAGE: &str = "detect_language";
 const TOGGLE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? 00 00 48 89 fd 48 85 d2 \
                       0f 84 ? ? ? ? 4d 89 c7 49 89 d4 49 89 f5 41 0f b6 c1 \
                       48 8d 15 ? ? ? ? 4c 8b 04 c2 48 8d 15 ? ? ? ? 44 0f b6 0c 10";
@@ -55,8 +56,12 @@ struct Markup {
     state: Located,
 }
 
+mod language;
+
 mod fence {
-    pub const OPEN: &[u8] = b"```\n";
+    use super::language;
+
+    pub const FENCE: &[u8] = b"```";
     pub const CLOSE: &[u8] = b"\n```";
 
     #[derive(Debug, PartialEq, Eq)]
@@ -83,29 +88,65 @@ mod fence {
         (anchor.min(head), anchor.max(head))
     }
 
-    fn fenced_around(text: &[u8], start: usize, end: usize) -> bool {
-        text[..start].ends_with(OPEN) && text[end..].starts_with(CLOSE)
+    fn is_tag_byte(byte: u8) -> bool {
+        byte.is_ascii_alphanumeric() || b"_+#.-".contains(&byte)
     }
 
-    fn fenced_within(text: &[u8], start: usize, end: usize) -> bool {
-        let selected = &text[start..end];
+    fn is_opening_line(line: &[u8]) -> bool {
+        line.strip_prefix(FENCE)
+            .is_some_and(|tag| tag.iter().all(|&byte| is_tag_byte(byte)))
+    }
 
-        selected.len() >= OPEN.len() + CLOSE.len()
-            && selected.starts_with(OPEN)
-            && selected.ends_with(CLOSE)
+    fn opening_around(text: &[u8], start: usize, end: usize) -> Option<usize> {
+        let line = text[..start].strip_suffix(b"\n")?;
+        let line_start = line
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |at| at + 1);
+
+        (is_opening_line(&line[line_start..]) && text[end..].starts_with(CLOSE))
+            .then_some(line_start)
+    }
+
+    fn opening_within(selected: &[u8]) -> Option<usize> {
+        let line_end = selected.iter().position(|&byte| byte == b'\n')?;
+        let opening = line_end + 1;
+
+        (is_opening_line(&selected[..line_end])
+            && selected.len() >= opening + CLOSE.len()
+            && selected.ends_with(CLOSE))
+        .then_some(opening)
     }
 
     pub fn is_fenced(text: &[u8], anchor: usize, head: usize) -> bool {
         let (start, end) = selection(text, anchor, head);
 
-        fenced_around(text, start, end) || fenced_within(text, start, end)
+        opening_around(text, start, end).is_some() || opening_within(&text[start..end]).is_some()
     }
 
     fn joined(parts: &[&[u8]]) -> Vec<u8> {
         parts.concat()
     }
 
-    pub fn toggle(text: &[u8], anchor: usize, head: usize) -> Option<Fenced> {
+    fn opening_fence(selected: &[u8], detect_language: bool) -> Vec<u8> {
+        let tag = detect_language
+            .then(|| {
+                std::str::from_utf8(selected)
+                    .ok()
+                    .and_then(language::detect)
+            })
+            .flatten()
+            .unwrap_or_default();
+
+        joined(&[FENCE, tag.as_bytes(), b"\n"])
+    }
+
+    pub fn toggle(
+        text: &[u8],
+        anchor: usize,
+        head: usize,
+        detect_language: bool,
+    ) -> Option<Fenced> {
         if text.is_empty() {
             return None;
         }
@@ -114,9 +155,7 @@ mod fence {
 
         let (before, selected, after) = (&text[..start], &text[start..end], &text[end..]);
 
-        if fenced_around(text, start, end) {
-            let opened = start - OPEN.len();
-
+        if let Some(opened) = opening_around(text, start, end) {
             return Some(Fenced {
                 text: joined(&[&before[..opened], selected, &after[CLOSE.len()..]]),
                 start: opened,
@@ -124,8 +163,8 @@ mod fence {
             });
         }
 
-        if fenced_within(text, start, end) {
-            let inner = &selected[OPEN.len()..selected.len() - CLOSE.len()];
+        if let Some(opening) = opening_within(selected) {
+            let inner = &selected[opening..selected.len() - CLOSE.len()];
 
             return Some(Fenced {
                 text: joined(&[before, inner, after]),
@@ -144,12 +183,14 @@ mod fence {
         } else {
             b""
         };
-        let inner_start = start + lead.len() + OPEN.len();
+        let open = opening_fence(selected, detect_language);
+
+        let caret = start + lead.len() + open.len() + selected.len() + CLOSE.len();
 
         Some(Fenced {
-            text: joined(&[before, lead, OPEN, selected, CLOSE, trail, after]),
-            start: inner_start,
-            end: inner_start + selected.len(),
+            text: joined(&[before, lead, &open, selected, CLOSE, trail, after]),
+            start: caret,
+            end: caret,
         })
     }
 }
@@ -308,7 +349,10 @@ extern "C-unwind" fn toggle_detour(
         return original()(out, text, len, anchor, head, kind);
     }
 
-    match catch_unwind(|| fence::toggle(text_of(text, len), anchor, head)) {
+    let detect_language =
+        catch_unwind(|| plugin_switches::is_switched_on(PLUGIN, DETECT_LANGUAGE)).unwrap_or(false);
+
+    match catch_unwind(|| fence::toggle(text_of(text, len), anchor, head, detect_language)) {
         Ok(Some(fenced)) if write_edit(out, &fenced) => out,
         Ok(None) => {
             unsafe { out.cast::<usize>().write(NO_EDIT) };
@@ -410,42 +454,76 @@ mod tests {
     const LENGTHS_AT: usize = 0x180;
     const STRINGS_AT: usize = 0x200;
 
-    fn toggled(text: &str, anchor: usize, head: usize) -> (String, String) {
-        let fenced = toggle(text.as_bytes(), anchor, head).unwrap();
-        let text = String::from_utf8(fenced.text).unwrap();
+    fn toggled_with(
+        text: &str,
+        anchor: usize,
+        head: usize,
+        detect_language: bool,
+    ) -> (String, usize, usize) {
+        let fenced = toggle(text.as_bytes(), anchor, head, detect_language).unwrap();
 
-        let selected = text[fenced.start..fenced.end].to_owned();
+        (
+            String::from_utf8(fenced.text).unwrap(),
+            fenced.start,
+            fenced.end,
+        )
+    }
 
-        (text, selected)
+    fn toggled(text: &str, anchor: usize, head: usize) -> (String, usize, usize) {
+        toggled_with(text, anchor, head, false)
+    }
+
+    fn selected((text, start, end): &(String, usize, usize)) -> &str {
+        &text[*start..*end]
+    }
+
+    fn after_caret((text, start, end): &(String, usize, usize)) -> &str {
+        assert_eq!(start, end);
+
+        &text[*start..]
     }
 
     #[test]
-    fn a_whole_message_is_fenced_on_lines_of_its_own() {
-        assert_eq!(
-            toggled("let x = 1;", 0, 10),
-            ("```\nlet x = 1;\n```".into(), "let x = 1;".into())
-        );
+    fn a_whole_message_is_fenced_with_the_caret_after_the_closing_fence() {
+        let fenced = toggled("let x = 1;", 0, 10);
+
+        assert_eq!(fenced.0, "```\nlet x = 1;\n```");
+        assert_eq!(after_caret(&fenced), "");
     }
 
     #[test]
     fn a_selection_inside_a_line_moves_onto_its_own_lines() {
-        assert_eq!(
-            toggled("run cargo test now", 14, 4),
-            (
-                "run \n```\ncargo test\n```\n now".into(),
-                "cargo test".into()
-            )
-        );
+        let fenced = toggled("run cargo test now", 14, 4);
+
+        assert_eq!(fenced.0, "run \n```\ncargo test\n```\n now");
+        assert_eq!(after_caret(&fenced), "\n now");
     }
 
     #[test]
     fn lines_already_apart_get_no_extra_newlines() {
+        let fenced = toggled("see:\nfn main() {}\nthanks", 5, 17);
+
+        assert_eq!(fenced.0, "see:\n```\nfn main() {}\n```\nthanks");
+        assert_eq!(after_caret(&fenced), "\nthanks");
+    }
+
+    #[test]
+    fn the_detected_language_follows_the_opening_fence() {
+        let code = "fn main() {\n    println!(\"hi\");\n}";
+
+        let detected = toggled_with(code, 0, code.len(), true);
+        let plain = toggled_with(code, 0, code.len(), false);
+
+        assert_eq!(detected.0, format!("```rust\n{code}\n```"));
+        assert_eq!(after_caret(&detected), "");
+        assert_eq!(plain.0, format!("```\n{code}\n```"));
+    }
+
+    #[test]
+    fn prose_gets_a_bare_fence_even_with_detection_on() {
         assert_eq!(
-            toggled("see:\nfn main() {}\nthanks", 5, 17),
-            (
-                "see:\n```\nfn main() {}\n```\nthanks".into(),
-                "fn main() {}".into()
-            )
+            toggled_with("hello there", 0, 11, true).0,
+            "```\nhello there\n```"
         );
     }
 
@@ -453,25 +531,41 @@ mod tests {
     fn a_fenced_selection_is_unfenced() {
         let text = "see:\n```\nfn main() {}\n```\nthanks";
 
+        let unfenced = toggled(text, 9, 21);
+
         assert!(is_fenced(text.as_bytes(), 9, 21));
-        assert_eq!(
-            toggled(text, 9, 21),
-            ("see:\nfn main() {}\nthanks".into(), "fn main() {}".into())
-        );
+        assert_eq!(unfenced.0, "see:\nfn main() {}\nthanks");
+        assert_eq!(selected(&unfenced), "fn main() {}");
+    }
+
+    #[test]
+    fn a_fence_with_a_language_is_unfenced_with_its_tag() {
+        let text = "see:\n```rust\nfn main() {}\n```\nthanks";
+
+        let unfenced = toggled(text, 13, 25);
+
+        assert!(is_fenced(text.as_bytes(), 13, 25));
+        assert_eq!(unfenced.0, "see:\nfn main() {}\nthanks");
+        assert_eq!(selected(&unfenced), "fn main() {}");
     }
 
     #[test]
     fn a_selected_block_with_its_fences_is_unfenced() {
-        let text = "```\nx\n```";
+        let bare = "```\nx\n```";
+        let tagged = "```c++\nx\n```";
 
-        assert!(is_fenced(text.as_bytes(), 0, text.len()));
-        assert_eq!(toggled(text, 0, text.len()), ("x".into(), "x".into()));
+        assert!(is_fenced(bare.as_bytes(), 0, bare.len()));
+        assert!(is_fenced(tagged.as_bytes(), 0, tagged.len()));
+        assert_eq!(toggled(bare, 0, bare.len()), ("x".into(), 0, 1));
+        assert_eq!(toggled(tagged, 0, tagged.len()), ("x".into(), 0, 1));
     }
 
     #[test]
     fn plain_and_inline_code_are_not_fenced() {
         assert!(!is_fenced(b"`x`", 1, 2));
         assert!(!is_fenced(b"x", 0, 1));
+        assert!(!is_fenced(b"```a b\nx\n```", 7, 8));
+        assert!(!is_fenced(b"```\n```", 0, 7));
     }
 
     #[test]
@@ -481,7 +575,7 @@ mod tests {
 
     #[test]
     fn an_empty_message_has_nothing_to_fence() {
-        assert_eq!(toggle(b"", 0, 0), None);
+        assert_eq!(toggle(b"", 0, 0, true), None);
     }
 
     fn put(buffer: &mut [u8], at: usize, bytes: &[u8]) {

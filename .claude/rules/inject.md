@@ -1274,13 +1274,26 @@ when the tables hold exactly those six markers, which also proves Code is kind 4
 `code-block-state` is the other `lea` of the marker table, checked against the state function's
 tail, with its entry the last `mov rax, rdx; cmp rdx, rcx; ...` head within 0x80 bytes before.
 While Code Block Button is on, kind 4 is handled in Rust: the selection is fenced as
-`` ```\n…\n``` `` on lines of its own (a newline is added before or after when the selection
-sits inside a line), a selection that is already fenced, or that includes its fences, is
-unfenced, and the new text is allocated with Phoenix's allocator, the one `frames.rs` resolves. Every other kind,
-and kind 4 with the plugin off, calls the original. Seen live (December 2026, test server,
-composer only, nothing sent): `run cargo test now` with `cargo test` selected became
+`` ```<tag>\n…\n``` `` on lines of its own (a newline is added before or after when the selection
+sits inside a line) and the returned selection is a caret right after the closing fence, so
+Enter sends the block. `<tag>` is `language::detect` of the selection when the plugin's
+`detect_language` setting is on (read with `plugin_switches::is_switched_on`), else empty: every
+language has weighted signs (substrings, line prefixes, whole lines, line endings, a JSON parse),
+a language that refines another (`typescript` over `javascript`, `cpp` over `c`) adds its base's
+score only when one of its own signs shows, and a tag is used only when the best score is at
+least 4 and beats the runner-up. A selection that is already fenced (the line before it is
+`` ``` `` plus an optional tag of `[A-Za-z0-9_+#.-]`, and `` \n``` `` follows it), or that
+includes its fences, is unfenced with its tag. The new text is allocated with Phoenix's
+allocator, the one `frames.rs` resolves. Every other kind, and kind 4 with the plugin off, calls
+the original. Seen live (December 2026, test server, composer only, nothing sent), before the
+caret and the tag: `run cargo test now` with `cargo test` selected became
 `run`, `` ``` ``, `cargo test`, `` ``` ``, `now` on five lines with the button pressed, and a
 second click took the fences off.
+With the caret and the tag (December 2026, same place): `fn main() { println!("hi"); }`
+selected and clicked became `` ```rust ``, the code and `` ``` `` on lines of their own with no
+selection left and the caret right after the closing fence; `hello there` got a bare fence; and
+selecting the inside of a bare or a `rust` block and clicking took its fences off, tag included,
+leaving the text selected.
 
 ## What a real hook attaches to
 
