@@ -37,6 +37,10 @@ cargo build --workspace --release
 
 Build the whole workspace: `vibecord` loads `libvibecord_shim.so`, which must sit next to it.
 
+To build and install in one step, run `cargo xtask install`: it builds `vibecord` and its shim in
+release mode and runs `vibecord install` (add `--debug` for a debug build). Run it again after
+pulling to update the installed copy.
+
 ## Using
 
 Install Discord Phoenix through the Discord launcher first, then:

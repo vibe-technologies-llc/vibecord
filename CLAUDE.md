@@ -48,6 +48,7 @@ for now; Windows is planned and macOS was ruled out by the user (re-signing Disc
 | `vibecord-xref` | Dev tool: cross-references and disassembly for the stripped client binary when authoring hooks |
 | `vibecord-sync` | What the settings-sync client and server share: wire types, the end-to-end envelope, the three-way merge, an HTTPS client |
 | `vibecord-server` | The self-hosted settings-sync server: Discord OAuth sign-in, encrypted settings per allowed account (`docs/sync-server.md`) |
+| `xtask` | `cargo xtask install` (alias in `.cargo/config.toml`): builds `vibecord` and `vibecord-shim` together, then runs `vibecord install` |
 
 ## Invariants
 
@@ -83,6 +84,7 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord-xref --binary <client> string-refs <text>   # find the code behind a string
 ./target/debug/vibecord run -- <phoenix args>
 ./target/debug/vibecord install    # copy to ~/.local/share/vibecord/bin and take over Discord's menu entry
+cargo xtask install                # release build of vibecord and the shim, then `vibecord install` (xtask/)
 ./target/debug/vibecord sync login https://<server>   # sign in to settings sync; also status, now, logout
 ./target/debug/vibecord-server --config <file>        # the sync server (docs/sync-server.md)
 ```

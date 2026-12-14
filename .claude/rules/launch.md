@@ -103,6 +103,12 @@ without it, and `uninstall` removes the entry only when it has it, plus the two 
 Running `install` again after a rebuild updates the copy; the `menu-entry` doctor probe fails
 when the entry points at a copy that is gone.
 
+`cargo xtask install` (`xtask/`, aliased in `.cargo/config.toml`) is the one-step path from a
+checkout: it builds `-p vibecord -p vibecord-shim` together (`--locked`, release unless
+`--debug`), so the shim's fingerprint always matches, then runs that build's `vibecord install`
+from `$CARGO_TARGET_DIR` or `target/`. Seen working (December 2026) against a throwaway
+`HOME`/`XDG_DATA_HOME`: both files copied to `<data>/vibecord/bin/` and the menu entry written.
+
 ## Start at login (`autostart.rs`)
 
 Phoenix 2.0.101321's System page switch "Automatically open Discord when your computer starts
