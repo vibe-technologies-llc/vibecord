@@ -19,7 +19,7 @@ use vibecord_control::{Client, ClientError};
 use super::{
     main_thread::{self, Job},
     platform_badges::{avatar_builder, centre_setter},
-    platform_icons::{decode, function, gpr, read_usize, synced_before},
+    platform_icons::{decode, function, read_usize},
     profile_popout::{self, Place},
     settings_view::{self, ViewKit},
     silent_typing_button::{ClickVtable, ElementButton, element_button},
@@ -34,18 +34,18 @@ use crate::{
 
 const PLUGIN: &str = "who-reacted";
 const QUESTION: &str = "reactors";
-const THUNK: &str =
-    "50 48 8b 47 ? 44 0f b6 80 ? ? ? ? 48 89 0c 24 6a 04 59 6a 01 41 59 ff 15 ? ? ? ? 59 c3";
 const ID_FORMAT: &[u8] = b"reaction-{}-{}reaction-skin-";
 const AVATAR_TYPE: &[u8] = b"mana_gpui::components::avatar::Avatar";
 const AVATAR_ANY_PROLOGUE: &str = "53 48 81 ec ? ? ? ? 48 89 fb";
-const CALLER_BEFORE: usize = 0x100;
-const CALLER_AFTER: usize = 0x100;
 const FORMAT_AFTER: usize = 0x30;
-const ID_COPY_BEFORE: usize = 0x1800;
-const EPILOGUE_AFTER: usize = 0x3000;
+const RENDER_AFTER: usize = 0x3000;
+const VTABLE_REACH: u64 = 0x80;
 const AVATAR_ANY_BEFORE: usize = 0x80;
-const ARGUMENT_SETUP: usize = 3;
+const VTABLE_SIZE_LIMIT: usize = 0x10000;
+const RC_COUNTS: usize = 2 * size_of::<usize>();
+const NORMAL_SUFFIX: &str = "-n";
+const KEY_LEN_LIMIT: usize = 256;
+const PILLS_KEPT: usize = 16_384;
 const SCRATCH_BYTES: usize = 0x1000;
 const SMALLEST_AVATAR: usize = 0;
 const AVATAR_GAP_REMS: f32 = 0.25;
@@ -60,7 +60,6 @@ const WATCH_THREAD: &str = "vibecord-reactors";
 const DISCORD_EPOCH_MILLIS: u64 = 1_420_070_400_000;
 const TIMESTAMP_SHIFT: u32 = 22;
 const DAY_MILLIS: u64 = 86_400_000;
-const WORD: i64 = size_of::<usize>() as i64;
 const NO_GUILD: usize = 0;
 const NO_FLAG: usize = 0;
 const SET_FLAG: usize = 1;
@@ -70,20 +69,51 @@ const BUTTON_LABEL_TEXT: &str = "Open profile";
 const AVATAR_PIXELS: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CallerSite {
-    pub context_at: usize,
-    pub app: Register,
-    pub convert: usize,
-    pub convert_slot: usize,
+pub struct IdCall {
+    pub site: usize,
+    pub format: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DynFnVtable {
+    pub size: usize,
+    pub align: usize,
+    pub call: usize,
+}
+
+impl DynFnVtable {
+    pub fn from_words(words: [usize; 6], is_code: impl Fn(usize) -> bool) -> Option<Self> {
+        let [drop, size, align, call_once, call_mut, call] = words;
+
+        let shaped = size > 0
+            && size <= VTABLE_SIZE_LIMIT
+            && size.is_multiple_of(size_of::<usize>())
+            && align.is_power_of_two()
+            && align <= RC_COUNTS
+            && call_mut == call
+            && [drop, call_once, call].into_iter().all(is_code);
+
+        shaped.then_some(Self { size, align, call })
+    }
+
+    pub fn value_offset(&self) -> usize {
+        RC_COUNTS.next_multiple_of(self.align)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PillBuilder {
+    pub site: usize,
+    pub slot: usize,
+    pub vtable: usize,
+    pub closure: DynFnVtable,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Kit {
-    call: usize,
-    entry: usize,
-    original: usize,
-    message_at: usize,
-    bar_vtable: usize,
+    ids: IdCall,
+    builder: PillBuilder,
+    build: usize,
     avatar: usize,
     avatar_any: usize,
     view: ViewKit,
@@ -110,18 +140,32 @@ struct Reactor {
     name: &'static str,
 }
 
+type Reactions = Vec<(String, Vec<(u64, String)>)>;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answered {
-    reactors: Vec<(u64, String)>,
+    reactions: Reactions,
     channel: Option<u64>,
     guild: Option<u64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Drawn {
+    message: u64,
+    key: String,
+}
+
+#[derive(Clone, Debug)]
+struct Pill {
+    drawn: Drawn,
+    app: usize,
+}
+
 #[derive(Default)]
 struct Known {
-    reactors: HashMap<u64, Vec<Reactor>>,
+    reactors: HashMap<u64, Vec<(String, Vec<Reactor>)>>,
     places: HashMap<u64, Place>,
-    waiting: HashMap<u64, Instant>,
+    waiting: HashMap<(u64, String), Instant>,
     wanted: Vec<u64>,
     asked: Option<Instant>,
     failed: bool,
@@ -140,47 +184,55 @@ impl Known {
         }
     }
 
-    fn drew(&mut self, message: u64, showed_reactors: bool, now: Instant) {
+    fn reactors_on(&self, message: u64, key: &str) -> Vec<Reactor> {
+        self.reactors
+            .get(&message)
+            .and_then(|reactions| reactions.iter().find(|(known, _)| known == key))
+            .map(|(_, reactors)| reactors.clone())
+            .unwrap_or_default()
+    }
+
+    fn drew(&mut self, message: u64, key: &str, showed_reactors: bool, now: Instant) {
+        let pill = (message, key.to_owned());
+
         if showed_reactors {
-            self.waiting.remove(&message);
+            self.waiting.remove(&pill);
         } else {
-            self.waiting.entry(message).or_insert(now);
+            self.waiting.entry(pill).or_insert(now);
         }
     }
 
-    fn still_waiting(&mut self, now: Instant) -> Vec<u64> {
+    fn still_waiting(&mut self, now: Instant) -> Vec<(u64, String)> {
         self.waiting
             .retain(|_, since| now.duration_since(*since) < WAIT_AT_MOST);
 
-        let waiting: Vec<u64> = self.waiting.keys().copied().collect();
+        let waiting: Vec<(u64, String)> = self.waiting.keys().cloned().collect();
 
-        for &message in &waiting {
-            self.want(message);
+        for (message, _) in &waiting {
+            self.want(*message);
         }
 
         waiting
     }
 
-    fn arrived(&mut self, waited_for: &[u64]) -> bool {
-        let arrived: Vec<u64> = waited_for
+    fn arrived(&mut self, waited_for: &[(u64, String)]) -> bool {
+        let arrived: Vec<&(u64, String)> = waited_for
             .iter()
-            .copied()
-            .filter(|message| {
-                self.reactors
-                    .get(message)
-                    .is_some_and(|reactors| !reactors.is_empty())
-            })
+            .filter(|(message, key)| !self.reactors_on(*message, key).is_empty())
             .collect();
 
-        for message in &arrived {
-            self.waiting.remove(message);
+        for pill in &arrived {
+            self.waiting.remove(*pill);
         }
 
         !arrived.is_empty()
     }
 }
 
-type ConvertFn = extern "C-unwind" fn(*mut u8, *mut u8, *const usize) -> *mut u8;
+type IdFn = extern "C-unwind" fn(*mut u8, *const u8, usize, *const u64, *const [usize; 2]) -> usize;
+type BuildFn =
+    extern "C-unwind" fn(usize, usize, usize, usize, usize, *const usize, usize) -> usize;
+type RenderFn = extern "C-unwind" fn(*mut u8, *const u8, *mut c_void, *mut c_void) -> *mut u8;
 type AvatarFn = extern "C-unwind" fn(
     *mut u8,
     u64,
@@ -200,7 +252,13 @@ type RestyleFn = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type ChildFn = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 
 static KIT: OnceLock<Option<Kit>> = OnceLock::new();
-static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static ID_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static BUILD_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static IDS_SEEN: AtomicBool = AtomicBool::new(false);
+static PILLS_SEEN: AtomicBool = AtomicBool::new(false);
+static PENDING: Mutex<Option<Drawn>> = Mutex::new(None);
+static PILLS: Mutex<Option<HashMap<usize, Pill>>> = Mutex::new(None);
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
@@ -277,207 +335,66 @@ fn clickable(avatar: *mut u8, user: u64, message: u64, out: *mut u8) -> bool {
     )
 }
 
-fn writes(instruction: &Instruction, register: Register) -> bool {
-    instruction.op_count() > 0
-        && instruction.op0_kind() == OpKind::Register
-        && gpr(instruction.op0_register()).is_some_and(|index| Some(index) == gpr(register))
-        && !matches!(
-            instruction.mnemonic(),
-            Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push
-        )
-}
-
-fn rsp_rise(instruction: &Instruction) -> i64 {
-    let adjusts_rsp = instruction.op_count() == 2
-        && instruction.op0_kind() == OpKind::Register
-        && instruction.op0_register() == Register::RSP;
-
-    match instruction.mnemonic() {
-        Mnemonic::Push => -WORD,
-        Mnemonic::Pop => WORD,
-        Mnemonic::Add | Mnemonic::Sub if adjusts_rsp => i64::MIN,
-        _ => 0,
-    }
-}
-
-fn is_register_move(instruction: &Instruction, to: Register, from: Register) -> bool {
-    instruction.mnemonic() == Mnemonic::Mov
-        && instruction.op_count() == 2
-        && instruction.op0_kind() == OpKind::Register
-        && instruction.op0_register() == to
-        && instruction.op1_kind() == OpKind::Register
-        && instruction.op1_register() == from
-}
-
-fn stack_operand(instruction: &Instruction, operand: u32) -> Option<usize> {
-    let on_stack = instruction.op_kind(operand) == OpKind::Memory
+fn loads_stack_address(instruction: &Instruction, register: Register) -> bool {
+    instruction.mnemonic() == Mnemonic::Lea
+        && instruction.op0_register() == register
         && instruction.memory_base() == Register::RSP
-        && instruction.memory_index() == Register::None;
-
-    on_stack
-        .then(|| usize::try_from(instruction.memory_displacement64()).ok())
-        .flatten()
 }
 
-fn is_callee_saved(register: Register) -> bool {
-    matches!(
-        register,
-        Register::RBX
-            | Register::RBP
-            | Register::R12
-            | Register::R13
-            | Register::R14
-            | Register::R15
-    )
-}
-
-pub fn caller_site(before: &[Instruction], after: &[Instruction]) -> Option<CallerSite> {
-    let context_at = before.iter().rev().find_map(|instruction| {
-        let loads_rdi =
-            instruction.mnemonic() == Mnemonic::Lea && instruction.op0_register() == Register::RDI;
-
-        loads_rdi.then(|| stack_operand(instruction, 1)).flatten()
-    })?;
-    let app = before.iter().rev().find_map(|instruction| {
-        let moves_rcx = instruction.mnemonic() == Mnemonic::Mov
-            && instruction.op0_kind() == OpKind::Register
-            && instruction.op0_register() == Register::RCX
-            && instruction.op1_kind() == OpKind::Register;
-
-        moves_rcx.then(|| instruction.op1_register())
-    })?;
-
-    if !is_callee_saved(app) {
-        return None;
-    }
-
-    let [_, test, branch, ..] = after else {
-        return None;
-    };
-    let tests_rax = test.mnemonic() == Mnemonic::Test
-        && test.op0_register() == Register::RAX
-        && test.op1_register() == Register::RAX;
-
-    if !tests_rax || branch.mnemonic() != Mnemonic::Je {
-        return None;
-    }
-
-    let empty = usize::try_from(branch.near_branch_target()).ok()?;
-    let present: Vec<&Instruction> = after[3..]
-        .iter()
-        .take_while(|instruction| (instruction.ip() as usize) < empty)
-        .collect();
-
-    let at = present
-        .iter()
-        .rposition(|instruction| slot_call(instruction).is_some())?;
-    let convert = present[at];
-    let leading = &present[at.saturating_sub(ARGUMENT_SETUP)..at];
-
-    let passes_the_box = leading
-        .iter()
-        .any(|instruction| is_register_move(instruction, Register::RSI, Register::RAX));
-    let keeps_app = !present[..at]
-        .iter()
-        .any(|instruction| writes(instruction, app));
-    let rise: i64 = present[..at]
-        .iter()
-        .map(|instruction| rsp_rise(instruction))
-        .try_fold(0i64, |total, rise| {
-            (rise != i64::MIN).then_some(total + rise)
-        })?;
-
-    if !passes_the_box || !keeps_app || rise != 0 {
-        return None;
-    }
-
-    Some(CallerSite {
-        context_at,
-        app,
-        convert: convert.ip() as usize,
-        convert_slot: slot_call(convert)?,
-    })
-}
-
-fn loaded_from(previous: &Instruction, register: Register) -> Option<(Register, usize)> {
-    let loads = previous.mnemonic() == Mnemonic::Mov
-        && previous.op0_kind() == OpKind::Register
-        && previous.op0_register() == register
-        && previous.op1_kind() == OpKind::Memory
-        && previous.memory_index() == Register::None;
-
-    loads
-        .then(|| {
-            usize::try_from(previous.memory_displacement64())
-                .ok()
-                .map(|displacement| (previous.memory_base(), displacement))
-        })
-        .flatten()
-}
-
-fn stored_to(instruction: &Instruction) -> Option<(usize, Register)> {
-    let stores = instruction.mnemonic() == Mnemonic::Mov
-        && instruction.op1_kind() == OpKind::Register
-        && instruction.op1_register().is_gpr64();
-
-    stores
-        .then(|| stack_operand(instruction, 0).map(|slot| (slot, instruction.op1_register())))
-        .flatten()
-}
-
-pub fn message_offset(before: &[Instruction], format: &[Instruction]) -> Option<usize> {
-    let argument = format
+pub fn id_call(format: &[Instruction]) -> Option<IdCall> {
+    let setup: Vec<&Instruction> = format
         .iter()
         .skip(1)
         .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
-        .find_map(|instruction| {
-            let loads_rcx = instruction.mnemonic() == Mnemonic::Lea
-                && instruction.op0_register() == Register::RCX;
+        .collect();
+    let call = format.get(setup.len() + 1)?;
 
-            loads_rcx.then(|| stack_operand(instruction, 1)).flatten()
-        })?;
+    let direct = call.op0_kind() == OpKind::NearBranch64;
+    let passes_both = setup
+        .iter()
+        .any(|instruction| loads_stack_address(instruction, Register::RCX))
+        && setup
+            .iter()
+            .any(|instruction| loads_stack_address(instruction, Register::R8));
 
-    let copied_from = before.windows(2).rev().find_map(|pair| {
-        let (slot, register) = stored_to(&pair[1])?;
-
-        if slot != argument {
-            return None;
-        }
-
-        match loaded_from(&pair[0], register)? {
-            (Register::RSP, source) => Some(Some(source)),
-            _ => Some(None),
-        }
-    })??;
-
-    let mut fields = before.windows(2).filter_map(|pair| {
-        let (slot, register) = stored_to(&pair[1])?;
-        let (base, field) = loaded_from(&pair[0], register)?;
-
-        (slot == copied_from && base != Register::RSP).then_some(field)
-    });
-
-    let field = fields.next()?;
-
-    fields.next().is_none().then_some(field)
+    (direct && passes_both).then(|| IdCall {
+        site: call.ip() as usize,
+        format: call.near_branch_target() as usize,
+    })
 }
 
-pub fn bar_vtable(after: &[Instruction]) -> Option<usize> {
-    let mut found = after.windows(3).filter_map(|run| {
-        let loads_rdx = run[0].mnemonic() == Mnemonic::Lea
-            && run[0].op0_register() == Register::RDX
-            && run[0].is_ip_rel_memory_operand();
-        let returns_box = is_register_move(&run[1], Register::RAX, Register::RBX);
-        let unwinds = run[2].mnemonic() == Mnemonic::Add
-            && run[2].op0_kind() == OpKind::Register
-            && run[2].op0_register() == Register::RSP;
+fn pushes_stack_argument(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Push
+        && instruction.op0_kind() == OpKind::Memory
+        && instruction.memory_base() == Register::RSP
+}
 
-        (loads_rdx && returns_box && unwinds).then(|| run[0].ip_rel_memory_address() as usize)
-    });
+pub fn pill_builder(
+    render: &[Instruction],
+    vtable_at: impl Fn(usize) -> Option<DynFnVtable>,
+) -> Option<PillBuilder> {
+    render.windows(2).enumerate().find_map(|(at, pair)| {
+        let slot = slot_call(&pair[1]).filter(|_| pushes_stack_argument(&pair[0]))?;
+        let reach = pair[1].ip().saturating_sub(VTABLE_REACH);
 
-    let vtable = found.next()?;
+        render[..at]
+            .iter()
+            .rev()
+            .take_while(|instruction| instruction.ip() >= reach)
+            .filter(|instruction| {
+                instruction.mnemonic() == Mnemonic::Lea && instruction.is_ip_rel_memory_operand()
+            })
+            .find_map(|instruction| {
+                let vtable = instruction.ip_rel_memory_address() as usize;
 
-    found.next().is_none().then_some(vtable)
+                vtable_at(vtable).map(|closure| PillBuilder {
+                    site: pair[1].ip() as usize,
+                    slot,
+                    vtable,
+                    closure,
+                })
+            })
+    })
 }
 
 fn only<T: Copy>(found: &[T]) -> Option<T> {
@@ -487,12 +404,14 @@ fn only<T: Copy>(found: &[T]) -> Option<T> {
     }
 }
 
-fn thunk_call(image: &MainImage) -> Option<usize> {
-    let pattern: Pattern = THUNK.parse().ok()?;
-    let thunk = only(&image.find_all(&pattern))?;
-    let slots = image.words_within(thunk..thunk + 1);
+fn vtable_at(image: &MainImage, at: usize) -> Option<DynFnVtable> {
+    let mut words = [0; 6];
 
-    only(&image.call_references(&slots))
+    for (index, word) in words.iter_mut().enumerate() {
+        *word = read_usize(image, at + index * size_of::<usize>())?;
+    }
+
+    DynFnVtable::from_words(words, |address| image.is_code(address))
 }
 
 fn avatar_any(image: &MainImage) -> Option<usize> {
@@ -511,44 +430,23 @@ fn avatar_any(image: &MainImage) -> Option<usize> {
     only(&found)
 }
 
-fn entry_for(register: Register) -> Option<usize> {
-    let entry: extern "C" fn() = match register {
-        Register::RBX => rbx_entry,
-        Register::RBP => rbp_entry,
-        Register::R12 => r12_entry,
-        Register::R13 => r13_entry,
-        Register::R14 => r14_entry,
-        Register::R15 => r15_entry,
-        _ => return None,
-    };
-
-    Some(entry as usize)
-}
-
 fn resolve(image: &MainImage) -> Option<Kit> {
     let view = settings_view::kit()?;
-    let call = thunk_call(image)?;
-
-    let before = synced_before(image, call, CALLER_BEFORE)?;
-    let after = decode(image.code(call, CALLER_AFTER)?, call);
-
-    let site = caller_site(&before, &after)?;
-
     let format = only(&image.lea_references(&image.find_data(ID_FORMAT)))?;
-    let format_after = decode(image.code(format, FORMAT_AFTER)?, format);
-    let format_before = synced_before(image, format, ID_COPY_BEFORE)?;
 
-    let field = message_offset(&format_before, &format_after)?;
-    let render_rest = decode(image.code(format, EPILOGUE_AFTER)?, format);
+    let ids = id_call(&decode(image.code(format, FORMAT_AFTER)?, format))?;
+    let builder = pill_builder(&decode(image.code(format, RENDER_AFTER)?, format), |at| {
+        vtable_at(image, at)
+    })?;
 
-    let original = read_usize(image, site.convert_slot).filter(|target| image.is_code(*target))?;
+    let build = read_usize(image, builder.slot).filter(|target| image.is_code(*target))?;
+
+    image.is_code(ids.format).then_some(())?;
 
     Some(Kit {
-        call: site.convert,
-        entry: entry_for(site.app)?,
-        original,
-        message_at: site.context_at + field,
-        bar_vtable: bar_vtable(&render_rest)?,
+        ids,
+        builder,
+        build,
         avatar: avatar_builder(image)?,
         avatar_any: avatar_any(image)?,
         view,
@@ -576,6 +474,12 @@ fn is_plausible_message(id: u64) -> bool {
     minted > 0 && minted < latest
 }
 
+pub fn normal_key(phoenix_key: &str) -> Option<&str> {
+    phoenix_key
+        .strip_suffix(NORMAL_SUFFIX)
+        .filter(|key| !key.is_empty())
+}
+
 fn interned(name: &str) -> &'static str {
     let mut names = NAMES.lock();
 
@@ -600,6 +504,20 @@ fn snowflake(value: Option<&Value>) -> Option<u64> {
     value?.as_str()?.parse().ok()
 }
 
+fn reactors_listed(listed: &Value) -> Vec<(u64, String)> {
+    listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|reactor| {
+            Some((
+                reactor.get(0)?.as_str()?.parse().ok()?,
+                reactor.get(1)?.as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
 pub fn parse_answer(answer: &Value) -> HashMap<u64, Answered> {
     answer
         .get("messages")
@@ -608,14 +526,14 @@ pub fn parse_answer(answer: &Value) -> HashMap<u64, Answered> {
         .flatten()
         .filter_map(|entry| {
             let message = entry.get(0)?.as_str()?.parse().ok()?;
-            let reactors = entry
+            let reactions = entry
                 .get(1)?
                 .as_array()?
                 .iter()
-                .filter_map(|reactor| {
+                .filter_map(|reaction| {
                     Some((
-                        reactor.get(0)?.as_str()?.parse().ok()?,
-                        reactor.get(1)?.as_str()?.to_owned(),
+                        reaction.get(0)?.as_str()?.to_owned(),
+                        reactors_listed(reaction.get(1)?),
                     ))
                 })
                 .collect();
@@ -623,7 +541,7 @@ pub fn parse_answer(answer: &Value) -> HashMap<u64, Answered> {
             Some((
                 message,
                 Answered {
-                    reactors,
+                    reactions,
                     channel: snowflake(entry.get(2)),
                     guild: snowflake(entry.get(3)),
                 },
@@ -670,16 +588,23 @@ fn apply(known: &mut Known, asked: &[u64], answer: &Value) {
     for id in asked {
         match answered.get(id) {
             Some(answer) => {
-                let reactors = answer
-                    .reactors
+                let reactions = answer
+                    .reactions
                     .iter()
-                    .map(|(user, name)| Reactor {
-                        id: *user,
-                        name: interned(name),
+                    .map(|(key, reactors)| {
+                        let reactors = reactors
+                            .iter()
+                            .map(|(user, name)| Reactor {
+                                id: *user,
+                                name: interned(name),
+                            })
+                            .collect();
+
+                        (key.clone(), reactors)
                     })
                     .collect();
 
-                known.reactors.insert(*id, reactors);
+                known.reactors.insert(*id, reactions);
                 known.places.insert(
                     *id,
                     Place {
@@ -689,6 +614,7 @@ fn apply(known: &mut Known, asked: &[u64], answer: &Value) {
                     },
                 );
             }
+
             None => {
                 known.reactors.remove(id);
                 known.places.remove(id);
@@ -723,6 +649,7 @@ fn refresh(client: &mut Option<Client>) {
 
     match &answer {
         Ok(answer) => apply(known, &asked, answer),
+
         Err(error) => {
             if !known.failed {
                 warn!(%error, "asking Who Reacted for a message's reactors failed");
@@ -733,11 +660,11 @@ fn refresh(client: &mut Option<Client>) {
     known.failed = answer.is_err();
 }
 
-fn reactors_of(message: u64) -> Vec<Reactor> {
+fn reactors_of(drawn: &Drawn) -> Vec<Reactor> {
     {
         let mut known = KNOWN.lock();
 
-        known.get_or_insert_with(Known::default).want(message);
+        known.get_or_insert_with(Known::default).want(drawn.message);
     }
 
     if let Some(mut client) = CLIENT.try_lock() {
@@ -747,7 +674,7 @@ fn reactors_of(message: u64) -> Vec<Reactor> {
     KNOWN
         .lock()
         .as_ref()
-        .and_then(|known| known.reactors.get(&message).cloned())
+        .map(|known| known.reactors_on(drawn.message, &drawn.key))
         .unwrap_or_default()
 }
 
@@ -779,33 +706,27 @@ fn avatar_element(kit: &Kit, reactor: Reactor, message: u64, app: *mut c_void) -
     element
 }
 
-fn avatars_for(
-    kit: &Kit,
-    vtable: *const usize,
-    app: *mut c_void,
-    frame: *const u8,
-) -> Vec<Box<Scratch>> {
-    if vtable as usize != kit.bar_vtable {
+fn pill_at(data: *const u8) -> Option<Pill> {
+    PILLS.lock().as_ref()?.get(&(data as usize)).cloned()
+}
+
+fn avatars_for(kit: &Kit, data: *const u8) -> Vec<Box<Scratch>> {
+    let Some(pill) = pill_at(data) else {
         return Vec::new();
-    }
+    };
 
-    let message = unsafe { frame.add(kit.message_at).cast::<u64>().read_unaligned() };
-
-    if !is_plausible_message(message) {
-        return Vec::new();
-    }
-
-    let reactors = reactors_of(message);
+    let reactors = reactors_of(&pill.drawn);
 
     KNOWN.lock().get_or_insert_with(Known::default).drew(
-        message,
+        pill.drawn.message,
+        &pill.drawn.key,
         !reactors.is_empty(),
         Instant::now(),
     );
 
     reactors
         .into_iter()
-        .map(|reactor| avatar_element(kit, reactor, message, app))
+        .map(|reactor| avatar_element(kit, reactor, pill.drawn.message, pill.app as *mut c_void))
         .collect()
 }
 
@@ -866,7 +787,7 @@ fn row(kit: &Kit, out: &mut Box<Scratch>, spare: &mut Box<Scratch>) {
     }
 }
 
-fn avatar_cell(kit: &Kit, avatar: *mut u8, out: *mut u8) {
+fn avatar_cell(kit: &Kit, avatar: *mut u8, [before, after]: [f32; 2], out: *mut u8) {
     let picks = kit.view.picks;
 
     let mut first = Scratch::new();
@@ -878,27 +799,40 @@ fn avatar_cell(kit: &Kit, avatar: *mut u8, out: *mut u8) {
         function::<RestyleFn>(flex.gutter)(second.at(), first.at());
         std::mem::swap(&mut first, &mut second);
         flex.padding
-            .write_rems(first.at(), [0.0, 0.0, 0.0, AVATAR_GAP_REMS]);
+            .write_rems(first.at(), [0.0, after, 0.0, before]);
     }
 
     function::<ChildFn>(picks.child)(second.at(), first.at(), avatar);
     function::<RestyleFn>(kit.view.into_any)(out, second.at());
 }
 
-fn assemble(kit: &Kit, bar: *mut u8, mut avatars: Vec<Box<Scratch>>, out: *mut u8) {
+pub fn cell_gaps(index: usize, count: usize) -> [f32; 2] {
+    let before = if index == 0 { 0.0 } else { AVATAR_GAP_REMS };
+    let after = if index + 1 == count {
+        AVATAR_GAP_REMS
+    } else {
+        0.0
+    };
+
+    [before, after]
+}
+
+fn assemble(kit: &Kit, pill: *mut u8, mut avatars: Vec<Box<Scratch>>, out: *mut u8) {
     let picks = kit.view.picks;
 
     let mut current = Scratch::new();
     let mut spare = Scratch::new();
 
     row(kit, &mut current, &mut spare);
-    function::<ChildFn>(picks.child)(spare.at(), current.at(), bar);
+    function::<ChildFn>(picks.child)(spare.at(), current.at(), pill);
     std::mem::swap(&mut current, &mut spare);
 
-    for avatar in &mut avatars {
+    let count = avatars.len();
+
+    for (index, avatar) in avatars.iter_mut().enumerate() {
         let mut cell = Scratch::new();
 
-        avatar_cell(kit, avatar.at(), cell.at());
+        avatar_cell(kit, avatar.at(), cell_gaps(index, count), cell.at());
         function::<ChildFn>(picks.child)(spare.at(), current.at(), cell.at());
         std::mem::swap(&mut current, &mut spare);
     }
@@ -906,55 +840,163 @@ fn assemble(kit: &Kit, bar: *mut u8, mut avatars: Vec<Box<Scratch>>, out: *mut u
     function::<RestyleFn>(kit.view.into_any)(out, current.at());
 }
 
-extern "C-unwind" fn convert_detour(
-    out: *mut u8,
-    data: *mut u8,
-    vtable: *const usize,
-    app: *mut c_void,
-    frame: *const u8,
-) -> *mut u8 {
-    let original = function::<ConvertFn>(ORIGINAL.load(Ordering::Acquire));
+fn note_id(message: *const u64, key: *const [usize; 2]) {
+    let message = unsafe { message.read_unaligned() };
+    let [text, len] = unsafe { key.read_unaligned() };
 
+    let readable = is_plausible_message(message) && text != 0 && len <= KEY_LEN_LIMIT;
+    let phoenix_key = readable
+        .then(|| std::str::from_utf8(unsafe { std::slice::from_raw_parts(text as *const u8, len) }))
+        .and_then(Result::ok);
+
+    *PENDING.lock() = phoenix_key.and_then(normal_key).map(|key| Drawn {
+        message,
+        key: key.to_owned(),
+    });
+}
+
+extern "C-unwind" fn id_detour(
+    out: *mut u8,
+    format: *const u8,
+    format_len: usize,
+    message: *const u64,
+    key: *const [usize; 2],
+) -> usize {
+    let original = function::<IdFn>(ID_ORIGINAL.load(Ordering::Acquire));
+
+    let _ = catch_unwind(AssertUnwindSafe(|| note_id(message, key)));
+
+    original(out, format, format_len, message, key)
+}
+
+fn note_pill(closure: *const usize, app: usize) {
+    let Some(drawn) = PENDING.lock().take() else {
+        return;
+    };
     let Some(kit) = kit() else {
-        return original(out, data, vtable);
+        return;
     };
 
-    let avatars =
-        catch_unwind(AssertUnwindSafe(|| avatars_for(kit, vtable, app, frame))).unwrap_or_default();
+    let (rc, vtable) = unsafe { (closure.read(), closure.add(1).read()) };
 
-    if avatars.is_empty() {
-        return original(out, data, vtable);
+    if vtable != kit.builder.vtable || rc == 0 || app == 0 {
+        return;
     }
 
-    let mut bar = Scratch::new();
+    let mut pills = PILLS.lock();
 
-    original(bar.at(), data, vtable);
+    let pills = pills.get_or_insert_with(HashMap::new);
 
-    let _ = catch_unwind(AssertUnwindSafe(|| assemble(kit, bar.at(), avatars, out)));
+    if pills.len() >= PILLS_KEPT {
+        pills.clear();
+    }
+
+    pills.insert(rc + kit.builder.closure.value_offset(), Pill { drawn, app });
+}
+
+extern "C-unwind" fn build_detour(
+    out: usize,
+    view: usize,
+    state: usize,
+    first: usize,
+    second: usize,
+    closure: *const usize,
+    app: usize,
+) -> usize {
+    let original = function::<BuildFn>(BUILD_ORIGINAL.load(Ordering::Acquire));
+
+    let _ = catch_unwind(AssertUnwindSafe(|| note_pill(closure, app)));
+
+    original(out, view, state, first, second, closure, app)
+}
+
+extern "C-unwind" fn render_detour(
+    out: *mut u8,
+    data: *const u8,
+    window: *mut c_void,
+    cx: *mut c_void,
+) -> *mut u8 {
+    let original = function::<RenderFn>(RENDER_ORIGINAL.load(Ordering::Acquire));
+
+    let Some(kit) = kit() else {
+        return original(out, data, window, cx);
+    };
+
+    let avatars = catch_unwind(AssertUnwindSafe(|| avatars_for(kit, data))).unwrap_or_default();
+
+    if avatars.is_empty() {
+        return original(out, data, window, cx);
+    }
+
+    let mut pill = Scratch::new();
+
+    original(pill.at(), data, window, cx);
+
+    let _ = catch_unwind(AssertUnwindSafe(|| assemble(kit, pill.at(), avatars, out)));
 
     out
 }
 
-macro_rules! app_entry {
-    ($name:ident, $register:literal) => {
-        #[unsafe(naked)]
-        extern "C" fn $name() {
-            std::arch::naked_asm!(
-                concat!("mov rcx, ", $register),
-                "lea r8, [rsp + 8]",
-                "jmp {detour}",
-                detour = sym convert_detour,
-            )
-        }
-    };
+pub struct ReactionIds;
+
+impl Hook for ReactionIds {
+    fn id(&self) -> &'static str {
+        "reaction-pill-ids"
+    }
+
+    fn summary(&self) -> &'static str {
+        "notes the message and emoji of each reaction pill as the reaction bar names it (Who \
+         Reacted)"
+    }
+
+    fn locate(&self, image: &MainImage) -> Located {
+        resolved(image).map_or(Located::NotFound, |kit| Located::At(kit.ids.site))
+    }
+
+    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+        let Some(kit) = kit() else {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        };
+
+        ID_ORIGINAL.store(kit.ids.format, Ordering::Release);
+
+        let hook = unsafe { InlineHook::redirect_direct_call(target, id_detour as *const u8) }?;
+
+        IDS_SEEN.store(true, Ordering::Release);
+
+        Ok(hook)
+    }
 }
 
-app_entry!(rbx_entry, "rbx");
-app_entry!(rbp_entry, "rbp");
-app_entry!(r12_entry, "r12");
-app_entry!(r13_entry, "r13");
-app_entry!(r14_entry, "r14");
-app_entry!(r15_entry, "r15");
+pub struct ReactionPills;
+
+impl Hook for ReactionPills {
+    fn id(&self) -> &'static str {
+        "reaction-pill-views"
+    }
+
+    fn summary(&self) -> &'static str {
+        "ties each reaction pill's view to the message and emoji it draws (Who Reacted)"
+    }
+
+    fn locate(&self, image: &MainImage) -> Located {
+        resolved(image).map_or(Located::NotFound, |kit| Located::At(kit.builder.site))
+    }
+
+    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+        let Some(kit) = kit() else {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        };
+
+        BUILD_ORIGINAL.store(kit.build, Ordering::Release);
+
+        let hook = unsafe { InlineHook::redirect_call(target, build_detour as *const u8) }?;
+
+        PILLS_SEEN.store(true, Ordering::Release);
+
+        Ok(hook)
+    }
+}
 
 pub struct ReactionAvatars;
 
@@ -964,22 +1006,28 @@ impl Hook for ReactionAvatars {
     }
 
     fn summary(&self) -> &'static str {
-        "draws the avatars of the first people who reacted after a message's reactions (Who \
-         Reacted)"
+        "draws the avatars of the first people who reacted with each emoji right after its \
+         reaction (Who Reacted)"
     }
 
     fn locate(&self, image: &MainImage) -> Located {
-        resolved(image).map_or(Located::NotFound, |kit| Located::At(kit.call))
+        resolved(image).map_or(Located::NotFound, |kit| {
+            Located::At(kit.builder.closure.call)
+        })
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        let Some(kit) = kit() else {
+        let ready = IDS_SEEN.load(Ordering::Acquire) && PILLS_SEEN.load(Ordering::Acquire);
+
+        if kit().is_none() || !ready {
             return Err(HookError::Unresolved { ip: target as u64 });
-        };
+        }
 
-        ORIGINAL.store(kit.original, Ordering::Release);
-
-        let hook = unsafe { InlineHook::redirect_call(target, kit.entry as *const u8) }?;
+        let hook = unsafe {
+            InlineHook::install_with(target, render_detour as *const u8, |trampoline| {
+                RENDER_ORIGINAL.store(trampoline as usize, Ordering::Release);
+            })
+        }?;
 
         watch_waiting_in_background();
 
@@ -999,89 +1047,98 @@ mod tests {
             .collect()
     }
 
-    const CALLER_AT: usize = 0x0f74_0e76;
-    const CALLER: &str = "48 89 44 24 30 49 8b b6 20 01 00 00 48 83 c6 10 48 83 c0 10 48 8d 7c 24 68 \
-         48 89 c2 4c 89 f9 ff 15 ed a4 32 09 48 85 c0 74 53 f3 41 0f 10 86 28 01 00 00 f3 41 0f 10 \
-         8e 2c 01 00 00 48 89 c7 48 89 d6 ff 15 d2 a4 32 09 41 0f b6 8e 30 01 00 00 48 89 c7 48 89 \
-         d6 89 ca ff 15 c4 a4 32 09 6a 01 59 48 89 c7 48 89 d6 89 ca ff 15 bb a4 32 09 48 89 df 48 \
-         89 c6 ff 15 07 7d 32 09 eb 09 48 89 df ff 15 6c 8e 1b 09";
-    const THUNK_CALL: usize = 0x0f74_0e95;
+    const FORMAT_AT: usize = 0x0cf1_dc17;
+    const FORMAT: &str = "48 8d 35 54 c3 b9 f4 6a 0e 5a 48 8d 8c 24 a0 05 00 00 4c 8d 84 24 d0 01 \
+         00 00 e8 29 64 ec ff";
+    const BUILDER_AT: usize = 0x0cf1_e0db;
+    const BUILDER: &str = "48 8b 44 24 30 48 89 84 24 00 07 00 00 48 8b 84 24 20 02 00 00 4c 8d \
+         bc 24 08 07 00 00 49 89 47 10 0f 10 84 24 10 02 00 00 41 0f 11 07 4c 89 b4 24 10 02 00 00 \
+         48 8d 05 e1 ab 1a 0b 48 89 84 24 18 02 00 00 48 8b 44 24 60 48 89 84 24 20 02 00 00 48 89 \
+         9c 24 28 02 00 00 48 89 ac 24 30 02 00 00 48 83 ec 08 48 8d bc 24 e0 0b 00 00 48 8b 74 24 \
+         10 48 8d 94 24 08 07 00 00 48 8b 8c 24 80 00 00 00 4d 89 e0 4d 89 e9 ff b4 24 28 0e 00 00 \
+         ff 15 50 5e a8 0b";
+    const PILL_VTABLE: usize = 0x180c_8cf8;
+    const PILL_WORDS: [usize; 6] = [0x0cdc_5d89, 0x2c8, 8, 0x0ce9_9dc1, 0x0ce8_6cb5, 0x0ce8_6cb5];
 
-    fn caller() -> (Vec<Instruction>, Vec<Instruction>) {
-        let all = decode(&bytes(CALLER), CALLER_AT);
-        let at = all
-            .iter()
-            .position(|instruction| instruction.ip() as usize == THUNK_CALL)
-            .unwrap();
+    fn is_code(address: usize) -> bool {
+        (0x0a9f_5a40..0x17f1_deb0).contains(&address)
+    }
 
-        (all[..at].to_vec(), all[at..].to_vec())
+    fn pill_vtable(at: usize) -> Option<DynFnVtable> {
+        (at == PILL_VTABLE)
+            .then(|| DynFnVtable::from_words(PILL_WORDS, is_code))
+            .flatten()
     }
 
     #[test]
-    fn the_bar_is_converted_where_the_accessory_hands_on_its_box() {
-        let (before, after) = caller();
+    fn the_pill_id_is_formatted_from_the_message_and_the_emoji_key() {
+        let format = decode(&bytes(FORMAT), FORMAT_AT);
 
         assert_eq!(
-            caller_site(&before, &after),
-            Some(CallerSite {
-                context_at: 0x68,
-                app: Register::R15,
-                convert: 0x0f74_0eeb,
-                convert_slot: 0x18a6_8bf8,
+            id_call(&format),
+            Some(IdCall {
+                site: 0x0cf1_dc31,
+                format: 0x0cde_405f,
             })
         );
     }
 
     #[test]
-    fn an_app_register_overwritten_before_the_conversion_is_refused() {
-        let mut code = bytes(CALLER);
-        let convert_setup = 0x0f74_0ee5 - CALLER_AT;
+    fn an_id_call_without_both_arguments_is_refused() {
+        let mut code = bytes(FORMAT);
 
-        code.splice(convert_setup..convert_setup, bytes("4d 31 ff"));
+        code[18..26].copy_from_slice(&bytes("90 90 90 90 90 90 90 90"));
 
-        let all = decode(&code, CALLER_AT);
-        let at = all
-            .iter()
-            .position(|instruction| instruction.ip() as usize == THUNK_CALL)
-            .unwrap();
-
-        assert_eq!(caller_site(&all[..at], &all[at..]), None);
+        assert_eq!(id_call(&decode(&code, FORMAT_AT)), None);
     }
 
     #[test]
-    fn the_message_id_is_the_field_the_pill_ids_are_formatted_from() {
-        let before = decode(
-            &bytes(
-                "48 8b 82 c8 00 00 00 48 89 44 24 30 8b 42 30 89 84 24 38 05 00 00 48 8b 44 24 30 \
-                 48 89 84 24 a0 05 00 00",
-            ),
-            0x0cf1_ccfe,
-        );
-        let format = decode(
-            &bytes(
-                "48 8d 35 54 c3 b9 f4 6a 0e 5a 48 8d 8c 24 a0 05 00 00 4c 8d 84 24 d0 01 00 00 e8 \
-                 29 64 ec ff",
-            ),
-            0x0cf1_dc17,
-        );
+    fn the_pill_view_is_built_with_the_closure_vtable_before_it() {
+        let render = decode(&bytes(BUILDER), BUILDER_AT);
 
-        assert_eq!(message_offset(&before, &format), Some(0xc8));
+        let found = pill_builder(&render, pill_vtable).unwrap();
+
+        assert_eq!(found.site, 0x0cf1_e16a);
+        assert_eq!(found.slot, 0x189a_3fc0);
+        assert_eq!(found.vtable, PILL_VTABLE);
+        assert_eq!(found.closure.call, 0x0ce8_6cb5);
+        assert_eq!(found.closure.size, 0x2c8);
+        assert_eq!(found.closure.value_offset(), 0x10);
     }
 
     #[test]
-    fn the_bar_vtable_is_the_one_the_render_returns_with_its_box() {
-        let after = decode(
-            &bytes("48 8d 15 ea 32 19 0b 48 89 d8 48 81 c4 e8 0d 00 00 5b 41 5c"),
-            0x0cf2_03af,
-        );
+    fn a_builder_without_a_closure_vtable_is_not_taken() {
+        let render = decode(&bytes(BUILDER), BUILDER_AT);
 
-        assert_eq!(bar_vtable(&after), Some(0x180b_36a0));
+        assert_eq!(pill_builder(&render, |_| None), None);
     }
 
     #[test]
-    fn an_answer_lists_each_message_s_reactors() {
+    fn only_closure_vtables_count() {
+        let mut location = PILL_WORDS;
+
+        location[0] = 0x0190_0000;
+
+        assert!(DynFnVtable::from_words(PILL_WORDS, is_code).is_some());
+        assert!(DynFnVtable::from_words(location, is_code).is_none());
+        assert!(DynFnVtable::from_words([PILL_WORDS[0], 0x2c8, 8, 1, 2, 3], is_code).is_none());
+    }
+
+    #[test]
+    fn only_normal_reaction_keys_are_drawn() {
+        assert_eq!(normal_key("🔥-n"), Some("🔥"));
+        assert_eq!(
+            normal_key("1170742034478370836-n"),
+            Some("1170742034478370836")
+        );
+        assert_eq!(normal_key("🔥-b"), None);
+        assert_eq!(normal_key("-n"), None);
+    }
+
+    #[test]
+    fn an_answer_lists_each_reaction_s_reactors() {
         let answer = json!({ "messages": [
-            ["9", [["7", "Alice"], ["8", ""]], "50", "70"],
+            ["9", [["🔥", [["7", "Alice"], ["8", ""]]], ["42", [["8", "Bob"]]]], "50", "70"],
             ["10", [], "51", null],
             ["11", []]
         ] });
@@ -1091,7 +1148,13 @@ mod tests {
         assert_eq!(
             parsed[&9],
             Answered {
-                reactors: vec![(7, "Alice".to_owned()), (8, String::new())],
+                reactions: vec![
+                    (
+                        "🔥".to_owned(),
+                        vec![(7, "Alice".to_owned()), (8, String::new())]
+                    ),
+                    ("42".to_owned(), vec![(8, "Bob".to_owned())]),
+                ],
                 channel: Some(50),
                 guild: Some(70),
             }
@@ -1099,7 +1162,7 @@ mod tests {
         assert_eq!(
             parsed[&10],
             Answered {
-                reactors: Vec::new(),
+                reactions: Vec::new(),
                 channel: Some(51),
                 guild: None,
             }
@@ -1109,39 +1172,82 @@ mod tests {
     }
 
     #[test]
-    fn a_message_drawn_without_reactors_is_asked_about_until_they_arrive() {
-        let start = Instant::now();
+    fn each_pill_gets_only_its_own_reactors() {
         let mut known = Known::default();
 
-        known.drew(9, false, start);
-        known.drew(10, true, start);
+        apply(
+            &mut known,
+            &[9],
+            &json!({ "messages": [
+                ["9", [["🔥", [["7", "Alice"]]], ["🐸", [["8", "Bob"]]]], "50", null]
+            ] }),
+        );
 
-        assert_eq!(known.still_waiting(start), vec![9]);
-        assert_eq!(known.wanted, vec![9]);
-        assert!(!known.arrived(&[9]));
-
-        known.reactors.insert(
-            9,
+        assert_eq!(
+            known.reactors_on(9, "🔥"),
             vec![Reactor {
                 id: 7,
                 name: "Alice",
-            }],
+            }]
+        );
+        assert_eq!(
+            known.reactors_on(9, "🐸"),
+            vec![Reactor { id: 8, name: "Bob" }]
+        );
+        assert!(known.reactors_on(9, "👍").is_empty());
+        assert!(known.reactors_on(10, "🔥").is_empty());
+    }
+
+    #[test]
+    fn a_pill_drawn_without_reactors_is_asked_about_until_they_arrive() {
+        let start = Instant::now();
+        let mut known = Known::default();
+
+        known.drew(9, "🔥", false, start);
+        known.drew(10, "🔥", true, start);
+
+        let fire = (9, "🔥".to_owned());
+
+        assert_eq!(known.still_waiting(start), vec![fire.clone()]);
+        assert_eq!(known.wanted, vec![9]);
+        assert!(!known.arrived(std::slice::from_ref(&fire)));
+
+        known.reactors.insert(
+            9,
+            vec![(
+                "🔥".to_owned(),
+                vec![Reactor {
+                    id: 7,
+                    name: "Alice",
+                }],
+            )],
         );
 
-        assert!(known.arrived(&[9]));
+        assert!(known.arrived(&[fire]));
         assert!(known.still_waiting(start).is_empty());
     }
 
     #[test]
-    fn a_message_whose_reactors_never_come_is_given_up() {
+    fn a_pill_whose_reactors_never_come_is_given_up() {
         let start = Instant::now();
         let mut known = Known::default();
 
-        known.drew(9, false, start);
-        known.drew(9, false, start + WAIT_AT_MOST / 2);
+        known.drew(9, "🔥", false, start);
+        known.drew(9, "🔥", false, start + WAIT_AT_MOST / 2);
 
-        assert_eq!(known.still_waiting(start + WAIT_AT_MOST / 2), vec![9]);
+        assert_eq!(
+            known.still_waiting(start + WAIT_AT_MOST / 2),
+            vec![(9, "🔥".to_owned())]
+        );
         assert!(known.still_waiting(start + WAIT_AT_MOST).is_empty());
+    }
+
+    #[test]
+    fn avatars_sit_against_their_pill_and_keep_the_gap_before_the_next() {
+        assert_eq!(cell_gaps(0, 1), [0.0, AVATAR_GAP_REMS]);
+        assert_eq!(cell_gaps(0, 3), [0.0, 0.0]);
+        assert_eq!(cell_gaps(1, 3), [AVATAR_GAP_REMS, 0.0]);
+        assert_eq!(cell_gaps(2, 3), [AVATAR_GAP_REMS, AVATAR_GAP_REMS]);
     }
 
     #[test]

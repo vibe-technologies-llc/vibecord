@@ -1108,55 +1108,70 @@ Typing button's kits (resolved by hooks before these), plus:
 
 ## Reactor avatars (`hooks/reaction_avatars.rs`)
 
-The reaction bar under a message is built by the chat accessories
-(`discord-desktop-chat/src/ui/accessories.rs`, `0xf740d3f` in 2.0.101321). It fills a context on
-its stack (`lea rdi, [rsp+0x68]`), calls a short thunk through a GOT slot (`0xf8f6451`:
-`push rax; mov rax, [rdi+D]; movzx r8d, byte [rax+D]; mov [rsp], rcx; push 4; pop rcx; push 1;
-pop r9; call [slot]; pop rcx; ret`, with `rcx` the `&App` it got in `r15`), which looks the
-renderer up and returns the bar as a `Box<dyn …>` in `rax:rdx`, null when the message has no
-reactions. The renderer is `discord-desktop-expressions/src/chat/accessories/reactions.rs`
-(`0xcf1c811`); its box's vtable (`0x180b36a0`) is the one it `lea`s into `rdx` just before
-`mov rax, rbx; add rsp, …`. The accessory applies three setters to the box and turns it into an
-element with `0x11d69e2b` (`jmp [rdx+0x18]`, the vtable's `into_element(out, box)`), writing the
-`AnyElement` its caller returns.
+The reaction bar under a message is drawn by
+`discord-desktop-expressions/src/chat/accessories/reactions.rs` (`0xcf1c811` in 2.0.101321, the
+function holding the one `lea` of `reaction-{}-{}reaction-skin-`). It loops over the message's
+reactions (16-byte items, the second word's low byte the burst flag), builds each reaction's
+key as a `String`, `format!("{}-{}", emoji, n or b)`: the custom emoji's id or the unicode
+emoji's name, then `n` for a normal reaction and `b` for a super reaction (seen live: `🔥-n`).
+Normal and super reactions take different paths. On the normal path the pill's element id is
+made by `id(out, "reaction-{}-{}", 14, &message: u64, &key: &str)` (`0xcde405f`, a direct call
+right after the format's `lea`; it hashes both into a keyed `ElementId`, no text is
+formatted), then the pill's render closure is put in an `Rc<dyn Fn(&mut Window, &mut App) ->
+AnyElement>` (data 0x2C8 bytes, vtable `0x180c8cf8`, `call` `0xce86cb5`; the super path's is
+`0x180c8cc8`, 0x260 bytes, `0xce85985`) and handed with it to a view builder
+`build(out, ctx, …, &{rc, vtable, …}, &App)` (`0xcf1156c`, through a GOT slot, seven
+arguments, the `&App` pushed on the stack). The builder keeps one entity per pill and swaps in
+the new closure only when what it draws changed; otherwise it drops the new `Rc` and the entity
+renders with the closure it kept. The bar then lays the pills out through an animated list of
+per-pill `dyn Fn` builders (`0x180c8b78`/`0x180c8b48`, the wrapper divs), so no call in the
+loop hands a pill element to the bar.
 
-`reaction-avatars` redirects that conversion call. The thunk is found by its bytes (unique in
-2.0.101321) and its one call site through its GOT slot; the conversion is the last slot call
-before the `je` of the null check after it, taken only with `mov rsi, rax` among the three
-instructions before it, the stack balanced and the `&App` register (the `mov rcx, R` before the
-thunk call, callee-saved) untouched in between. The message id is read from the context the
-render gets: the render formats each pill's id with `reaction-{}-{}` (the one `lea` of
-`reaction-{}-{}reaction-skin-`) from a stack copy of `[ctx+0xC8]`, so the field is the
-`mov r, [base+D]` before the one store into the stack slot that the formatter's `rcx` argument is
-copied from. A naked stub per possible register (`mov rcx, R; lea r8, [rsp+8]; jmp detour`)
-hands the detour `&App` and the accessory's frame. The detour checks the vtable is the bar's
-and the id is a plausible snowflake, asks Who Reacted for the message's reactors, and with any
-builds each avatar with Phoenix's avatar builder (`0x11cd1e09`, the slot the DM and Friends rows
-share, `platform_badges::avatar_builder`): `(out 0x180, user, Option guild tag 0, guild, name,
-name len, size, flag, flag, 1, 1, &App)`, size 0 the smallest of its table of
-`[16, 20, 24, 32, 40, 44, 48, 56, 72, 80, 96, 120, 152, 30, 60, 100]` pixels (read through
-`[0x1954c38 + size * 4]`). The avatar becomes an `AnyElement` with `into_any(out, &avatar)`
-(`0x134c31e0`, the function whose prologue `push rbx; sub rsp, imm32; mov rbx, rdi` lies within
-0x80 bytes before a `lea` of `mana_gpui::components::avatar::Avatar`; it copies 0x180 bytes and
-consumes the avatar). The bar is converted into a scratch, then a flex row (`items_center`) of
-the bar and one cell per avatar (0.25 rem on the left) is written to `out`. Names are interned
-and leaked, since the builder may keep them.
+So vibecord ties each pill's render to its reaction with three hooks, all found from the
+format's `lea`:
+- `reaction-pill-ids` redirects the `id` call (`redirect_direct_call`; the first `call` after the
+  `lea`, taken only when `rcx` and `r8` are loaded with `lea r, [rsp+D]` before it). The detour
+  reads the message id and the key, keeps them when the id is a plausible snowflake and the key
+  ends in `-n` (super reactions get no avatars, Who Reacted leaves them out), and calls the
+  original.
+- `reaction-pill-views` redirects the builder's call (`redirect_call`): the first `call [slot]`
+  after the format right after a `push qword [rsp+D]` (the stack argument) with a `lea` within
+  0x80 bytes before it of a `dyn Fn` vtable (drop, size, align, `call_once`, `call_mut`, `call`,
+  `call_mut == call`, all code). That is the normal path's, since the format sits on it. The
+  detour takes what the id detour kept and, when the closure's vtable is that one, remembers the
+  closure's data (`rc + 0x10`, the `RcBox` counts rounded to the vtable's align) with the
+  message, the key and the `&App`, then calls the original. Keyed by address, an entry is
+  overwritten whenever an `Rc` is made at a reused address, and a kept closure's address
+  cannot be reused while it lives.
+- `reaction-avatars` hooks the closure's `call` (`install_with`; it refuses to install unless
+  the other two did). For data it remembers with reactors known, it renders the pill into a
+  scratch and writes a flex row (`items_center`) of the pill and one cell per avatar: the first
+  cell against the pill (the pill carries the bar's 4 px gap after it), the others 0.25 rem
+  apart, and 0.25 rem after the last so the next pill keeps its gap. Everything else calls the
+  original. Each avatar is built with Phoenix's avatar builder (`0x11cd1e09`, the slot the DM
+  and Friends rows share, `platform_badges::avatar_builder`): `(out 0x180, user, Option guild
+  tag 0, guild, name, name len, size, flag, flag, 1, 1, &App)`, size 0 the smallest of its table
+  of `[16, 20, 24, 32, 40, 44, 48, 56, 72, 80, 96, 120, 152, 30, 60, 100]` pixels (read through
+  `[0x1954c38 + size * 4]`). The avatar becomes an `AnyElement` with `into_any(out, &avatar)`
+  (`0x134c31e0`, the function whose prologue `push rbx; sub rsp, imm32; mov rbx, rdi` lies
+  within 0x80 bytes before a `lea` of `mana_gpui::components::avatar::Avatar`; it copies 0x180
+  bytes and consumes the avatar). Names are interned and leaked, since the builder may keep
+  them.
 
 Reactors come over the control socket (`query` `reactors <ids…>`, answered
-`{messages: [[id, [[user, name]…], channel, guild]…]}`, the guild `null` outside a server and
-`null` for the whole answer while the plugin or its `avatars` setting is
-off). As for the platform icons, a draw asks over a kept-open connection (50 ms timeout) when the
-last question is 100 ms old, batching the ids drawn since. A message drawn without reactors
-(Who Reacted fetches those of a reaction made before the launch in the background) is kept
-waiting for ten seconds: a `vibecord-reactors` thread asks about the waiting messages every
-500 ms while `main-thread` has a dispatcher, and when reactors arrive for one it runs
-`Job::RefreshMainWindow` on the main thread, since hovering the message does not rebuild the
-bar. Seen live (December 2026, test server, pointer still, with temporary markers): the bar drew
-empty on opening the channel, the plugin's fetch finished 0.9 s later and the bar redrew with the
-avatar 40 ms after that. Seen live (December 2026, test server): the test message's 🔥 and 🐸,
-both the user's from an earlier session, drew one 16 px avatar after the add-reaction button on
-the first redraw after the plugin's fetch, and hovering a pill still opened Phoenix's
-"reacted by" card.
+`{messages: [[id, [[key, [[user, name]…]]…], channel, guild]…]}`: per message, each reaction
+whose reactors are known, in reaction order, by the same key Phoenix uses without its `-n`;
+the guild `null` outside a server and `null` for the whole answer while the plugin or its
+`avatars` setting is off). As for the platform icons, a draw asks over a kept-open connection
+(50 ms timeout) when the last question is 100 ms old, batching the ids drawn since. A pill drawn
+without reactors (Who Reacted fetches those of a reaction made before the launch in the
+background) is kept waiting for ten seconds: a `vibecord-reactors` thread asks about the
+waiting pills' messages every 500 ms while `main-thread` has a dispatcher, and when reactors
+arrive for one it runs `Job::RefreshMainWindow` on the main thread; the refresh re-renders the
+kept pill views too. Seen live (December 2026, test server, 2.0.101321, pointer still after
+opening the channel): the test message's 🔥 and 🐸 pills each drew empty at first and then with
+the one reactor's 16 px avatar right after the pill, 4 px from it and 4 px before the next pill,
+and a click on the avatar opened that reactor's server profile beside it.
 
 **Clicking a reactor avatar** (`hooks/profile_popout.rs`). Every profile popout goes through
 one `open(host, &request, window, cx)` (`0xfda0eb0` in 2.0.101321), which a click reaches by

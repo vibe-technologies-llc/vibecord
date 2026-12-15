@@ -25,11 +25,12 @@ UI checks happen in the user's test server only (never in their DMs).
   status change, timed from the `PRESENCE_UPDATE` the proxy logs, recolours their chat headers
   within a second with the member list hidden.
 - [S] **Reaction avatars from other people.** `reaction-avatars` drew the user's own avatar
-  after a reaction made before the launch (`inject.md`); several reactors and a live reaction
-  were not seen, since the test server has no second account at hand. With Who Reacted on,
-  have the alt account (or a friend) react in the test channel to a message the user reacted to.
-  **Done when** the new reactor's avatar joins the user's within a redraw, two different
-  reactions show both people once each, and removing the reaction takes the avatar away.
+  right after each of two reactions made before the launch (`inject.md`); several reactors on
+  one pill and a live reaction were not seen, since the test server has no second account at
+  hand. With Who Reacted on, have the alt account (or a friend) react in the test channel to a
+  message the user reacted to, once with the user's emoji and once with another. **Done when**
+  the new reactor's avatar joins the user's after the shared pill within a redraw, the other
+  pill shows only the new reactor, and removing a reaction takes its avatar away from that pill.
 
 - [S] **Fix Discord in the real client.** Under the gdb harness on 2.0.101321 `open-place`,
   `rail-dm-bubble` and `home-badge` install (`inject.md`) and the locators are unit-tested, but

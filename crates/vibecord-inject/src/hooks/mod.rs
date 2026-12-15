@@ -86,6 +86,8 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(platform_badges::ListPlatforms::<1>),
         Box::new(platform_badges::ProfilePlatforms),
         Box::new(platform_badges::ActiveNowPlatforms),
+        Box::new(reaction_avatars::ReactionIds),
+        Box::new(reaction_avatars::ReactionPills),
         Box::new(reaction_avatars::ReactionAvatars),
     ]
 }

@@ -40,7 +40,7 @@ static META: PluginMeta = PluginMeta {
     chat_commands: &[],
     settings: &[SettingSpec::bool(
         "avatars",
-        "Draw the avatars of the first people who reacted after a message's reactions.",
+        "Draw the avatars of the first people who reacted with each emoji right after its reaction.",
         true,
     )],
 };
@@ -67,6 +67,7 @@ impl Emoji {
                     route_name: percent_encode(&format!("{name}:{id}")),
                 })
             }
+
             None => {
                 let name = name?;
 
@@ -196,25 +197,16 @@ impl Tracked {
         self.pills.iter_mut().find(|pill| pill.emoji.key == key)
     }
 
-    fn reactors(&self) -> Vec<&Reactor> {
-        let mut shown: Vec<&Reactor> = Vec::new();
-
-        for reactor in self
-            .pills
+    fn reactions(&self) -> Vec<Value> {
+        self.pills
             .iter()
-            .filter_map(|pill| pill.users.as_ref())
-            .flatten()
-        {
-            if shown.len() == SHOWN_REACTORS {
-                break;
-            }
+            .filter_map(|pill| {
+                let users = pill.users.as_ref().filter(|users| !users.is_empty())?;
+                let reactors: Vec<Value> = users.iter().map(Reactor::json).collect();
 
-            if !shown.iter().any(|known| known.id == reactor.id) {
-                shown.push(reactor);
-            }
-        }
-
-        shown
+                Some(json!([pill.emoji.key, reactors]))
+            })
+            .collect()
     }
 }
 
@@ -399,6 +391,7 @@ impl WhoReacted {
                 pill.count = pill.count.max(reactors.len() as u64);
                 pill.users = Some(reactors);
             }
+
             None if !reactors.is_empty() => tracked.pills.push(Pill {
                 emoji,
                 count: reactors.len() as u64,
@@ -447,19 +440,13 @@ impl WhoReacted {
                 self.requested.insert(request, now);
             }
 
-            let reactors: Vec<Value> = tracked
-                .reactors()
-                .iter()
-                .map(|reactor| reactor.json())
-                .collect();
-
             let guild = session
                 .guild_of_channel(tracked.channel)
                 .map(|guild| guild.json());
 
             messages.push(json!([
                 message.json(),
-                reactors,
+                tracked.reactions(),
                 tracked.channel.json(),
                 guild
             ]));
@@ -549,6 +536,7 @@ impl Plugin for WhoReacted {
             "MESSAGE_REACTION_ADD" => self.react(&event.data, true),
             "MESSAGE_REACTION_REMOVE" => self.react(&event.data, false),
             "MESSAGE_REACTION_REMOVE_ALL" => self.clear(&event.data, None),
+
             "MESSAGE_REACTION_REMOVE_EMOJI" => {
                 let key = event.data.get("emoji").and_then(Emoji::from_json);
 
@@ -556,6 +544,7 @@ impl Plugin for WhoReacted {
                     self.clear(&event.data, Some(&key.key));
                 }
             }
+
             _ => self.learn(&event.data),
         }
 
@@ -857,7 +846,7 @@ mod tests {
 
         assert_eq!(
             plugin.on_query(context(&session), "reactors 9"),
-            Some(json!({ "messages": [["9", [["7", "user7"]], "50", "70"]] }))
+            Some(json!({ "messages": [["9", [["🔥", [["7", "user7"]]]], "50", "70"]] }))
         );
     }
 
@@ -888,7 +877,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9 10"),
-            json!({ "messages": [["9", [["7", "user7"], ["8", "user8"]], "50", null]] })
+            json!({ "messages": [["9", [["🔥", [["7", "user7"]]], ["🐸", [["8", "user8"], ["7", "user7"]]]], "50", null]] })
         );
         assert!(fetches(&mut plugin).is_empty());
 
@@ -903,7 +892,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9"),
-            json!({ "messages": [["9", [["7", "user7"]], "50", null]] })
+            json!({ "messages": [["9", [["🐸", [["7", "user7"]]]], "50", null]] })
         );
     }
 
@@ -987,7 +976,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9"),
-            json!({ "messages": [["9", [["7", "Alice"], ["8", "bob"]], "50", null]] })
+            json!({ "messages": [["9", [["👍", [["7", "Alice"], ["8", "bob"]]]], "50", null]] })
         );
     }
 
@@ -1012,7 +1001,7 @@ mod tests {
 
         assert_eq!(
             asked(&mut plugin, "reactors 9"),
-            json!({ "messages": [["9", [["7", "alice"]], "50", null]] })
+            json!({ "messages": [["9", [["44", [["7", "alice"]]]], "50", null]] })
         );
         assert!(fetches(&mut plugin).is_empty());
     }
