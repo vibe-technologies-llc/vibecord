@@ -143,7 +143,7 @@ impl Plugin for ReviewDb {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.service = settings.text(SERVICE).trim().to_owned();
+        self.service = settings.address(SERVICE).to_owned();
     }
 
     fn on_message_command(

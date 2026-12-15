@@ -64,6 +64,16 @@
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.
 
+- [S: blocked decision] **Auto DND While Playing and the plugins that edit activities.**
+  Ignore Activities runs before Auto DND (`builtin()` order), so with `playing` in its
+  `hidden_kinds` the game is gone from the presence before Auto DND looks for it and the status
+  never changes; and a Custom RPC activity of type `playing` counts as a game, so Auto DND keeps
+  Do Not Disturb on for as long as Custom RPC shows it. Recommendation: have Auto DND judge the
+  presence as the client sent it (run it before Ignore Activities, or let it read the activities
+  Ignore Activities removed) and skip activities other plugins added (Custom RPC's and Music Rich
+  Presence's, known by their `application_id`), so only a real game sets the status. **Done when**
+  the user has chosen, and with the choice built a hidden game still sets Do Not Disturb and a
+  Custom RPC "Playing" activity does or does not, as chosen.
 - [L: blocked GPUI theming and message decorations] **Vencord's UI-only plugins.** Every
   Vencord plugin that the wire can reach has a built-in (`.claude/rules/builtin-plugins.md`)
   or an entry above. What is left changes only how Phoenix draws or behaves, so each needs a

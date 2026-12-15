@@ -4,7 +4,7 @@ use http::Method;
 use serde::Deserialize;
 use serde_json::Value;
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Plugin, PluginMeta,
+    Dispatch, DispatchFlow, Effect, Fetch, FetchTarget, Fetched, HookContext, Plugin, PluginMeta,
     PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SettingSpec, Snowflake,
     SyntheticResponse, Timestamp,
 };
@@ -179,7 +179,7 @@ impl Plugin for Usrbg {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        let database_url = settings.text("database_url").trim().to_owned();
+        let database_url = settings.address("database_url").to_owned();
 
         if database_url != self.database_url {
             self.database = None;
@@ -279,7 +279,9 @@ impl Plugin for Usrbg {
         _context: HookContext<'_>,
         fetched: &[Fetched],
     ) -> Vec<Dispatch> {
-        if let Some(answer) = Fetched::tagged(fetched, DATABASE_TAG) {
+        if let Some(answer) = Fetched::tagged(fetched, DATABASE_TAG).filter(|answer| {
+            matches!(&answer.fetch.target, FetchTarget::Web { url } if *url == self.database_url)
+        }) {
             self.loading_since = None;
             self.database = answer
                 .response()

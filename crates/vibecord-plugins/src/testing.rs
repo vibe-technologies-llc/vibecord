@@ -27,10 +27,14 @@ pub fn context(session: &Session) -> HookContext<'_> {
 }
 
 pub fn configured<P: Plugin>(mut plugin: P, overrides: Value) -> P {
+    reconfigure(&mut plugin, overrides);
+
+    plugin
+}
+
+pub fn reconfigure(plugin: &mut impl Plugin, overrides: Value) {
     let raw = overrides.as_object().cloned().unwrap_or_default();
     let settings = PluginSettings::resolve(plugin.meta().settings, &raw).unwrap();
 
     plugin.configure(&settings);
-
-    plugin
 }

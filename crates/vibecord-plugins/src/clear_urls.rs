@@ -3,7 +3,7 @@ mod rules;
 use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Plugin, PluginMeta,
+    Dispatch, DispatchFlow, Effect, Fetch, FetchTarget, Fetched, HookContext, Plugin, PluginMeta,
     PluginSettings, RequestFlow, RequestHead, RestRequest, SettingSpec, Timestamp,
 };
 
@@ -103,6 +103,7 @@ pub struct ClearUrls {
     rules_url: String,
     refreshed: bool,
     requested: Option<Timestamp>,
+    configured: bool,
     effects: Vec<Effect>,
 }
 
@@ -196,6 +197,18 @@ pub fn clean_text(rules: &RuleSet, text: &str) -> Option<String> {
 }
 
 impl ClearUrls {
+    fn fetch_rules(&mut self, now: Option<Timestamp>) {
+        self.requested = now;
+
+        let fetch = Fetch::web(Method::GET, self.rules_url.clone()).tagged(RULES_TAG);
+
+        background::queue(&mut self.effects, vec![fetch]);
+    }
+
+    fn is_current(&self, answer: &Fetched) -> bool {
+        matches!(&answer.fetch.target, FetchTarget::Web { url } if *url == self.rules_url)
+    }
+
     fn wants_refresh(&self, now: Timestamp) -> bool {
         !self.rules_url.is_empty()
             && !self.refreshed
@@ -211,7 +224,23 @@ impl Plugin for ClearUrls {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.rules_url = settings.text("rules_url").trim().to_owned();
+        let rules_url = settings.text("rules_url").trim();
+
+        if rules_url == self.rules_url && self.configured {
+            return;
+        }
+
+        let changed_mid_session = self.configured;
+
+        self.rules_url = rules_url.to_owned();
+        self.rules = None;
+        self.refreshed = false;
+        self.requested = None;
+        self.configured = true;
+
+        if changed_mid_session && !self.rules_url.is_empty() {
+            self.fetch_rules(None);
+        }
     }
 
     fn take_effects(&mut self) -> Vec<Effect> {
@@ -224,11 +253,7 @@ impl Plugin for ClearUrls {
 
     fn on_dispatch(&mut self, context: HookContext<'_>, _event: &mut Dispatch) -> DispatchFlow {
         if self.wants_refresh(context.now) {
-            self.requested = Some(context.now);
-
-            let fetch = Fetch::web(Method::GET, self.rules_url.clone()).tagged(RULES_TAG);
-
-            background::queue(&mut self.effects, vec![fetch]);
+            self.fetch_rules(Some(context.now));
         }
 
         DispatchFlow::Forward
@@ -239,7 +264,9 @@ impl Plugin for ClearUrls {
         _context: HookContext<'_>,
         fetched: &[Fetched],
     ) -> Vec<Dispatch> {
-        let Some(answer) = Fetched::tagged(fetched, RULES_TAG) else {
+        let Some(answer) =
+            Fetched::tagged(fetched, RULES_TAG).filter(|answer| self.is_current(answer))
+        else {
             return Vec::new();
         };
 
@@ -300,7 +327,7 @@ mod tests {
     use vibecord_plugin_api::{FetchError, FetchResponse, Session};
 
     use super::*;
-    use crate::testing::{configured, context, request};
+    use crate::testing::{configured, context, reconfigure, request};
 
     static BUNDLED: LazyLock<RuleSet> = LazyLock::new(RuleSet::bundled);
 
@@ -486,6 +513,38 @@ mod tests {
         assert_eq!(
             send(&mut plugin, "https://youtu.be/x?si=1"),
             json!("https://youtu.be/x")
+        );
+    }
+
+    #[test]
+    fn a_new_rules_url_drops_the_old_rules_and_fetches_at_once() {
+        let session = Session::default();
+        let mut plugin = configured(ClearUrls::default(), json!({}));
+
+        plugin.on_dispatch(context(&session), &mut ready());
+
+        let old = fetches(&mut plugin).remove(0);
+        let mirror = "https://mirror.example/rules.json";
+
+        reconfigure(&mut plugin, json!({ "rules_url": mirror }));
+
+        let asked = fetches(&mut plugin);
+
+        assert_eq!(
+            asked[0].target,
+            vibecord_plugin_api::FetchTarget::Web { url: mirror.into() }
+        );
+
+        let stale = r#"{ "providers": { "site": {
+            "urlPattern": "^https?:\\/\\/site\\.example", "rules": ["tracker"]
+        } } }"#;
+
+        plugin.on_background_fetched(context(&session), &[answered(old, 200, stale)]);
+
+        assert!(plugin.wants_dispatch("READY"));
+        assert_eq!(
+            send(&mut plugin, "https://site.example/?tracker=1"),
+            json!("https://site.example/?tracker=1")
         );
     }
 

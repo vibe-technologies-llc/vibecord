@@ -1,10 +1,13 @@
 use serde_json::{Map, Value, json};
 use vibecord_plugin_api::{
-    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec,
-    Snowflake, Timestamp,
+    Effect, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow,
+    SettingSpec, Snowflake, Timestamp,
 };
 
-use crate::activity_types;
+use crate::{
+    activity_types,
+    presence::{self, LastPresence},
+};
 
 const MAX_FIELD_CHARS: usize = 128;
 const BUTTONS: [(&str, &str); 2] = [
@@ -75,6 +78,16 @@ pub struct CustomRpc {
     activity: Option<Map<String, Value>>,
     show_elapsed: bool,
     started_at: Option<Timestamp>,
+    client_presence: LastPresence,
+    effects: Vec<Effect>,
+}
+
+fn same_activity(one: Option<&Map<String, Value>>, other: Option<&Map<String, Value>>) -> bool {
+    let identity = |activity: Option<&Map<String, Value>>| {
+        activity.map(|activity| (activity.get("name").cloned(), activity.get("type").cloned()))
+    };
+
+    identity(one) == identity(other)
 }
 
 fn clipped(text: &str) -> Option<String> {
@@ -155,23 +168,39 @@ impl Plugin for CustomRpc {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.activity = build_activity(settings);
-        self.show_elapsed = settings.bool("show_elapsed");
-        self.started_at = None;
+        let activity = build_activity(settings);
+        let show_elapsed = settings.bool("show_elapsed");
+
+        let changed = activity != self.activity || show_elapsed != self.show_elapsed;
+
+        if !same_activity(activity.as_ref(), self.activity.as_ref()) {
+            self.started_at = None;
+        }
+
+        self.activity = activity;
+        self.show_elapsed = show_elapsed;
+
+        if changed && let Some(resend) = self.client_presence.resend() {
+            self.effects.push(resend);
+        }
+    }
+
+    fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
     }
 
     fn wants_command(&self, op: Opcode) -> bool {
-        self.activity.is_some() && (op == Opcode::IDENTIFY || op == Opcode::PRESENCE_UPDATE)
+        op == Opcode::IDENTIFY || op == Opcode::PRESENCE_UPDATE
     }
 
     fn on_command(&mut self, context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
-        let presence = if command.op == Opcode::IDENTIFY {
-            command.data.get_mut("presence")
-        } else {
-            Some(&mut command.data)
+        let Some(presence) = presence::of_command(command) else {
+            return SendFlow::Forward;
         };
 
-        let Some(presence) = presence.and_then(Value::as_object_mut) else {
+        self.client_presence.remember(presence);
+
+        let Some(presence) = presence.as_object_mut() else {
             return SendFlow::Forward;
         };
 
@@ -202,7 +231,7 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{NOW, configured, context};
+    use crate::testing::{NOW, configured, context, reconfigure};
 
     fn presence_update(plugin: &mut CustomRpc, data: Value) -> Value {
         let session = Session::default();
@@ -218,9 +247,10 @@ mod tests {
 
     #[test]
     fn nothing_is_added_without_a_name() {
-        let plugin = configured(CustomRpc::default(), json!({}));
+        let mut plugin = configured(CustomRpc::default(), json!({}));
+        let presence = json!({ "status": "online", "activities": [] });
 
-        assert!(!plugin.wants_command(Opcode::PRESENCE_UPDATE));
+        assert_eq!(presence_update(&mut plugin, presence.clone()), presence);
     }
 
     #[test]
@@ -319,5 +349,39 @@ mod tests {
         plugin.on_command(context(&session), &mut bare);
 
         assert_eq!(bare.data, json!({ "token": "t" }));
+    }
+
+    #[test]
+    fn the_elapsed_time_survives_edits_that_keep_the_activity() {
+        let session = Session::default();
+        let mut plugin = configured(CustomRpc::default(), json!({ "name": "Rust" }));
+        let at = |plugin: &mut CustomRpc, millis: i64| {
+            let mut command = GatewayCommand {
+                op: Opcode::PRESENCE_UPDATE,
+                data: json!({ "status": "online", "activities": [] }),
+            };
+            let context = HookContext {
+                session: &session,
+                now: Timestamp::from_unix_millis(NOW.unix_millis + millis),
+            };
+
+            plugin.on_command(context, &mut command);
+
+            command.data["activities"][0]["timestamps"]["start"].clone()
+        };
+
+        assert_eq!(at(&mut plugin, 0), json!(NOW.unix_millis));
+
+        reconfigure(&mut plugin, json!({ "name": "Rust", "details": "Writing" }));
+
+        assert!(matches!(
+            plugin.take_effects().as_slice(),
+            [Effect::Gateway(_)]
+        ));
+        assert_eq!(at(&mut plugin, 5_000), json!(NOW.unix_millis));
+
+        reconfigure(&mut plugin, json!({ "name": "Zig" }));
+
+        assert_eq!(at(&mut plugin, 9_000), json!(NOW.unix_millis + 9_000));
     }
 }

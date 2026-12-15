@@ -66,6 +66,7 @@ mod pause_invites_forever;
 mod permissions_viewer;
 mod petpet;
 mod platform_indicators;
+mod presence;
 mod questify;
 mod raster;
 mod read_all;

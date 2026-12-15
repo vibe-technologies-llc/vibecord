@@ -166,7 +166,7 @@ impl Plugin for Petpet {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.frames_url = settings.text("frames_url").trim().to_owned();
+        self.frames_url = settings.address("frames_url").to_owned();
     }
 
     fn on_chat_command(

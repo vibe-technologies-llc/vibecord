@@ -19,6 +19,7 @@ const MBID_LENGTH: usize = 36;
 const DEFAULT_APPLICATION: &str = "1108588077900898414";
 const TRACKS_TAG: &str = "tracks";
 const ART_TAG: &str = "art";
+const GENERATION_MARK: char = '#';
 const POLL_MILLIS: i64 = 30_000;
 const MAX_FIELD_CHARS: usize = 128;
 const MISSING_ART: &str = "2a96cbd8b46e442fc41c2b86b821562f";
@@ -160,6 +161,7 @@ pub struct MusicRichPresence {
     covers_since: Option<Timestamp>,
     covers_done: bool,
     shown: bool,
+    generation: u64,
     effects: Vec<Effect>,
 }
 
@@ -415,6 +417,16 @@ impl MusicRichPresence {
         Some(Value::Object(presence))
     }
 
+    fn tag(&self, tag: &str) -> String {
+        format!("{tag}{GENERATION_MARK}{}", self.generation)
+    }
+
+    fn current_tag<'a>(&self, tagged: &'a str) -> Option<&'a str> {
+        let (tag, generation) = tagged.rsplit_once(GENERATION_MARK)?;
+
+        (generation.parse() == Ok(self.generation)).then_some(tag)
+    }
+
     fn remember_base(&mut self, presence: &Value) {
         let Some(mut base) = presence.as_object().cloned() else {
             return;
@@ -479,10 +491,9 @@ impl MusicRichPresence {
             ),
         };
 
-        background::queue(
-            &mut self.effects,
-            vec![Fetch::web(Method::GET, url).tagged(TRACKS_TAG)],
-        );
+        let fetch = Fetch::web(Method::GET, url).tagged(self.tag(TRACKS_TAG));
+
+        background::queue(&mut self.effects, vec![fetch]);
     }
 
     fn learn_ready(&mut self, ready: &Value) {
@@ -529,7 +540,7 @@ impl MusicRichPresence {
             .flat_map(|track| &track.covers)
             .map(|path| {
                 Fetch::web(Method::GET, format!("{}{path}", self.choices.cover_art_url))
-                    .tagged(COVER_TAG)
+                    .tagged(self.tag(COVER_TAG))
             })
             .collect();
 
@@ -615,20 +626,19 @@ impl MusicRichPresence {
             .filter(|image| self.art.as_ref().is_none_or(|(url, _)| url != image));
 
         match needs_art {
-            Some(image) => background::queue(
-                &mut self.effects,
-                vec![
-                    Fetch::discord(
-                        Method::POST,
-                        format!(
-                            "/applications/{}/external-assets",
-                            self.choices.application_id
-                        ),
-                    )
-                    .json(json!({ "urls": [image] }))
-                    .tagged(ART_TAG),
-                ],
-            ),
+            Some(image) => {
+                let fetch = Fetch::discord(
+                    Method::POST,
+                    format!(
+                        "/applications/{}/external-assets",
+                        self.choices.application_id
+                    ),
+                )
+                .json(json!({ "urls": [image] }))
+                .tagged(self.tag(ART_TAG));
+
+                background::queue(&mut self.effects, vec![fetch]);
+            }
             None => self.send_presence(),
         }
     }
@@ -662,6 +672,7 @@ impl Plugin for MusicRichPresence {
 
     fn configure(&mut self, settings: &PluginSettings) {
         let text = |key| settings.text(key).trim().to_owned();
+        let address = |key| settings.address(key);
 
         self.choices = Choices {
             service: match settings.text("service") {
@@ -678,11 +689,14 @@ impl Plugin for MusicRichPresence {
             hide_with_spotify: settings.bool("hide_with_spotify"),
             hide_with_game: settings.bool("hide_with_game"),
             application_id: text("application_id"),
-            service_url: text("service_url"),
-            listenbrainz_url: text("listenbrainz_url").trim_end_matches('/').to_owned(),
-            listenbrainz_site: text("listenbrainz_site").trim_end_matches('/').to_owned(),
-            cover_art_url: text("cover_art_url").trim_end_matches('/').to_owned(),
+            service_url: address("service_url").to_owned(),
+            listenbrainz_url: address("listenbrainz_url").trim_end_matches('/').to_owned(),
+            listenbrainz_site: address("listenbrainz_site")
+                .trim_end_matches('/')
+                .to_owned(),
+            cover_art_url: address("cover_art_url").trim_end_matches('/').to_owned(),
         };
+        self.generation += 1;
         self.track = None;
         self.cover = None;
         self.covers_since = None;
@@ -739,13 +753,18 @@ impl Plugin for MusicRichPresence {
         context: HookContext<'_>,
         fetched: &[Fetched],
     ) -> Vec<Dispatch> {
-        let covers: Vec<&Fetched> = fetched
+        let current: Vec<(&str, &Fetched)> = fetched
             .iter()
-            .filter(|item| item.fetch.tag == COVER_TAG)
+            .filter_map(|item| Some((self.current_tag(&item.fetch.tag)?, item)))
+            .collect();
+        let covers: Vec<&Fetched> = current
+            .iter()
+            .filter(|(tag, _)| *tag == COVER_TAG)
+            .map(|(_, item)| *item)
             .collect();
 
-        for item in fetched {
-            match item.fetch.tag.as_str() {
+        for (tag, item) in current {
+            match tag {
                 TRACKS_TAG => self.on_tracks(item, context.now),
                 ART_TAG => self.on_art(item),
                 _ => {}
@@ -765,7 +784,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, Session};
 
     use super::*;
-    use crate::testing::{NOW, configured, context};
+    use crate::testing::{NOW, configured, context, reconfigure};
 
     fn plugin() -> MusicRichPresence {
         configured(
@@ -866,6 +885,29 @@ mod tests {
         command(&mut plugin, Opcode::HEARTBEAT, json!(3), later(41));
 
         assert_eq!(effects(&mut plugin).0.len(), 1);
+    }
+
+    #[test]
+    fn a_reply_asked_before_a_settings_change_is_dropped() {
+        let mut plugin = plugin();
+
+        command(&mut plugin, Opcode::HEARTBEAT, json!(1), NOW);
+
+        let (stale, _) = effects(&mut plugin);
+
+        reconfigure(
+            &mut plugin,
+            json!({ "username": "someone-else", "api_key": "k3y" }),
+        );
+        background(
+            &mut plugin,
+            &[answered(
+                &stale[0],
+                playing("https://lastfm.freetls.fastly.net/i/u/300x300/a.jpg"),
+            )],
+        );
+
+        assert_eq!(effects(&mut plugin), (Vec::new(), Vec::new()));
     }
 
     #[test]

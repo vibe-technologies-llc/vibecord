@@ -31,7 +31,7 @@ static META: PluginMeta = PluginMeta {
         ),
         SettingSpec::bool(
             "spoof_premium",
-            "Tell this client the account has Nitro so it lets you pick any emoji or sticker.",
+            "Tell this client the account has Nitro so it lets you pick any emoji or sticker. Turning it off takes effect when Discord is restarted.",
             true,
         ),
         SettingSpec::integer(

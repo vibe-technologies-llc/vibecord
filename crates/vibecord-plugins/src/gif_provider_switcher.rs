@@ -353,9 +353,9 @@ impl Plugin for GifProviderSwitcher {
             "giphy" => Provider::Giphy,
             _ => Provider::Tenor,
         };
-        self.tenor_url = settings.text(TENOR_URL).trim().to_owned();
+        self.tenor_url = settings.address(TENOR_URL).to_owned();
         self.tenor_key = settings.text(TENOR_KEY).trim().to_owned();
-        self.giphy_url = settings.text(GIPHY_URL).trim().to_owned();
+        self.giphy_url = settings.address(GIPHY_URL).to_owned();
         self.giphy_key = settings.text(GIPHY_KEY).trim().to_owned();
     }
 

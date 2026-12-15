@@ -137,9 +137,17 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   - **Text rules.** `.accepting(TextRule::UrlTemplate { placeholder })` refuses a non-empty text
     that is not an http(s) address holding the placeholder (`SettingsError::Rejected`), so a
     plugin never has to guess what a broken value meant.
+  - **Addresses.** A text setting holding a service's address is read with
+    `settings.address(key)`: trimmed, and its default when left empty, so clearing the field
+    restores the service instead of breaking it. A setting whose empty value means "off" (Clear
+    URLs' `rules_url`) keeps reading `text`.
   - Reading an undeclared key panics, which disables the plugin. A setting that changes mid-session
-    must leave nothing stale behind: `configure` runs again with every change.
-- **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `request(..)`, `head(..)`, `context(..)` and `NOW`.
+    must leave nothing stale behind: `configure` runs again with every change, so it compares
+    the new values with the old, drops what the old ones produced (caches, results of a previous
+    address) and ignores late replies to what it asked before (match the fetch's address, or tag
+    fetches with a generation it bumps). A plugin that edits the presence re-sends the client's
+    last one through `presence::LastPresence` when a change alters what it adds or removes.
+- **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `reconfigure(&mut plugin, json!({..}))` (a settings change mid-session), `request(..)`, `head(..)`, `context(..)` and `NOW`.
   `lib.rs` tests check that ids are unique kebab-case, that every plugin accepts its defaults,
   and that settings are consistent (unique keys, unique option values, conditions naming an
   earlier setting of the right kind, message command names of at most 32 characters).

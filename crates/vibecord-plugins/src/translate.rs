@@ -104,7 +104,7 @@ impl Plugin for Translate {
 
     fn configure(&mut self, settings: &PluginSettings) {
         self.target = settings.text(TARGET).trim().to_owned();
-        self.service = settings.text(SERVICE).trim().to_owned();
+        self.service = settings.address(SERVICE).to_owned();
     }
 
     fn on_message_command(

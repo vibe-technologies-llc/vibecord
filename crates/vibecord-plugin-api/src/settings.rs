@@ -454,6 +454,19 @@ impl PluginSettings {
         }
     }
 
+    pub fn address(&self, key: &str) -> &str {
+        let written = self.text(key).trim();
+
+        if !written.is_empty() {
+            return written;
+        }
+
+        match self.spec(key).map(|spec| &spec.kind) {
+            Some(SettingKind::Text { default, .. }) => default.trim(),
+            _ => written,
+        }
+    }
+
     pub fn choice_index(&self, key: &str) -> usize {
         let chosen = self.text(key);
 
@@ -501,10 +514,22 @@ mod tests {
             .requires(&[Condition::On("enabled_thing"), Condition::Is("mode", "a")]),
         SettingSpec::text("template", "", "")
             .accepting(TextRule::UrlTemplate { placeholder: "%s" }),
+        SettingSpec::text("service", "", "https://service.example"),
     ];
 
     fn raw(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn an_emptied_address_reads_as_its_default() {
+        let emptied = PluginSettings::resolve(SPECS, &raw(json!({ "service": "  " }))).unwrap();
+        let written =
+            PluginSettings::resolve(SPECS, &raw(json!({ "service": " https://mine.example " })))
+                .unwrap();
+
+        assert_eq!(emptied.address("service"), "https://service.example");
+        assert_eq!(written.address("service"), "https://mine.example");
     }
 
     #[test]

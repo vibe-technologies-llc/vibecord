@@ -1,7 +1,7 @@
 use vibecord_plugin_api::{Fetch, FetchResponse, FetchTarget, Session};
 
-use super::{model::*, settings::*, *};
-use crate::testing::{NOW, configured, context, head};
+use super::{model::*, *};
+use crate::testing::{NOW, configured, context, head, reconfigure};
 
 const ACCOUNT: u64 = 42;
 
@@ -573,12 +573,6 @@ fn a_hidden_task_is_never_completed_even_on_a_quest_in_progress() {
 
     assert_eq!(names(&body), ["Test Quest"]);
     assert!(fetched_effects(&mut plugin).is_empty());
-}
-
-fn reconfigure(plugin: &mut Questify, settings: Value) {
-    let settings = PluginSettings::resolve(META.settings, settings.as_object().unwrap()).unwrap();
-
-    plugin.configure(&settings);
 }
 
 #[test]

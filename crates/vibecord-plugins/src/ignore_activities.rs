@@ -1,9 +1,13 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
-    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec,
+    Effect, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow,
+    SettingSpec,
 };
 
-use crate::activity_types;
+use crate::{
+    activity_types,
+    presence::{self, LastPresence},
+};
 
 const CUSTOM_STATUS: u64 = 4;
 const HIDDEN_KINDS: &str = "hidden_kinds";
@@ -36,6 +40,8 @@ static META: PluginMeta = PluginMeta {
 pub struct IgnoreActivities {
     names: Vec<String>,
     hidden_types: Vec<u64>,
+    client_presence: LastPresence,
+    effects: Vec<Effect>,
 }
 
 impl IgnoreActivities {
@@ -61,36 +67,45 @@ impl Plugin for IgnoreActivities {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.names = settings
+        let names: Vec<String> = settings
             .text("names")
             .split(',')
             .map(|name| name.trim().to_lowercase())
             .filter(|name| !name.is_empty())
             .collect();
-        self.hidden_types = activity_types::OPTIONS
+        let hidden_types: Vec<u64> = activity_types::OPTIONS
             .iter()
             .zip(activity_types::CODES)
             .filter(|((value, _), _)| settings.contains(HIDDEN_KINDS, value))
             .map(|(_, kind)| kind)
             .collect();
+
+        let changed = names != self.names || hidden_types != self.hidden_types;
+
+        self.names = names;
+        self.hidden_types = hidden_types;
+
+        if changed && let Some(resend) = self.client_presence.resend() {
+            self.effects.push(resend);
+        }
+    }
+
+    fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
     }
 
     fn wants_command(&self, op: Opcode) -> bool {
-        (!self.names.is_empty() || !self.hidden_types.is_empty())
-            && (op == Opcode::IDENTIFY || op == Opcode::PRESENCE_UPDATE)
+        op == Opcode::IDENTIFY || op == Opcode::PRESENCE_UPDATE
     }
 
     fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
-        let presence = if command.op == Opcode::IDENTIFY {
-            command.data.get_mut("presence")
-        } else {
-            Some(&mut command.data)
+        let Some(presence) = presence::of_command(command) else {
+            return SendFlow::Forward;
         };
 
-        if let Some(activities) = presence
-            .and_then(|presence| presence.get_mut("activities"))
-            .and_then(Value::as_array_mut)
-        {
+        self.client_presence.remember(presence);
+
+        if let Some(activities) = presence.get_mut("activities").and_then(Value::as_array_mut) {
             activities.retain(|activity| !self.is_hidden(activity));
         }
 
@@ -104,7 +119,7 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{configured, context};
+    use crate::testing::{configured, context, reconfigure};
 
     fn activities() -> Value {
         json!([
@@ -166,9 +181,43 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_watched_until_something_is_hidden() {
-        let plugin = configured(IgnoreActivities::default(), json!({}));
+    fn nothing_is_hidden_by_default() {
+        let session = Session::default();
+        let mut plugin = configured(IgnoreActivities::default(), json!({}));
+        let mut command = GatewayCommand {
+            op: Opcode::PRESENCE_UPDATE,
+            data: json!({ "status": "online", "activities": activities() }),
+        };
 
-        assert!(!plugin.wants_command(Opcode::PRESENCE_UPDATE));
+        plugin.on_command(context(&session), &mut command);
+
+        assert_eq!(command.data["activities"], activities());
+    }
+
+    #[test]
+    fn a_change_sends_the_client_presence_again() {
+        let session = Session::default();
+        let mut plugin = configured(IgnoreActivities::default(), json!({}));
+        let mut command = GatewayCommand {
+            op: Opcode::PRESENCE_UPDATE,
+            data: json!({ "status": "online", "activities": activities() }),
+        };
+
+        plugin.on_command(context(&session), &mut command);
+
+        assert!(plugin.take_effects().is_empty());
+
+        reconfigure(&mut plugin, json!({ "hidden_kinds": ["playing"] }));
+
+        let effects = plugin.take_effects();
+        let [Effect::Gateway(resent)] = effects.as_slice() else {
+            panic!("expected one presence update, got {effects:?}");
+        };
+
+        assert_eq!(resent.data["activities"], activities());
+
+        reconfigure(&mut plugin, json!({ "hidden_kinds": ["playing"] }));
+
+        assert!(plugin.take_effects().is_empty());
     }
 }

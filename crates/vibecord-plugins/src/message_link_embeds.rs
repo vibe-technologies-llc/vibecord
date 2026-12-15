@@ -465,11 +465,19 @@ impl Plugin for MessageLinkEmbeds {
 
     fn configure(&mut self, settings: &PluginSettings) {
         self.in_history = settings.bool("in_history");
-        self.ignored = settings
+
+        let ignored: HashSet<Snowflake> = settings
             .text("ignored_ids")
             .split(',')
             .filter_map(|id| id.trim().parse().ok())
             .collect();
+
+        if ignored != self.ignored {
+            self.ignored = ignored;
+            self.linking.clear();
+            self.previews.clear();
+            self.requested.clear();
+        }
     }
 
     fn take_effects(&mut self) -> Vec<Effect> {

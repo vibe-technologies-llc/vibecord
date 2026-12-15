@@ -36,6 +36,11 @@ impl<K: Clone + Eq + Hash, T> Bounded<K, T> {
         }
     }
 
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
     pub fn get(&self, id: &K) -> Option<&T> {
         self.entries.get(id)
     }

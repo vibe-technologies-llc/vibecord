@@ -59,7 +59,7 @@ static META: PluginMeta = PluginMeta {
 #[derive(Clone, Debug, PartialEq)]
 struct Branding {
     title: Option<String>,
-    thumbnail: Option<String>,
+    thumbnail_time: Option<String>,
 }
 
 pub struct Dearrow {
@@ -151,21 +151,23 @@ fn first_voted(branding: &Value, key: &str) -> Option<Value> {
 }
 
 impl Dearrow {
-    fn branding(&self, id: &str, answer: &Value) -> Branding {
+    fn branding(answer: &Value) -> Branding {
         let title = first_voted(answer, "titles")
             .and_then(|title| title.get("title")?.as_str().map(unmarked))
             .filter(|title| !title.is_empty());
-        let thumbnail = first_voted(answer, "thumbnails")
+        let thumbnail_time = first_voted(answer, "thumbnails")
             .filter(|thumbnail| thumbnail.get("original") != Some(&json!(true)))
             .and_then(|thumbnail| {
                 thumbnail
                     .get("timestamp")
                     .filter(|time| time.is_number())
-                    .cloned()
-            })
-            .map(|time| format!("{}?videoID={id}&time={time}", self.thumbnail_url));
+                    .map(Value::to_string)
+            });
 
-        Branding { title, thumbnail }
+        Branding {
+            title,
+            thumbnail_time,
+        }
     }
 
     fn apply(&self, message: &mut Value) -> bool {
@@ -175,8 +177,10 @@ impl Dearrow {
         let mut changed = false;
 
         for embed in embeds {
-            let Some(Some(branding)) = video_id(embed).and_then(|id| self.brandings.get(&id))
-            else {
+            let Some(id) = video_id(embed) else {
+                continue;
+            };
+            let Some(Some(branding)) = self.brandings.get(&id) else {
                 continue;
             };
 
@@ -188,8 +192,9 @@ impl Dearrow {
             }
 
             if self.thumbnails
-                && let Some(thumbnail) = &branding.thumbnail
+                && let Some(time) = &branding.thumbnail_time
             {
+                let thumbnail = format!("{}?videoID={id}&time={time}", self.thumbnail_url);
                 let mut shown = embed.get("thumbnail").cloned().unwrap_or_else(|| json!({}));
 
                 shown["url"] = json!(thumbnail);
@@ -270,8 +275,8 @@ impl Dearrow {
             .response()
             .filter(|response| response.is_success())
             .and_then(|response| response.json())
-            .map(|answer| self.branding(&video, &answer))
-            .filter(|branding| branding.title.is_some() || branding.thumbnail.is_some());
+            .map(|answer| Self::branding(&answer))
+            .filter(|branding| branding.title.is_some() || branding.thumbnail_time.is_some());
         let found = branding.is_some();
 
         self.brandings.insert(video.clone(), branding);
@@ -291,8 +296,16 @@ impl Plugin for Dearrow {
         self.titles = replace != "thumbnails";
         self.thumbnails = replace != "titles";
         self.in_history = settings.bool("in_history");
-        self.branding_url = settings.text("branding_url").trim().to_owned();
-        self.thumbnail_url = settings.text("thumbnail_url").trim().to_owned();
+
+        let branding_url = settings.address("branding_url");
+
+        if branding_url != self.branding_url {
+            self.branding_url = branding_url.to_owned();
+            self.brandings.clear();
+            self.requested.clear();
+        }
+
+        self.thumbnail_url = settings.address("thumbnail_url").to_owned();
     }
 
     fn take_effects(&mut self) -> Vec<Effect> {
