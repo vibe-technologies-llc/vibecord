@@ -216,7 +216,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
 
     use super::*;
-    use crate::testing::{NOW, configured, context};
+    use crate::testing::{NOW, configured, context, fetches};
 
     const JUST_NOW: &str = "2025-12-10T20:50:00.000000+00:00";
 
@@ -224,19 +224,6 @@ mod tests {
         let mut event = Dispatch::new(name, Some(1), data);
 
         plugin.on_dispatch(context(session), &mut event);
-    }
-
-    fn fetches(plugin: &mut NewGuildSettings) -> Vec<Fetch> {
-        plugin
-            .take_effects()
-            .into_iter()
-            .flat_map(|effect| match effect {
-                Effect::Fetch(fetches) => fetches,
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
-                    Vec::new()
-                }
-            })
-            .collect()
     }
 
     #[test]

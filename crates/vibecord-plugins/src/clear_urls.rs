@@ -326,7 +326,7 @@ mod tests {
     use vibecord_plugin_api::{FetchError, FetchResponse, Session};
 
     use super::*;
-    use crate::testing::{configured, context, reconfigure, request};
+    use crate::testing::{configured, context, fetches, reconfigure, request};
 
     static BUNDLED: LazyLock<RuleSet> = LazyLock::new(RuleSet::bundled);
 
@@ -336,17 +336,6 @@ mod tests {
 
     fn ready() -> Dispatch {
         Dispatch::new("READY", Some(1), json!({}))
-    }
-
-    fn fetches(plugin: &mut ClearUrls) -> Vec<Fetch> {
-        plugin
-            .take_effects()
-            .into_iter()
-            .flat_map(|effect| match effect {
-                Effect::Fetch(fetches) => fetches,
-                _ => Vec::new(),
-            })
-            .collect()
     }
 
     fn answered(fetch: Fetch, status: u16, body: &str) -> Fetched {

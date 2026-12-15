@@ -22,10 +22,12 @@ plugin and hook layers. Each entry is a refactor with no change in behaviour unl
   DeserializeOwned>` with `save` and `restore` taking upgrade functions per older version;
   the stored formats stay byte-compatible. **Done when** the seven use it and their
   saved-state tests (older versions included) pass unchanged.
-- [S] **Test helpers for effects.** Seventeen test modules match `Effect` exhaustively to pull
-  out fetches, saves or timers. Direction: `testing::fetches(plugin)`, `testing::saved(plugin)`,
-  `testing::timers(plugin)`, and one `MAX_FETCHES_PER_ROUND` exported from
-  `vibecord-plugin-api`. **Done when** the hand-written matches are gone.
+- [S] **Test helpers for the remaining effects.** `testing::fetches` and `testing::saved` replaced
+  the per-plugin copies; tests that pull timers, notices or gateway commands (Questify, Music
+  Rich Presence, Relationship Notifier, Better Sessions, Who Reacted) still match `Effect` by
+  hand, and the per-round fetch limit is a constant in each plugin. Direction:
+  `testing::timers`, `testing::notices`, `testing::gateway`, and one `MAX_FETCHES_PER_ROUND`
+  exported from `vibecord-plugin-api`. **Done when** no test module matches `Effect` itself.
 
 ## Host and control socket
 

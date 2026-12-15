@@ -245,7 +245,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
 
     use super::*;
-    use crate::testing::{NOW, context, head};
+    use crate::testing::{NOW, context, fetches, head};
 
     fn reply(id: u64, referenced: u64) -> Value {
         json!({
@@ -264,19 +264,6 @@ mod tests {
         plugin.on_dispatch(context(&session), &mut event);
 
         event.data
-    }
-
-    fn fetches(plugin: &mut ValidReply) -> Vec<Fetch> {
-        plugin
-            .take_effects()
-            .into_iter()
-            .flat_map(|effect| match effect {
-                Effect::Fetch(fetches) => fetches,
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
-                    Vec::new()
-                }
-            })
-            .collect()
     }
 
     fn answered(fetch: &Fetch, status: u16, body: Value) -> Fetched {

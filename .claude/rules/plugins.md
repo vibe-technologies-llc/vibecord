@@ -147,7 +147,8 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
     address) and ignores late replies to what it asked before (match the fetch's address, or tag
     fetches with a generation it bumps). A plugin that edits the presence re-sends the client's
     last one through `presence::LastPresence` when a change alters what it adds or removes.
-- **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `reconfigure(&mut plugin, json!({..}))` (a settings change mid-session), `request(..)`, `head(..)`, `context(..)` and `NOW`.
+- **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `reconfigure(&mut plugin, json!({..}))` (a settings change mid-session), `request(..)`, `head(..)`, `context(..)`, `NOW`, and `fetches(&mut plugin)` / `saved(&mut plugin)`
+  for the fetches and the last saved document a hook queued.
   `lib.rs` tests check that ids are unique kebab-case, that every plugin accepts its defaults,
   and that settings are consistent (unique keys, unique option values, conditions naming an
   earlier setting of the right kind, message command names of at most 32 characters).

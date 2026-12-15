@@ -1,7 +1,7 @@
 use vibecord_plugin_api::{Fetch, FetchResponse, FetchTarget, Session};
 
 use super::{model::*, *};
-use crate::testing::{NOW, configured, context, head, reconfigure};
+use crate::testing::{NOW, configured, context, fetches, head, reconfigure};
 
 const ACCOUNT: u64 = 42;
 
@@ -231,9 +231,9 @@ fn looks_for_quests_in_the_background_once_per_interval() {
     plugin.on_dispatch(later(0), &mut message);
     plugin.on_dispatch(later(5), &mut message);
 
-    let fetches = plugin.take_effects();
+    let sent = plugin.take_effects();
 
-    assert!(matches!(&fetches[..], [Effect::Fetch(batch)] if batch.len() == 1));
+    assert!(matches!(&sent[..], [Effect::Fetch(batch)] if batch.len() == 1));
 
     plugin.on_dispatch(later(10), &mut message);
 
@@ -307,18 +307,6 @@ fn fetched(fetch: Fetch, status: u16, body: Value) -> Fetched {
     }
 }
 
-fn fetched_effects(plugin: &mut Questify) -> Vec<Fetch> {
-    plugin
-        .take_effects()
-        .into_iter()
-        .filter_map(|effect| match effect {
-            Effect::Fetch(batch) => Some(batch),
-            _ => None,
-        })
-        .flatten()
-        .collect()
-}
-
 fn deliver(plugin: &mut Questify, fetch: Fetch, status: u16, body: Value) {
     deliver_at(plugin, fetch, status, body, NOW);
 }
@@ -377,30 +365,30 @@ fn auto_completes_a_video_quest_from_enrollment_to_notice() {
         listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
-    assert_eq!(fetches[0].method, Method::POST);
-    assert_eq!(fetches[0].body.as_ref().unwrap()["location"], json!(11));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/enroll");
+    assert_eq!(sent[0].method, Method::POST);
+    assert_eq!(sent[0].body.as_ref().unwrap()["location"], json!(11));
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "enrolled_at": "2025-12-10T20:43:20Z" }),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/video-progress");
-    assert_eq!(fetches[0].body.as_ref().unwrap()["timestamp"], json!(30));
-    assert_eq!(fetches[0].body.as_ref().unwrap()["stack_trace"], json!(""));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/video-progress");
+    assert_eq!(sent[0].body.as_ref().unwrap()["timestamp"], json!(30));
+    assert_eq!(sent[0].body.as_ref().unwrap()["stack_trace"], json!(""));
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "completed_at": "2025-12-10T20:53:20Z", "claimed_at": null }),
     );
@@ -412,7 +400,7 @@ fn auto_completes_a_video_quest_from_enrollment_to_notice() {
             "The TEST Quest has completed."
         )]
     );
-    assert!(fetched_effects(&mut plugin).is_empty());
+    assert!(fetches(&mut plugin).is_empty());
 
     let _ = session;
 }
@@ -434,19 +422,19 @@ fn auto_enrollment_alone_does_not_queue_auto_completion() {
         listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/enroll");
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "enrolled_at": "2025-12-10T20:53:20Z" }),
     );
 
-    assert!(fetched_effects(&mut plugin).is_empty());
+    assert!(fetches(&mut plugin).is_empty());
 }
 
 fn enrolled(mut value: Value) -> Value {
@@ -464,8 +452,8 @@ fn enrolled_play_quest(id: u64, reward: u64) -> Value {
     value
 }
 
-fn routes(fetches: &[Fetch]) -> Vec<&str> {
-    fetches.iter().map(discord_route).collect()
+fn routes(sent: &[Fetch]) -> Vec<&str> {
+    sent.iter().map(discord_route).collect()
 }
 
 #[test]
@@ -487,7 +475,7 @@ fn only_matching_reward_and_task_combinations_are_processed() {
 
         respond(&mut plugin, listing(vec![enrolled_play_quest(1, ORBS)]));
 
-        assert!(fetched_effects(&mut plugin).is_empty(), "{rewards} {tasks}");
+        assert!(fetches(&mut plugin).is_empty(), "{rewards} {tasks}");
     }
 
     let mut plugin = configured(
@@ -500,10 +488,7 @@ fn only_matching_reward_and_task_combinations_are_processed() {
 
     respond(&mut plugin, listing(vec![enrolled_play_quest(1, ORBS)]));
 
-    assert_eq!(
-        routes(&fetched_effects(&mut plugin)),
-        ["/quests/1/heartbeat"]
-    );
+    assert_eq!(routes(&fetches(&mut plugin)), ["/quests/1/heartbeat"]);
 }
 
 #[test]
@@ -524,10 +509,7 @@ fn auto_completion_without_auto_enrolment_leaves_unaccepted_quests_alone() {
         ]),
     );
 
-    assert_eq!(
-        routes(&fetched_effects(&mut plugin)),
-        ["/quests/2/heartbeat"]
-    );
+    assert_eq!(routes(&fetches(&mut plugin)), ["/quests/2/heartbeat"]);
 }
 
 #[test]
@@ -549,10 +531,7 @@ fn a_hidden_task_is_never_completed_even_on_a_quest_in_progress() {
 
     respond(&mut plugin, listing(vec![either]));
 
-    assert_eq!(
-        routes(&fetched_effects(&mut plugin)),
-        ["/quests/1/heartbeat"]
-    );
+    assert_eq!(routes(&fetches(&mut plugin)), ["/quests/1/heartbeat"]);
 
     let mut plugin = configured(
         Questify::default(),
@@ -572,7 +551,7 @@ fn a_hidden_task_is_never_completed_even_on_a_quest_in_progress() {
     );
 
     assert_eq!(names(&body), ["Test Quest"]);
-    assert!(fetched_effects(&mut plugin).is_empty());
+    assert!(fetches(&mut plugin).is_empty());
 }
 
 #[test]
@@ -585,20 +564,17 @@ fn turning_auto_completion_off_stops_a_running_entry() {
 
     respond(&mut plugin, listing(vec![enrolled_play_quest(1, ORBS)]));
 
-    let beat = fetched_effects(&mut plugin).remove(0);
+    let beat = fetches(&mut plugin).remove(0);
 
     reconfigure(&mut plugin, json!({}));
     deliver(&mut plugin, beat, 200, json!({ "progress": {} }));
 
-    assert!(fetched_effects(&mut plugin).is_empty());
+    assert!(fetches(&mut plugin).is_empty());
 
     reconfigure(&mut plugin, enabled);
     respond(&mut plugin, listing(vec![enrolled_play_quest(1, ORBS)]));
 
-    assert_eq!(
-        routes(&fetched_effects(&mut plugin)),
-        ["/quests/1/heartbeat"]
-    );
+    assert_eq!(routes(&fetches(&mut plugin)), ["/quests/1/heartbeat"]);
 }
 
 #[test]
@@ -620,10 +596,10 @@ fn unticking_a_reward_stops_its_entries_and_keeps_the_rest() {
         ]),
     );
 
-    let mut beats = fetched_effects(&mut plugin);
+    let mut beats = fetches(&mut plugin);
 
     plugin.on_timer(context_at(&session, 1_000));
-    beats.extend(fetched_effects(&mut plugin));
+    beats.extend(fetches(&mut plugin));
 
     assert_eq!(
         routes(&beats),
@@ -644,7 +620,7 @@ fn unticking_a_reward_stops_its_entries_and_keeps_the_rest() {
 
     deliver(&mut plugin, first, 200, json!({ "progress": {} }));
 
-    assert!(fetched_effects(&mut plugin).is_empty());
+    assert!(fetches(&mut plugin).is_empty());
 
     deliver(&mut plugin, second, 200, json!({ "progress": {} }));
 
@@ -693,21 +669,21 @@ fn a_play_quest_heartbeats_until_target_then_sends_terminal() {
 
     respond(&mut plugin, listing(vec![value]));
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/heartbeat");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/heartbeat");
     assert_eq!(
-        fetches[0].body.as_ref().unwrap()["application_id"],
+        sent[0].body.as_ref().unwrap()["application_id"],
         json!("99")
     );
-    assert_eq!(fetches[0].body.as_ref().unwrap()["terminal"], json!(false));
+    assert_eq!(sent[0].body.as_ref().unwrap()["terminal"], json!(false));
 
     let now = Timestamp::from_unix_millis(NOW.unix_millis);
 
     deliver_at(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "progress": { "PLAY_ON_DESKTOP": { "value": 65 } } }),
         now,
@@ -718,29 +694,29 @@ fn a_play_quest_heartbeats_until_target_then_sends_terminal() {
     plugin.on_timer(context_at(&session, 56_000));
 
     let later = Timestamp::from_unix_millis(NOW.unix_millis + 56_000);
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/heartbeat");
-    assert_eq!(fetches[0].body.as_ref().unwrap()["terminal"], json!(false));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/heartbeat");
+    assert_eq!(sent[0].body.as_ref().unwrap()["terminal"], json!(false));
 
     deliver_at(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "progress": { "PLAY_ON_DESKTOP": { "value": 120 } }, "completed_at": null }),
         later,
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/heartbeat");
-    assert_eq!(fetches[0].body.as_ref().unwrap()["terminal"], json!(true));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/heartbeat");
+    assert_eq!(sent[0].body.as_ref().unwrap()["terminal"], json!(true));
 
     deliver_at(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "progress": { "PLAY_ON_DESKTOP": { "value": 120 } }, "completed_at": "2025-12-10T20:54:16Z" }),
         later,
@@ -775,61 +751,61 @@ fn completes_an_achievement_quest_through_discordsays_and_cleans_up_the_grant() 
 
     respond(&mut plugin, listing(vec![value]));
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/oauth2/tokens");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/oauth2/tokens");
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!([]),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert!(discord_route(&fetches[0]).starts_with("/oauth2/authorize?client_id=99"));
-    assert!(discord_route(&fetches[0]).contains("scope=identify%20applications.entitlements"));
-    assert_eq!(fetches[0].body.as_ref().unwrap()["authorize"], json!(true));
+    assert_eq!(sent.len(), 1);
+    assert!(discord_route(&sent[0]).starts_with("/oauth2/authorize?client_id=99"));
+    assert!(discord_route(&sent[0]).contains("scope=identify%20applications.entitlements"));
+    assert_eq!(sent[0].body.as_ref().unwrap()["authorize"], json!(true));
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "location": "https://discord.com/oauth2/authorized?code=abc123&state=" }),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/applications/99/proxy-tickets");
-    assert_eq!(fetches[0].body.as_ref().unwrap(), &json!({}));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/applications/99/proxy-tickets");
+    assert_eq!(sent[0].body.as_ref().unwrap(), &json!({}));
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "ticket": "tick+et/=" }),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
+    assert_eq!(sent.len(), 1);
     assert_eq!(
-        web_url(&fetches[0]),
+        web_url(&sent[0]),
         "https://99.discordsays.com/.proxy/acf/authorize"
     );
-    assert_eq!(fetches[0].body.as_ref().unwrap()["code"], json!("abc123"));
-    assert!(!fetches[0].follow_redirects);
+    assert_eq!(sent[0].body.as_ref().unwrap()["code"], json!("abc123"));
+    assert!(!sent[0].follow_redirects);
     assert!(
-        fetches[0]
+        sent[0]
             .headers
             .contains(&("X-Auth-Token".into(), "".into()))
     );
     assert!(
-        fetches[0]
+        sent[0]
             .headers
             .iter()
             .any(|(name, value)| name == "Referer"
@@ -838,61 +814,61 @@ fn completes_an_achievement_quest_through_discordsays_and_cleans_up_the_grant() 
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "token": "jwt" }),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
+    assert_eq!(sent.len(), 1);
     assert_eq!(
-        web_url(&fetches[0]),
+        web_url(&sent[0]),
         "https://99.discordsays.com/.proxy/acf/quest/progress"
     );
     assert_eq!(
-        fetches[0].body.as_ref().unwrap(),
+        sent[0].body.as_ref().unwrap(),
         &json!({ "progress": 300, "quest_id": "1" })
     );
     assert!(
-        fetches[0]
+        sent[0]
             .headers
             .contains(&("X-Auth-Token".into(), "jwt".into()))
     );
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "status": "ok" }),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/oauth2/tokens");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/oauth2/tokens");
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!([{ "id": "55", "application": { "id": "99" } }]),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/oauth2/tokens/55");
-    assert_eq!(fetches[0].method, Method::DELETE);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/oauth2/tokens/55");
+    assert_eq!(sent[0].method, Method::DELETE);
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         204,
         Value::Null,
     );
 
-    assert!(fetched_effects(&mut plugin).is_empty());
+    assert!(fetches(&mut plugin).is_empty());
 }
 
 #[test]
@@ -913,11 +889,11 @@ fn stopping_an_achievement_quest_still_removes_the_grant_it_made() {
 
     respond(&mut plugin, listing(vec![value]));
 
-    let check = fetched_effects(&mut plugin).remove(0);
+    let check = fetches(&mut plugin).remove(0);
 
     deliver(&mut plugin, check, 200, json!([]));
 
-    let authorize = fetched_effects(&mut plugin).remove(0);
+    let authorize = fetches(&mut plugin).remove(0);
 
     deliver(
         &mut plugin,
@@ -926,12 +902,12 @@ fn stopping_an_achievement_quest_still_removes_the_grant_it_made() {
         json!({ "location": "https://discord.com/oauth2/authorized?code=abc123&state=" }),
     );
 
-    let ticket = fetched_effects(&mut plugin).remove(0);
+    let ticket = fetches(&mut plugin).remove(0);
 
     reconfigure(&mut plugin, json!({}));
     deliver(&mut plugin, ticket, 200, json!({ "ticket": "t" }));
 
-    let lookup = fetched_effects(&mut plugin);
+    let lookup = fetches(&mut plugin);
 
     assert_eq!(routes(&lookup), ["/oauth2/tokens"]);
 
@@ -942,7 +918,7 @@ fn stopping_an_achievement_quest_still_removes_the_grant_it_made() {
         json!([{ "id": "55", "application": { "id": "99" } }]),
     );
 
-    let delete = fetched_effects(&mut plugin);
+    let delete = fetches(&mut plugin);
 
     assert_eq!(routes(&delete), ["/oauth2/tokens/55"]);
     assert_eq!(delete[0].method, Method::DELETE);
@@ -955,7 +931,7 @@ fn stopping_an_achievement_quest_still_removes_the_grant_it_made() {
     );
     plugin.on_timer(context_at(&session, 60_000));
 
-    assert!(fetched_effects(&mut plugin).is_empty());
+    assert!(fetches(&mut plugin).is_empty());
 }
 
 #[test]
@@ -978,52 +954,52 @@ fn an_existing_oauth_grant_is_kept_after_an_achievement_quest() {
 
     respond(&mut plugin, listing(vec![value]));
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!([{ "id": "55", "application": { "id": "99" } }]),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "location": "https://discord.com/oauth2/authorized?code=abc123" }),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "ticket": "ticket" }),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "token": "jwt" }),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         200,
         json!({ "status": "ok" }),
     );
 
-    assert!(fetched_effects(&mut plugin).is_empty());
+    assert!(fetches(&mut plugin).is_empty());
 }
 
 #[test]
@@ -1167,10 +1143,10 @@ fn an_interrupted_video_completion_resumes_from_saved_state() {
     relaunched.restore(&saved);
     respond(&mut relaunched, listing(vec![value]));
 
-    let fetches = fetched_effects(&mut relaunched);
+    let sent = fetches(&mut relaunched);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/video-progress");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/video-progress");
 }
 
 #[test]
@@ -1201,17 +1177,17 @@ fn a_quick_video_completion_walks_progress_to_the_target() {
     for _ in 0..200 {
         let effects = plugin.take_effects();
         let mut timers = Vec::new();
-        let mut fetches = Vec::new();
+        let mut sent = Vec::new();
 
         for effect in effects {
             match effect {
-                Effect::Fetch(batch) => fetches.extend(batch),
+                Effect::Fetch(batch) => sent.extend(batch),
                 Effect::Timer { after_millis } => timers.push(after_millis),
                 _ => {}
             }
         }
 
-        for fetch in fetches {
+        for fetch in sent {
             assert_eq!(discord_route(&fetch), "/quests/1/video-progress");
 
             let timestamp = fetch.body.as_ref().unwrap()["timestamp"].as_f64().unwrap();
@@ -1279,14 +1255,14 @@ fn a_rate_limited_enrollment_waits_out_retry_after() {
         listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/enroll");
 
     deliver(
         &mut plugin,
-        fetches.into_iter().next().unwrap(),
+        sent.into_iter().next().unwrap(),
         429,
         json!({ "retry_after": 5.0, "global": false }),
     );
@@ -1295,10 +1271,10 @@ fn a_rate_limited_enrollment_waits_out_retry_after() {
 
     plugin.on_timer(context_at(&session, 5_000));
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/enroll");
 }
 
 #[test]
@@ -1323,17 +1299,17 @@ fn three_enrollment_failures_stop_the_batch() {
     let mut now = NOW;
 
     for attempt in 0..3 {
-        let fetches = fetched_effects(&mut plugin);
+        let sent = fetches(&mut plugin);
 
-        assert_eq!(fetches.len(), 1, "attempt {attempt}");
+        assert_eq!(sent.len(), 1, "attempt {attempt}");
         assert_eq!(
-            discord_route(&fetches[0]),
+            discord_route(&sent[0]),
             format!("/quests/{}/enroll", attempt + 1)
         );
 
         deliver_at(
             &mut plugin,
-            fetches.into_iter().next().unwrap(),
+            sent.into_iter().next().unwrap(),
             404,
             json!({ "message": "not found" }),
             now,
@@ -1350,7 +1326,7 @@ fn three_enrollment_failures_stop_the_batch() {
         }
     }
 
-    assert!(fetched_effects(&mut plugin).is_empty());
+    assert!(fetches(&mut plugin).is_empty());
     assert!(effect_after(&mut plugin).is_none());
 }
 
@@ -1397,7 +1373,7 @@ fn an_expired_resume_state_is_dropped() {
     relaunched.restore(&expired);
     respond(&mut relaunched, listing(vec![value]));
 
-    assert!(fetched_effects(&mut relaunched).is_empty());
+    assert!(fetches(&mut relaunched).is_empty());
 }
 #[test]
 fn a_version_one_saved_state_still_remembers_seen_quests() {
@@ -1450,10 +1426,10 @@ fn a_mobile_video_pair_injects_the_desktop_task_and_completes_on_desktop() {
         json!("WATCH_VIDEO_ON_MOBILE")
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/enroll");
 }
 #[test]
 fn auto_complete_defaults_to_every_supported_pair() {
@@ -1473,8 +1449,8 @@ fn auto_complete_defaults_to_every_supported_pair() {
         listing(vec![configured_quest(1, ORBS, "PLAY_ON_DESKTOP", 30)]),
     );
 
-    let fetches = fetched_effects(&mut plugin);
+    let sent = fetches(&mut plugin);
 
-    assert_eq!(fetches.len(), 1);
-    assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(discord_route(&sent[0]), "/quests/1/enroll");
 }

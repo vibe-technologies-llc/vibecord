@@ -1282,7 +1282,7 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{NOW, configured, context, head};
+    use crate::testing::{NOW, configured, context, head, saved};
 
     const STAMP: &str = "<t:1765400000:R>";
 
@@ -1755,20 +1755,6 @@ mod tests {
             plugin.on_dispatch(context(&session), &mut edit("1", "y")),
             DispatchFlow::Drop
         );
-    }
-
-    fn saved(plugin: &mut MessageLogger) -> Option<Value> {
-        plugin
-            .take_effects()
-            .into_iter()
-            .rev()
-            .find_map(|effect| match effect {
-                Effect::Save(document) => Some(document),
-                Effect::Notify(_)
-                | Effect::Fetch(_)
-                | Effect::Gateway(_)
-                | Effect::Timer { .. } => None,
-            })
     }
 
     fn message_log(plugin: &mut MessageLogger, channel: u64) -> String {
