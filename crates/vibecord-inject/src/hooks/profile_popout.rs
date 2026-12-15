@@ -3,8 +3,9 @@ use std::{ffi::c_void, sync::OnceLock};
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
+    asm::decode,
     download_trust::locations_naming,
-    platform_icons::{decode, function, read_usize, synced_before, until_return},
+    platform_icons::{function, read_usize, synced_before, until_return},
     text_field::slot_call,
 };
 use crate::{image::MainImage, scan::Pattern};
@@ -262,9 +263,11 @@ fn agreed(offsets: impl IntoIterator<Item = usize>) -> Option<usize> {
 
     match counts.as_slice() {
         [(offset, count)] if *count >= QUORUM => Some(*offset),
+
         [(offset, count), (_, runner_up), ..] if *count >= QUORUM && *count > 2 * runner_up => {
             Some(*offset)
         }
+
         _ => None,
     }
 }

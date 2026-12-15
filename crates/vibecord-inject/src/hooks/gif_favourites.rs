@@ -7,7 +7,10 @@ use std::{
     },
 };
 
-use super::plugin_switches;
+use super::{
+    asm::{code_i32, matches_at},
+    plugin_switches,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -91,24 +94,12 @@ fn patterns<const N: usize>(texts: [&str; N]) -> Option<[Pattern; N]> {
     parsed.try_into().ok()
 }
 
-fn read_i32(image: &MainImage, address: usize) -> Option<i32> {
-    Some(i32::from_le_bytes(
-        image.code(address, REL32)?.try_into().ok()?,
-    ))
-}
-
 fn read_i8(image: &MainImage, address: usize) -> Option<i8> {
     Some(i8::from_le_bytes(image.code(address, 1)?.try_into().ok()?))
 }
 
-fn matches_at(image: &MainImage, address: usize, pattern: &Pattern) -> bool {
-    image
-        .code(address, pattern.len())
-        .is_some_and(|code| pattern.matches(code))
-}
-
 fn store_offset(image: &MainImage, store: usize) -> Option<usize> {
-    usize::try_from(read_i32(image, store + STORE_OFFSET_AT)?).ok()
+    usize::try_from(code_i32(image, store + STORE_OFFSET_AT)?).ok()
 }
 
 fn only<T: PartialEq>(mut found: Vec<T>) -> Option<T> {
@@ -165,7 +156,7 @@ fn select_tile(image: &MainImage) -> Option<Selection> {
 
     let call_end = start + SELECT_TILES_CALL_AT + 1 + REL32;
     let tiles =
-        call_end.wrapping_add_signed(read_i32(image, start + SELECT_TILES_CALL_AT + 1)? as isize);
+        call_end.wrapping_add_signed(code_i32(image, start + SELECT_TILES_CALL_AT + 1)? as isize);
     let stride = usize::from(image.code(start + SELECT_STRIDE_AT, 1)?[0]);
 
     if !matches_at(image, tiles, &getter) || stride == 0 {
@@ -452,12 +443,15 @@ mod tests {
             SWITCH_AT,
             &[0x0f, 0xb6, 0x44, 0x24, 0x41, 0x85, 0xc0, 0x74, switch_jump],
         );
+
         if layout.favourites_arm {
             put(memory, ARM_AT, &byte_store(VIEW, 4));
         }
+
         put(memory, RESULT_STORE_AT, &byte_store(RESULT, 1));
 
         put(memory, RENDER_AT, &RENDER_START);
+
         if layout.render_reads_view {
             let mut test = VIEW_TEST.to_vec();
 
@@ -465,6 +459,7 @@ mod tests {
             test.push(0);
             put(memory, VIEW_TEST_AT, &test);
         }
+
         lea(memory, code, FRONT_LEA_AT, data + FRONT_DATA_AT);
 
         let maps = format!(

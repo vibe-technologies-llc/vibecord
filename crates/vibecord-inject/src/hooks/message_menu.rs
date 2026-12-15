@@ -12,7 +12,8 @@ use tracing::warn;
 use vibecord_control::{Client, MenuEntry, MenuIcon, Request};
 
 use super::{
-    platform_icons::{decode, function, read_usize},
+    asm::decode,
+    platform_icons::{function, read_usize},
     settings_icon::{icon_index, icon_names},
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };

@@ -8,11 +8,12 @@ use std::{
     time::Duration,
 };
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use tracing::warn;
 use vibecord_control::{Client, Request, Response};
 
 use super::{
+    asm::{decode_at, read_word},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_page::settings_pages,
@@ -189,12 +190,6 @@ fn function<T: Copy>(address: usize) -> T {
     unsafe { std::mem::transmute_copy::<usize, T>(&address) }
 }
 
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, size_of::<usize>())?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
-
 fn read_f32(image: &MainImage, address: usize) -> Option<f32> {
     let bytes = image.readable(address, 4)?;
 
@@ -203,17 +198,6 @@ fn read_f32(image: &MainImage, address: usize) -> Option<f32> {
 
 fn read_i32(code: &[u8], at: usize) -> Option<i32> {
     Some(i32::from_le_bytes(code.get(at..at + 4)?.try_into().ok()?))
-}
-
-fn decode(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction> {
-    let Some(code) = image.code(at, bytes) else {
-        return Vec::new();
-    };
-
-    Decoder::with_ip(64, code, at as u64, DecoderOptions::NONE)
-        .into_iter()
-        .take_while(|instruction| !instruction.is_invalid())
-        .collect()
 }
 
 fn is_slot_call(instruction: &Instruction) -> bool {
@@ -260,7 +244,7 @@ fn mulss_constant(image: &MainImage, instruction: &Instruction) -> Option<f32> {
 }
 
 pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
-    let run = decode(image, site, RUN_DECODE);
+    let run = decode_at(image, site, RUN_DECODE);
     let slot_calls: Vec<usize> = (0..run.len())
         .filter(|&index| is_slot_call(&run[index]))
         .collect();
@@ -345,7 +329,7 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
 }
 
 fn pushed_by(image: &MainImage, child: usize) -> Option<usize> {
-    let calls: Vec<usize> = decode(image, child, CHILD_DECODE)
+    let calls: Vec<usize> = decode_at(image, child, CHILD_DECODE)
         .iter()
         .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
         .filter(|instruction| is_slot_call(instruction))
@@ -359,7 +343,7 @@ fn pushed_by(image: &MainImage, child: usize) -> Option<usize> {
 }
 
 fn sticker_into_any(image: &MainImage, site: usize) -> Option<(usize, usize)> {
-    let run = decode(image, site, STICKER_DECODE);
+    let run = decode_at(image, site, STICKER_DECODE);
 
     run.iter().enumerate().find_map(|(index, lea)| {
         let is_location = lea.mnemonic() == Mnemonic::Lea
@@ -437,7 +421,7 @@ fn composer_vector(image: &MainImage) -> Option<(usize, usize)> {
 
 pub fn resolve(image: &MainImage) -> Option<ComposerButton> {
     let (children, push) = composer_vector(image)?;
-    let children_call = decode(image, children, 6).into_iter().next()?;
+    let children_call = decode_at(image, children, 6).into_iter().next()?;
     let children_original = slot_target(image, &children_call)?;
 
     let mut kit = agreed(image, ATTACH_KEY, |site| attach_run(image, site))?;
@@ -760,6 +744,7 @@ impl Hook for SilentTypingButton {
 
                 Located::At(button.children)
             }
+
             None => Located::NotFound,
         }
     }

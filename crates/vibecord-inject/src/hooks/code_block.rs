@@ -6,7 +6,10 @@ use std::{
     },
 };
 
-use super::{frames, plugin_switches};
+use super::{
+    asm::{matches_at, read_word},
+    frames, plugin_switches,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -207,12 +210,6 @@ fn lea_target(image: &MainImage, site: usize) -> Option<usize> {
     (site + LEA_LEN).checked_add_signed(displacement as isize)
 }
 
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, WORD)?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
-
 fn tables_hold_markers(image: &MainImage, markers: usize, lengths: usize) -> bool {
     let Some(lengths) = image.readable(lengths, MARKERS.len()) else {
         return false;
@@ -224,12 +221,6 @@ fn tables_hold_markers(image: &MainImage, markers: usize, lengths: usize) -> boo
                 .and_then(|text| image.readable(text, marker.len()))
                 .is_some_and(|text| text == *marker)
     })
-}
-
-fn matches_at(image: &MainImage, address: usize, pattern: &Pattern) -> bool {
-    image
-        .code(address, pattern.len())
-        .is_some_and(|code| pattern.matches(code))
 }
 
 fn state_function(
@@ -354,10 +345,12 @@ extern "C-unwind" fn toggle_detour(
 
     match catch_unwind(|| fence::toggle(text_of(text, len), anchor, head, detect_language)) {
         Ok(Some(fenced)) if write_edit(out, &fenced) => out,
+
         Ok(None) => {
             unsafe { out.cast::<usize>().write(NO_EDIT) };
             out
         }
+
         _ => original()(out, text, len, anchor, head, kind),
     }
 }

@@ -7,11 +7,8 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    link_trust::trusts_everything,
-    page_links::located_opener,
-    platform_icons::{decode, read_usize},
-    plugin_switches,
-    text_field::slot_call,
+    asm::decode, link_trust::trusts_everything, page_links::located_opener,
+    platform_icons::read_usize, plugin_switches, text_field::slot_call,
 };
 use crate::{
     hook::{HookError, InlineHook},

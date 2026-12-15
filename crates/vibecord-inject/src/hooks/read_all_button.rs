@@ -9,11 +9,12 @@ use std::{
     time::Duration,
 };
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
+use iced_x86::{Instruction, Mnemonic, OpKind};
 use tracing::warn;
 use vibecord_control::Client;
 
 use super::{
+    asm::{decode_at, read_word},
     frames::remember_main_window,
     plugin_switches,
     settings_icon::{icon_index, icon_names},
@@ -154,23 +155,6 @@ fn read_i32(image: &MainImage, address: usize) -> Option<usize> {
     usize::try_from(i32::from_le_bytes(bytes.try_into().ok()?)).ok()
 }
 
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, size_of::<usize>())?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
-
-fn decode(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction> {
-    let Some(code) = image.code(at, bytes) else {
-        return Vec::new();
-    };
-
-    Decoder::with_ip(64, code, at as u64, DecoderOptions::NONE)
-        .into_iter()
-        .take_while(|instruction| !instruction.is_invalid())
-        .collect()
-}
-
 fn has_shape(image: &MainImage, at: usize, shape: &Pattern) -> bool {
     image
         .code(at, shape.len())
@@ -235,7 +219,7 @@ pub fn download_path_in(
     site: usize,
     tile_shape: &Pattern,
 ) -> Option<DownloadPath> {
-    let instructions = decode(image, site, DOWNLOAD_DECODE);
+    let instructions = decode_at(image, site, DOWNLOAD_DECODE);
 
     let tile_at = instructions.iter().position(|instruction| {
         is_direct_call(instruction)
@@ -269,7 +253,7 @@ pub fn download_path_in(
                 && instruction.op0_kind() == OpKind::NearBranch64
         })?
         .near_branch64() as usize;
-    let into_any = decode(image, exit, EXIT_DECODE)
+    let into_any = decode_at(image, exit, EXIT_DECODE)
         .iter()
         .find(|instruction| is_slot_call(instruction))
         .and_then(|call| slot_target(image, call))?;
@@ -529,6 +513,7 @@ impl Hook for ReadAllButton {
 
                 Located::At(button.rail_item)
             }
+
             None => Located::NotFound,
         }
     }

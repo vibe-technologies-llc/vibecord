@@ -7,7 +7,10 @@ use std::{
     },
 };
 
-use super::plugin_switches;
+use super::{
+    asm::{code_i32, read_word},
+    plugin_switches,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -29,9 +32,6 @@ const SEND_LOOKUP_CALL_AT: usize = 56;
 
 const SLOT_CALL_LEN: usize = 6;
 const DISP_AT: usize = 2;
-const REL32: usize = 4;
-const WORD: usize = size_of::<usize>();
-
 const BETTER_GIF_PICKER: &str = "better-gif-picker";
 const KEEP_OPEN: &str = "keep_open";
 
@@ -73,20 +73,8 @@ fn gif_button_closure() -> String {
     )
 }
 
-fn read_i32(image: &MainImage, address: usize) -> Option<i32> {
-    Some(i32::from_le_bytes(
-        image.code(address, REL32)?.try_into().ok()?,
-    ))
-}
-
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    Some(usize::from_le_bytes(
-        image.readable(address, WORD)?.try_into().ok()?,
-    ))
-}
-
 fn slot_of(image: &MainImage, call: usize) -> Option<usize> {
-    let disp = read_i32(image, call + DISP_AT)?;
+    let disp = code_i32(image, call + DISP_AT)?;
 
     Some((call + SLOT_CALL_LEN).wrapping_add_signed(disp as isize))
 }

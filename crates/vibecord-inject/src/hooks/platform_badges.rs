@@ -11,9 +11,10 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
+    asm::decode,
     platform_icons::{
-        PLATFORM_ICONS, crown_call, decode, function, gpr, id_slot, is_stack_read, read_usize,
-        stored_by, synced_before, until_return,
+        PLATFORM_ICONS, crown_call, function, gpr, id_slot, is_stack_read, read_usize, stored_by,
+        synced_before, until_return,
     },
     platforms::{
         PLATFORM_COUNT, Place, platforms_of, refresh_in_background, shows, status_colour, statuses,
@@ -249,6 +250,7 @@ fn child_site(
     let target_of = |slot: usize| read_usize(image, slot).filter(|target| image.is_code(*target));
     let is_child = |target: usize| match anchor.parent {
         Parent::Div => target == view.picks.child,
+
         Parent::Other => {
             target != view.picks.child && first_slot_target(image, target) == Some(convert)
         }
@@ -276,6 +278,7 @@ fn child_site(
 
             let (key_slot, avatar_slot) = match anchor.key {
                 KeyAt::Before => (key_slot, None),
+
                 KeyAt::Avatar { shared_with } => {
                     let shared = slots_near(image, shared_with);
                     let mut leading = synced_before(image, lea, AVATAR_BEFORE)?;

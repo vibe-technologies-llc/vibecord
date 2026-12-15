@@ -8,6 +8,7 @@ use std::{
 };
 
 use super::{
+    asm::read_word,
     plugin_switches,
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };
@@ -26,7 +27,6 @@ const TRANSLATED_TAIL: &str = "4c 89 f7 ff 15 ? ? ? ? 49 8b 46 10 48 89 43 18 41
 const SLOT_DISPLACEMENT_AT: usize = 5;
 const SLOT_CALL_END_AT: usize = 9;
 const FUNCTION_REACH: usize = 0x1800;
-const WORD: usize = size_of::<usize>();
 const TEXT_WORDS: usize = 3;
 const SCRATCH_WORDS: usize = 32;
 const PLAIN_TEXT: u64 = 0;
@@ -74,12 +74,6 @@ static SEED: OnceLock<usize> = OnceLock::new();
 type LineFn = extern "C-unwind" fn(*mut u64, usize) -> *mut u64;
 type TranslateFn =
     extern "C-unwind" fn(*mut u8, *const u8, usize, u64, *const MessageDefault) -> *mut u8;
-
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, WORD)?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
 
 fn translate_of(image: &MainImage, start: usize, tail: &Pattern) -> Option<usize> {
     let (from, around) = image.code_around(start, FUNCTION_REACH)?;
@@ -238,6 +232,7 @@ impl Hook for LoadingQuotes {
 
                 Located::At(line.start)
             }
+
             None => Located::NotFound,
         }
     }
@@ -259,7 +254,7 @@ impl Hook for LoadingQuotes {
 mod tests {
     use std::path::PathBuf;
 
-    use super::*;
+    use super::{super::asm::WORD, *};
 
     const CODE_LEN: usize = 0x800;
     const LINE_AT: usize = 0x40;
@@ -299,6 +294,7 @@ mod tests {
         put(memory, LINE_AT, &LINE_PROLOGUE);
         put(memory, LEA_AT, &[0x48, 0x8d, 0x35]);
         put(memory, LEA_AT + 3, &relative(lea + 7, key));
+
         if with_tail {
             put(memory, TAIL_AT, &TAIL_START);
             put(
@@ -308,6 +304,7 @@ mod tests {
             );
             put(memory, TAIL_AT + SLOT_CALL_END_AT, &TAIL_END);
         }
+
         put(memory, CODE_LEN + KEY_AT, b"LOADING_LINE_1Discord was");
         put(memory, slot - code, &TRANSLATE.to_le_bytes());
 

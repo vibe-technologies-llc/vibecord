@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::{download_trust::locations_naming, plugin_switches};
+use super::{asm::last_before, download_trust::locations_naming, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -22,12 +22,6 @@ static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type StartTypingFn = extern "C" fn(usize, usize, usize, usize, usize, usize);
 
-fn function_start(image: &MainImage, site: usize, prologue: &Pattern) -> Option<usize> {
-    let (from, window) = image.code_before(site, LOCATION_REACH)?;
-
-    Some(from + prologue.find_all(window).last()?)
-}
-
 pub fn start_typing(image: &MainImage) -> Located {
     let Ok(prologue) = START_TYPING.parse::<Pattern>() else {
         return Located::NotFound;
@@ -38,7 +32,7 @@ pub fn start_typing(image: &MainImage) -> Located {
     let found: BTreeSet<usize> = image
         .lea_references(&locations)
         .into_iter()
-        .filter_map(|site| function_start(image, site, &prologue))
+        .filter_map(|site| last_before(image, site, LOCATION_REACH, &prologue))
         .collect();
 
     match found.into_iter().collect::<Vec<_>>()[..] {
@@ -138,6 +132,7 @@ mod tests {
         for &start in starts {
             put(memory, start, &PROLOGUE);
         }
+
         for &at in leas {
             let lea = code + at;
 
@@ -148,6 +143,7 @@ mod tests {
                 &(location.wrapping_sub(lea + 7) as i32).to_le_bytes(),
             );
         }
+
         put(memory, CODE_LEN + PATH_AT, FULL_PATH);
         put(memory, location - code, &full_path.to_le_bytes());
         put(memory, location - code + WORD, &location_len.to_le_bytes());

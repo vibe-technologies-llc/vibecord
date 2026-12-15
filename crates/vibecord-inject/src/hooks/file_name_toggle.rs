@@ -16,7 +16,8 @@ use tracing::warn;
 use vibecord_control::Client;
 
 use super::{
-    platform_icons::{decode, function, gpr, read_usize, synced_before, until_return},
+    asm::decode,
+    platform_icons::{function, gpr, read_usize, synced_before, until_return},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_view::{self, MessageDefault, message_hash, static_default},
@@ -848,6 +849,7 @@ fn fetch_marks() {
             marks.by_default = Some(by_default);
             marks.files = files;
         }
+
         None => {
             marks.by_default = None;
             marks.files.clear();

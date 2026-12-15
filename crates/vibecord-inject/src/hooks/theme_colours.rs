@@ -1,5 +1,6 @@
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
+use super::asm::decode;
 use crate::{image::MainImage, scan::Pattern};
 
 pub const ICON_TOKEN: &[u8] = b"interactive-text-default";
@@ -30,13 +31,6 @@ pub struct ThemeFields {
     pub frame: FrameTheme,
     pub icon: usize,
     pub danger: usize,
-}
-
-fn decode(code: &[u8], at: usize) -> Vec<Instruction> {
-    Decoder::with_ip(64, code, at as u64, DecoderOptions::NONE)
-        .into_iter()
-        .take_while(|instruction| !instruction.is_invalid())
-        .collect()
 }
 
 fn length_argument(instructions: &[Instruction]) -> Option<u64> {

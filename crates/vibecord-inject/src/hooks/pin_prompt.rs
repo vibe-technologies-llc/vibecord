@@ -10,7 +10,7 @@ use std::{
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
-use super::{download_trust::locations_naming, platform_icons::decode, plugin_switches};
+use super::{asm::decode, download_trust::locations_naming, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},

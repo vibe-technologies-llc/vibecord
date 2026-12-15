@@ -7,6 +7,7 @@ use std::{
     },
 };
 
+use super::asm::read_word;
 use crate::{
     hooks::page_links::window_refresh,
     image::{Located, MainImage},
@@ -31,7 +32,6 @@ const INVALIDATOR_AT: usize = 0x9f;
 const WAKE_JUMP: usize = 0xb4;
 pub const SLOT_DISPLACEMENT_AT: usize = 2;
 pub const CALL_LEN: usize = 6;
-const WORD: usize = size_of::<usize>();
 
 type Alloc = extern "C-unwind" fn(usize, usize) -> *mut u8;
 type Grow = extern "C-unwind" fn(*mut CallbackVec);
@@ -99,12 +99,6 @@ impl Drop for QueueBorrow {
 static FRAMES: OnceLock<Option<Frames>> = OnceLock::new();
 static MAIN_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static REFRESH_ONCE: FrameCallback<u8> = FrameCallback::new(refresh_once);
-
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, WORD)?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
 
 pub fn called_through_slot(image: &MainImage, call: usize) -> Option<usize> {
     let displacement = image.code(call + SLOT_DISPLACEMENT_AT, 4)?;
@@ -203,6 +197,7 @@ impl Frames {
             if borrow.read() != 0 {
                 return;
             }
+
             borrow.write(-1);
 
             let guard = QueueBorrow(borrow);
@@ -210,6 +205,7 @@ impl Frames {
 
             for index in 0..callbacks.len {
                 let queued = &*callbacks.data.add(index);
+
                 if queued.vtable == vtable {
                     queued.data.cast::<T>().write(value);
                     return;
@@ -221,9 +217,11 @@ impl Frames {
             if data.is_null() {
                 return;
             }
+
             if callbacks.len == callbacks.capacity {
                 (self.grow)(callbacks);
             }
+
             data.cast::<T>().write(value);
             callbacks
                 .data

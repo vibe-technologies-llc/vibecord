@@ -6,7 +6,7 @@ use std::{
 
 use iced_x86::{Decoder, DecoderOptions, Mnemonic};
 
-use super::settings_view;
+use super::{asm::last_before, settings_view};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -42,12 +42,6 @@ fn calls_a_slot_soon(image: &MainImage, site: usize) -> bool {
         })
 }
 
-fn function_start(image: &MainImage, site: usize, prologue: &Pattern) -> Option<usize> {
-    let (from, window) = image.code_before(site, PROLOGUE_SEARCH)?;
-
-    prologue.find_all(window).last().map(|offset| from + offset)
-}
-
 pub fn pick_opener(candidates: &[(usize, usize)]) -> Located {
     let mut ranked: Vec<(usize, usize)> = candidates
         .iter()
@@ -81,7 +75,7 @@ pub fn url_opener(image: &MainImage) -> Located {
         .lea_references(&locations)
         .into_iter()
         .filter(|site| calls_a_slot_soon(image, *site))
-        .filter_map(|site| function_start(image, site, &prologue))
+        .filter_map(|site| last_before(image, site, PROLOGUE_SEARCH, &prologue))
         .collect();
 
     starts.sort_unstable();

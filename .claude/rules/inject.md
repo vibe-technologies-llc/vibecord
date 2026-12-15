@@ -61,7 +61,9 @@ string in the executable's read-only segments, `lea_references` finds every
 byte pattern, `code_before` returns the
 code leading up to a site so a known prologue can be found backwards, and `readable` reads data
 or GOT slots. A hook that can reach its target from a stable string (a translation key such as
-`DESKTOP_PHOENIX_DEV`) does that first, and keeps byte patterns for code with no anchor. A short,
+`DESKTOP_PHOENIX_DEV`) does that first, and keeps byte patterns for code with no anchor. Hooks share
+their disassembly helpers (`decode`, `decode_at`, `read_word`, `code_i32`, `matches_at`,
+`last_before` for the last prologue before a site) in `hooks/asm.rs`; a hook never keeps a copy. A short,
 generic prologue is never enough on its own: the settings title prologue matches 79 functions.
 `vibecord-inject`, `iced-x86` and `memchr` are built at `opt-level = 3` even in dev, because these
 scans run over the whole 220 MB `.text` and 170 MB of read-only data before Phoenix's `main`. With

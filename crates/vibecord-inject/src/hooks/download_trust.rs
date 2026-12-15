@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::plugin_switches;
+use super::{asm::read_word, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -25,12 +25,6 @@ const FILE_SETTING: &str = "file";
 static CHECK_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type CheckFn = extern "C" fn(*mut usize, *const u8, usize) -> *mut usize;
-
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, WORD)?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
 
 pub fn locations_naming(image: &MainImage, source: &[u8]) -> Vec<usize> {
     image
@@ -165,9 +159,11 @@ mod tests {
         let lea = code + LEA_AT;
 
         put(memory, CHECK_AT, &CHECK);
+
         if writes_none {
             put(memory, NONE_AT, &WRITES_NOTHING_SUSPICIOUS);
         }
+
         put(memory, LEA_AT, &[0x4c, 0x8d, 0x05]);
         put(
             memory,

@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 
-use super::settings_view::message_hash;
+use super::{asm::decode, settings_view::message_hash};
 use crate::{image::MainImage, scan::Pattern};
 
 pub const FIELD_ANCHOR: &[u8] = b"user-settings-search";
@@ -159,13 +159,6 @@ struct Message {
 
 #[repr(C, align(16))]
 struct StateCopy([u8; STATE_COPY_BYTES]);
-
-fn decode(code: &[u8], at: usize) -> Vec<Instruction> {
-    Decoder::with_ip(64, code, at as u64, DecoderOptions::NONE)
-        .into_iter()
-        .take_while(|instruction| !instruction.is_invalid())
-        .collect()
-}
 
 pub fn slot_call(instruction: &Instruction) -> Option<usize> {
     let calls_slot = instruction.mnemonic() == Mnemonic::Call
@@ -853,6 +846,7 @@ pub fn observe(plugin: &str, key: &str, text: String, save: Save) {
                 field.seen.clone_from(&text);
                 true
             }
+
             _ => false,
         }
     };

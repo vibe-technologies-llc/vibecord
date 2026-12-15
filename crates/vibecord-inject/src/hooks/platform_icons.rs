@@ -3,9 +3,10 @@ use std::{
     sync::OnceLock,
 };
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
+    asm::decode,
     frames,
     platforms::{
         PLATFORM_COUNT, Place, STATUS_COUNT, drawn_in_chat, owner_of, platforms_of,
@@ -146,13 +147,6 @@ impl SpecLayout {
 
         spec
     }
-}
-
-pub fn decode(code: &[u8], at: usize) -> Vec<Instruction> {
-    Decoder::with_ip(64, code, at as u64, DecoderOptions::NONE)
-        .into_iter()
-        .take_while(|instruction| !instruction.is_invalid())
-        .collect()
 }
 
 pub fn until_return(instructions: Vec<Instruction>) -> Vec<Instruction> {
@@ -299,6 +293,7 @@ pub fn spec_layout(stores: &[Instruction], base: Register, icon_store: u64) -> O
 
         match (instruction.mnemonic(), immediate) {
             (Mnemonic::And, true) if instruction.immediate(1) == 0 => {}
+
             (Mnemonic::Mov, true) => {
                 let bytes = instruction.immediate(1).to_le_bytes();
 
@@ -308,12 +303,15 @@ pub fn spec_layout(stores: &[Instruction], base: Register, icon_store: u64) -> O
                     icon_at = Some(at);
                 }
             }
+
             (Mnemonic::Movss, false) if width == 4 => size_at = Some(at),
+
             (Mnemonic::Mov, false) if width == 4 && instruction.op1_kind() == OpKind::Register => {
                 if colour_at.replace(at).is_some() {
                     return None;
                 }
             }
+
             _ => return None,
         }
 
@@ -565,9 +563,11 @@ fn clobbered(instruction: &Instruction) -> Vec<usize> {
         | Mnemonic::Stosw
         | Mnemonic::Stosd
         | Mnemonic::Stosq => STRING_CLOBBERED.to_vec(),
+
         Mnemonic::Mul | Mnemonic::Div | Mnemonic::Idiv | Mnemonic::Cqo | Mnemonic::Cdq => {
             WIDE_CLOBBERED.to_vec()
         }
+
         _ => Vec::new(),
     };
 
@@ -611,11 +611,13 @@ pub fn rdi_spill(instructions: &[Instruction]) -> Option<(usize, usize)> {
     for (at, instruction) in instructions.iter().enumerate().rev() {
         match moved_between(instruction) {
             Some((to, from)) if to == holder => holder = from,
+
             _ if clobbered(instruction).contains(&holder) => {
                 defined = at + 1;
 
                 break;
             }
+
             _ => {}
         }
     }
@@ -645,6 +647,7 @@ pub fn rdi_spill(instructions: &[Instruction]) -> Option<(usize, usize)> {
                     holders.push(to);
                 }
             }
+
             _ => {
                 let written = clobbered(instruction);
 
@@ -673,6 +676,7 @@ pub fn slot_kept(instructions: &[Instruction], slot: usize) -> bool {
         match instruction.mnemonic() {
             Mnemonic::Push => depth += WORD as i64,
             Mnemonic::Pop => depth -= WORD as i64,
+
             Mnemonic::Add | Mnemonic::Sub if on_rsp => {
                 if !matches!(
                     instruction.op1_kind(),
@@ -689,6 +693,7 @@ pub fn slot_kept(instructions: &[Instruction], slot: usize) -> bool {
                     -moved
                 };
             }
+
             _ if on_rsp => return false,
             _ => {}
         }
@@ -1081,6 +1086,7 @@ extern "C-unwind" fn container_detour(
 
             function::<ContainerFn>(site.container)(time, name, replaced.as_ptr().cast())
         }
+
         _ => function::<ContainerFn>(site.container)(time, name, items),
     }
 }

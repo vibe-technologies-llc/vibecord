@@ -1,3 +1,4 @@
+mod asm;
 mod call_timer;
 mod code_block;
 mod download_trust;

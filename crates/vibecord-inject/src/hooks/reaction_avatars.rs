@@ -17,9 +17,10 @@ use tracing::warn;
 use vibecord_control::{Client, ClientError};
 
 use super::{
+    asm::decode,
     main_thread::{self, Job},
     platform_badges::{avatar_builder, centre_setter},
-    platform_icons::{decode, function, read_usize},
+    platform_icons::{function, read_usize},
     profile_popout::{self, Place},
     settings_view::{self, ViewKit},
     silent_typing_button::{ClickVtable, ElementButton, element_button},

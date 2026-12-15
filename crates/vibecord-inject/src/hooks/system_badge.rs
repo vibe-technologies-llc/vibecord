@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::plugin_switches;
+use super::{asm::read_word, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -19,7 +19,6 @@ const CALL_END_AT: usize = 13;
 const CALL_SEARCH: usize = 0x800;
 const DECISION_SHAPE: &str = "55 41 57 41 56 53 48 83 ec ? 89 f3 89 fd 4c 8d 74 24 ? 4c 89 f7 48 \
      89 d6 ff 15 ? ? ? ? 45 31 ff 41 80 7e ? 00 44 0f 45 fd 83 fd 01";
-const WORD: usize = size_of::<usize>();
 const NO_SYSTEM_BADGE: &str = "no-system-badge";
 
 static DECISION_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -34,12 +33,6 @@ struct Badge {
 const NO_BADGE: Badge = Badge { kind: 0, count: 0 };
 
 type DecisionFn = extern "C" fn(u32, u32, *const c_void) -> Badge;
-
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, WORD)?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
 
 fn called_through_slot(image: &MainImage, call: usize) -> Option<usize> {
     let displacement = image.code(call + SLOT_DISPLACEMENT_AT, 4)?;
@@ -136,7 +129,7 @@ impl Hook for SystemBadge {
 mod tests {
     use std::path::PathBuf;
 
-    use super::*;
+    use super::{super::asm::WORD, *};
 
     const CODE_LEN: usize = 0x800;
     const DECISION_AT: usize = 0x40;

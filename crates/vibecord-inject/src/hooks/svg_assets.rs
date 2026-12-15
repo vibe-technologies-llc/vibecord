@@ -3,8 +3,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
+use super::asm::{decode_at, read_word};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -74,17 +75,6 @@ pub fn serving() -> bool {
     SERVING.load(Ordering::Acquire)
 }
 
-fn decode(image: &MainImage, at: usize) -> Vec<Instruction> {
-    let Some(code) = image.code(at, RENDER_DECODE) else {
-        return Vec::new();
-    };
-
-    Decoder::with_ip(64, code, at as u64, DecoderOptions::NONE)
-        .into_iter()
-        .take_while(|instruction| !instruction.is_invalid())
-        .collect()
-}
-
 fn moves_params_to_first_argument(instruction: &Instruction) -> bool {
     instruction.mnemonic() == Mnemonic::Mov
         && instruction.op0_kind() == OpKind::Register
@@ -101,14 +91,8 @@ fn calls_loader(instruction: &Instruction) -> bool {
         && instruction.memory_displacement64() == LOAD_VTABLE_SLOT
 }
 
-fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, size_of::<usize>())?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
-
 fn path_of(image: &MainImage, render: usize) -> Option<usize> {
-    let instructions = decode(image, render);
+    let instructions = decode_at(image, render, RENDER_DECODE);
 
     let at = instructions.windows(2).position(|pair| {
         moves_params_to_first_argument(&pair[0])
@@ -208,6 +192,7 @@ impl Hook for SvgAssets {
 
                 Located::At(render.render)
             }
+
             None => Located::NotFound,
         }
     }

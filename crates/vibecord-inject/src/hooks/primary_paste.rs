@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::plugin_switches;
+use super::{asm::matches_at, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -24,12 +24,6 @@ const NO_MIDDLE_CLICK_PASTE: &str = "no-middle-click-paste";
 static RELEASE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type ReleaseFn = extern "C-unwind" fn(usize, usize, usize, usize);
-
-fn matches_at(image: &MainImage, address: usize, pattern: &Pattern) -> bool {
-    image
-        .code(address, pattern.len())
-        .is_some_and(|code| pattern.find_all(code) == [0])
-}
 
 fn action_vtables(image: &MainImage, name_function: &Pattern) -> Vec<usize> {
     image
@@ -166,11 +160,13 @@ mod tests {
             &[0xba, ACTION_NAME.len() as u8, 0, 0, 0, 0xc3],
         );
         put(memory, RELEASE_AT, &RELEASE);
+
         if dispatches {
             put(memory, DISPATCH_AT, &[0x48, 0x8d, 0x15]);
             put(memory, DISPATCH_AT + 3, &relative(dispatch + 7, vtable));
             put(memory, DISPATCH_AT + 7, &DISPATCH_TAIL);
         }
+
         put(memory, CODE_LEN + NAME_AT, ACTION_NAME);
         put(memory, vtable - code + NAME_SLOT, &name_fn.to_le_bytes());
 

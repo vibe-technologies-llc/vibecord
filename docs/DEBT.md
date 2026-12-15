@@ -34,11 +34,17 @@ Each step ends with every hook installing under the gdb harness (`inject.md`) on
 Phoenix with the same `inject-status.json`, and a live launch in the test server drawing the
 settings page, platform icons and reaction avatars.
 
-- [M] **Shared disassembly helpers.** Ten to thirteen hooks carry their own `decode`,
-  `read_word`/`read_i32`, prologue walk-back, slot-call, direct-call and RIP-`lea` target
-  readers, `matches_at` and `only()`, and some import them from `platform_icons`, `text_field`
-  or `download_trust`. Direction: `hooks/asm.rs`, plus `MainImage::locations_naming` and
-  `Located::from_sites` in the engine. **Done when** no hook defines its own copy.
+- [S] **The rest of the shared disassembly helpers.** `hooks/asm.rs` now holds `decode`,
+  `decode_at`, `read_word`, `code_i32`, `matches_at` and `last_before`, which fifteen hooks used
+  to copy. Still per hook: the `call_target` readers (`link_trust`, `open_dm_bubble`,
+  `no_call_disconnect`, `text_field`), the `only()` variants (`reaction_avatars`,
+  `file_name_toggle`, `gif_favourites`, `open_dm_bubble`, `pin_prompt`), `rip_target`, the
+  decoders with a fallback or an instruction limit (`settings_view`, `settings_page`), and the
+  helpers other hooks import from `platform_icons` (`function`, `read_usize`, `synced_before`,
+  `until_return`, `gpr`) and `download_trust` (`locations_naming`). Direction: move each into
+  `asm.rs` where its copies agree, and `locations_naming` into `MainImage`. **Done when** no hook
+  imports a disassembly helper from another hook, and a launch installs every hook at the same
+  image-relative address as before.
 - [M] **Shared FFI helpers.** `Scratch`, click vtables, leaked handlers, the naked-stub frame
   entry, checked function pointers, the 34 `*_ORIGINAL` atomics and the interners are repeated
   per hook. Direction: `hooks/ffi.rs` with `Scratch`, `ClickVtable<D>`, `leaked_handler`, a
