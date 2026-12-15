@@ -31,7 +31,7 @@ use vibecord_plugin_api::{
 use crate::{
     App, GatewayPlan, Interaction, PassthroughReason, ProxyError, Shared,
     app::Answer,
-    fetch::{DiscordSession, Fetcher, MAX_FETCHES_PER_ROUND, session_headers},
+    fetch::{self, DiscordSession, Fetcher, MAX_FETCHES_PER_ROUND, session_headers},
     gateway,
     host::RequestStep,
 };
@@ -57,7 +57,6 @@ pub(crate) async fn deliver(shared: Arc<Shared>, answer: Answer, session: Option
 const BODY_LIMIT: usize = 16 * 1024 * 1024;
 const JSON: &str = "application/json";
 const INTERACTION_ROUTE_SUFFIX: &str = "/interactions";
-const TARGET_FETCH_WINDOW: u8 = 3;
 const REPLY_DELAY: Duration = Duration::from_millis(60);
 const MAX_REQUEST_ROUNDS: u8 = 4;
 const REQUEST_FETCH_BUDGET: Duration = Duration::from_secs(6);
@@ -358,7 +357,7 @@ impl Connection {
             method: http::Method::GET,
             host: head.host.clone(),
             path: format!("{prefix}/channels/{channel}/messages"),
-            query: Some(format!("around={message}&limit={TARGET_FETCH_WINDOW}")),
+            query: Some(fetch::target_query(message)),
         };
 
         let mut request = Request::builder()
@@ -395,9 +394,7 @@ impl Connection {
         let bytes = response.into_body().collect().await.ok()?.to_bytes();
         let messages: Vec<Value> = serde_json::from_slice(&bytes).ok()?;
 
-        messages
-            .into_iter()
-            .find(|candidate| Snowflake::field(candidate, "id") == Some(message))
+        fetch::target_in(messages, message)
     }
 
     async fn settle(

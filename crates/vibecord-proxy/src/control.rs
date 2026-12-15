@@ -22,12 +22,11 @@ use crate::{
     ControlError, Interaction, PluginState, Shared, StoreError,
     app::{Origin, describe},
     exchange::deliver,
-    fetch::Fetcher,
+    fetch::{self, Fetcher},
 };
 
 const DIRECTORY_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
-const MENU_TARGET_WINDOW: u8 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ControlSocketError {
@@ -389,23 +388,18 @@ async fn run_menu_command(
     }
 
     let route = format!(
-        "/channels/{}/messages?around={}&limit={MENU_TARGET_WINDOW}",
-        target.channel, target.message
+        "/channels/{}/messages?{}",
+        target.channel,
+        fetch::target_query(target.message)
     );
     let fetched = Fetcher::new(Arc::clone(&shared), plugin, session.clone())
         .run_all(vec![Fetch::discord(http::Method::GET, route)])
         .await;
     let found = fetched
         .first()
-        .and_then(Fetched::response)
-        .filter(|response| response.is_success())
-        .and_then(|response| response.json())
-        .and_then(|page| page.as_array().cloned())
-        .and_then(|messages| {
-            messages
-                .into_iter()
-                .find(|candidate| Snowflake::field(candidate, "id") == Some(target.message))
-        });
+        .and_then(Fetched::success_json)
+        .and_then(|page| serde_json::from_value(page).ok())
+        .and_then(|page| fetch::target_in(page, target.message));
 
     let interaction = Interaction::MessageCommand {
         origin: Origin {

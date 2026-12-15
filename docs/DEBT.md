@@ -13,10 +13,6 @@ plugin and hook layers. Each entry is a refactor with no change in behaviour unl
   budget)`, `settle(key, &Fetched) -> Settled { Retry, Found, Refused }`, bounded results) and a
   `Waiting` helper for the pushed copies, then move the five onto them with their tests
   unchanged. **Done when** the five use the shared types and their tests pass as they are.
-- [S] **Shared readers for message lists.** Eleven plugins that rewrite events and pages each
-  walk `GET channels/*/messages` answers and message events by hand. Direction:
-  `routes::listed_messages(response)`, `routes::fetch_message`, `routes::message_in_page` next
-  to the route predicates. **Done when** no plugin matches the page's shape itself.
 - [M] **A typed saved document.** Seven plugins write and read their `Effect::Save` document by
   hand, each with its own `version` check. Direction: `saved::Document<T: Serialize +
   DeserializeOwned>` with `save` and `restore` taking upgrade functions per older version;
@@ -37,14 +33,6 @@ plugin and hook layers. Each entry is a refactor with no change in behaviour unl
   into `on_control(name, input) -> Result<Value, ControlRefusal>`, keep the wire's `query`, `act`
   and `control` ops mapped onto it with today's answers, and update the six implementations.
   **Done when** `Plugin` has one in-client hook and the control tests pass unchanged.
-- [S] **Ask `wants_*` once per request.** `PluginHost` asks `wants_request`/`wants_response` to
-  decide whether to buffer, then asks again inside `request`/`response`. Direction: an
-  `Interest` (the slots that want it) returned by the first call and handed to the second.
-  **Done when** each `wants_*` runs once per request, as a test counting calls shows.
-- [S] **One message fetch for commands.** The exchange and the control socket each fetch the
-  target message of a command with their own window constant. Direction: one
-  `fetch::target_message` in the proxy. **Done when** both call it.
-
 ## In-client hooks
 
 Each step ends with every hook installing under the gdb harness (`inject.md`) on the installed

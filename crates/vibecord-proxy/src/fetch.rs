@@ -12,13 +12,17 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::client::conn::http1 as client_http1;
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
+use serde_json::Value;
 use tokio::time::timeout;
 use tracing::debug;
-use vibecord_plugin_api::{Fetch, FetchError, FetchResponse, FetchTarget, Fetched, RequestHead};
+use vibecord_plugin_api::{
+    Fetch, FetchError, FetchResponse, FetchTarget, Fetched, RequestHead, Snowflake,
+};
 
 use crate::Shared;
 
 pub(crate) const MAX_FETCHES_PER_ROUND: usize = 8;
+const TARGET_WINDOW: u8 = 3;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const FETCH_BODY_LIMIT: usize = 16 * 1024 * 1024;
 const USER_AGENT: &str = concat!("vibecord/", env!("CARGO_PKG_VERSION"));
@@ -28,6 +32,15 @@ const MAX_REDIRECTS: usize = 5;
 const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const SEE_OTHER: u16 = 303;
 const MAX_KEY_LENGTH: usize = 128;
+
+pub(crate) fn target_query(message: Snowflake) -> String {
+    format!("around={message}&limit={TARGET_WINDOW}")
+}
+
+pub(crate) fn target_in(page: Vec<Value>, message: Snowflake) -> Option<Value> {
+    page.into_iter()
+        .find(|candidate| Snowflake::field(candidate, "id") == Some(message))
+}
 const PARTIAL_SUFFIX: &str = ".part";
 const OK: u16 = 200;
 const NO_CONTENT: u16 = 204;
