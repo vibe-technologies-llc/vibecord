@@ -74,8 +74,7 @@ pub struct Petpet {
 
 fn fetched_bytes<'a>(fetched: &'a [Fetched], tag: &str) -> Option<&'a [u8]> {
     Fetched::tagged(fetched, tag)?
-        .response()
-        .filter(|response| response.is_success())
+        .success()
         .map(|response| response.body.as_slice())
 }
 

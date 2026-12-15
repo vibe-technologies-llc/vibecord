@@ -124,10 +124,7 @@ fn fetch_sessions() -> Fetch {
 }
 
 fn answer_of(fetched: &[Fetched]) -> Option<Value> {
-    Fetched::tagged(fetched, SESSIONS_TAG)?
-        .response()
-        .filter(|response| response.is_success())?
-        .json()
+    Fetched::tagged(fetched, SESSIONS_TAG)?.success()?.json()
 }
 
 impl BetterSessions {

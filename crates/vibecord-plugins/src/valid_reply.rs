@@ -141,10 +141,7 @@ impl ValidReply {
             return None;
         }
 
-        let page = fetched
-            .response()
-            .filter(|response| response.is_success())
-            .and_then(|response| response.json());
+        let page = fetched.success_json();
         let resolution = match page {
             Some(Value::Array(messages)) => messages
                 .into_iter()

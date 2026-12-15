@@ -186,10 +186,7 @@ impl Questify {
         let success = fetched
             .response()
             .is_some_and(|response| response.is_success());
-        let body = fetched
-            .response()
-            .filter(|response| response.is_success())
-            .and_then(|response| response.json());
+        let body = fetched.success_json();
         let mut finish = None;
 
         let Some(entry) = self.completion.entries.get_mut(&id) else {

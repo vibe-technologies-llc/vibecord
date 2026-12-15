@@ -294,6 +294,10 @@ impl PluginHost {
         self.slot(id).map(Slot::state)
     }
 
+    fn active(&self, id: &str) -> Option<&Slot> {
+        self.slot(id).ok().filter(|slot| slot.is_active())
+    }
+
     fn slot(&self, id: &str) -> Result<&Slot, ControlError> {
         self.slots
             .iter()
@@ -397,8 +401,8 @@ impl PluginHost {
         plugin: &str,
         invocation: &MessageInvocation<'_>,
     ) -> Option<CommandReply> {
-        let slot = self.slot(plugin).ok().filter(|slot| slot.is_active())?;
-        let session = self.session.read().clone();
+        let slot = self.active(plugin)?;
+        let session = self.session();
         let context = HookContext::new(&session);
 
         let reply = slot.call("on_message_command", None, |plugin| {
@@ -413,8 +417,8 @@ impl PluginHost {
         plugin: &str,
         invocation: &ChatInvocation<'_>,
     ) -> Option<CommandReply> {
-        let slot = self.slot(plugin).ok().filter(|slot| slot.is_active())?;
-        let session = self.session.read().clone();
+        let slot = self.active(plugin)?;
+        let session = self.session();
         let context = HookContext::new(&session);
 
         let reply = slot.call("on_chat_command", None, |plugin| {
@@ -437,27 +441,26 @@ impl PluginHost {
     }
 
     pub fn timer_fired(&self, plugin: &str) {
-        let Some(slot) = self.slot(plugin).ok().filter(|slot| slot.is_active()) else {
+        let Some(slot) = self.active(plugin) else {
             return;
         };
-        let session = self.session.read();
+        let session = self.session();
         let context = HookContext::new(&session);
 
         slot.call("on_timer", (), |plugin| plugin.on_timer(context));
     }
 
     pub fn background_fetched(&self, plugin: &str, fetched: &[Fetched]) -> Vec<Dispatch> {
-        let Some(slot) = self.slot(plugin).ok().filter(|slot| slot.is_active()) else {
+        let Some(slot) = self.active(plugin) else {
             return Vec::new();
         };
-        let session = self.session.read();
+        let session = self.session();
         let context = HookContext::new(&session);
 
         let dispatches = slot.call("on_background_fetched", Vec::new(), |plugin| {
             plugin.on_background_fetched(context, fetched)
         });
 
-        drop(session);
         self.pass_after(plugin, dispatches)
     }
 
@@ -467,8 +470,8 @@ impl PluginHost {
         invocation: Invocation<'_>,
         fetched: &[Fetched],
     ) -> Option<CommandReply> {
-        let slot = self.slot(plugin).ok().filter(|slot| slot.is_active())?;
-        let session = self.session.read().clone();
+        let slot = self.active(plugin)?;
+        let session = self.session();
         let context = HookContext::new(&session);
 
         let reply = slot.call("on_fetched", None, |plugin| {
@@ -697,9 +700,9 @@ impl PluginHost {
     pub fn open_link(&self, url: &str) -> String {
         let mut link = url.to_owned();
 
-        for slot in self.slots.iter().filter(|slot| slot.is_active()) {
-            let session = self.session.read();
+        let session = self.session();
 
+        for slot in self.slots.iter().filter(|slot| slot.is_active()) {
             slot.call("on_open_link", (), |plugin| {
                 plugin.on_open_link(HookContext::new(&session), &mut link)
             });
@@ -715,7 +718,7 @@ impl PluginHost {
             return Ok(Value::Null);
         }
 
-        let session = self.session.read().clone();
+        let session = self.session();
 
         let answer = slot.call("on_action", None, |plugin| {
             plugin.on_action(HookContext::new(&session), action)
@@ -731,7 +734,7 @@ impl PluginHost {
             return Err(ControlError::Off { id: slot.meta.id });
         }
 
-        let session = self.session.read().clone();
+        let session = self.session();
 
         let answer = slot.call("on_control", None, |plugin| {
             Some(plugin.on_control(HookContext::new(&session), control, input))

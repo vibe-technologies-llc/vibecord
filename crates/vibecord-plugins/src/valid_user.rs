@@ -223,9 +223,7 @@ impl ValidUser {
         }
 
         let user = fetched
-            .response()
-            .filter(|response| response.is_success())
-            .and_then(|response| response.json())
+            .success_json()
             .filter(|user| Snowflake::field(user, "id") == Some(id));
 
         self.fetched.insert(id, user);

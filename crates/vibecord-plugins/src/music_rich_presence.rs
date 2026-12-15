@@ -560,11 +560,7 @@ impl MusicRichPresence {
     fn on_tracks(&mut self, fetched: &Fetched, now: Timestamp) {
         self.polling_since = None;
 
-        let Some(answer) = fetched
-            .response()
-            .filter(|response| response.is_success())
-            .and_then(|response| response.json())
-        else {
+        let Some(answer) = fetched.success_json() else {
             return;
         };
 
@@ -606,12 +602,10 @@ impl MusicRichPresence {
             return;
         }
 
-        let found = wanted.iter().filter_map(answered).find_map(|item| {
-            item.response()
-                .filter(|response| response.is_success())
-                .and_then(|response| response.json())
-                .and_then(|answer| front_cover(&answer))
-        });
+        let found = wanted
+            .iter()
+            .filter_map(answered)
+            .find_map(|item| item.success_json().and_then(|answer| front_cover(&answer)));
 
         self.cover = found;
         self.covers_since = None;
@@ -644,18 +638,14 @@ impl MusicRichPresence {
     }
 
     fn on_art(&mut self, fetched: &Fetched) {
-        let asset = fetched
-            .response()
-            .filter(|response| response.is_success())
-            .and_then(|response| response.json())
-            .and_then(|answer| {
-                let first = answer.as_array()?.first()?.clone();
+        let asset = fetched.success_json().and_then(|answer| {
+            let first = answer.as_array()?.first()?.clone();
 
-                Some((
-                    first.get("url")?.as_str()?.to_owned(),
-                    format!("mp:{}", first.get("external_asset_path")?.as_str()?),
-                ))
-            });
+            Some((
+                first.get("url")?.as_str()?.to_owned(),
+                format!("mp:{}", first.get("external_asset_path")?.as_str()?),
+            ))
+        });
 
         if asset.is_some() {
             self.art = asset;

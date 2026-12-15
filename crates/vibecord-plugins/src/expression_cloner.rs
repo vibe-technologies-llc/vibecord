@@ -131,11 +131,7 @@ impl ExpressionCloner {
         let Some(item) = Fetched::tagged(fetched, STICKER_IMAGE_TAG) else {
             return Ok(None);
         };
-        let Some(image) = item
-            .response()
-            .filter(|response| response.is_success())
-            .map(|response| &response.body)
-        else {
+        let Some(image) = item.success().map(|response| &response.body) else {
             return Err(format!(
                 "the sticker `{}` could not be downloaded",
                 sticker.name
@@ -200,10 +196,7 @@ impl ExpressionCloner {
                 continue;
             };
 
-            let image = item
-                .response()
-                .filter(|response| response.is_success())
-                .map(|response| &response.body);
+            let image = item.success().map(|response| &response.body);
 
             match image {
                 Some(bytes) if bytes.len() <= MAX_EMOJI_BYTES => {

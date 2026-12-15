@@ -238,6 +238,9 @@ impl Dearrow {
 
         let mut fetches = Vec::new();
 
+        self.requested
+            .retain(|_, since| background::in_flight(*since, now));
+
         for video in videos {
             if *budget == 0 {
                 break;
@@ -272,9 +275,7 @@ impl Dearrow {
         }
 
         let branding = fetched
-            .response()
-            .filter(|response| response.is_success())
-            .and_then(|response| response.json())
+            .success_json()
             .map(|answer| Self::branding(&answer))
             .filter(|branding| branding.title.is_some() || branding.thumbnail_time.is_some());
         let found = branding.is_some();

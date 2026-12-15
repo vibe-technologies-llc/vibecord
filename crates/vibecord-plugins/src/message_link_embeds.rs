@@ -438,9 +438,7 @@ impl MessageLinkEmbeds {
         }
 
         let linked = fetched
-            .response()
-            .filter(|response| response.is_success())
-            .and_then(|response| response.json())
+            .success_json()
             .and_then(|page| {
                 page.as_array()?
                     .iter()

@@ -142,10 +142,7 @@ impl ViewIcons {
 }
 
 fn fetched_json(fetched: &[Fetched], tag: &str) -> Option<Value> {
-    Fetched::tagged(fetched, tag)?
-        .response()
-        .filter(|response| response.is_success())?
-        .json()
+    Fetched::tagged(fetched, tag)?.success()?.json()
 }
 
 impl Plugin for ViewIcons {

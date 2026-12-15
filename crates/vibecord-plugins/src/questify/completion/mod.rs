@@ -710,7 +710,7 @@ impl Questify {
             self.completion.batch_in_flight = None;
         }
 
-        if let Some(response) = fetched.response().filter(|response| response.is_success()) {
+        if let Some(response) = fetched.success() {
             self.completion.locally_enrolled.insert(id);
             self.completion.batch_failures = 0;
 

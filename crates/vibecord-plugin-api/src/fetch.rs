@@ -171,4 +171,12 @@ impl Fetched {
     pub fn response(&self) -> Option<&FetchResponse> {
         self.result.as_ref().ok()
     }
+
+    pub fn success(&self) -> Option<&FetchResponse> {
+        self.response().filter(|response| response.is_success())
+    }
+
+    pub fn success_json(&self) -> Option<Value> {
+        self.success()?.json()
+    }
 }

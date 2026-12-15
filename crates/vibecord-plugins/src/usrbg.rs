@@ -284,8 +284,7 @@ impl Plugin for Usrbg {
         }) {
             self.loading_since = None;
             self.database = answer
-                .response()
-                .filter(|response| response.is_success())
+                .success()
                 .and_then(|response| Database::parse(&response.body));
         }
 

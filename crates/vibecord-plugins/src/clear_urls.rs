@@ -279,8 +279,7 @@ impl Plugin for ClearUrls {
         self.refreshed = true;
 
         let fresh = answer
-            .response()
-            .filter(|response| response.is_success())
+            .success()
             .and_then(|response| response.text())
             .and_then(|text| RuleSet::parse(text).ok());
 
