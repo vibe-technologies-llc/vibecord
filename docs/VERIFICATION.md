@@ -115,15 +115,19 @@ UI checks happen in the user's test server only (never in their DMs).
 
 - [S] **Questify's auto-completion in the real client.** Enrollment, the video-progress and
   heartbeat request shapes, the `discordsays.com` achievement chain, 429 cooldowns, sequential
-  stagger, resume and completion notices are tested against the fake upstream and plugin unit
-  tests only. With Questify on and `auto_complete_quests` set to an available reward and task pair
-  (for example `4:WATCH_VIDEO`), open the Quests home or wait for the listing, then watch the log
-  and the Quests page: the quest enrols, reports progress on its schedule, completes, and shows
-  its completion notice once. Try a play quest and an achievement-in-activity quest, and relaunch
-  mid-completion with `resume_interrupted_quests` on. **Done when** a video, play and achievement
-  quest each complete in the real account through the proxy, the log shows the expected POSTs
-  and timers, a 429 wait is respected, and turning `auto_complete_quests` off leaves quests
-  alone. Never run it on an account the user would mind losing quest access.
+  stagger, resume, completion notices and the stop on a settings change are tested against the
+  fake upstream and plugin unit tests only. With Questify on, `auto_enroll_quests` and
+  `auto_complete_quests` on and an available quest's reward and task ticked in
+  `auto_complete_rewards` and `auto_complete_tasks`, open the Quests home or wait for the
+  listing, then watch the log and the Quests page: the quest enrols, reports progress on its
+  schedule, completes, and shows its completion notice once. Try a play quest and an
+  achievement-in-activity quest, and relaunch mid-completion with `resume_interrupted_quests` on.
+  **Done when** a video, play and achievement quest each complete in the real account through the
+  proxy, the log shows the expected POSTs and timers, a 429 wait is respected, with
+  `auto_enroll_quests` off only quests accepted by hand are completed, and turning
+  `auto_complete_quests` off (or unticking the running quest's reward) mid-run stops it, an
+  achievement quest's grant still being removed. Never run it on an account the user would mind
+  losing quest access.
 - [S] **Profile themes in the real client.** No Profile Themes and Fake Profile Themes rewrite
   `GET users/<id>/profile`, whose route and fields come from the binary's strings
   (`.claude/rules/surface.md`), tested on profiles shaped like the web client's only. Phoenix
