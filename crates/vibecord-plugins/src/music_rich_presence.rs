@@ -1,8 +1,9 @@
 use http::Method;
 use serde_json::{Map, Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, Effect, Fetch, FetchTarget, Fetched, GatewayCommand, HookContext,
-    Opcode, Options, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec, Timestamp,
+    Condition, Dispatch, DispatchFlow, Effect, Fetch, FetchTarget, Fetched, GatewayCommand,
+    HookContext, Opcode, Options, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec,
+    Timestamp,
 };
 
 use crate::{background, encoding::percent_encode, youtube};
@@ -22,6 +23,10 @@ const POLL_MILLIS: i64 = 30_000;
 const MAX_FIELD_CHARS: usize = 128;
 const MISSING_ART: &str = "2a96cbd8b46e442fc41c2b86b821562f";
 const LISTENING: u64 = 2;
+const ACTIVITY_TYPES: Options = &[("listening", "Listening to"), ("playing", "Playing")];
+const ACTIVITY_CODES: [u64; 2] = [LISTENING, PLAYING];
+const WITH_LAST_FM: &[Condition] = &[Condition::Is("service", LAST_FM)];
+const WITH_LISTENBRAINZ: &[Condition] = &[Condition::Is("service", LISTENBRAINZ)];
 const PLAYING: u64 = 0;
 const NAME_FORMATS: Options = &[
     ("status-name", "The status name"),
@@ -49,26 +54,20 @@ static META: PluginMeta = PluginMeta {
             &[(LAST_FM, "Last.fm"), (LISTENBRAINZ, "ListenBrainz")],
         ),
         SettingSpec::text("username", "Your Last.fm or ListenBrainz user name.", ""),
-        SettingSpec::text(
-            "api_key",
-            "Your Last.fm API key (ListenBrainz needs none).",
-            "",
-        ),
-        SettingSpec::text(
-            "status_name",
-            "The activity's name when the name format is status-name.",
-            "some music",
-        ),
+        SettingSpec::text("api_key", "Your Last.fm API key.", "").requires(WITH_LAST_FM),
         SettingSpec::choice(
             "name_format",
             "What the activity is called.",
             "status-name",
             NAME_FORMATS,
         ),
-        SettingSpec::bool(
+        SettingSpec::text("status_name", "The activity's name.", "some music")
+            .requires(&[Condition::Is("name_format", "status-name")]),
+        SettingSpec::choice(
+            "activity_type",
+            "How the activity is shown.",
             "listening",
-            "Show it as Listening to instead of Playing.",
-            true,
+            ACTIVITY_TYPES,
         ),
         SettingSpec::bool(
             "share_song",
@@ -91,22 +90,25 @@ static META: PluginMeta = PluginMeta {
             "The Discord application the activity belongs to (Vencord's music application by default).",
             DEFAULT_APPLICATION,
         ),
-        SettingSpec::text("service_url", "Last.fm's API.", DEFAULT_SERVICE),
+        SettingSpec::text("service_url", "Last.fm's API.", DEFAULT_SERVICE).requires(WITH_LAST_FM),
         SettingSpec::text(
             "listenbrainz_url",
             "The ListenBrainz API, or a compatible instance's.",
             DEFAULT_LISTENBRAINZ_API,
-        ),
+        )
+        .requires(WITH_LISTENBRAINZ),
         SettingSpec::text(
             "listenbrainz_site",
             "The ListenBrainz site that song and profile links point to.",
             DEFAULT_LISTENBRAINZ_SITE,
-        ),
+        )
+        .requires(WITH_LISTENBRAINZ),
         SettingSpec::text(
             "cover_art_url",
             "The Cover Art Archive, asked for ListenBrainz album covers.",
             DEFAULT_COVER_ART,
-        ),
+        )
+        .requires(WITH_LISTENBRAINZ),
     ],
 };
 
@@ -134,7 +136,7 @@ struct Choices {
     api_key: String,
     status_name: String,
     name_format: String,
-    listening: bool,
+    activity_type: u64,
     share_song: bool,
     share_username: bool,
     hide_with_spotify: bool,
@@ -343,11 +345,7 @@ impl MusicRichPresence {
             return None;
         }
 
-        let kind = if self.choices.listening {
-            LISTENING
-        } else {
-            PLAYING
-        };
+        let kind = self.choices.activity_type;
         let mut activity = json!({
             "application_id": self.choices.application_id,
             "name": self.activity_name(track),
@@ -674,7 +672,7 @@ impl Plugin for MusicRichPresence {
             api_key: text("api_key"),
             status_name: text("status_name"),
             name_format: text("name_format"),
-            listening: settings.bool("listening"),
+            activity_type: ACTIVITY_CODES[settings.choice_index("activity_type")],
             share_song: settings.bool("share_song"),
             share_username: settings.bool("share_username"),
             hide_with_spotify: settings.bool("hide_with_spotify"),

@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow,
-    RequestHead, RestRequest, SettingSpec, Snowflake,
+    Condition, Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings,
+    RequestFlow, RequestHead, RestRequest, SettingSpec, Snowflake,
 };
 
 use crate::routes;
@@ -32,7 +32,7 @@ static META: PluginMeta = PluginMeta {
             &[
                 ("all", "All"),
                 ("direct-messages", "Direct messages"),
-                ("group-dms", "Group dms"),
+                ("group-dms", "Group DMs"),
             ],
         ),
         SettingSpec::bool(
@@ -44,7 +44,8 @@ static META: PluginMeta = PluginMeta {
             "allow_everyone",
             "Still notify for every @everyone or @here in a group DM.",
             false,
-        ),
+        )
+        .requires(&[Condition::IsNot("channels", "direct-messages")]),
     ],
 };
 
@@ -131,11 +132,13 @@ impl OnePingPerDm {
             .or_else(|| self.channel_types.get(&channel).copied())
             .unwrap_or(DIRECT_MESSAGE);
 
-        if !self.applies_to(kind) || self.may_ping_again(own_id, message) {
+        if !self.applies_to(kind) {
             return;
         }
 
-        if !self.pinged.insert(channel) {
+        let first = self.pinged.insert(channel);
+
+        if !first && !self.may_ping_again(own_id, message) {
             message["flags"] = json!(flags(message) | SUPPRESS_NOTIFICATIONS);
         }
     }
@@ -315,6 +318,17 @@ mod tests {
 
         assert!(!silenced(&run(&mut plugin, "MESSAGE_CREATE", mention)));
         assert!(!silenced(&run(&mut plugin, "MESSAGE_CREATE", everyone)));
+        assert!(silenced(&run(&mut plugin, "MESSAGE_CREATE", from(8, 20))));
+    }
+
+    #[test]
+    fn a_mention_that_pinged_counts_as_the_ping() {
+        let mut plugin = configured(OnePingPerDm::default(), json!({ "allow_mentions": true }));
+        let mut mention = from(8, 20);
+
+        mention["mentions"] = json!([{ "id": "7" }]);
+
+        assert!(!silenced(&run(&mut plugin, "MESSAGE_CREATE", mention)));
         assert!(silenced(&run(&mut plugin, "MESSAGE_CREATE", from(8, 20))));
     }
 }

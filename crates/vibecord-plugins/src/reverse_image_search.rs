@@ -1,6 +1,6 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
-    CommandReply, HookContext, MessageCommand, MessageInvocation, Plugin, PluginMeta,
+    CommandReply, HookContext, MessageCommand, MessageInvocation, Options, Plugin, PluginMeta,
     PluginSettings, SettingSpec,
 };
 
@@ -12,49 +12,32 @@ const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif",
 const UNAVAILABLE: &str =
     "Discord no longer has this message (it was deleted, or fetching it failed).";
 
+const ENGINES: &str = "engines";
+
+const ENGINE_OPTIONS: Options = &[
+    ("google-lens", "Google Lens"),
+    ("yandex", "Yandex"),
+    ("saucenao", "SauceNAO"),
+    ("tineye", "TinEye"),
+    ("bing", "Bing"),
+    ("iqdb", "IQDB"),
+    ("imgops", "ImgOps"),
+];
+
+const SEARCH_PREFIXES: [&str; 7] = [
+    "https://lens.google.com/uploadbyurl?url=",
+    "https://yandex.com/images/search?rpt=imageview&url=",
+    "https://saucenao.com/search.php?url=",
+    "https://tineye.com/search?url=",
+    "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:",
+    "https://iqdb.org/?url=",
+    "https://imgops.com/start?url=",
+];
+
 struct Engine {
-    key: &'static str,
     name: &'static str,
     search_prefix: &'static str,
 }
-
-const ENGINES: &[Engine] = &[
-    Engine {
-        key: "google_lens",
-        name: "Google Lens",
-        search_prefix: "https://lens.google.com/uploadbyurl?url=",
-    },
-    Engine {
-        key: "yandex",
-        name: "Yandex",
-        search_prefix: "https://yandex.com/images/search?rpt=imageview&url=",
-    },
-    Engine {
-        key: "saucenao",
-        name: "SauceNAO",
-        search_prefix: "https://saucenao.com/search.php?url=",
-    },
-    Engine {
-        key: "tineye",
-        name: "TinEye",
-        search_prefix: "https://tineye.com/search?url=",
-    },
-    Engine {
-        key: "bing",
-        name: "Bing",
-        search_prefix: "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:",
-    },
-    Engine {
-        key: "iqdb",
-        name: "IQDB",
-        search_prefix: "https://iqdb.org/?url=",
-    },
-    Engine {
-        key: "imgops",
-        name: "ImgOps",
-        search_prefix: "https://imgops.com/start?url=",
-    },
-];
 
 static META: PluginMeta = PluginMeta {
     id: "reverse-image-search",
@@ -69,19 +52,12 @@ static META: PluginMeta = PluginMeta {
         icon: None,
     }],
     chat_commands: &[],
-    settings: &[
-        SettingSpec::bool("google_lens", "Offer Google Lens.", true),
-        SettingSpec::bool("yandex", "Offer Yandex Images.", true),
-        SettingSpec::bool("saucenao", "Offer SauceNAO, for art and anime.", true),
-        SettingSpec::bool("tineye", "Offer TinEye.", true),
-        SettingSpec::bool("bing", "Offer Bing Visual Search.", false),
-        SettingSpec::bool("iqdb", "Offer IQDB, for art and anime.", false),
-        SettingSpec::bool(
-            "imgops",
-            "Offer ImgOps, which links to many more engines.",
-            false,
-        ),
-    ],
+    settings: &[SettingSpec::list(
+        ENGINES,
+        "The engines to offer. SauceNAO and IQDB are for art and anime; ImgOps links to many more engines.",
+        &["google-lens", "yandex", "saucenao", "tineye"],
+        ENGINE_OPTIONS,
+    )],
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -149,7 +125,7 @@ fn images(message: &Value) -> Vec<Image> {
 
 #[derive(Default)]
 pub struct ReverseImageSearch {
-    engines: Vec<&'static Engine>,
+    engines: Vec<Engine>,
 }
 
 impl ReverseImageSearch {
@@ -171,9 +147,14 @@ impl Plugin for ReverseImageSearch {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.engines = ENGINES
+        self.engines = ENGINE_OPTIONS
             .iter()
-            .filter(|engine| settings.bool(engine.key))
+            .zip(SEARCH_PREFIXES)
+            .filter(|((value, _), _)| settings.contains(ENGINES, value))
+            .map(|((_, name), search_prefix)| Engine {
+                name,
+                search_prefix,
+            })
             .collect();
     }
 
@@ -316,11 +297,13 @@ mod tests {
         );
         assert_eq!(search(&mut plugin, None), UNAVAILABLE);
 
-        let mut none = configured(
-            ReverseImageSearch::default(),
-            json!({ "google_lens": false, "yandex": false, "saucenao": false, "tineye": false }),
-        );
+        let mut none = configured(ReverseImageSearch::default(), json!({ "engines": [] }));
 
         assert!(search(&mut none, Some(&json!({}))).starts_with("Every search engine"));
+    }
+
+    #[test]
+    fn every_engine_has_a_search_address() {
+        assert_eq!(ENGINE_OPTIONS.len(), SEARCH_PREFIXES.len());
     }
 }

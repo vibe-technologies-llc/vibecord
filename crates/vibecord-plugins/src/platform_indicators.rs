@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta,
+    Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Options, Plugin, PluginMeta,
     PluginSettings, RequestHead, RestResponse, SendFlow, SettingSpec, Snowflake,
 };
 
@@ -21,14 +21,16 @@ const PRESENCE_EVENTS: [&str; 7] = [
     "GUILD_MEMBER_LIST_UPDATE",
 ];
 const MESSAGE_EVENTS: [&str; 2] = ["MESSAGE_CREATE", "MESSAGE_UPDATE"];
-const PLACES: [&str; 6] = [
-    "member_list",
-    "messages",
-    "friends_page",
-    "active_now",
-    "dm_list",
-    "profiles",
+const PLACES: &str = "places";
+const PLACE_OPTIONS: Options = &[
+    ("member-list", "Server and group member lists"),
+    ("messages", "After the author's name on messages"),
+    ("friends-page", "The Friends page"),
+    ("active-now", "The Active Now sidebar"),
+    ("dm-list", "The Direct Messages list"),
+    ("profiles", "Profile popouts and full profiles"),
 ];
+const MESSAGES_PLACE: u8 = 1 << 1;
 const OWNERS_KEPT: usize = 20_000;
 const PLATFORMS: [&str; 4] = ["desktop", "mobile", "web", "embedded"];
 const STATUS_BITS: u32 = 2;
@@ -39,41 +41,26 @@ static META: PluginMeta = PluginMeta {
     id: "platform-indicators",
     name: "Platform Indicators",
     description: "Shows which devices people are online from (desktop, mobile, web, console) as \
-                  icons in their status colour next to their name, in the places switched on \
+                  icons in their status colour next to their name, in the places picked \
                   below. Works through the in-client layer (the platform hooks).",
     authors: &["vibecord"],
     enabled_by_default: false,
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[
-        SettingSpec::bool(
-            "member_list",
-            "Show the icons in the server and group member lists.",
-            true,
-        ),
-        SettingSpec::bool(
+    settings: &[SettingSpec::list(
+        PLACES,
+        "Where the icons are drawn.",
+        &[
+            "member-list",
             "messages",
-            "Show the icons after the author's name on messages.",
-            true,
-        ),
-        SettingSpec::bool("friends_page", "Show the icons on the Friends page.", true),
-        SettingSpec::bool(
-            "active_now",
-            "Show the icons after people's names in the Active Now sidebar.",
-            true,
-        ),
-        SettingSpec::bool(
-            "dm_list",
-            "Show the icons in the Direct Messages list.",
-            true,
-        ),
-        SettingSpec::bool(
+            "friends-page",
+            "active-now",
+            "dm-list",
             "profiles",
-            "Show the icons after the name on profile popouts and full profiles.",
-            true,
-        ),
-    ],
+        ],
+        PLACE_OPTIONS,
+    )],
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,12 +84,16 @@ impl Default for PlatformIndicators {
             version: 0,
             users: HashMap::new(),
             owners: Bounded::new(OWNERS_KEPT),
-            places: (1 << PLACES.len()) - 1,
+            places: (1 << PLACE_OPTIONS.len()) - 1,
         }
     }
 }
 
 impl PlatformIndicators {
+    fn draws_on_messages(&self) -> bool {
+        self.places & MESSAGES_PLACE != 0
+    }
+
     fn learn_author(&mut self, message: &Value) {
         let author = message
             .get("author")
@@ -185,15 +176,16 @@ impl Plugin for PlatformIndicators {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.places = PLACES
+        self.places = PLACE_OPTIONS
             .iter()
             .enumerate()
-            .filter(|(_, key)| settings.bool(key))
+            .filter(|(_, (value, _))| settings.contains(PLACES, value))
             .fold(0, |places, (index, _)| places | 1 << index);
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
-        PRESENCE_EVENTS.contains(&name) || MESSAGE_EVENTS.contains(&name)
+        PRESENCE_EVENTS.contains(&name)
+            || (self.draws_on_messages() && MESSAGE_EVENTS.contains(&name))
     }
 
     fn on_dispatch(&mut self, _context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
@@ -243,7 +235,7 @@ impl Plugin for PlatformIndicators {
     }
 
     fn wants_response(&self, head: &RequestHead) -> bool {
-        routes::is_message_list(head)
+        self.draws_on_messages() && routes::is_message_list(head)
     }
 
     fn on_response(
@@ -458,10 +450,12 @@ mod tests {
     fn each_place_has_its_own_switch() {
         let mut plugin = configured(
             PlatformIndicators::default(),
-            json!({ "messages": false, "active_now": false }),
+            json!({ "places": ["member-list", "friends-page", "dm-list", "profiles"] }),
         );
 
         assert_eq!(ask(&mut plugin, "platforms 0 0")["places"], 0b11_0101);
+        assert!(!plugin.wants_dispatch("MESSAGE_CREATE"));
+        assert!(plugin.wants_dispatch("PRESENCE_UPDATE"));
     }
 
     #[test]

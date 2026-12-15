@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetched,
+    ChatCommand, ChatInvocation, CommandReply, Condition, Dispatch, DispatchFlow, Effect, Fetched,
     HookContext, MenuIcon, MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings,
     RequestFlow, RequestHead, RestRequest, RestResponse, SettingSpec, Snowflake, Timestamp,
     TimestampStyle,
@@ -28,6 +28,9 @@ const LOG_VERSION: u64 = 3;
 const FIRST_LOG_VERSION: u64 = 1;
 const SECOND_LOG_VERSION: u64 = 2;
 const DEFAULT_PAGE_LIMIT: u64 = 50;
+
+const WITH_DELETIONS: &[Condition] = &[Condition::On("log_deletes")];
+const WITH_EDITS: &[Condition] = &[Condition::On("log_edits")];
 
 static META: PluginMeta = PluginMeta {
     id: "message-logger",
@@ -93,14 +96,16 @@ static META: PluginMeta = PluginMeta {
             "save_images",
             "Save each image as it arrives, so a deleted message still shows its images, also after a restart. Downloads every image the client receives once more and has the client's image hosts pass through vibecord from the next launch.",
             false,
-        ),
+        )
+        .requires(WITH_DELETIONS),
         SettingSpec::integer(
             "image_storage_mb",
             "How much disk saved images may take, in megabytes; the oldest go first, those of logged deletions last.",
             256,
             16,
             8192,
-        ),
+        )
+        .requires(&[Condition::On("save_images")]),
         SettingSpec::choice(
             "deleted_style",
             "How a deleted message is drawn: a faint line marked (deleted) like an earlier version of an edited one, red text in a code block, or unchanged with a note under it.",
@@ -110,22 +115,26 @@ static META: PluginMeta = PluginMeta {
                 (RED_STYLE, "Red"),
                 (SUBTEXT_STYLE, "Subtext"),
             ],
-        ),
+        )
+        .requires(WITH_DELETIONS),
         SettingSpec::text(
             "deleted_marker",
-            "Note under a deleted message, followed by when it was deleted (empty for none).",
+            "Replaces the style's own (deleted) note with this text and when the message was deleted (empty keeps the style's note).",
             "",
-        ),
+        )
+        .requires(WITH_DELETIONS),
         SettingSpec::text(
             "edited_prefix",
             "Mark in front of each earlier version of an edited message.",
             "",
-        ),
+        )
+        .requires(WITH_EDITS),
         SettingSpec::text(
             "edited_suffix",
             "Mark after each earlier version of an edited message.",
             "(edited)",
-        ),
+        )
+        .requires(WITH_EDITS),
     ],
 };
 
@@ -297,6 +306,20 @@ fn author_name(message: &Value) -> String {
 }
 
 impl MessageLogger {
+    fn deleted_ids(&self) -> HashSet<Snowflake> {
+        self.log
+            .iter()
+            .filter(|logged| logged.deleted_at.is_some())
+            .map(|logged| logged.id)
+            .chain(
+                self.messages
+                    .iter()
+                    .filter(|(_, remembered)| remembered.deleted_at.is_some())
+                    .map(|(id, _)| *id),
+            )
+            .collect()
+    }
+
     fn save_log(&mut self) {
         self.pending.push(Effect::Save(json!({
             "version": LOG_VERSION,
@@ -1048,12 +1071,18 @@ impl Plugin for MessageLogger {
         self.edited_prefix = without_subtext_mark(settings.text("edited_prefix"));
         self.edited_suffix = without_subtext_mark(settings.text("edited_suffix"));
         self.log_size = usize::try_from(settings.integer("log_size")).unwrap_or(usize::MAX);
-        self.images.configure(
+
+        let deleted = self.deleted_ids();
+        let removals = self.images.configure(
             settings.bool("save_images"),
             settings.integer("image_storage_mb"),
+            |message| deleted.contains(&message),
         );
+        let evicted = !removals.is_empty();
 
-        if self.trim_log() {
+        background::queue(&mut self.pending, removals);
+
+        if self.trim_log() || evicted {
             self.save_log();
         }
     }
@@ -1126,18 +1155,7 @@ impl Plugin for MessageLogger {
         _context: HookContext<'_>,
         fetched: &[Fetched],
     ) -> Vec<Dispatch> {
-        let deleted: HashSet<Snowflake> = self
-            .log
-            .iter()
-            .filter(|logged| logged.deleted_at.is_some())
-            .map(|logged| logged.id)
-            .chain(
-                self.messages
-                    .iter()
-                    .filter(|(_, remembered)| remembered.deleted_at.is_some())
-                    .map(|(id, _)| *id),
-            )
-            .collect();
+        let deleted = self.deleted_ids();
 
         if let Some(removals) = self
             .images

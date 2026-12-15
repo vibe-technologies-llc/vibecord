@@ -1030,8 +1030,8 @@ marker in the job): about 100 seconds after the user went Online the job ran, a 
 7 ms later, and a member's phone icon left their header; after a relaunch the headers had
 their icons without a hover.
 
-The plugin's answer also carries `places`, one bit per switch (`member_list`, `messages`,
-`friends_page`, `active_now`, `dm_list`, `profiles`, in that order), and each hook draws only
+The plugin's answer also carries `places`, one bit per entry of its `places` list (`member-list`, `messages`,
+`friends-page`, `active-now`, `dm-list`, `profiles`, in that order), and each hook draws only
 while its place's bit is set (`platforms::shows`).
 
 **GPUI places** (`platform_badges.rs`). The Direct Messages list, the Friends page, profiles and

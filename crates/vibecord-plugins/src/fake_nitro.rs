@@ -1,7 +1,7 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow,
-    RequestHead, RestRequest, Session, SettingSpec, Snowflake,
+    Condition, Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings,
+    RequestFlow, RequestHead, RestRequest, Session, SettingSpec, Snowflake,
 };
 use vibecord_surface::{MediaHosts, Surface};
 
@@ -40,7 +40,8 @@ static META: PluginMeta = PluginMeta {
             48,
             16,
             512,
-        ),
+        )
+        .requires(&[Condition::On("emoji_bypass")]),
     ],
 };
 

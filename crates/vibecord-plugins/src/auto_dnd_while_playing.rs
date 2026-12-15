@@ -1,10 +1,18 @@
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec,
+    GatewayCommand, HookContext, Opcode, Options, Plugin, PluginMeta, PluginSettings, SendFlow,
+    SettingSpec,
 };
 
 const PLAYING: u64 = 0;
 const ONLINE: &str = "online";
+const LEAVE_ALONE: &str = "leave_alone";
+const OWN_STATUSES: Options = &[
+    (ONLINE, "Online"),
+    ("idle", "Idle"),
+    ("dnd", "Do Not Disturb"),
+    ("invisible", "Invisible"),
+];
 
 static META: PluginMeta = PluginMeta {
     id: "auto-dnd-while-playing",
@@ -20,26 +28,31 @@ static META: PluginMeta = PluginMeta {
             "status",
             "The status to show while playing.",
             "dnd",
-            &[("dnd", "Dnd"), ("idle", "Idle"), ("invisible", "Invisible")],
+            &[
+                ("dnd", "Do Not Disturb"),
+                ("idle", "Idle"),
+                ("invisible", "Invisible"),
+            ],
         ),
-        SettingSpec::bool(
-            "exclude_invisible",
-            "Leave an invisible status alone.",
-            true,
+        SettingSpec::list(
+            LEAVE_ALONE,
+            "Statuses of your own that a game leaves as they are.",
+            &["invisible"],
+            OWN_STATUSES,
         ),
     ],
 };
 
 pub struct AutoDndWhilePlaying {
     status: String,
-    exclude_invisible: bool,
+    leave_alone: Vec<String>,
 }
 
 impl Default for AutoDndWhilePlaying {
     fn default() -> Self {
         Self {
             status: "dnd".to_owned(),
-            exclude_invisible: true,
+            leave_alone: vec!["invisible".to_owned()],
         }
     }
 }
@@ -60,7 +73,7 @@ impl Plugin for AutoDndWhilePlaying {
 
     fn configure(&mut self, settings: &PluginSettings) {
         self.status = settings.text("status").to_owned();
-        self.exclude_invisible = settings.bool("exclude_invisible");
+        self.leave_alone = settings.list(LEAVE_ALONE).to_vec();
     }
 
     fn wants_command(&self, op: Opcode) -> bool {
@@ -82,9 +95,8 @@ impl Plugin for AutoDndWhilePlaying {
             .get("status")
             .and_then(Value::as_str)
             .unwrap_or(ONLINE);
-        let keep = status == "invisible" && self.exclude_invisible;
 
-        if !keep {
+        if !self.leave_alone.iter().any(|kept| kept == status) {
             presence["status"] = json!(self.status);
         }
 
@@ -143,12 +155,16 @@ mod tests {
 
         let mut idle = configured(
             AutoDndWhilePlaying::default(),
-            json!({ "status": "idle", "exclude_invisible": false }),
+            json!({ "status": "idle", "leave_alone": ["dnd"] }),
         );
 
         assert_eq!(
             send(&mut idle, Opcode::PRESENCE_UPDATE, presence("invisible", 0))["status"],
             json!("idle")
+        );
+        assert_eq!(
+            send(&mut idle, Opcode::PRESENCE_UPDATE, presence("dnd", 0))["status"],
+            json!("dnd")
         );
     }
 }

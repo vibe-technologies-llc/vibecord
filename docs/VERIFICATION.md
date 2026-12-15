@@ -222,7 +222,7 @@ UI checks happen in the user's test server only (never in their DMs).
   user's status once, and look at the profile from the alt. **Done when** the activity shows
   with its details, buttons and elapsed time (no later than after the status change), the
   user's custom status stays, a game named in Ignore Activities' `names` (or every game with
-  `hide_playing`) stays off the profile while running, Auto DND While Playing shows the user
+  `playing` in `hidden_kinds`) stays off the profile while running, Auto DND While Playing shows the user
   as Do Not Disturb to the alt while a game (or Custom RPC with `activity_type = "playing"`)
   shows and online after, and `.claude/rules/surface.md` records
   when Phoenix sends op 3 and whether it reports games on Linux. With

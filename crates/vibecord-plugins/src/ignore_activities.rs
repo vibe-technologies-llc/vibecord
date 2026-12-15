@@ -3,14 +3,10 @@ use vibecord_plugin_api::{
     GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec,
 };
 
+use crate::activity_types;
+
 const CUSTOM_STATUS: u64 = 4;
-const HIDDEN_TYPES: &[(&str, u64)] = &[
-    ("hide_playing", 0),
-    ("hide_streaming", 1),
-    ("hide_listening", 2),
-    ("hide_watching", 3),
-    ("hide_competing", 5),
-];
+const HIDDEN_KINDS: &str = "hidden_kinds";
 
 static META: PluginMeta = PluginMeta {
     id: "ignore-activities",
@@ -27,15 +23,12 @@ static META: PluginMeta = PluginMeta {
             "Activity names to hide, separated by commas (letter case ignored).",
             "",
         ),
-        SettingSpec::bool("hide_playing", "Hide every game you play.", false),
-        SettingSpec::bool("hide_streaming", "Hide streams.", false),
-        SettingSpec::bool(
-            "hide_listening",
-            "Hide what you listen to, such as Spotify.",
-            false,
+        SettingSpec::list(
+            HIDDEN_KINDS,
+            "Kinds of activity to hide whatever their name, such as every game you play or what you listen to.",
+            &[],
+            activity_types::OPTIONS,
         ),
-        SettingSpec::bool("hide_watching", "Hide what you watch.", false),
-        SettingSpec::bool("hide_competing", "Hide competitions.", false),
     ],
 };
 
@@ -74,10 +67,11 @@ impl Plugin for IgnoreActivities {
             .map(|name| name.trim().to_lowercase())
             .filter(|name| !name.is_empty())
             .collect();
-        self.hidden_types = HIDDEN_TYPES
+        self.hidden_types = activity_types::OPTIONS
             .iter()
-            .filter(|(key, _)| settings.bool(key))
-            .map(|(_, kind)| *kind)
+            .zip(activity_types::CODES)
+            .filter(|((value, _), _)| settings.contains(HIDDEN_KINDS, value))
+            .map(|(_, kind)| kind)
             .collect();
     }
 
@@ -156,7 +150,7 @@ mod tests {
         let session = Session::default();
         let mut plugin = configured(
             IgnoreActivities::default(),
-            json!({ "hide_playing": true, "hide_listening": true }),
+            json!({ "hidden_kinds": ["playing", "listening"] }),
         );
         let mut identify = GatewayCommand {
             op: Opcode::IDENTIFY,

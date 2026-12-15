@@ -11,6 +11,7 @@ use vibecord_proxy::HostedPlugin;
 use vibecord_surface::SurfaceOverrides;
 
 mod questify_lists;
+mod switch_lists;
 
 pub const CURRENT_VERSION: i64 = MIGRATIONS.len() as i64 + 1;
 
@@ -21,6 +22,7 @@ const MIGRATIONS: &[fn(&mut toml_edit::Table)] = &[
     drop_removed_plugins,
     rename_hide_open_dm_bubble,
     settings_as_lists_and_checked_addresses,
+    switch_lists::migrate,
 ];
 
 const MESSAGE_LOGGER: &str = "message-logger";
@@ -550,6 +552,64 @@ mod tests {
         assert_eq!(
             config.plugins["questify"]["hidden_rewards"],
             toml::Value::Array(vec![toml::Value::String("orbs".into())])
+        );
+    }
+
+    #[test]
+    fn version_seven_switch_groups_load_as_lists() {
+        let config = parse(
+            r#"
+            version = 7
+
+            [plugins.reverse-image-search]
+            enabled = true
+            bing = true
+
+            [plugins.platform-indicators]
+            enabled = true
+            messages = false
+
+            [plugins.ignore-activities]
+            enabled = true
+            hide_playing = true
+
+            [plugins.relationship-notifier]
+            enabled = true
+            friend_requests = false
+
+            [plugins.auto-dnd-while-playing]
+            enabled = true
+            exclude_invisible = true
+
+            [plugins.music-rich-presence]
+            enabled = true
+            listening = false
+            "#,
+        )
+        .unwrap();
+
+        let ids = ids(&enabled(&config).unwrap());
+
+        assert_eq!(config.version, CURRENT_VERSION);
+        assert!(
+            [
+                "reverse-image-search",
+                "platform-indicators",
+                "ignore-activities",
+                "relationship-notifier",
+                "auto-dnd-while-playing",
+                "music-rich-presence",
+            ]
+            .iter()
+            .all(|id| ids.contains(id))
+        );
+        assert_eq!(
+            config.plugins["music-rich-presence"]["activity_type"],
+            toml::Value::String("playing".into())
+        );
+        assert_eq!(
+            config.plugins["ignore-activities"]["hidden_kinds"],
+            toml::Value::Array(vec![toml::Value::String("playing".into())])
         );
     }
 

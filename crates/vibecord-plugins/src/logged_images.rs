@@ -83,11 +83,18 @@ impl LoggedImages {
         }
     }
 
-    pub fn configure(&mut self, enabled: bool, megabytes: i64) {
+    pub fn configure(
+        &mut self,
+        enabled: bool,
+        megabytes: i64,
+        is_kept: impl Fn(Snowflake) -> bool,
+    ) -> Vec<Fetch> {
         self.enabled = enabled;
         self.capacity = u64::try_from(megabytes)
             .unwrap_or(0)
             .saturating_mul(BYTES_PER_MEGABYTE);
+
+        self.evict(is_kept)
     }
 
     pub fn intercept_hosts(&self) -> Vec<String> {
@@ -314,7 +321,7 @@ mod tests {
     fn images(megabytes: i64) -> LoggedImages {
         let mut images = LoggedImages::new(&Surface::default());
 
-        images.configure(true, megabytes);
+        images.configure(true, megabytes, |_| false);
         images
     }
 
@@ -419,7 +426,7 @@ mod tests {
 
         let mut relaunched = LoggedImages::new(&Surface::default());
 
-        relaunched.configure(true, 1);
+        relaunched.configure(true, 1, |_| false);
         relaunched.restore(Some(&images.to_json()));
 
         assert_eq!(relaunched.to_json(), images.to_json());
@@ -427,6 +434,23 @@ mod tests {
             relaunched.forget_message(Snowflake(52)),
             vec![Fetch::stored(Method::DELETE, "3")]
         );
+    }
+
+    #[test]
+    fn a_smaller_cap_evicts_at_once() {
+        let mut images = images(2);
+        let half = BYTES_PER_MEGABYTE / 2;
+
+        for (message, attachment) in [(50, 1), (51, 2), (52, 3)] {
+            let fetches = images.save(&message_of(message, attachment, half), NOW);
+
+            images.on_saved(&[done(&fetches[0])], |_| false);
+        }
+
+        let removed = images.configure(true, 1, |message| message == Snowflake(50));
+
+        assert_eq!(removed, vec![Fetch::stored(Method::DELETE, "2")]);
+        assert_eq!(images.to_json().as_array().map(Vec::len), Some(2));
     }
 
     fn message_of(message: u64, attachment: u64, size: u64) -> Value {

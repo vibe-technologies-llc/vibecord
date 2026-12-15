@@ -24,7 +24,12 @@ paths:
   pair, read with the old grammar (`reward:task`, `task:reward`, `reward:N`, `task:NAME`, task prefixes), `all`
   leaving both at their defaults (`config/questify_lists.rs`). A list already present is kept. The same step removes Replace
   Google Search's `custom_url` when it is not an http(s) address holding `%s`, which the plugin
-  ignored before and its `TextRule` now refuses.
+  ignored before and its `TextRule` now refuses. Version 8 folds the other groups of switches into lists the same way, each
+  switch the table did not set counting at its default and the list written only when one was set
+  (`config/switch_lists.rs`): Reverse Image Search's engines into `engines`, Platform Indicators'
+  places into `places`, Ignore Activities' `hide_*` into `hidden_kinds`, Relationship Notifier's
+  four into `notify_about`, Auto DND's `exclude_invisible` into `leave_alone`; Music Rich
+  Presence's `listening` becomes the choice `activity_type`.
 - A change to the stored shape (renamed section, renamed or removed plugin id or setting, changed meaning) bumps
   `CURRENT_VERSION` (which is `MIGRATIONS.len() + 1`, so adding the migration is the bump) and adds a
   migration tested against the older shape. Existing files must keep loading.

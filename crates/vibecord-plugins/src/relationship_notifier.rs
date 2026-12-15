@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashSet};
 use http::Method;
 use serde_json::{Map, Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, Effect, HookContext, Notice, Plugin, PluginMeta, PluginSettings,
-    RequestFlow, RequestHead, RestRequest, SettingSpec, Snowflake,
+    Dispatch, DispatchFlow, Effect, HookContext, Notice, Options, Plugin, PluginMeta,
+    PluginSettings, RequestFlow, RequestHead, RestRequest, SettingSpec, Snowflake,
 };
 
 const SNAPSHOT_VERSION: u64 = 1;
@@ -15,10 +15,17 @@ const INCOMING_REQUEST: u64 = 3;
 const OUTGOING_REQUEST: u64 = 4;
 const GROUP_DM: u64 = 3;
 
+const NOTIFY_ABOUT: &str = "notify_about";
 const FRIENDS: &str = "friends";
-const REQUESTS: &str = "friend_requests";
-const GUILDS: &str = "guilds";
+const REQUESTS: &str = "friend-requests";
+const GUILDS: &str = "servers";
 const GROUPS: &str = "groups";
+const NOTIFY_OPTIONS: Options = &[
+    (FRIENDS, "A friend removing you"),
+    (REQUESTS, "A friend request being cancelled"),
+    (GUILDS, "Being removed from a server"),
+    (GROUPS, "Being removed from a group DM"),
+];
 const OFFLINE: &str = "while_closed";
 
 const WATCHED: &[&str] = &[
@@ -43,14 +50,12 @@ static META: PluginMeta = PluginMeta {
     enabled_by_default: false,
     required: false,
     settings: &[
-        SettingSpec::bool(FRIENDS, "Tell when a friend removes you.", true),
-        SettingSpec::bool(
-            REQUESTS,
-            "Tell when a friend request to or from you is cancelled.",
-            true,
+        SettingSpec::list(
+            NOTIFY_ABOUT,
+            "What to tell you about.",
+            &[FRIENDS, REQUESTS, GUILDS, GROUPS],
+            NOTIFY_OPTIONS,
         ),
-        SettingSpec::bool(GUILDS, "Tell when you are removed from a server.", true),
-        SettingSpec::bool(GROUPS, "Tell when you are removed from a group DM.", true),
         SettingSpec::bool(
             OFFLINE,
             "At login, tell what changed while Discord was closed.",
@@ -444,10 +449,10 @@ impl Plugin for RelationshipNotifier {
 
     fn configure(&mut self, settings: &PluginSettings) {
         self.choices = Choices {
-            friends: settings.bool(FRIENDS),
-            requests: settings.bool(REQUESTS),
-            guilds: settings.bool(GUILDS),
-            groups: settings.bool(GROUPS),
+            friends: settings.contains(NOTIFY_ABOUT, FRIENDS),
+            requests: settings.contains(NOTIFY_ABOUT, REQUESTS),
+            guilds: settings.contains(NOTIFY_ABOUT, GUILDS),
+            groups: settings.contains(NOTIFY_ABOUT, GROUPS),
             offline: settings.bool(OFFLINE),
         };
     }
@@ -799,7 +804,7 @@ mod tests {
     fn settings_silence_each_kind() {
         let mut plugin = configured(
             RelationshipNotifier::default(),
-            json!({ "friends": false, "guilds": false, "while_closed": false }),
+            json!({ "notify_about": ["friend-requests", "groups"], "while_closed": false }),
         );
 
         dispatch(&mut plugin, "READY", ready());
