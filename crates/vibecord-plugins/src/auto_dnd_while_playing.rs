@@ -1,7 +1,6 @@
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingKind,
-    SettingSpec,
+    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec,
 };
 
 const PLAYING: u64 = 0;
@@ -17,19 +16,17 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "status",
-            description: "The status to show while playing.",
-            kind: SettingKind::Choice {
-                default: "dnd",
-                options: &["dnd", "idle", "invisible"],
-            },
-        },
-        SettingSpec {
-            key: "exclude_invisible",
-            description: "Leave an invisible status alone.",
-            kind: SettingKind::Bool { default: true },
-        },
+        SettingSpec::choice(
+            "status",
+            "The status to show while playing.",
+            "dnd",
+            &[("dnd", "Dnd"), ("idle", "Idle"), ("invisible", "Invisible")],
+        ),
+        SettingSpec::bool(
+            "exclude_invisible",
+            "Leave an invisible status alone.",
+            true,
+        ),
     ],
 };
 

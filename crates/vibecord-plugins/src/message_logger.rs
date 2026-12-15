@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetched,
     HookContext, MenuIcon, MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings,
-    RequestFlow, RequestHead, RestRequest, RestResponse, SettingKind, SettingSpec, Snowflake,
-    Timestamp, TimestampStyle,
+    RequestFlow, RequestHead, RestRequest, RestResponse, SettingSpec, Snowflake, Timestamp,
+    TimestampStyle,
 };
 use vibecord_surface::Surface;
 
@@ -54,88 +54,78 @@ static META: PluginMeta = PluginMeta {
         options: &[],
     }],
     settings: &[
-        SettingSpec {
-            key: "log_deletes",
-            description: "Keep deleted messages in place, marked as deleted.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "log_edits",
-            description: "Show the earlier versions of edited messages.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "ignore_bots",
-            description: "Do not log messages sent by bots.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "ignore_own_edits",
-            description: "Do not log edits to your own messages.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "ignore_own_deletes",
-            description: "Let your own messages go when you delete them.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "cache_size",
-            description: "How many recent messages to remember.",
-            kind: SettingKind::Integer {
-                default: 5000,
-                min: 100,
-                max: 200_000,
-            },
-        },
-        SettingSpec {
-            key: "log_size",
-            description: "How many deleted or edited messages to keep across launches for /message-log (0 keeps none).",
-            kind: SettingKind::Integer {
-                default: 500,
-                min: 0,
-                max: 10_000,
-            },
-        },
-        SettingSpec {
-            key: "save_images",
-            description: "Save each image as it arrives, so a deleted message still shows its images, also after a restart. Downloads every image the client receives once more and has the client's image hosts pass through vibecord from the next launch.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "image_storage_mb",
-            description: "How much disk saved images may take, in megabytes; the oldest go first, those of logged deletions last.",
-            kind: SettingKind::Integer {
-                default: 256,
-                min: 16,
-                max: 8192,
-            },
-        },
-        SettingSpec {
-            key: "deleted_style",
-            description: "How a deleted message is drawn: a faint line marked (deleted) like an earlier version of an edited one, red text in a code block, or unchanged with a note under it.",
-            kind: SettingKind::Choice {
-                default: FAINT_STYLE,
-                options: &[FAINT_STYLE, RED_STYLE, SUBTEXT_STYLE],
-            },
-        },
-        SettingSpec {
-            key: "deleted_marker",
-            description: "Note under a deleted message, followed by when it was deleted (empty for none).",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "edited_prefix",
-            description: "Mark in front of each earlier version of an edited message.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "edited_suffix",
-            description: "Mark after each earlier version of an edited message.",
-            kind: SettingKind::Text {
-                default: "(edited)",
-            },
-        },
+        SettingSpec::bool(
+            "log_deletes",
+            "Keep deleted messages in place, marked as deleted.",
+            true,
+        ),
+        SettingSpec::bool(
+            "log_edits",
+            "Show the earlier versions of edited messages.",
+            true,
+        ),
+        SettingSpec::bool("ignore_bots", "Do not log messages sent by bots.", false),
+        SettingSpec::bool(
+            "ignore_own_edits",
+            "Do not log edits to your own messages.",
+            true,
+        ),
+        SettingSpec::bool(
+            "ignore_own_deletes",
+            "Let your own messages go when you delete them.",
+            true,
+        ),
+        SettingSpec::integer(
+            "cache_size",
+            "How many recent messages to remember.",
+            5000,
+            100,
+            200_000,
+        ),
+        SettingSpec::integer(
+            "log_size",
+            "How many deleted or edited messages to keep across launches for /message-log (0 keeps none).",
+            500,
+            0,
+            10_000,
+        ),
+        SettingSpec::bool(
+            "save_images",
+            "Save each image as it arrives, so a deleted message still shows its images, also after a restart. Downloads every image the client receives once more and has the client's image hosts pass through vibecord from the next launch.",
+            false,
+        ),
+        SettingSpec::integer(
+            "image_storage_mb",
+            "How much disk saved images may take, in megabytes; the oldest go first, those of logged deletions last.",
+            256,
+            16,
+            8192,
+        ),
+        SettingSpec::choice(
+            "deleted_style",
+            "How a deleted message is drawn: a faint line marked (deleted) like an earlier version of an edited one, red text in a code block, or unchanged with a note under it.",
+            FAINT_STYLE,
+            &[
+                (FAINT_STYLE, "Faint"),
+                (RED_STYLE, "Red"),
+                (SUBTEXT_STYLE, "Subtext"),
+            ],
+        ),
+        SettingSpec::text(
+            "deleted_marker",
+            "Note under a deleted message, followed by when it was deleted (empty for none).",
+            "",
+        ),
+        SettingSpec::text(
+            "edited_prefix",
+            "Mark in front of each earlier version of an edited message.",
+            "",
+        ),
+        SettingSpec::text(
+            "edited_suffix",
+            "Mark after each earlier version of an edited message.",
+            "(edited)",
+        ),
     ],
 };
 

@@ -5,7 +5,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use toml_edit::{DocumentMut, Item, Table, value};
+use toml_edit::{Array, DocumentMut, Item, Table, value};
 use vibecord_plugin_api::SettingValue;
 use vibecord_proxy::{SettingsChange, SettingsStore, StoreError};
 
@@ -204,6 +204,7 @@ fn item_for(setting: &SettingValue) -> Item {
         SettingValue::Bool(flag) => value(*flag),
         SettingValue::Integer(number) => value(*number),
         SettingValue::Text(text) => value(text.as_str()),
+        SettingValue::List(items) => value(items.iter().map(String::as_str).collect::<Array>()),
     }
 }
 
@@ -229,19 +230,25 @@ mod tests {
     use crate::config::Config;
 
     fn update(text: &str, change: SettingsChange<'_>) -> String {
-        updated_document(Path::new("config.toml"), text, change).unwrap()
+        updated_document(Path::new("config.toml"), &current(text), change).unwrap()
+    }
+
+    fn current(text: &str) -> String {
+        text.replace("version = CURRENT", &format!("version = {CURRENT_VERSION}"))
     }
 
     #[test]
     fn the_inject_switch_lands_in_its_own_section_and_keeps_comments() {
         let written = update(
-            "version = 6\n\n# mine\n[inject]\nenabled = true\n\n[plugins.silent-typing]\nenabled = true\n",
+            "version = CURRENT\n\n# mine\n[inject]\nenabled = true\n\n[plugins.silent-typing]\nenabled = true\n",
             SettingsChange::Inject { enabled: false },
         );
 
         assert_eq!(
             written,
-            "version = 6\n\n# mine\n[inject]\nenabled = false\n\n[plugins.silent-typing]\nenabled = true\n"
+            current(
+                "version = CURRENT\n\n# mine\n[inject]\nenabled = false\n\n[plugins.silent-typing]\nenabled = true\n"
+            )
         );
         assert!(
             !Config::parse(Path::new("config.toml"), &written)
@@ -252,12 +259,17 @@ mod tests {
 
         let fresh = update("", SettingsChange::Inject { enabled: false });
 
-        assert_eq!(fresh, "version = 6\n\n[inject]\nenabled = false\n");
+        assert_eq!(
+            fresh,
+            current("version = CURRENT\n\n[inject]\nenabled = false\n")
+        );
     }
 
     #[test]
     fn removing_a_setting_keeps_the_rest_and_drops_an_emptied_table() {
-        let original = "version = 6\n\n[plugins.read-all]\nenabled = true\n\n# kept\n[plugins.message-logger]\ncache_size = 900\nlog_size = 10\n";
+        let original = &current(
+            "version = CURRENT\n\n[plugins.read-all]\nenabled = true\n\n# kept\n[plugins.message-logger]\ncache_size = 900\nlog_size = 10\n",
+        );
         let path = Path::new("config.toml");
 
         let once = without_setting(path, original, "read-all", "enabled").unwrap();
@@ -265,12 +277,26 @@ mod tests {
 
         assert_eq!(
             twice,
-            "version = 6\n\n# kept\n[plugins.message-logger]\ncache_size = 900\n"
+            current("version = CURRENT\n\n# kept\n[plugins.message-logger]\ncache_size = 900\n")
         );
         assert_eq!(
             without_setting(path, &twice, "absent", "key").unwrap(),
             twice
         );
+    }
+
+    #[test]
+    fn a_list_is_written_as_an_array() {
+        let written = update(
+            "",
+            SettingsChange::Value {
+                plugin: "questify",
+                key: "hidden_rewards",
+                value: &SettingValue::List(vec!["orbs".into(), "nitro".into()]),
+            },
+        );
+
+        assert!(written.contains("[plugins.questify]\nhidden_rewards = [\"orbs\", \"nitro\"]\n"));
     }
 
     #[test]
@@ -285,7 +311,7 @@ mod tests {
 
         assert_eq!(
             written,
-            "version = 6\n\n[plugins.silent-typing]\nenabled = true\n"
+            current("version = CURRENT\n\n[plugins.silent-typing]\nenabled = true\n")
         );
 
         let config = Config::parse(Path::new("config.toml"), &written).unwrap();
@@ -298,7 +324,7 @@ mod tests {
 
     #[test]
     fn keeps_comments_and_other_sections() {
-        let original = "# my setup\nversion = 6\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\n";
+        let original = "# my setup\nversion = CURRENT\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\n";
 
         let written = update(
             original,
@@ -311,7 +337,9 @@ mod tests {
 
         assert_eq!(
             written,
-            "# my setup\nversion = 6\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\ndeleted_style = \"subtext\"\n"
+            current(
+                "# my setup\nversion = CURRENT\n\n[inject]\nenabled = false # not yet\n\n[plugins.message-logger]\ncache_size = 900\ndeleted_style = \"subtext\"\n"
+            )
         );
 
         let rewritten = update(
@@ -338,7 +366,7 @@ mod tests {
             },
         );
 
-        assert!(written.starts_with("# mine\nversion = 6\n"));
+        assert!(written.starts_with(&current("# mine\nversion = CURRENT\n")));
         assert!(
             written.contains("# music\n[plugins.music-rich-presence]\nusername = \"listener\"\n")
         );
@@ -358,8 +386,12 @@ mod tests {
         };
 
         assert!(matches!(
-            updated_document(Path::new("c.toml"), "version = 7\n", change),
-            Err(SaveError::OtherVersion { found: 7, .. })
+            updated_document(
+                Path::new("c.toml"),
+                &format!("version = {}\n", CURRENT_VERSION + 1),
+                change
+            ),
+            Err(SaveError::OtherVersion { found, .. }) if found == CURRENT_VERSION + 1
         ));
         assert!(matches!(
             updated_document(Path::new("c.toml"), "version = 0\n", change),

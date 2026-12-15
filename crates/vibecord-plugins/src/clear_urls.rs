@@ -4,7 +4,7 @@ use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Plugin, PluginMeta,
-    PluginSettings, RequestFlow, RequestHead, RestRequest, SettingKind, SettingSpec, Timestamp,
+    PluginSettings, RequestFlow, RequestHead, RestRequest, SettingSpec, Timestamp,
 };
 
 use self::rules::{RuleSet, strip_params};
@@ -90,13 +90,11 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "rules_url",
-        description: "Where the newest ClearURLs rules are fetched from; empty to never fetch them.",
-        kind: SettingKind::Text {
-            default: DEFAULT_RULES_URL,
-        },
-    }],
+    settings: &[SettingSpec::text(
+        "rules_url",
+        "Where the newest ClearURLs rules are fetched from; empty to never fetch them.",
+        DEFAULT_RULES_URL,
+    )],
 };
 
 #[derive(Default)]

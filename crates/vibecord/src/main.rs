@@ -15,7 +15,6 @@ use std::{error::Error, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
-use vibecord_plugin_api::SettingKind;
 use vibecord_surface::Surface;
 
 use crate::{config::Config, doctor::Verdict, paths::Paths};
@@ -99,24 +98,6 @@ fn report(error: &dyn Error) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn describe_kind(kind: &SettingKind) -> String {
-    match kind {
-        SettingKind::Bool { default } => format!("bool, default {default}"),
-        SettingKind::Integer { default, min, max } => {
-            format!("integer {min}..={max}, default {default}")
-        }
-        SettingKind::Text { default } => format!("text, default {default:?}"),
-        SettingKind::Choice { default, options } => {
-            format!("one of {options:?}, default {default:?}")
-        }
-        SettingKind::MultiChoice { default, options } => {
-            let values: Vec<&str> = options.iter().map(|(value, _)| *value).collect();
-
-            format!("several of {values:?}, default {default:?}")
-        }
-    }
-}
-
 fn list_plugins(paths: &Paths) -> Result<(), config::ConfigError> {
     let config = Config::load(&paths.config_file)?;
 
@@ -137,7 +118,7 @@ fn list_plugins(paths: &Paths) -> Result<(), config::ConfigError> {
             println!(
                 "      {} = {}: {}",
                 setting.key,
-                describe_kind(&setting.kind),
+                setting.kind.describe(),
                 setting.description
             );
         }

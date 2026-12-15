@@ -2,8 +2,8 @@ use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, CommandReply, Fetch, Fetched, HookContext, Invocation,
-    MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, SettingKind,
-    SettingSpec, Snowflake, Timestamp, TimestampStyle,
+    MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, SettingSpec, Snowflake,
+    Timestamp, TimestampStyle,
 };
 
 const USER_REVIEWS: &str = "User Reviews";
@@ -34,13 +34,11 @@ static META: PluginMeta = PluginMeta {
         description: "Show this server's ReviewDB reviews",
         options: &[],
     }],
-    settings: &[SettingSpec {
-        key: SERVICE,
-        description: "The ReviewDB API the ids are sent to.",
-        kind: SettingKind::Text {
-            default: DEFAULT_SERVICE,
-        },
-    }],
+    settings: &[SettingSpec::text(
+        SERVICE,
+        "The ReviewDB API the ids are sent to.",
+        DEFAULT_SERVICE,
+    )],
 };
 
 pub struct ReviewDb {

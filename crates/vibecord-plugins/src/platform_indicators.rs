@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta,
-    PluginSettings, RequestHead, RestResponse, SendFlow, SettingKind, SettingSpec, Snowflake,
+    PluginSettings, RequestHead, RestResponse, SendFlow, SettingSpec, Snowflake,
 };
 
 use crate::{bounded::Bounded, routes};
@@ -47,36 +47,32 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "member_list",
-            description: "Show the icons in the server and group member lists.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "messages",
-            description: "Show the icons after the author's name on messages.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "friends_page",
-            description: "Show the icons on the Friends page.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "active_now",
-            description: "Show the icons after people's names in the Active Now sidebar.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "dm_list",
-            description: "Show the icons in the Direct Messages list.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "profiles",
-            description: "Show the icons after the name on profile popouts and full profiles.",
-            kind: SettingKind::Bool { default: true },
-        },
+        SettingSpec::bool(
+            "member_list",
+            "Show the icons in the server and group member lists.",
+            true,
+        ),
+        SettingSpec::bool(
+            "messages",
+            "Show the icons after the author's name on messages.",
+            true,
+        ),
+        SettingSpec::bool("friends_page", "Show the icons on the Friends page.", true),
+        SettingSpec::bool(
+            "active_now",
+            "Show the icons after people's names in the Active Now sidebar.",
+            true,
+        ),
+        SettingSpec::bool(
+            "dm_list",
+            "Show the icons in the Direct Messages list.",
+            true,
+        ),
+        SettingSpec::bool(
+            "profiles",
+            "Show the icons after the name on profile popouts and full profiles.",
+            true,
+        ),
     ],
 };
 

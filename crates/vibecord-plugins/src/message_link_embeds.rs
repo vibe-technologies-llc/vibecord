@@ -4,8 +4,7 @@ use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Plugin, PluginMeta,
-    PluginSettings, RequestHead, RestResponse, Session, SettingKind, SettingSpec, Snowflake,
-    Timestamp,
+    PluginSettings, RequestHead, RestResponse, Session, SettingSpec, Snowflake, Timestamp,
 };
 use vibecord_surface::{MediaHosts, Surface};
 
@@ -33,16 +32,16 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "in_history",
-            description: "Also preview links in older messages Discord loads when you scroll.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "ignored_ids",
-            description: "Server, channel or user ids, separated by commas, whose links are never previewed.",
-            kind: SettingKind::Text { default: "" },
-        },
+        SettingSpec::bool(
+            "in_history",
+            "Also preview links in older messages Discord loads when you scroll.",
+            true,
+        ),
+        SettingSpec::text(
+            "ignored_ids",
+            "Server, channel or user ids, separated by commas, whose links are never previewed.",
+            "",
+        ),
     ],
 };
 

@@ -195,7 +195,7 @@ async fn lists_every_plugin_with_its_settings() {
     assert!(!plugins[1].enabled);
     assert!(matches!(
         &status.kind,
-        SettingKindView::Choice { options } if options.iter().any(|option| option == "idle")
+        SettingKindView::Choice { options, .. } if options.iter().any(|option| option.value == "idle")
     ));
     assert!(status.value.is_string());
 }

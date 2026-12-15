@@ -4,7 +4,7 @@ use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Plugin, PluginMeta,
-    PluginSettings, RequestHead, RestResponse, SettingKind, SettingSpec, Snowflake, Timestamp,
+    PluginSettings, RequestHead, RestResponse, SettingSpec, Snowflake, Timestamp,
 };
 
 use crate::{background, bounded::Bounded, encoding::percent_encode, routes, youtube};
@@ -28,33 +28,31 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "replace",
-            description: "What to replace.",
-            kind: SettingKind::Choice {
-                default: "everything",
-                options: &["everything", "titles", "thumbnails"],
-            },
-        },
-        SettingSpec {
-            key: "in_history",
-            description: "Also replace them in older messages Discord loads when you scroll.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "branding_url",
-            description: "DeArrow's branding API.",
-            kind: SettingKind::Text {
-                default: DEFAULT_BRANDING_URL,
-            },
-        },
-        SettingSpec {
-            key: "thumbnail_url",
-            description: "DeArrow's thumbnail service.",
-            kind: SettingKind::Text {
-                default: DEFAULT_THUMBNAIL_URL,
-            },
-        },
+        SettingSpec::choice(
+            "replace",
+            "What to replace.",
+            "everything",
+            &[
+                ("everything", "Everything"),
+                ("titles", "Titles"),
+                ("thumbnails", "Thumbnails"),
+            ],
+        ),
+        SettingSpec::bool(
+            "in_history",
+            "Also replace them in older messages Discord loads when you scroll.",
+            true,
+        ),
+        SettingSpec::text(
+            "branding_url",
+            "DeArrow's branding API.",
+            DEFAULT_BRANDING_URL,
+        ),
+        SettingSpec::text(
+            "thumbnail_url",
+            "DeArrow's thumbnail service.",
+            DEFAULT_THUMBNAIL_URL,
+        ),
     ],
 };
 

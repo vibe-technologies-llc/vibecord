@@ -6,9 +6,9 @@ use serde_json::{Map, Value, json};
 mod completion;
 
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Notice, Plugin, PluginMeta,
-    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SettingKind, SettingSpec,
-    Snowflake, SyntheticResponse, Timestamp,
+    Condition, Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Notice, Options,
+    Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse,
+    SettingSpec, Snowflake, SyntheticResponse, Timestamp,
 };
 
 use self::completion::CompletionState;
@@ -27,22 +27,16 @@ const MAX_NOTICES: usize = 5;
 const HIDE_PROMOS: &str = "hide_promos";
 const HIDE_CLAIMED: &str = "hide_claimed";
 const HIDE_EXPIRED: &str = "hide_expired";
-const HIDE_ORBS: &str = "hide_orbs";
-const HIDE_NITRO: &str = "hide_nitro";
-const HIDE_REWARD_CODES: &str = "hide_reward_codes";
-const HIDE_IN_GAME: &str = "hide_in_game_items";
-const HIDE_COLLECTIBLES: &str = "hide_collectibles";
-const HIDE_VIDEO: &str = "hide_video_quests";
-const HIDE_PLAY: &str = "hide_play_quests";
-const HIDE_STREAM: &str = "hide_stream_quests";
-const HIDE_ACHIEVEMENT: &str = "hide_achievement_quests";
+const HIDDEN_REWARDS: &str = "hidden_rewards";
+const HIDDEN_TASKS: &str = "hidden_tasks";
 const HIDDEN_TERMS: &str = "hidden_terms";
 const NOTIFY_NEW: &str = "notify_new";
 const NOTIFY_HIDDEN: &str = "notify_hidden";
 const FETCH_MINUTES: &str = "fetch_minutes";
 const AUTO_ENROLL: &str = "auto_enroll_quests";
 const AUTO_COMPLETE: &str = "auto_complete_quests";
-const AUTO_COMPLETE_COMBINATIONS: &str = "auto_complete_quest_combinations";
+const AUTO_COMPLETE_REWARDS: &str = "auto_complete_rewards";
+const AUTO_COMPLETE_TASKS: &str = "auto_complete_tasks";
 const COMPLETE_VIDEO_QUICKER: &str = "complete_video_quests_quicker";
 const MAKE_MOBILE_VIDEO_DESKTOP: &str = "make_mobile_video_quests_desktop_compatible";
 const STAGGER_SEQUENTIAL: &str = "stagger_sequential_auto_completes";
@@ -51,85 +45,21 @@ const RESUME_INTERRUPTED: &str = "resume_interrupted_quests";
 const HIDE_NON_AUTO_COMPLETABLE: &str = "hide_non_auto_completable_quests";
 const NOTIFY_COMPLETE: &str = "notify_quest_complete";
 
-const COMBINATION_OPTIONS: &[(&str, &str)] = &[
-    ("1:WATCH_VIDEO", "Reward codes · Watch video"),
-    (
-        "1:WATCH_VIDEO_ON_MOBILE",
-        "Reward codes · Watch video on mobile",
-    ),
-    (
-        "1:ACHIEVEMENT_IN_ACTIVITY",
-        "Reward codes · Achievement in activity",
-    ),
-    ("1:PLAY_ACTIVITY", "Reward codes · Play activity"),
-    ("1:PLAY_ON_DESKTOP", "Reward codes · Play on desktop"),
-    (
-        "1:PLAY_ON_PLAYSTATION",
-        "Reward codes · Play on PlayStation",
-    ),
-    ("1:PLAY_ON_XBOX", "Reward codes · Play on Xbox"),
-    ("2:WATCH_VIDEO", "In-game items · Watch video"),
-    (
-        "2:WATCH_VIDEO_ON_MOBILE",
-        "In-game items · Watch video on mobile",
-    ),
-    (
-        "2:ACHIEVEMENT_IN_ACTIVITY",
-        "In-game items · Achievement in activity",
-    ),
-    ("2:PLAY_ACTIVITY", "In-game items · Play activity"),
-    ("2:PLAY_ON_DESKTOP", "In-game items · Play on desktop"),
-    (
-        "2:PLAY_ON_PLAYSTATION",
-        "In-game items · Play on PlayStation",
-    ),
-    ("2:PLAY_ON_XBOX", "In-game items · Play on Xbox"),
-    ("3:WATCH_VIDEO", "Collectibles · Watch video"),
-    (
-        "3:WATCH_VIDEO_ON_MOBILE",
-        "Collectibles · Watch video on mobile",
-    ),
-    (
-        "3:ACHIEVEMENT_IN_ACTIVITY",
-        "Collectibles · Achievement in activity",
-    ),
-    ("3:PLAY_ACTIVITY", "Collectibles · Play activity"),
-    ("3:PLAY_ON_DESKTOP", "Collectibles · Play on desktop"),
-    (
-        "3:PLAY_ON_PLAYSTATION",
-        "Collectibles · Play on PlayStation",
-    ),
-    ("3:PLAY_ON_XBOX", "Collectibles · Play on Xbox"),
-    ("4:WATCH_VIDEO", "Orbs · Watch video"),
-    ("4:WATCH_VIDEO_ON_MOBILE", "Orbs · Watch video on mobile"),
-    (
-        "4:ACHIEVEMENT_IN_ACTIVITY",
-        "Orbs · Achievement in activity",
-    ),
-    ("4:PLAY_ACTIVITY", "Orbs · Play activity"),
-    ("4:PLAY_ON_DESKTOP", "Orbs · Play on desktop"),
-    ("4:PLAY_ON_PLAYSTATION", "Orbs · Play on PlayStation"),
-    ("4:PLAY_ON_XBOX", "Orbs · Play on Xbox"),
-    ("5:WATCH_VIDEO", "Nitro codes · Watch video"),
-    (
-        "5:WATCH_VIDEO_ON_MOBILE",
-        "Nitro codes · Watch video on mobile",
-    ),
-    (
-        "5:ACHIEVEMENT_IN_ACTIVITY",
-        "Nitro codes · Achievement in activity",
-    ),
-    ("5:PLAY_ACTIVITY", "Nitro codes · Play activity"),
-    ("5:PLAY_ON_DESKTOP", "Nitro codes · Play on desktop"),
-    ("5:PLAY_ON_PLAYSTATION", "Nitro codes · Play on PlayStation"),
-    ("5:PLAY_ON_XBOX", "Nitro codes · Play on Xbox"),
-];
-
 const REWARD_CODE: u64 = 1;
 const IN_GAME: u64 = 2;
 const COLLECTIBLE: u64 = 3;
 const ORBS: u64 = 4;
 const NITRO: u64 = 5;
+
+const REWARD_OPTIONS: Options = &[
+    ("orbs", "Orbs"),
+    ("nitro", "Nitro"),
+    ("codes", "Reward codes"),
+    ("in-game", "In-game items"),
+    ("collectibles", "Profile collectibles"),
+];
+const REWARD_TYPES: [u64; 5] = [ORBS, NITRO, REWARD_CODE, IN_GAME, COLLECTIBLE];
+const EVERY_REWARD: &[&str] = &["orbs", "nitro", "codes", "in-game", "collectibles"];
 
 const VIDEO_TASKS: &[&str] = &["WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE"];
 const PLAY_TASKS: &[&str] = &[
@@ -142,6 +72,44 @@ const PLAY_TASKS: &[&str] = &[
 const STREAM_TASKS: &[&str] = &["STREAM_ON_DESKTOP"];
 const ACHIEVEMENT_TASKS: &[&str] = &["ACHIEVEMENT_IN_GAME", "ACHIEVEMENT_IN_ACTIVITY"];
 
+const TASK_GROUP_OPTIONS: Options = &[
+    ("video", "Watching a video"),
+    ("play", "Playing"),
+    ("stream", "Streaming"),
+    ("achievement", "Reaching an achievement"),
+];
+const TASK_GROUPS: [&[&str]; 4] = [VIDEO_TASKS, PLAY_TASKS, STREAM_TASKS, ACHIEVEMENT_TASKS];
+
+const AUTO_TASK_OPTIONS: Options = &[
+    ("watch-video", "Watch video"),
+    ("watch-video-on-mobile", "Watch video on mobile"),
+    ("achievement-in-activity", "Achievement in activity"),
+    ("play-activity", "Play activity"),
+    ("play-on-desktop", "Play on desktop"),
+    ("play-on-playstation", "Play on PlayStation"),
+    ("play-on-xbox", "Play on Xbox"),
+];
+const AUTO_TASK_TYPES: [&str; 7] = [
+    "WATCH_VIDEO",
+    "WATCH_VIDEO_ON_MOBILE",
+    "ACHIEVEMENT_IN_ACTIVITY",
+    "PLAY_ACTIVITY",
+    "PLAY_ON_DESKTOP",
+    "PLAY_ON_PLAYSTATION",
+    "PLAY_ON_XBOX",
+];
+const EVERY_AUTO_TASK: &[&str] = &[
+    "watch-video",
+    "watch-video-on-mobile",
+    "achievement-in-activity",
+    "play-activity",
+    "play-on-desktop",
+    "play-on-playstation",
+    "play-on-xbox",
+];
+
+const WITH_AUTO_COMPLETE: &[Condition] = &[Condition::On(AUTO_COMPLETE)];
+
 static META: PluginMeta = PluginMeta {
     id: "questify",
     name: "Questify",
@@ -150,143 +118,119 @@ static META: PluginMeta = PluginMeta {
     enabled_by_default: false,
     required: false,
     settings: &[
-        SettingSpec {
-            key: HIDE_PROMOS,
-            description: "Keep sponsored quest promos away by answering Discord's placement request with none. The Quests page still lists every quest.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: HIDE_CLAIMED,
-            description: "Hide quests whose reward you already claimed.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_EXPIRED,
-            description: "Hide quests that have ended.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_ORBS,
-            description: "Hide quests that reward only Orbs.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_NITRO,
-            description: "Hide quests that reward only Nitro.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_REWARD_CODES,
-            description: "Hide quests that reward only redeemable codes.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_IN_GAME,
-            description: "Hide quests that reward only in-game items.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_COLLECTIBLES,
-            description: "Hide quests that reward only profile collectibles.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_VIDEO,
-            description: "Hide quests done by watching a video.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_PLAY,
-            description: "Hide quests done by playing a game or activity.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_STREAM,
-            description: "Hide quests done by streaming a game.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_ACHIEVEMENT,
-            description: "Hide quests done by reaching an achievement.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDDEN_TERMS,
-            description: "Hide quests whose name, game or publisher contains one of these comma-separated terms. Prefix a term with name:, game: or publisher: to look at that field only.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: NOTIFY_NEW,
-            description: "Show a desktop notification when a new quest arrives.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: NOTIFY_HIDDEN,
-            description: "Also tell about new quests the settings above hide.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: FETCH_MINUTES,
-            description: "Look for new quests every this many minutes while messages arrive (0 looks only when Discord does).",
-            kind: SettingKind::Integer {
-                default: 45,
-                min: 0,
-                max: 1440,
-            },
-        },
-        SettingSpec {
-            key: AUTO_COMPLETE,
-            description: "Auto-complete eligible quests whose reward and task combination is listed below. Reports progress that did not happen, against Discord's platform manipulation policy.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: AUTO_ENROLL,
-            description: "Auto-enrol in eligible quests without auto-completing them.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: AUTO_COMPLETE_COMBINATIONS,
-            description: "Quest reward and task pairs to auto-complete. All supported pairs are selected by default; turn off any you do not want.",
-            kind: SettingKind::MultiChoice {
-                default: "all",
-                options: COMBINATION_OPTIONS,
-            },
-        },
-        SettingSpec {
-            key: COMPLETE_VIDEO_QUICKER,
-            description: "Use Discord's 24-second video leeway and time elapsed since enrolment when auto-completing video quests.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: MAKE_MOBILE_VIDEO_DESKTOP,
-            description: "Offer mobile-only video quests a desktop video task (and auto-complete them on desktop).",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: STAGGER_SEQUENTIAL,
-            description: "Wait a random 5 seconds to 3 minutes between sequentially auto-completed quests.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: SIMULTANEOUS_COMPLETE,
-            description: "Auto-complete queued quests at the same time instead of one after another.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: RESUME_INTERRUPTED,
-            description: "Resume interrupted auto-completions for an hour after a restart or reload.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: HIDE_NON_AUTO_COMPLETABLE,
-            description: "Hide incomplete unclaimed quests with no enabled auto-completion reward and task combination.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: NOTIFY_COMPLETE,
-            description: "Show a desktop notification when a quest completes.",
-            kind: SettingKind::Bool { default: true },
-        },
+        SettingSpec::bool(
+            HIDE_PROMOS,
+            "Keep sponsored quest promos away by answering Discord's placement request with none. The Quests page still lists every quest.",
+            true,
+        ),
+        SettingSpec::bool(
+            HIDE_CLAIMED,
+            "Hide quests whose reward you already claimed.",
+            false,
+        ),
+        SettingSpec::bool(HIDE_EXPIRED, "Hide quests that have ended.", false),
+        SettingSpec::list(
+            HIDDEN_REWARDS,
+            "Hide quests whose every reward is one of these. Quests you already made progress on stay listed, but are never enrolled in or auto-completed.",
+            &[],
+            REWARD_OPTIONS,
+        ),
+        SettingSpec::list(
+            HIDDEN_TASKS,
+            "Hide quests done this way (for a quest with several tasks: all of them, or any when it needs every task). Auto-completion never runs a hidden task.",
+            &[],
+            TASK_GROUP_OPTIONS,
+        ),
+        SettingSpec::text(
+            HIDDEN_TERMS,
+            "Hide quests whose name, game or publisher contains one of these comma-separated terms. Prefix a term with name:, game: or publisher: to look at that field only.",
+            "",
+        ),
+        SettingSpec::bool(
+            NOTIFY_NEW,
+            "Show a desktop notification when a new quest arrives.",
+            true,
+        ),
+        SettingSpec::bool(
+            NOTIFY_HIDDEN,
+            "Also tell about new quests the settings above hide.",
+            false,
+        )
+        .requires(&[Condition::On(NOTIFY_NEW)]),
+        SettingSpec::integer(
+            FETCH_MINUTES,
+            "Look for new quests every this many minutes while messages arrive (0 looks only when Discord does).",
+            45,
+            0,
+            1440,
+        ),
+        SettingSpec::bool(
+            AUTO_ENROLL,
+            "Accept eligible quests by yourself. Without it, auto-completion only works on quests you accepted.",
+            false,
+        ),
+        SettingSpec::bool(
+            AUTO_COMPLETE,
+            "Auto-complete accepted quests whose reward and task are ticked below. Reports progress that did not happen, against Discord's platform manipulation policy.",
+            false,
+        ),
+        SettingSpec::list(
+            AUTO_COMPLETE_REWARDS,
+            "Auto-complete quests with one of these rewards.",
+            EVERY_REWARD,
+            REWARD_OPTIONS,
+        )
+        .requires(WITH_AUTO_COMPLETE),
+        SettingSpec::list(
+            AUTO_COMPLETE_TASKS,
+            "Auto-complete quests done with one of these tasks.",
+            EVERY_AUTO_TASK,
+            AUTO_TASK_OPTIONS,
+        )
+        .requires(WITH_AUTO_COMPLETE),
+        SettingSpec::bool(
+            COMPLETE_VIDEO_QUICKER,
+            "Use Discord's 24-second video leeway and time elapsed since enrolment when auto-completing video quests.",
+            false,
+        )
+        .requires(WITH_AUTO_COMPLETE),
+        SettingSpec::bool(
+            MAKE_MOBILE_VIDEO_DESKTOP,
+            "Offer mobile-only video quests a desktop video task.",
+            false,
+        ),
+        SettingSpec::bool(
+            SIMULTANEOUS_COMPLETE,
+            "Auto-complete queued quests at the same time instead of one after another.",
+            false,
+        )
+        .requires(WITH_AUTO_COMPLETE),
+        SettingSpec::bool(
+            STAGGER_SEQUENTIAL,
+            "Wait a random 5 seconds to 3 minutes between quests auto-completed one after another.",
+            true,
+        )
+        .requires(&[
+            Condition::On(AUTO_COMPLETE),
+            Condition::Off(SIMULTANEOUS_COMPLETE),
+        ]),
+        SettingSpec::bool(
+            RESUME_INTERRUPTED,
+            "Resume interrupted auto-completions for an hour after a restart or reload.",
+            false,
+        )
+        .requires(WITH_AUTO_COMPLETE),
+        SettingSpec::bool(
+            HIDE_NON_AUTO_COMPLETABLE,
+            "Hide unfinished, unclaimed quests that auto-completion would not take.",
+            false,
+        )
+        .requires(WITH_AUTO_COMPLETE),
+        SettingSpec::bool(
+            NOTIFY_COMPLETE,
+            "Show a desktop notification when a quest completes.",
+            true,
+        ),
     ],
     message_commands: &[],
     chat_commands: &[],
@@ -362,27 +306,18 @@ struct Filters {
 
 impl Filters {
     fn from_settings(settings: &PluginSettings) -> Self {
-        let rewards = [
-            (HIDE_ORBS, ORBS),
-            (HIDE_NITRO, NITRO),
-            (HIDE_REWARD_CODES, REWARD_CODE),
-            (HIDE_IN_GAME, IN_GAME),
-            (HIDE_COLLECTIBLES, COLLECTIBLE),
-        ]
-        .into_iter()
-        .filter(|(key, _)| settings.bool(key))
-        .map(|(_, reward)| reward)
-        .collect();
-        let tasks = [
-            (HIDE_VIDEO, VIDEO_TASKS),
-            (HIDE_PLAY, PLAY_TASKS),
-            (HIDE_STREAM, STREAM_TASKS),
-            (HIDE_ACHIEVEMENT, ACHIEVEMENT_TASKS),
-        ]
-        .into_iter()
-        .filter(|(key, _)| settings.bool(key))
-        .flat_map(|(_, tasks)| tasks.iter().copied())
-        .collect();
+        let rewards = REWARD_OPTIONS
+            .iter()
+            .zip(REWARD_TYPES)
+            .filter(|((value, _), _)| settings.contains(HIDDEN_REWARDS, value))
+            .map(|(_, reward)| reward)
+            .collect();
+        let tasks = TASK_GROUP_OPTIONS
+            .iter()
+            .zip(TASK_GROUPS)
+            .filter(|((value, _), _)| settings.contains(HIDDEN_TASKS, value))
+            .flat_map(|(_, tasks)| tasks.iter().copied())
+            .collect();
 
         Self {
             claimed: settings.bool(HIDE_CLAIMED),
@@ -918,7 +853,7 @@ mod tests {
     fn hides_quests_by_reward_task_and_term() {
         let mut plugin = configured(
             Questify::default(),
-            json!({ "hide_orbs": true, "hide_video_quests": true, "hidden_terms": "game:blocked, publisher:nobody" }),
+            json!({ "hidden_rewards": ["orbs"], "hidden_tasks": ["video"], "hidden_terms": "game:blocked, publisher:nobody" }),
         );
         let body = listing(vec![
             quest(1, "Orb Quest", ORBS, "PLAY_ON_DESKTOP"),
@@ -945,7 +880,7 @@ mod tests {
 
         let relevance = configured(
             Questify::default(),
-            json!({ "hide_orbs": true, "hide_play_quests": true }),
+            json!({ "hidden_rewards": ["orbs"], "hidden_tasks": ["play"] }),
         );
         let status = configured(
             Questify::default(),
@@ -975,7 +910,7 @@ mod tests {
         either["config"]["messages"]["quest_name"] = json!("Either");
         either["config"]["task_config_v2"]["join_operator"] = json!("or");
 
-        let mut plugin = configured(Questify::default(), json!({ "hide_video_quests": true }));
+        let mut plugin = configured(Questify::default(), json!({ "hidden_tasks": ["video"] }));
 
         assert_eq!(
             names(&respond(&mut plugin, listing(vec![both, either]))),
@@ -985,7 +920,7 @@ mod tests {
 
     #[test]
     fn tells_about_new_quests_after_the_first_listing() {
-        let mut plugin = configured(Questify::default(), json!({ "hide_orbs": true }));
+        let mut plugin = configured(Questify::default(), json!({ "hidden_rewards": ["orbs"] }));
 
         respond(
             &mut plugin,
@@ -1191,7 +1126,8 @@ mod tests {
             Questify::default(),
             json!({
                 "auto_complete_quests": true,
-                "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+                "auto_complete_rewards": ["orbs"],
+                "auto_complete_tasks": ["watch-video"],
                 "complete_video_quests_quicker": true,
                 "stagger_sequential_auto_completes": false,
             }),
@@ -1249,7 +1185,8 @@ mod tests {
             json!({
                 "auto_enroll_quests": true,
                 "auto_complete_quests": false,
-                "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+                "auto_complete_rewards": ["orbs"],
+            "auto_complete_tasks": ["watch-video"],
             }),
         );
 
@@ -1275,17 +1212,18 @@ mod tests {
 
     #[test]
     fn only_matching_reward_and_task_combinations_are_processed() {
-        for combinations in [
-            "",
-            "2:WATCH_VIDEO",
-            "4:PLAY_ON_DESKTOP",
-            "4:WATCH_VIDEO:bad",
+        for (rewards, tasks) in [
+            (json!([]), json!([])),
+            (json!(["in-game"]), json!(["watch-video"])),
+            (json!(["orbs"]), json!(["play-on-desktop"])),
+            (json!(["orbs"]), json!([])),
         ] {
             let mut plugin = configured(
                 Questify::default(),
                 json!({
                     "auto_complete_quests": true,
-                    "auto_complete_quest_combinations": combinations,
+                    "auto_complete_rewards": rewards,
+                    "auto_complete_tasks": tasks,
                 }),
             );
 
@@ -1294,14 +1232,14 @@ mod tests {
                 listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
             );
 
-            assert!(fetched_effects(&mut plugin).is_empty(), "{combinations}");
+            assert!(fetched_effects(&mut plugin).is_empty(), "{rewards} {tasks}");
         }
 
         let mut plugin = configured(
             Questify::default(),
             json!({
                 "auto_complete_quests": true,
-                "auto_complete_quest_combinations": "reward:4",
+                "auto_complete_rewards": ["orbs"],
             }),
         );
 
@@ -1329,7 +1267,8 @@ mod tests {
             Questify::default(),
             json!({
                 "auto_complete_quests": true,
-                "auto_complete_quest_combinations": "4:PLAY_ON_DESKTOP",
+                "auto_complete_rewards": ["orbs"],
+                "auto_complete_tasks": ["play-on-desktop"],
                 "stagger_sequential_auto_completes": false,
             }),
         );
@@ -1410,7 +1349,8 @@ mod tests {
             Questify::default(),
             json!({
                 "auto_complete_quests": true,
-                "auto_complete_quest_combinations": "4:ACHIEVEMENT_IN_ACTIVITY",
+                "auto_complete_rewards": ["orbs"],
+                "auto_complete_tasks": ["achievement-in-activity"],
                 "stagger_sequential_auto_completes": false,
             }),
         );
@@ -1549,7 +1489,8 @@ mod tests {
             Questify::default(),
             json!({
                 "auto_complete_quests": true,
-                "auto_complete_quest_combinations": "4:ACHIEVEMENT_IN_ACTIVITY",
+                "auto_complete_rewards": ["orbs"],
+                "auto_complete_tasks": ["achievement-in-activity"],
                 "stagger_sequential_auto_completes": false,
             }),
         );
@@ -1635,7 +1576,8 @@ mod tests {
             Questify::default(),
             json!({
                 "auto_complete_quests": true,
-                "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+                "auto_complete_rewards": ["orbs"],
+                "auto_complete_tasks": ["watch-video"],
                 "hide_non_auto_completable_quests": true,
             }),
         );
@@ -1712,7 +1654,8 @@ mod tests {
 
         let settings = json!({
             "auto_complete_quests": true,
-            "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+            "auto_complete_rewards": ["orbs"],
+            "auto_complete_tasks": ["watch-video"],
             "complete_video_quests_quicker": true,
             "resume_interrupted_quests": true,
             "stagger_sequential_auto_completes": false,
@@ -1760,7 +1703,8 @@ mod tests {
             Questify::default(),
             json!({
                 "auto_complete_quests": true,
-                "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+                "auto_complete_rewards": ["orbs"],
+                "auto_complete_tasks": ["watch-video"],
                 "complete_video_quests_quicker": true,
                 "stagger_sequential_auto_completes": false,
             }),
@@ -1841,7 +1785,8 @@ mod tests {
             Questify::default(),
             json!({
                 "auto_enroll_quests": true,
-                "auto_complete_quest_combinations": "",
+                "auto_complete_rewards": [],
+                "auto_complete_tasks": [],
                 "stagger_sequential_auto_completes": false,
             }),
         );
@@ -1936,7 +1881,8 @@ mod tests {
 
         let settings = json!({
             "auto_complete_quests": true,
-            "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+            "auto_complete_rewards": ["orbs"],
+            "auto_complete_tasks": ["watch-video"],
             "complete_video_quests_quicker": true,
             "resume_interrupted_quests": true,
             "stagger_sequential_auto_completes": false,
@@ -2001,7 +1947,8 @@ mod tests {
             Questify::default(),
             json!({
                 "auto_complete_quests": true,
-                "auto_complete_quest_combinations": "4:WATCH_VIDEO_ON_MOBILE",
+                "auto_complete_rewards": ["orbs"],
+                "auto_complete_tasks": ["watch-video-on-mobile"],
                 "complete_video_quests_quicker": true,
                 "stagger_sequential_auto_completes": false,
             }),
@@ -2041,30 +1988,6 @@ mod tests {
         respond(
             &mut plugin,
             listing(vec![configured_quest(1, ORBS, "PLAY_ON_DESKTOP", 30)]),
-        );
-
-        let fetches = fetched_effects(&mut plugin);
-
-        assert_eq!(fetches.len(), 1);
-        assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
-    }
-
-    #[test]
-    fn a_task_prefix_in_an_old_combination_value_still_matches() {
-        let mut plugin = configured(
-            Questify::default(),
-            json!({
-                "auto_complete_quests": true,
-                "auto_complete_quest_combinations": "4:WATCH",
-                "stagger_sequential_auto_completes": false,
-            }),
-        );
-
-        plugin.take_effects();
-
-        respond(
-            &mut plugin,
-            listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
         );
 
         let fetches = fetched_effects(&mut plugin);

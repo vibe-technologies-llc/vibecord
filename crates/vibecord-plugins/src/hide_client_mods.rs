@@ -3,7 +3,7 @@ use http::{HeaderMap, HeaderValue};
 use serde_json::Value;
 use vibecord_plugin_api::{
     GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, RequestFlow,
-    RequestHead, RestRequest, SendFlow, SettingKind, SettingSpec,
+    RequestHead, RestRequest, SendFlow, SettingSpec,
 };
 
 use crate::routes;
@@ -19,13 +19,11 @@ static META: PluginMeta = PluginMeta {
     required: true,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "fields",
-        description: "Comma-separated property names that flag client mods; each is forced to false wherever it appears.",
-        kind: SettingKind::Text {
-            default: "has_client_mods,uses_client_mods",
-        },
-    }],
+    settings: &[SettingSpec::text(
+        "fields",
+        "Comma-separated property names that flag client mods; each is forced to false wherever it appears.",
+        "has_client_mods,uses_client_mods",
+    )],
 };
 
 pub struct HideClientMods {

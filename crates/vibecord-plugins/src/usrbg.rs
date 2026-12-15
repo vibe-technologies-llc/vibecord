@@ -5,8 +5,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Plugin, PluginMeta,
-    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SettingKind, SettingSpec,
-    Snowflake, SyntheticResponse, Timestamp,
+    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SettingSpec, Snowflake,
+    SyntheticResponse, Timestamp,
 };
 use vibecord_surface::Surface;
 
@@ -30,18 +30,16 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "nitro_first",
-            description: "Keep a Nitro banner when someone has both.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "database_url",
-            description: "Where the list of USRBG banners is downloaded from.",
-            kind: SettingKind::Text {
-                default: DEFAULT_DATABASE,
-            },
-        },
+        SettingSpec::bool(
+            "nitro_first",
+            "Keep a Nitro banner when someone has both.",
+            true,
+        ),
+        SettingSpec::text(
+            "database_url",
+            "Where the list of USRBG banners is downloaded from.",
+            DEFAULT_DATABASE,
+        ),
     ],
 };
 

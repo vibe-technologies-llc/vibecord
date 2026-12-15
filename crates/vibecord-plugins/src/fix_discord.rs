@@ -1,4 +1,4 @@
-use vibecord_plugin_api::{Plugin, PluginMeta, SettingKind, SettingSpec};
+use vibecord_plugin_api::{Plugin, PluginMeta, SettingSpec};
 
 static META: PluginMeta = PluginMeta {
     id: "fix-discord",
@@ -15,17 +15,17 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "hide_open_dm_bubble",
-            description: "Leave the DM you have open out of the rail's unread DM bubbles.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "hide_pending_count",
-            description: "Keep pending friend requests, message requests and Nitro offers out \
+        SettingSpec::bool(
+            "hide_open_dm_bubble",
+            "Leave the DM you have open out of the rail's unread DM bubbles.",
+            true,
+        ),
+        SettingSpec::bool(
+            "hide_pending_count",
+            "Keep pending friend requests, message requests and Nitro offers out \
                           of the Home button's count.",
-            kind: SettingKind::Bool { default: true },
-        },
+            true,
+        ),
     ],
 };
 

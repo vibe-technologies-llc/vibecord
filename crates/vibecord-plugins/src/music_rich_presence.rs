@@ -2,7 +2,7 @@ use http::Method;
 use serde_json::{Map, Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, Fetch, FetchTarget, Fetched, GatewayCommand, HookContext,
-    Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingKind, SettingSpec, Timestamp,
+    Opcode, Options, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec, Timestamp,
 };
 
 use crate::{background, encoding::percent_encode, youtube};
@@ -23,13 +23,13 @@ const MAX_FIELD_CHARS: usize = 128;
 const MISSING_ART: &str = "2a96cbd8b46e442fc41c2b86b821562f";
 const LISTENING: u64 = 2;
 const PLAYING: u64 = 0;
-const NAME_FORMATS: &[&str] = &[
-    "status-name",
-    "artist-first",
-    "song-first",
-    "artist",
-    "song",
-    "album",
+const NAME_FORMATS: Options = &[
+    ("status-name", "The status name"),
+    ("artist-first", "Artist - Song"),
+    ("song-first", "Song - Artist"),
+    ("artist", "Artist"),
+    ("song", "Song"),
+    ("album", "Album"),
 ];
 
 static META: PluginMeta = PluginMeta {
@@ -42,99 +42,71 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "service",
-            description: "Where your listening is read from.",
-            kind: SettingKind::Choice {
-                default: LAST_FM,
-                options: &[LAST_FM, LISTENBRAINZ],
-            },
-        },
-        SettingSpec {
-            key: "username",
-            description: "Your Last.fm or ListenBrainz user name.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "api_key",
-            description: "Your Last.fm API key (ListenBrainz needs none).",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "status_name",
-            description: "The activity's name when the name format is status-name.",
-            kind: SettingKind::Text {
-                default: "some music",
-            },
-        },
-        SettingSpec {
-            key: "name_format",
-            description: "What the activity is called.",
-            kind: SettingKind::Choice {
-                default: "status-name",
-                options: NAME_FORMATS,
-            },
-        },
-        SettingSpec {
-            key: "listening",
-            description: "Show it as Listening to instead of Playing.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "share_song",
-            description: "Add a button to the song's page on the service.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "share_username",
-            description: "Add a button to your profile on the service.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "hide_with_spotify",
-            description: "Hide it while Spotify shows as your activity.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "hide_with_game",
-            description: "Hide it while you play a game.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "application_id",
-            description: "The Discord application the activity belongs to (Vencord's music application by default).",
-            kind: SettingKind::Text {
-                default: DEFAULT_APPLICATION,
-            },
-        },
-        SettingSpec {
-            key: "service_url",
-            description: "Last.fm's API.",
-            kind: SettingKind::Text {
-                default: DEFAULT_SERVICE,
-            },
-        },
-        SettingSpec {
-            key: "listenbrainz_url",
-            description: "The ListenBrainz API, or a compatible instance's.",
-            kind: SettingKind::Text {
-                default: DEFAULT_LISTENBRAINZ_API,
-            },
-        },
-        SettingSpec {
-            key: "listenbrainz_site",
-            description: "The ListenBrainz site that song and profile links point to.",
-            kind: SettingKind::Text {
-                default: DEFAULT_LISTENBRAINZ_SITE,
-            },
-        },
-        SettingSpec {
-            key: "cover_art_url",
-            description: "The Cover Art Archive, asked for ListenBrainz album covers.",
-            kind: SettingKind::Text {
-                default: DEFAULT_COVER_ART,
-            },
-        },
+        SettingSpec::choice(
+            "service",
+            "Where your listening is read from.",
+            LAST_FM,
+            &[(LAST_FM, "Last.fm"), (LISTENBRAINZ, "ListenBrainz")],
+        ),
+        SettingSpec::text("username", "Your Last.fm or ListenBrainz user name.", ""),
+        SettingSpec::text(
+            "api_key",
+            "Your Last.fm API key (ListenBrainz needs none).",
+            "",
+        ),
+        SettingSpec::text(
+            "status_name",
+            "The activity's name when the name format is status-name.",
+            "some music",
+        ),
+        SettingSpec::choice(
+            "name_format",
+            "What the activity is called.",
+            "status-name",
+            NAME_FORMATS,
+        ),
+        SettingSpec::bool(
+            "listening",
+            "Show it as Listening to instead of Playing.",
+            true,
+        ),
+        SettingSpec::bool(
+            "share_song",
+            "Add a button to the song's page on the service.",
+            true,
+        ),
+        SettingSpec::bool(
+            "share_username",
+            "Add a button to your profile on the service.",
+            false,
+        ),
+        SettingSpec::bool(
+            "hide_with_spotify",
+            "Hide it while Spotify shows as your activity.",
+            true,
+        ),
+        SettingSpec::bool("hide_with_game", "Hide it while you play a game.", false),
+        SettingSpec::text(
+            "application_id",
+            "The Discord application the activity belongs to (Vencord's music application by default).",
+            DEFAULT_APPLICATION,
+        ),
+        SettingSpec::text("service_url", "Last.fm's API.", DEFAULT_SERVICE),
+        SettingSpec::text(
+            "listenbrainz_url",
+            "The ListenBrainz API, or a compatible instance's.",
+            DEFAULT_LISTENBRAINZ_API,
+        ),
+        SettingSpec::text(
+            "listenbrainz_site",
+            "The ListenBrainz site that song and profile links point to.",
+            DEFAULT_LISTENBRAINZ_SITE,
+        ),
+        SettingSpec::text(
+            "cover_art_url",
+            "The Cover Art Archive, asked for ListenBrainz album covers.",
+            DEFAULT_COVER_ART,
+        ),
     ],
 };
 

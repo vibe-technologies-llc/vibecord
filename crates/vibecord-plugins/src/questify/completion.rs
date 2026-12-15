@@ -8,9 +8,10 @@ use vibecord_plugin_api::{
 };
 
 use super::{
-    AUTO_COMPLETE, AUTO_COMPLETE_COMBINATIONS, AUTO_ENROLL, COMPLETE_VIDEO_QUICKER, FETCH_TAG,
-    FETCH_TRIGGER, HIDE_NON_AUTO_COMPLETABLE, MAKE_MOBILE_VIDEO_DESKTOP, NOTIFY_COMPLETE, Quest,
-    Questify, RESUME_INTERRUPTED, SIMULTANEOUS_COMPLETE, STAGGER_SEQUENTIAL,
+    AUTO_COMPLETE, AUTO_COMPLETE_REWARDS, AUTO_COMPLETE_TASKS, AUTO_ENROLL, AUTO_TASK_OPTIONS,
+    AUTO_TASK_TYPES, COMPLETE_VIDEO_QUICKER, FETCH_TAG, FETCH_TRIGGER, HIDE_NON_AUTO_COMPLETABLE,
+    MAKE_MOBILE_VIDEO_DESKTOP, NOTIFY_COMPLETE, Quest, Questify, RESUME_INTERRUPTED,
+    REWARD_OPTIONS, REWARD_TYPES, SIMULTANEOUS_COMPLETE, STAGGER_SEQUENTIAL,
 };
 use crate::{background, encoding::percent_encode};
 
@@ -23,18 +24,6 @@ const AUTO_TASKS: [&str; 7] = [
     "PLAY_ON_PLAYSTATION",
     "PLAY_ON_XBOX",
 ];
-const ALL_TASKS: [&str; 10] = [
-    "WATCH_VIDEO",
-    "WATCH_VIDEO_ON_MOBILE",
-    "ACHIEVEMENT_IN_ACTIVITY",
-    "ACHIEVEMENT_IN_GAME",
-    "PLAY_ACTIVITY",
-    "PLAY_ON_DESKTOP",
-    "PLAY_ON_DESKTOP_V2",
-    "PLAY_ON_PLAYSTATION",
-    "PLAY_ON_XBOX",
-    "STREAM_ON_DESKTOP",
-];
 const ENROLLMENT_TASKS: [&str; 8] = [
     "WATCH_VIDEO",
     "WATCH_VIDEO_ON_MOBILE",
@@ -45,7 +34,6 @@ const ENROLLMENT_TASKS: [&str; 8] = [
     "PLAY_ON_PLAYSTATION",
     "PLAY_ON_XBOX",
 ];
-const ALL_REWARDS: [u64; 5] = [1, 2, 3, 4, 5];
 const VIDEO_LEEWAY_SECONDS: f64 = 24.0;
 const RESUME_EXPIRY_MILLIS: i64 = 60 * 60 * 1000;
 const COMPLETION_RECENT_MILLIS: i64 = 5_000;
@@ -102,7 +90,7 @@ impl CompletionSettings {
         Self {
             auto_enroll: settings.bool(AUTO_ENROLL),
             auto_complete: settings.bool(AUTO_COMPLETE),
-            combinations: parse_combinations(settings.text(AUTO_COMPLETE_COMBINATIONS)),
+            combinations: combinations(settings),
             complete_video_quicker: settings.bool(COMPLETE_VIDEO_QUICKER),
             make_mobile_video_desktop: settings.bool(MAKE_MOBILE_VIDEO_DESKTOP),
             stagger_sequential: settings.bool(STAGGER_SEQUENTIAL),
@@ -137,101 +125,23 @@ impl CompletionSettings {
     }
 }
 
-fn parse_combinations(raw: &str) -> BTreeSet<(u64, String)> {
-    let mut parsed = BTreeSet::new();
-
-    if raw.trim().eq_ignore_ascii_case("all") {
-        for reward in ALL_REWARDS {
-            for task in AUTO_TASKS {
-                parsed.insert((reward, task.to_owned()));
-            }
-        }
-
-        return parsed;
-    }
-
-    for token in raw.split([',', '|', ';', ' ', '\n', '\t']) {
-        let token = token.trim();
-
-        if token.is_empty() {
-            continue;
-        }
-
-        let lower = token.to_ascii_lowercase();
-
-        if let Some(reward) = lower.strip_prefix("reward:") {
-            if let Ok(reward) = reward.trim().parse::<u64>()
-                && ALL_REWARDS.contains(&reward)
-            {
-                for task in AUTO_TASKS {
-                    parsed.insert((reward, task.to_owned()));
-                }
-            }
-
-            continue;
-        }
-
-        if let Some(task) = lower.strip_prefix("task:") {
-            let task = task.trim().to_ascii_uppercase();
-
-            if AUTO_TASKS.contains(&task.as_str()) {
-                for reward in ALL_REWARDS {
-                    parsed.insert((reward, task.clone()));
-                }
-            }
-
-            continue;
-        }
-
-        let Some((first, second)) = token.split_once(':') else {
-            continue;
-        };
-        let first = first.trim();
-        let second = second.trim().to_ascii_uppercase();
-
-        if let Ok(reward) = first.parse::<u64>()
-            && ALL_REWARDS.contains(&reward)
-        {
-            for task in matching_tasks(&second) {
-                parsed.insert((reward, task.to_owned()));
-            }
-
-            continue;
-        }
-
-        let task = first.to_ascii_uppercase();
-
-        if let Ok(reward) = second.parse::<u64>()
-            && ALL_REWARDS.contains(&reward)
-        {
-            for task in matching_tasks(&task) {
-                parsed.insert((reward, task.to_owned()));
-            }
-        }
-    }
-
-    parsed
-}
-
-fn matching_tasks(prefix: &str) -> Vec<&'static str> {
-    let exact = ALL_TASKS
+fn combinations(settings: &PluginSettings) -> BTreeSet<(u64, String)> {
+    let rewards: Vec<u64> = REWARD_OPTIONS
         .iter()
-        .copied()
-        .filter(|task| *task == prefix)
-        .collect::<Vec<_>>();
-
-    if !exact.is_empty() {
-        return exact;
-    }
-
-    if prefix.is_empty() {
-        return Vec::new();
-    }
-
-    ALL_TASKS
+        .zip(REWARD_TYPES)
+        .filter(|((value, _), _)| settings.contains(AUTO_COMPLETE_REWARDS, value))
+        .map(|(_, reward)| reward)
+        .collect();
+    let tasks: Vec<&str> = AUTO_TASK_OPTIONS
         .iter()
-        .copied()
-        .filter(|task| task.starts_with(prefix))
+        .zip(AUTO_TASK_TYPES)
+        .filter(|((value, _), _)| settings.contains(AUTO_COMPLETE_TASKS, value))
+        .map(|(_, task)| task)
+        .collect();
+
+    rewards
+        .iter()
+        .flat_map(|reward| tasks.iter().map(|task| (*reward, (*task).to_owned())))
         .collect()
 }
 

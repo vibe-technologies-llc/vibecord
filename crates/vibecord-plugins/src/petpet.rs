@@ -2,8 +2,7 @@ use http::Method;
 use serde_json::json;
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Fetch, Fetched,
-    HookContext, Invocation, Plugin, PluginMeta, PluginSettings, SettingKind, SettingSpec,
-    Snowflake,
+    HookContext, Invocation, Plugin, PluginMeta, PluginSettings, SettingSpec, Snowflake,
 };
 use vibecord_surface::{MediaHosts, Surface};
 
@@ -61,13 +60,11 @@ static META: PluginMeta = PluginMeta {
             },
         ],
     }],
-    settings: &[SettingSpec {
-        key: "frames_url",
-        description: "Where the hand frames pet0.gif to pet9.gif are.",
-        kind: SettingKind::Text {
-            default: DEFAULT_FRAMES_URL,
-        },
-    }],
+    settings: &[SettingSpec::text(
+        "frames_url",
+        "Where the hand frames pet0.gif to pet9.gif are.",
+        DEFAULT_FRAMES_URL,
+    )],
 };
 
 pub struct Petpet {

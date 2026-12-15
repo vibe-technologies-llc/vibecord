@@ -13,9 +13,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::broadcast;
 use tracing::warn;
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Dispatch, Fetch,
+    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Dispatch, Editor, Fetch,
     Fetched, GatewayCommand, Invocation, MessageCommand, MessageInvocation, PluginMeta,
-    RequestHead, Session, SettingKind, SettingValue, Snowflake, Timestamp,
+    RequestHead, Session, SettingValue, Snowflake, Timestamp,
 };
 
 use self::panel::{Action, Modal, Panel};
@@ -435,6 +435,16 @@ impl App {
 
                 (plugin, Some(notice))
             }
+            Action::Pick {
+                plugin,
+                key,
+                values,
+            } => {
+                let picked = Value::Array(values.into_iter().map(Value::String).collect());
+                let notice = self.change(host, &plugin, &key, &picked);
+
+                (plugin, Some(notice))
+            }
         };
 
         let plugins = plugins_now();
@@ -467,10 +477,7 @@ impl App {
                 continue;
             };
 
-            if matches!(
-                spec.kind,
-                SettingKind::Bool { .. } | SettingKind::Choice { .. }
-            ) {
+            if spec.kind.editor() != Editor::Typed {
                 continue;
             }
 

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use vibecord_plugin_api::{
     CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Invocation,
     MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, RequestHead,
-    RestResponse, Session, SettingKind, SettingSpec, Snowflake, Timestamp, percent_decode,
+    RestResponse, Session, SettingSpec, Snowflake, Timestamp, percent_decode,
 };
 
 use crate::{background, bounded::Bounded, encoding::percent_encode, routes};
@@ -38,11 +38,11 @@ static META: PluginMeta = PluginMeta {
         icon: None,
     }],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "avatars",
-        description: "Draw the avatars of the first people who reacted after a message's reactions.",
-        kind: SettingKind::Bool { default: true },
-    }],
+    settings: &[SettingSpec::bool(
+        "avatars",
+        "Draw the avatars of the first people who reacted after a message's reactions.",
+        true,
+    )],
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     ControlRefusal, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead,
-    RestRequest, SettingKind, SettingSpec, Timestamp,
+    RestRequest, SettingSpec, Timestamp,
 };
 
 use crate::routes;
@@ -31,29 +31,19 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "method",
-            description: "How new names are made.",
-            kind: SettingKind::Choice {
-                default: "random",
-                options: &["random", "timestamp"],
-            },
-        },
-        SettingSpec {
-            key: "random_length",
-            description: "Length of random names.",
-            kind: SettingKind::Integer {
-                default: 7,
-                min: 1,
-                max: 64,
-            },
-        },
-        SettingSpec {
-            key: "anonymise_by_default",
-            description: "Anonymise every file unless it is switched off in the message box; \
+        SettingSpec::choice(
+            "method",
+            "How new names are made.",
+            "random",
+            &[("random", "Random"), ("timestamp", "Timestamp")],
+        ),
+        SettingSpec::integer("random_length", "Length of random names.", 7, 1, 64),
+        SettingSpec::bool(
+            "anonymise_by_default",
+            "Anonymise every file unless it is switched off in the message box; \
                           when off, only the files switched on there are anonymised.",
-            kind: SettingKind::Bool { default: true },
-        },
+            true,
+        ),
     ],
 };
 

@@ -18,9 +18,16 @@ paths:
   required; after it, `enabled = false` on a required plugin fails with `RequiredPluginOff` and
   `enabled = true` is accepted. Version 5 removes `[plugins.platform-spoof]`, whose plugin was removed. Version 6 moves
   `[plugins.hide-open-dm-bubble]` to `[plugins.fix-discord]` (the plugin took on more fixes), unless the new
-  table already exists.
+  table already exists. Version 7 turns Questify's nine `hide_*` reward and task switches into the lists
+  `hidden_rewards` and `hidden_tasks` (the switches that were on), and its `auto_complete_quest_combinations`
+  text into `auto_complete_rewards` and `auto_complete_tasks`: every reward and task appearing in a selected
+  pair, read with the old grammar (`reward:task`, `task:reward`, `reward:N`, `task:NAME`, task prefixes), `all`
+  leaving both at their defaults (`config/questify_lists.rs`). A list already present is kept. The same step removes Replace
+  Google Search's `custom_url` when it is not an http(s) address holding `%s`, which the plugin
+  ignored before and its `TextRule` now refuses.
 - A change to the stored shape (renamed section, renamed or removed plugin id or setting, changed meaning) bumps
-  `CURRENT_VERSION` and adds a migration tested against the older shape. Existing files must keep loading.
+  `CURRENT_VERSION` (which is `MIGRATIONS.len() + 1`, so adding the migration is the bump) and adds a
+  migration tested against the older shape. Existing files must keep loading.
 - vibecord writes the file only when the user changes something on the `/vibecord` panel or
   through the control socket (`settings_file.rs`, `app.md`, `control.md`), or settings sync the user
   signed into brings a change from another machine (`sync.md`, which may also remove a key): one key under `[plugins.<id>]`, or `enabled` under `[inject]` for the page's in-client
@@ -33,5 +40,7 @@ paths:
   plugin removals.
 - `[plugins.<id>]` takes `enabled` plus the plugin's settings; `[phoenix]` takes `executable`, `install_roots` and
   `args`; `[inject]` takes `enabled` (default `true`, `inject.md`); `[surface]` takes `SurfaceOverrides`.
-- Settings are validated by kind (`bool`, `integer` within `min..=max`, `text`, `choice` among `options`, `multi_choice` as a comma-separated list of its option values, with `all` meaning every option) in
-  `vibecord-plugin-api/src/settings.rs`; `vibecord plugins` prints each with its kind and default.
+- Settings are validated by kind (`bool`, `integer` within `min..=max`, `text` passing its `TextRule`,
+  `choice` among its option values, `list` as a TOML array of option values, duplicates dropped and
+  kept in option order) in `vibecord-plugin-api/src/settings.rs`; `vibecord plugins` prints each with
+  `SettingKind::describe`. The settings writer writes a list as an array.

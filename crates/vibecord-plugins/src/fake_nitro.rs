@@ -1,7 +1,7 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow,
-    RequestHead, RestRequest, Session, SettingKind, SettingSpec, Snowflake,
+    RequestHead, RestRequest, Session, SettingSpec, Snowflake,
 };
 use vibecord_surface::{MediaHosts, Surface};
 
@@ -19,30 +19,28 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "emoji_bypass",
-            description: "Replace emojis you cannot use with image links.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "sticker_bypass",
-            description: "Replace stickers you cannot use with image links.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "spoof_premium",
-            description: "Tell this client the account has Nitro so it lets you pick any emoji or sticker.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "emoji_size",
-            description: "Pixel size requested for emoji images.",
-            kind: SettingKind::Integer {
-                default: 48,
-                min: 16,
-                max: 512,
-            },
-        },
+        SettingSpec::bool(
+            "emoji_bypass",
+            "Replace emojis you cannot use with image links.",
+            true,
+        ),
+        SettingSpec::bool(
+            "sticker_bypass",
+            "Replace stickers you cannot use with image links.",
+            true,
+        ),
+        SettingSpec::bool(
+            "spoof_premium",
+            "Tell this client the account has Nitro so it lets you pick any emoji or sticker.",
+            true,
+        ),
+        SettingSpec::integer(
+            "emoji_size",
+            "Pixel size requested for emoji images.",
+            48,
+            16,
+            512,
+        ),
     ],
 };
 

@@ -18,20 +18,8 @@ static ECHO: PluginMeta = PluginMeta {
     enabled_by_default: true,
     required: false,
     settings: &[
-        SettingSpec {
-            key: "loud",
-            description: "Shout.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "size",
-            description: "Size.",
-            kind: SettingKind::Integer {
-                default: 10,
-                min: 1,
-                max: 100,
-            },
-        },
+        SettingSpec::bool("loud", "Shout.", false),
+        SettingSpec::integer("size", "Size.", 10, 1, 100),
     ],
     message_commands: &[MessageCommand {
         name: "Echo It",

@@ -4,18 +4,13 @@ use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Notice, Plugin, PluginMeta,
-    PluginSettings, SettingKind, SettingSpec, Snowflake, Timestamp,
+    PluginSettings, SettingSpec, Snowflake, Timestamp,
 };
 
 use crate::background;
 
 const JOIN_WINDOW_MILLIS: i64 = 10 * 60 * 1000;
-const NOTIFICATION_LEVELS: &[(&str, u64)] = &[
-    ("all", 0),
-    ("mentions", 1),
-    ("nothing", 2),
-    ("server-default", 3),
-];
+const NOTIFICATION_LEVELS: [u64; 4] = [0, 1, 2, 3];
 const HIGHLIGHTS_DEFAULT: u64 = 0;
 const HIGHLIGHTS_OFF: u64 = 1;
 
@@ -29,44 +24,27 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "mute_server",
-            description: "Mute the server.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "messages",
-            description: "Which messages notify you.",
-            kind: SettingKind::Choice {
-                default: "mentions",
-                options: &["all", "mentions", "nothing", "server-default"],
-            },
-        },
-        SettingSpec {
-            key: "suppress_everyone",
-            description: "Suppress @everyone and @here.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "suppress_roles",
-            description: "Suppress every role mention.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "suppress_highlights",
-            description: "Suppress highlights.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "mute_events",
-            description: "Mute new events.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "mute_mobile_push",
-            description: "Turn off mobile push notifications.",
-            kind: SettingKind::Bool { default: true },
-        },
+        SettingSpec::bool("mute_server", "Mute the server.", true),
+        SettingSpec::choice(
+            "messages",
+            "Which messages notify you.",
+            "mentions",
+            &[
+                ("all", "All messages"),
+                ("mentions", "Only mentions"),
+                ("nothing", "Nothing"),
+                ("server-default", "Server default"),
+            ],
+        ),
+        SettingSpec::bool("suppress_everyone", "Suppress @everyone and @here.", true),
+        SettingSpec::bool("suppress_roles", "Suppress every role mention.", true),
+        SettingSpec::bool("suppress_highlights", "Suppress highlights.", true),
+        SettingSpec::bool("mute_events", "Mute new events.", true),
+        SettingSpec::bool(
+            "mute_mobile_push",
+            "Turn off mobile push notifications.",
+            true,
+        ),
     ],
 };
 
@@ -160,11 +138,7 @@ impl Plugin for NewGuildSettings {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        let messages = settings.text("messages");
-        let level = NOTIFICATION_LEVELS
-            .iter()
-            .find(|(name, _)| *name == messages)
-            .map_or(1, |(_, level)| *level);
+        let level = NOTIFICATION_LEVELS[settings.choice_index("messages")];
         let highlights = if settings.bool("suppress_highlights") {
             HIGHLIGHTS_OFF
         } else {

@@ -2,7 +2,7 @@ use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
     CommandReply, Fetch, Fetched, HookContext, Invocation, MessageCommand, MessageInvocation,
-    Plugin, PluginMeta, PluginSettings, SettingKind, SettingSpec,
+    Plugin, PluginMeta, PluginSettings, SettingSpec,
 };
 
 use crate::{encoding::percent_encode, markdown};
@@ -23,18 +23,16 @@ static META: PluginMeta = PluginMeta {
     enabled_by_default: false,
     required: false,
     settings: &[
-        SettingSpec {
-            key: TARGET,
-            description: "Language code to translate into, such as en, de or pt-BR.",
-            kind: SettingKind::Text { default: "en" },
-        },
-        SettingSpec {
-            key: SERVICE,
-            description: "The Google Translate endpoint the text is sent to.",
-            kind: SettingKind::Text {
-                default: DEFAULT_SERVICE,
-            },
-        },
+        SettingSpec::text(
+            TARGET,
+            "Language code to translate into, such as en, de or pt-BR.",
+            "en",
+        ),
+        SettingSpec::text(
+            SERVICE,
+            "The Google Translate endpoint the text is sent to.",
+            DEFAULT_SERVICE,
+        ),
     ],
     message_commands: &[MessageCommand {
         name: TRANSLATE,

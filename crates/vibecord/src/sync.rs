@@ -252,7 +252,7 @@ fn applicable(
     }
 
     PluginSettings::defaults(meta.settings)
-        .update(meta.settings, key, value)
+        .update(key, value)
         .ok()
         .map(Write::Value)
 }
@@ -988,19 +988,11 @@ pub async fn logout(syncer: &Syncer, forget: bool) -> Result<bool, SyncError> {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use vibecord_plugin_api::{SettingKind, SettingSpec};
+    use vibecord_plugin_api::SettingSpec;
 
     use super::*;
 
-    static SPECS: [SettingSpec; 1] = [SettingSpec {
-        key: "limit",
-        description: "",
-        kind: SettingKind::Integer {
-            default: 5,
-            min: 1,
-            max: 10,
-        },
-    }];
+    static SPECS: [SettingSpec; 1] = [SettingSpec::integer("limit", "", 5, 1, 10)];
     static PLAIN: PluginMeta = PluginMeta {
         id: "plain",
         name: "Plain",

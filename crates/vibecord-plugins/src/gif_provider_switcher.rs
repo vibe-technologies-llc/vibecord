@@ -2,7 +2,7 @@ use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Fetch, Fetched, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead,
-    RestRequest, SettingKind, SettingSpec, SyntheticResponse,
+    RestRequest, SettingSpec, SyntheticResponse,
 };
 
 use crate::encoding::percent_encode;
@@ -30,42 +30,24 @@ static META: PluginMeta = PluginMeta {
     enabled_by_default: false,
     required: false,
     settings: &[
-        SettingSpec {
-            key: PROVIDER,
-            description: "Where GIF searches, suggestions and trending GIFs come from.",
-            kind: SettingKind::Choice {
-                default: "tenor",
-                options: &["tenor", "giphy"],
-            },
-        },
-        SettingSpec {
-            key: TENOR_URL,
-            description: "Tenor's v1 API.",
-            kind: SettingKind::Text {
-                default: DEFAULT_TENOR_URL,
-            },
-        },
-        SettingSpec {
-            key: TENOR_KEY,
-            description: "The Tenor API key (Vencord's public one by default).",
-            kind: SettingKind::Text {
-                default: DEFAULT_TENOR_KEY,
-            },
-        },
-        SettingSpec {
-            key: GIPHY_URL,
-            description: "Giphy's v1 API.",
-            kind: SettingKind::Text {
-                default: DEFAULT_GIPHY_URL,
-            },
-        },
-        SettingSpec {
-            key: GIPHY_KEY,
-            description: "The Giphy API key (Vencord's public one by default).",
-            kind: SettingKind::Text {
-                default: DEFAULT_GIPHY_KEY,
-            },
-        },
+        SettingSpec::choice(
+            PROVIDER,
+            "Where GIF searches, suggestions and trending GIFs come from.",
+            "tenor",
+            &[("tenor", "Tenor"), ("giphy", "Giphy")],
+        ),
+        SettingSpec::text(TENOR_URL, "Tenor's v1 API.", DEFAULT_TENOR_URL),
+        SettingSpec::text(
+            TENOR_KEY,
+            "The Tenor API key (Vencord's public one by default).",
+            DEFAULT_TENOR_KEY,
+        ),
+        SettingSpec::text(GIPHY_URL, "Giphy's v1 API.", DEFAULT_GIPHY_URL),
+        SettingSpec::text(
+            GIPHY_KEY,
+            "The Giphy API key (Vencord's public one by default).",
+            DEFAULT_GIPHY_KEY,
+        ),
     ],
     message_commands: &[],
     chat_commands: &[],

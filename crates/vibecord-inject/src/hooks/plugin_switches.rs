@@ -7,7 +7,7 @@ use std::{
 use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
-use vibecord_control::{Client, PluginView};
+use vibecord_control::{Client, PluginView, SettingView};
 
 const FRESH_FOR: Duration = Duration::from_secs(2);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
@@ -45,12 +45,19 @@ fn summarise(plugin: &PluginView) -> Running {
     let settings = plugin
         .settings
         .iter()
-        .map(|setting| (setting.key.clone(), setting.value.clone()))
+        .map(|setting| (setting.key.clone(), effective(setting)))
         .collect();
 
     Running {
         id: plugin.id.clone(),
         settings,
+    }
+}
+
+fn effective(setting: &SettingView) -> Value {
+    match setting.value {
+        Value::Bool(_) if !setting.shown => Value::Bool(false),
+        _ => setting.value.clone(),
     }
 }
 
@@ -207,6 +214,7 @@ mod tests {
             description: String::new(),
             kind,
             value,
+            shown: true,
         }
     }
 
@@ -231,8 +239,16 @@ mod tests {
         let mut always_trust = plugin("always-trust", true, false);
 
         always_trust.settings = vec![
-            setting("domain", SettingKindView::Bool, json!(true)),
-            setting("file", SettingKindView::Bool, json!(false)),
+            setting(
+                "domain",
+                SettingKindView::Bool { default: false },
+                json!(true),
+            ),
+            setting(
+                "file",
+                SettingKindView::Bool { default: false },
+                json!(false),
+            ),
             setting(
                 "note",
                 SettingKindView::Text {

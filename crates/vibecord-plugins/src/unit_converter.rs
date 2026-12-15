@@ -1,6 +1,6 @@
 use vibecord_plugin_api::{
     CommandReply, HookContext, MessageCommand, MessageInvocation, Plugin, PluginMeta,
-    PluginSettings, SettingKind, SettingSpec,
+    PluginSettings, SettingSpec,
 };
 
 const CONVERT: &str = "Convert Units";
@@ -18,14 +18,12 @@ static META: PluginMeta = PluginMeta {
     authors: &["vibecord"],
     enabled_by_default: true,
     required: false,
-    settings: &[SettingSpec {
-        key: SYSTEM,
-        description: "The system to convert into.",
-        kind: SettingKind::Choice {
-            default: METRIC,
-            options: &[METRIC, IMPERIAL],
-        },
-    }],
+    settings: &[SettingSpec::choice(
+        SYSTEM,
+        "The system to convert into.",
+        METRIC,
+        &[(METRIC, "Metric"), (IMPERIAL, "Imperial")],
+    )],
     message_commands: &[MessageCommand {
         name: CONVERT,
         description: "Converts the units in the message into your system.",

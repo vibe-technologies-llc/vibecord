@@ -1,4 +1,4 @@
-use vibecord_plugin_api::{Plugin, PluginMeta, SettingKind, SettingSpec};
+use vibecord_plugin_api::{Plugin, PluginMeta, SettingSpec};
 
 static META: PluginMeta = PluginMeta {
     id: "better-gif-picker",
@@ -11,11 +11,11 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "keep_open",
-        description: "Open the GIF picker again right after a GIF from it is sent.",
-        kind: SettingKind::Bool { default: false },
-    }],
+    settings: &[SettingSpec::bool(
+        "keep_open",
+        "Open the GIF picker again right after a GIF from it is sent.",
+        false,
+    )],
 };
 
 pub struct BetterGifPicker;

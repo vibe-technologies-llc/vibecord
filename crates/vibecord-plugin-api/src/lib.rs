@@ -21,6 +21,9 @@ pub use plugin::{
 };
 pub use rest::{RequestHead, RestRequest, RestResponse, SyntheticResponse, percent_decode};
 pub use session::{PremiumType, Session};
-pub use settings::{PluginSettings, SettingKind, SettingSpec, SettingValue, SettingsError};
+pub use settings::{
+    Condition, Editor, Options, PluginSettings, SettingKind, SettingSpec, SettingValue,
+    SettingsError, TextRule,
+};
 pub use snowflake::Snowflake;
 pub use time::{Timestamp, TimestampStyle};

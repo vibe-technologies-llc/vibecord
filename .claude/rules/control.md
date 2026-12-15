@@ -23,10 +23,14 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
 `Response` is tagged by `result`:
 
 - `plugins { plugins }` answers `list`: every plugin in `builtin()` order as a `PluginView` (id,
-  name, description, `enabled`, `required`, `faulted`, and each setting's key, description, `kind` and current
-  JSON `value`). `kind` mirrors `SettingKind`: `bool`, `integer { min, max, default }`,
-  `text { default }` (a missing `default` reads as empty), `choice { options }`, so a page can draw a switch, a number row with a reset, a text
-  field or a select.
+  name, description, `enabled`, `required`, `faulted`, and each setting's key, description, `kind`, current
+  JSON `value` and `shown`). `kind` mirrors `SettingKind`, each with its `default`: `bool { default }`,
+  `integer { min, max, default }`, `text { default }`, `choice { default, options }` and
+  `list { default, options }` (a JSON array value), options being `{value, label}`; a missing `default`
+  reads as empty or false. `shown` (true when left out) is false while one of the setting's `requires`
+  conditions fails: the page leaves the row out, and `plugin_switches` reads such a `bool` as off, as the
+  plugin does. A `set_value` whose `configure` panics is refused as `plugin_off`
+  (`ControlError::FaultedOnSetting`) and the old value is kept.
 - `changed { plugin, saved }` answers a change with the plugin's new state. `saved` is
   `to_config`, or `session_only { detail }` when the store refused: the change holds for the
   session, as on the panel.

@@ -1,7 +1,7 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
     CommandReply, HookContext, MessageCommand, MessageInvocation, Plugin, PluginMeta,
-    PluginSettings, SettingKind, SettingSpec,
+    PluginSettings, SettingSpec,
 };
 
 use crate::encoding::percent_encode;
@@ -70,41 +70,17 @@ static META: PluginMeta = PluginMeta {
     }],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "google_lens",
-            description: "Offer Google Lens.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "yandex",
-            description: "Offer Yandex Images.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "saucenao",
-            description: "Offer SauceNAO, for art and anime.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "tineye",
-            description: "Offer TinEye.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "bing",
-            description: "Offer Bing Visual Search.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "iqdb",
-            description: "Offer IQDB, for art and anime.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "imgops",
-            description: "Offer ImgOps, which links to many more engines.",
-            kind: SettingKind::Bool { default: false },
-        },
+        SettingSpec::bool("google_lens", "Offer Google Lens.", true),
+        SettingSpec::bool("yandex", "Offer Yandex Images.", true),
+        SettingSpec::bool("saucenao", "Offer SauceNAO, for art and anime.", true),
+        SettingSpec::bool("tineye", "Offer TinEye.", true),
+        SettingSpec::bool("bing", "Offer Bing Visual Search.", false),
+        SettingSpec::bool("iqdb", "Offer IQDB, for art and anime.", false),
+        SettingSpec::bool(
+            "imgops",
+            "Offer ImgOps, which links to many more engines.",
+            false,
+        ),
     ],
 };
 

@@ -2,7 +2,7 @@ use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest,
-    SettingKind, SettingSpec, Snowflake,
+    SettingSpec, Snowflake,
 };
 
 const GREET_ROUTE: &[&str] = &["channels", "*", "greet"];
@@ -17,11 +17,11 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "sticker_id",
-        description: "The sticker's id (View Raw on a message with it shows its id); empty keeps Discord's choice.",
-        kind: SettingKind::Text { default: "" },
-    }],
+    settings: &[SettingSpec::text(
+        "sticker_id",
+        "The sticker's id (View Raw on a message with it shows its id); empty keeps Discord's choice.",
+        "",
+    )],
 };
 
 #[derive(Default)]

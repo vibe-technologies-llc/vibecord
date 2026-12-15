@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
 use vibecord_control::{
-    AboutView, Client, MultiChoiceOption, PluginView, Request, Response, Saved, SettingKindView,
+    AboutView, ChoiceOption, Client, PluginView, Request, Response, Saved, SettingKindView,
     SettingView, setting_label,
 };
 
@@ -777,13 +777,14 @@ impl RowSpec {
 }
 
 impl RowSpec {
-    fn option(plugin: &PluginView, setting: &SettingView, option: &str) -> Self {
-        let part = format!("{}_{}", setting_part(&setting.key), setting_part(option));
+    fn option(plugin: &PluginView, setting: &SettingView, option: &ChoiceOption) -> Self {
+        let value = &option.value;
+        let part = format!("{}_{}", setting_part(&setting.key), setting_part(value));
 
         Self {
-            cache_key: format!("{}/{}/{option}", plugin.id, setting.key),
-            switch_id: format!("vibecord-switch-{}-{}-{option}", plugin.id, setting.key),
-            row_id: format!("vibecord-setting-{}-{}-{option}", plugin.id, setting.key),
+            cache_key: format!("{}/{}/{value}", plugin.id, setting.key),
+            switch_id: format!("vibecord-switch-{}-{}-{value}", plugin.id, setting.key),
+            row_id: format!("vibecord-setting-{}-{}-{value}", plugin.id, setting.key),
             name_key: message_key(&plugin.id, &format!("{part}_NAME")),
             name: page_model::option_label(setting, option),
             description_key: message_key(&plugin.id, &format!("{part}_DESCRIPTION")),
@@ -792,75 +793,28 @@ impl RowSpec {
         }
     }
 
-    fn multi_option(
+    fn list_option(
         plugin: &PluginView,
         setting: &SettingView,
-        option: &MultiChoiceOption,
-        selected: bool,
-        state: &str,
+        option: &ChoiceOption,
+        next: &Value,
     ) -> Self {
-        let part = format!(
-            "{}_{}",
-            setting_part(&setting.key),
-            setting_part(&option.value)
-        );
+        let value = &option.value;
+        let part = format!("{}_{}", setting_part(&setting.key), setting_part(value));
 
         Self {
             cache_key: format!(
-                "{}/{}/{}/{:016X}",
+                "{}/{}/{value}/{:016X}",
                 plugin.id,
                 setting.key,
-                option.value,
-                message_hash(state)
+                message_hash(&next.to_string())
             ),
-            switch_id: format!(
-                "vibecord-switch-{}-{}-{}",
-                plugin.id, setting.key, option.value
-            ),
-            row_id: format!(
-                "vibecord-setting-{}-{}-{}",
-                plugin.id, setting.key, option.value
-            ),
+            switch_id: format!("vibecord-switch-{}-{}-{value}", plugin.id, setting.key),
+            row_id: format!("vibecord-setting-{}-{}-{value}", plugin.id, setting.key),
             name_key: message_key(&plugin.id, &format!("{part}_NAME")),
-            name: format!("{}: {}", setting_label(&setting.key), option.label),
+            name: page_model::option_label(setting, option),
             description_key: message_key(&plugin.id, &format!("{part}_DESCRIPTION")),
-            description: format!(
-                "{} {}",
-                page_model::rich_escape(&setting.description),
-                if selected {
-                    "Selected."
-                } else {
-                    "Not selected."
-                }
-            ),
-            links: Vec::new(),
-        }
-    }
-
-    fn multi_all(plugin: &PluginView, setting: &SettingView, selected: bool, state: &str) -> Self {
-        let part = format!("{}_ALL", setting_part(&setting.key));
-
-        Self {
-            cache_key: format!(
-                "{}/{}/all/{:016X}",
-                plugin.id,
-                setting.key,
-                message_hash(state)
-            ),
-            switch_id: format!("vibecord-switch-{}-{}-all", plugin.id, setting.key),
-            row_id: format!("vibecord-setting-{}-{}-all", plugin.id, setting.key),
-            name_key: message_key(&plugin.id, &format!("{part}_NAME")),
-            name: format!("{}: All", setting_label(&setting.key)),
-            description_key: message_key(&plugin.id, &format!("{part}_DESCRIPTION")),
-            description: format!(
-                "{} {}",
-                page_model::rich_escape(&setting.description),
-                if selected {
-                    "Selected."
-                } else {
-                    "Not selected."
-                }
-            ),
+            description: page_model::rich_escape(&setting.description),
             links: Vec::new(),
         }
     }
@@ -914,55 +868,6 @@ impl RowSpec {
             description: row.description,
             links: Vec::new(),
         }
-    }
-}
-
-fn multi_choice_selected(raw: &str, options: &[MultiChoiceOption]) -> Vec<bool> {
-    if raw.trim().eq_ignore_ascii_case("all") {
-        return vec![true; options.len()];
-    }
-
-    let tokens: Vec<String> = raw
-        .split(',')
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .map(str::to_ascii_uppercase)
-        .collect();
-
-    options
-        .iter()
-        .map(|option| {
-            let value = option.value.to_ascii_uppercase();
-
-            tokens
-                .iter()
-                .any(|token| value == *token || value.starts_with(token))
-        })
-        .collect()
-}
-
-fn multi_choice_toggled(raw: &str, options: &[MultiChoiceOption], index: usize) -> String {
-    let mut selected = multi_choice_selected(raw, options);
-
-    if let Some(entry) = selected.get_mut(index) {
-        *entry = !*entry;
-    }
-
-    options
-        .iter()
-        .zip(selected)
-        .filter_map(|(option, selected)| selected.then_some(option.value.as_str()))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-fn multi_choice_all_toggled(raw: &str, options: &[MultiChoiceOption]) -> String {
-    let selected = multi_choice_selected(raw, options);
-
-    if !options.is_empty() && selected.iter().all(|selected| *selected) {
-        String::new()
-    } else {
-        "all".to_owned()
     }
 }
 
@@ -1158,7 +1063,7 @@ pub fn switch_settings(plugin: &PluginView) -> impl Iterator<Item = (&SettingVie
         .settings
         .iter()
         .filter(|_| plugin.enabled)
-        .filter(|setting| setting.kind == SettingKindView::Bool)
+        .filter(|setting| setting.shown && matches!(setting.kind, SettingKindView::Bool { .. }))
         .filter_map(|setting| Some((setting, setting.value.as_bool()?)))
 }
 
@@ -1779,15 +1684,15 @@ impl Page {
 
     fn add_setting(&mut self, plugin: &PluginView, setting: &SettingView) {
         match &setting.kind {
-            SettingKindView::Bool => {
+            SettingKindView::Bool { .. } => {
                 if let Some(checked) = setting.value.as_bool() {
                     self.add_row(checked, setting_row(plugin, setting), &SETTING_VTABLE);
                 }
             }
-            SettingKindView::Choice { options } => {
+            SettingKindView::Choice { options, .. } => {
                 for option in options {
                     let spec = RowSpec::option(plugin, setting, option);
-                    let value = Value::String(option.clone());
+                    let value = Value::String(option.value.clone());
                     let checked = setting.value == value;
 
                     let text = value_row(spec, plugin, &setting.key, value, true);
@@ -1807,40 +1712,17 @@ impl Page {
                 self.add_row(checked, text, &VALUE_VTABLE);
             }
             SettingKindView::Text { .. } => self.add_text(plugin, setting),
-            SettingKindView::MultiChoice { options, .. } => {
-                self.add_multi_choice(plugin, setting, options);
-            }
+            SettingKindView::List { options, .. } => self.add_list(plugin, setting, options),
         }
     }
 
-    fn add_multi_choice(
-        &mut self,
-        plugin: &PluginView,
-        setting: &SettingView,
-        options: &[MultiChoiceOption],
-    ) {
-        let current = setting.value.as_str().unwrap_or_default();
-        let selected = multi_choice_selected(current, options);
-        let all_selected = !options.is_empty() && selected.iter().all(|selected| *selected);
-        let all_next = multi_choice_all_toggled(current, options);
+    fn add_list(&mut self, plugin: &PluginView, setting: &SettingView, options: &[ChoiceOption]) {
+        for option in options {
+            let checked = page_model::list_contains(setting, &option.value);
+            let next = page_model::list_toggled(setting, options, &option.value);
 
-        let all_spec = RowSpec::multi_all(plugin, setting, all_selected, &all_next);
-        let all_text = value_row(
-            all_spec,
-            plugin,
-            &setting.key,
-            Value::String(all_next),
-            !all_selected,
-        );
-
-        self.add_row(all_selected, all_text, &VALUE_VTABLE);
-
-        for (index, option) in options.iter().enumerate() {
-            let checked = selected[index];
-            let next = multi_choice_toggled(current, options, index);
-
-            let spec = RowSpec::multi_option(plugin, setting, option, checked, &next);
-            let text = value_row(spec, plugin, &setting.key, Value::String(next), !checked);
+            let spec = RowSpec::list_option(plugin, setting, option, &next);
+            let text = value_row(spec, plugin, &setting.key, next, !checked);
 
             self.add_row(checked, text, &VALUE_VTABLE);
         }
@@ -2159,7 +2041,7 @@ fn draw_opened(page: &mut Page, heading: Heading, index: usize, plugin: &PluginV
     page.add_heading_with_back(heading, &settings_heading(plugin));
     page.add_row(plugin.enabled, opened_row(index, plugin), &TOGGLE_VTABLE);
 
-    for setting in &plugin.settings {
+    for setting in plugin.settings.iter().filter(|setting| setting.shown) {
         page.add_setting(plugin, setting);
     }
 }
@@ -2408,6 +2290,7 @@ mod tests {
 
     fn plugin_with(enabled: bool) -> PluginView {
         let setting = |key: &str, kind: SettingKindView, value: Value| SettingView {
+            shown: true,
             key: key.into(),
             description: format!("{key} description"),
             kind,
@@ -2422,7 +2305,11 @@ mod tests {
             required: false,
             faulted: false,
             settings: vec![
-                setting("log_deletes", SettingKindView::Bool, Value::Bool(true)),
+                setting(
+                    "log_deletes",
+                    SettingKindView::Bool { default: false },
+                    Value::Bool(true),
+                ),
                 setting(
                     "cache_size",
                     SettingKindView::Integer {
@@ -2432,8 +2319,16 @@ mod tests {
                     },
                     Value::from(5),
                 ),
-                setting("ignore_bots", SettingKindView::Bool, Value::Bool(false)),
-                setting("broken", SettingKindView::Bool, Value::from("yes")),
+                setting(
+                    "ignore_bots",
+                    SettingKindView::Bool { default: false },
+                    Value::Bool(false),
+                ),
+                setting(
+                    "broken",
+                    SettingKindView::Bool { default: false },
+                    Value::from("yes"),
+                ),
             ],
         }
     }
@@ -2594,40 +2489,5 @@ mod tests {
             "1 plugin matches “log”"
         );
         assert_eq!(plugins_heading(&plugins, 2, "e"), "2 plugins match “e”");
-    }
-    #[test]
-    fn multi_choice_rows_toggle_values_in_their_list() {
-        let options = vec![
-            MultiChoiceOption {
-                value: "4:WATCH_VIDEO".into(),
-                label: "Orbs · Watch video".into(),
-            },
-            MultiChoiceOption {
-                value: "2:PLAY_ON_DESKTOP".into(),
-                label: "In-game items · Play on desktop".into(),
-            },
-        ];
-
-        assert_eq!(multi_choice_selected("all", &options), vec![true, true]);
-        assert_eq!(
-            multi_choice_selected("4:WATCH_VIDEO", &options),
-            vec![true, false]
-        );
-        assert_eq!(
-            multi_choice_selected("4:WATCH", &options),
-            vec![true, false]
-        );
-        assert_eq!(multi_choice_toggled("all", &options, 1), "4:WATCH_VIDEO");
-        assert_eq!(
-            multi_choice_toggled("4:WATCH_VIDEO", &options, 1),
-            "4:WATCH_VIDEO,2:PLAY_ON_DESKTOP"
-        );
-        assert_eq!(multi_choice_toggled("2:PLAY_ON_DESKTOP", &options, 1), "");
-        assert_eq!(
-            multi_choice_toggled("4:WATCH", &options, 1),
-            "4:WATCH_VIDEO,2:PLAY_ON_DESKTOP"
-        );
-        assert_eq!(multi_choice_all_toggled("all", &options), "");
-        assert_eq!(multi_choice_all_toggled("4:WATCH_VIDEO", &options), "all");
     }
 }

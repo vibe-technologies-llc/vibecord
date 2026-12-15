@@ -4,7 +4,7 @@ use http::Method;
 use serde_json::{Map, Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, HookContext, Notice, Plugin, PluginMeta, PluginSettings,
-    RequestFlow, RequestHead, RestRequest, SettingKind, SettingSpec, Snowflake,
+    RequestFlow, RequestHead, RestRequest, SettingSpec, Snowflake,
 };
 
 const SNAPSHOT_VERSION: u64 = 1;
@@ -43,31 +43,19 @@ static META: PluginMeta = PluginMeta {
     enabled_by_default: false,
     required: false,
     settings: &[
-        SettingSpec {
-            key: FRIENDS,
-            description: "Tell when a friend removes you.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: REQUESTS,
-            description: "Tell when a friend request to or from you is cancelled.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: GUILDS,
-            description: "Tell when you are removed from a server.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: GROUPS,
-            description: "Tell when you are removed from a group DM.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: OFFLINE,
-            description: "At login, tell what changed while Discord was closed.",
-            kind: SettingKind::Bool { default: true },
-        },
+        SettingSpec::bool(FRIENDS, "Tell when a friend removes you.", true),
+        SettingSpec::bool(
+            REQUESTS,
+            "Tell when a friend request to or from you is cancelled.",
+            true,
+        ),
+        SettingSpec::bool(GUILDS, "Tell when you are removed from a server.", true),
+        SettingSpec::bool(GROUPS, "Tell when you are removed from a group DM.", true),
+        SettingSpec::bool(
+            OFFLINE,
+            "At login, tell what changed while Discord was closed.",
+            true,
+        ),
     ],
     message_commands: &[],
     chat_commands: &[],

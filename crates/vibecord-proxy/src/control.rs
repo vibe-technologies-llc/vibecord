@@ -13,8 +13,8 @@ use tokio::{
 };
 use tracing::{debug, info, warn};
 use vibecord_control::{
-    AboutView, MAX_LINE, MenuEntry, MenuIcon, MultiChoiceOption, PluginView, Refusal, Request,
-    Response, Saved, SettingKindView, SettingView,
+    AboutView, ChoiceOption, MAX_LINE, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response,
+    Saved, SettingKindView, SettingView,
 };
 use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
@@ -463,7 +463,7 @@ fn refusal(error: ControlError) -> Refusal {
             key: source.key().to_owned(),
             detail,
         },
-        ControlError::Off { id } => Refusal::PluginOff {
+        ControlError::Off { id } | ControlError::FaultedOnSetting { id } => Refusal::PluginOff {
             plugin: id.to_owned(),
         },
         ControlError::Control {
@@ -505,32 +505,38 @@ fn view(state: &PluginState) -> PluginView {
                     .settings
                     .get(spec.key)
                     .map_or(Value::Null, |value| value.to_json()),
+                shown: state.settings.shown(spec.key),
             })
             .collect(),
     }
 }
 
 fn kind_view(kind: &SettingKind) -> SettingKindView {
+    let options = || {
+        kind.options()
+            .iter()
+            .map(|(value, label)| ChoiceOption {
+                value: (*value).to_owned(),
+                label: (*label).to_owned(),
+            })
+            .collect()
+    };
+
     match *kind {
-        SettingKind::Bool { .. } => SettingKindView::Bool,
+        SettingKind::Bool { default } => SettingKindView::Bool { default },
         SettingKind::Integer { default, min, max } => {
             SettingKindView::Integer { min, max, default }
         }
-        SettingKind::Text { default } => SettingKindView::Text {
+        SettingKind::Text { default, .. } => SettingKindView::Text {
             default: default.to_owned(),
         },
-        SettingKind::Choice { options, .. } => SettingKindView::Choice {
-            options: options.iter().map(|option| (*option).to_owned()).collect(),
-        },
-        SettingKind::MultiChoice { default, options } => SettingKindView::MultiChoice {
+        SettingKind::Choice { default, .. } => SettingKindView::Choice {
             default: default.to_owned(),
-            options: options
-                .iter()
-                .map(|(value, label)| MultiChoiceOption {
-                    value: (*value).to_owned(),
-                    label: (*label).to_owned(),
-                })
-                .collect(),
+            options: options(),
+        },
+        SettingKind::List { default, .. } => SettingKindView::List {
+            default: default.iter().map(|item| (*item).to_owned()).collect(),
+            options: options(),
         },
     }
 }

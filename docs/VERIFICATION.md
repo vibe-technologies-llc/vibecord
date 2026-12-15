@@ -6,6 +6,13 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## In-client layer
 
+- [S] **List settings and dependent rows on the plugin views.** Lists (`SettingKind::List`)
+  draw one toggle row per option, and a setting whose `requires` fails is left out
+  (`SettingView::shown`), on the page and the `/vibecord` panel; unit-tested, not seen in
+  Phoenix. Open Questify's view in the test client: **Done when** `Hidden rewards` and
+  `Auto complete tasks` draw a row per option that toggles and lands in `config.toml` as an
+  array, the auto-complete rows appear when **Auto complete quests** is turned on and vanish when
+  it is turned off, and the panel's multi-select for the same list saves several entries at once.
 - [S] **No Call Disconnect in a live call.** On Phoenix 2.0.101321, the debugger confirmed that the
   hook installs at the decision before `BOT_CALL_IDLE_DISCONNECT_2`. With the switch on, the
   expired timer takes Phoenix's cleanup branch. With the switch off, it calls the original

@@ -1,4 +1,4 @@
-use vibecord_plugin_api::{Plugin, PluginMeta, SettingKind, SettingSpec};
+use vibecord_plugin_api::{Plugin, PluginMeta, SettingSpec};
 
 static META: PluginMeta = PluginMeta {
     id: "code-block-button",
@@ -13,12 +13,12 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "detect_language",
-        description: "Guess the language of the selected code and name it after the opening \
+    settings: &[SettingSpec::bool(
+        "detect_language",
+        "Guess the language of the selected code and name it after the opening \
                       fence (```rust), so it is highlighted.",
-        kind: SettingKind::Bool { default: true },
-    }],
+        true,
+    )],
 };
 
 pub struct CodeBlockButton;

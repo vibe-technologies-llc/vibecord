@@ -1,7 +1,7 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
     HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest,
-    SettingKind, SettingSpec,
+    SettingSpec,
 };
 
 use crate::routes;
@@ -18,11 +18,11 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "in_direct_messages",
-        description: "Also send direct and group messages silently.",
-        kind: SettingKind::Bool { default: true },
-    }],
+    settings: &[SettingSpec::bool(
+        "in_direct_messages",
+        "Also send direct and group messages silently.",
+        true,
+    )],
 };
 
 #[derive(Default)]

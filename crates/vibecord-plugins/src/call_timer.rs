@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta,
-    PluginSettings, SendFlow, SettingKind, SettingSpec, Snowflake, Timestamp,
+    PluginSettings, SendFlow, SettingSpec, Snowflake, Timestamp,
 };
 
 pub const CALL_QUESTION: &str = "call";
@@ -19,11 +19,11 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "seconds",
-        description: "Count the seconds too (1:02:03 rather than 1 h 02 min).",
-        kind: SettingKind::Bool { default: true },
-    }],
+    settings: &[SettingSpec::bool(
+        "seconds",
+        "Count the seconds too (1:02:03 rather than 1 h 02 min).",
+        true,
+    )],
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

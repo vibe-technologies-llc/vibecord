@@ -1,4 +1,7 @@
-use vibecord_control::{AboutView, PluginView, SettingKindView, SettingView, setting_label};
+use serde_json::Value;
+use vibecord_control::{
+    AboutView, ChoiceOption, PluginView, SettingKindView, SettingView, setting_label,
+};
 
 pub const LINK_ORIGIN: &str = "https://vibecord.invalid/";
 pub const SETTINGS_ARGUMENT: &str = "settingsUrl";
@@ -188,7 +191,9 @@ pub fn elsewhere(plugin: &PluginView, text_fields: bool) -> Vec<String> {
     plugin
         .settings
         .iter()
-        .filter(|setting| !text_fields && matches!(setting.kind, SettingKindView::Text { .. }))
+        .filter(|setting| {
+            !text_fields && setting.shown && matches!(setting.kind, SettingKindView::Text { .. })
+        })
         .map(|setting| setting_label(&setting.key))
         .collect()
 }
@@ -350,8 +355,34 @@ pub fn text_row(setting: &SettingView) -> Option<TextRow> {
     })
 }
 
-pub fn option_label(setting: &SettingView, option: &str) -> String {
-    format!("{}: {option}", setting_label(&setting.key))
+pub fn option_label(setting: &SettingView, option: &ChoiceOption) -> String {
+    format!("{}: {}", setting_label(&setting.key), option.label)
+}
+
+pub fn list_toggled(setting: &SettingView, options: &[ChoiceOption], flipped: &str) -> Value {
+    let selected = |value: &str| {
+        let chosen = setting
+            .value
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(value)));
+
+        chosen != (value == flipped)
+    };
+
+    Value::Array(
+        options
+            .iter()
+            .filter(|option| selected(&option.value))
+            .map(|option| Value::String(option.value.clone()))
+            .collect(),
+    )
+}
+
+pub fn list_contains(setting: &SettingView, option: &str) -> bool {
+    setting
+        .value
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(option)))
 }
 
 pub fn inject_description(linked: bool) -> String {
@@ -443,6 +474,7 @@ mod tests {
                     description: String::new(),
                     kind: kind.clone(),
                     value: Value::Null,
+                    shown: true,
                 })
                 .collect(),
         }
@@ -467,7 +499,7 @@ mod tests {
 
     #[test]
     fn a_card_links_its_settings_only_when_it_has_some() {
-        let with = plugin(&[("log_deletes", SettingKindView::Bool)]);
+        let with = plugin(&[("log_deletes", SettingKindView::Bool { default: false })]);
         let without = plugin(&[]);
 
         assert_eq!(
@@ -484,7 +516,7 @@ mod tests {
     #[test]
     fn the_open_view_names_the_settings_kept_on_the_panel_and_links_back() {
         let one = plugin(&[
-            ("log_deletes", SettingKindView::Bool),
+            ("log_deletes", SettingKindView::Bool { default: false }),
             (
                 "cache_size",
                 SettingKindView::Integer {
@@ -503,7 +535,13 @@ mod tests {
                     default: 5,
                 },
             ),
-            ("deleted_style", SettingKindView::Choice { options: vec![] }),
+            (
+                "deleted_style",
+                SettingKindView::Choice {
+                    default: String::new(),
+                    options: vec![],
+                },
+            ),
             (
                 "deleted_marker",
                 SettingKindView::Text {
@@ -535,6 +573,7 @@ mod tests {
                 default: "(deleted)".into(),
             },
             value: Value::String(value.into()),
+            shown: true,
         };
 
         let default = text_row(&setting("(deleted)")).unwrap();
@@ -596,6 +635,7 @@ mod tests {
             description: "How much to keep.".into(),
             kind: SettingKindView::Integer { min, max, default },
             value: Value::from(value),
+            shown: true,
         }
     }
 
@@ -662,5 +702,37 @@ mod tests {
         assert_eq!(PageLink::parse(&format!("{LINK_ORIGIN}set/a/b/x")), None);
         assert_eq!(PageLink::parse(&format!("{LINK_ORIGIN}set//b/1")), None);
         assert_eq!(PageLink::parse(&format!("{LINK_ORIGIN}set/a/b/1/2")), None);
+    }
+
+    #[test]
+    fn a_list_row_flips_its_own_entry_in_option_order() {
+        let options: Vec<ChoiceOption> = ["a", "b", "c"]
+            .map(|value| ChoiceOption {
+                value: value.to_owned(),
+                label: value.to_uppercase(),
+            })
+            .to_vec();
+        let setting = SettingView {
+            key: "kinds".to_owned(),
+            description: String::new(),
+            kind: SettingKindView::List {
+                default: Vec::new(),
+                options: options.clone(),
+            },
+            value: serde_json::json!(["c", "a"]),
+            shown: true,
+        };
+
+        assert!(list_contains(&setting, "a"));
+        assert!(!list_contains(&setting, "b"));
+        assert_eq!(
+            list_toggled(&setting, &options, "b"),
+            serde_json::json!(["a", "b", "c"])
+        );
+        assert_eq!(
+            list_toggled(&setting, &options, "a"),
+            serde_json::json!(["c"])
+        );
+        assert_eq!(option_label(&setting, &options[1]), "Kinds: B");
     }
 }

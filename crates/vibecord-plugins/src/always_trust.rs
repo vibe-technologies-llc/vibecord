@@ -1,4 +1,4 @@
-use vibecord_plugin_api::{Plugin, PluginMeta, SettingKind, SettingSpec};
+use vibecord_plugin_api::{Plugin, PluginMeta, SettingSpec};
 
 static META: PluginMeta = PluginMeta {
     id: "always-trust",
@@ -12,17 +12,17 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "domain",
-            description: "Skip the warning before a masked link to a site you have not trusted.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "file",
-            description: "Skip the potentially dangerous download warning before a link to an \
+        SettingSpec::bool(
+            "domain",
+            "Skip the warning before a masked link to a site you have not trusted.",
+            true,
+        ),
+        SettingSpec::bool(
+            "file",
+            "Skip the potentially dangerous download warning before a link to an \
                           executable or archive file.",
-            kind: SettingKind::Bool { default: true },
-        },
+            true,
+        ),
     ],
 };
 

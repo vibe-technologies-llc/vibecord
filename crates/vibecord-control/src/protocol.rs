@@ -151,10 +151,16 @@ pub struct SettingView {
     pub description: String,
     pub kind: SettingKindView,
     pub value: Value,
+    #[serde(default = "shown_by_default")]
+    pub shown: bool,
+}
+
+fn shown_by_default() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct MultiChoiceOption {
+pub struct ChoiceOption {
     pub value: String,
     pub label: String,
 }
@@ -162,7 +168,10 @@ pub struct MultiChoiceOption {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SettingKindView {
-    Bool,
+    Bool {
+        #[serde(default)]
+        default: bool,
+    },
     Integer {
         min: i64,
         max: i64,
@@ -173,12 +182,14 @@ pub enum SettingKindView {
         default: String,
     },
     Choice {
-        options: Vec<String>,
-    },
-    MultiChoice {
         #[serde(default)]
         default: String,
-        options: Vec<MultiChoiceOption>,
+        options: Vec<ChoiceOption>,
+    },
+    List {
+        #[serde(default)]
+        default: Vec<String>,
+        options: Vec<ChoiceOption>,
     },
 }
 
@@ -300,9 +311,16 @@ mod tests {
                     key: "mode".to_owned(),
                     description: "How".to_owned(),
                     kind: SettingKindView::Choice {
-                        options: vec!["a".to_owned(), "b".to_owned()],
+                        default: "a".to_owned(),
+                        options: ["a", "b"]
+                            .map(|value| ChoiceOption {
+                                value: value.to_owned(),
+                                label: value.to_uppercase(),
+                            })
+                            .to_vec(),
                     },
                     value: json!("a"),
+                    shown: true,
                 }],
             },
             saved: Saved::SessionOnly {

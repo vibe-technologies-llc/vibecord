@@ -1,7 +1,6 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
-    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingKind,
-    SettingSpec,
+    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec,
 };
 
 const CUSTOM_STATUS: u64 = 4;
@@ -23,36 +22,20 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "names",
-            description: "Activity names to hide, separated by commas (letter case ignored).",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "hide_playing",
-            description: "Hide every game you play.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "hide_streaming",
-            description: "Hide streams.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "hide_listening",
-            description: "Hide what you listen to, such as Spotify.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "hide_watching",
-            description: "Hide what you watch.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "hide_competing",
-            description: "Hide competitions.",
-            kind: SettingKind::Bool { default: false },
-        },
+        SettingSpec::text(
+            "names",
+            "Activity names to hide, separated by commas (letter case ignored).",
+            "",
+        ),
+        SettingSpec::bool("hide_playing", "Hide every game you play.", false),
+        SettingSpec::bool("hide_streaming", "Hide streams.", false),
+        SettingSpec::bool(
+            "hide_listening",
+            "Hide what you listen to, such as Spotify.",
+            false,
+        ),
+        SettingSpec::bool("hide_watching", "Hide what you watch.", false),
+        SettingSpec::bool("hide_competing", "Hide competitions.", false),
     ],
 };
 

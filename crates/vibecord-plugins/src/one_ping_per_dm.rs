@@ -4,7 +4,7 @@ use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow,
-    RequestHead, RestRequest, SettingKind, SettingSpec, Snowflake,
+    RequestHead, RestRequest, SettingSpec, Snowflake,
 };
 
 use crate::routes;
@@ -25,24 +25,26 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "channels",
-            description: "Which DMs it applies to.",
-            kind: SettingKind::Choice {
-                default: "all",
-                options: &["all", "direct-messages", "group-dms"],
-            },
-        },
-        SettingSpec {
-            key: "allow_mentions",
-            description: "Still notify for every message that mentions you.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "allow_everyone",
-            description: "Still notify for every @everyone or @here in a group DM.",
-            kind: SettingKind::Bool { default: false },
-        },
+        SettingSpec::choice(
+            "channels",
+            "Which DMs it applies to.",
+            "all",
+            &[
+                ("all", "All"),
+                ("direct-messages", "Direct messages"),
+                ("group-dms", "Group dms"),
+            ],
+        ),
+        SettingSpec::bool(
+            "allow_mentions",
+            "Still notify for every message that mentions you.",
+            false,
+        ),
+        SettingSpec::bool(
+            "allow_everyone",
+            "Still notify for every @everyone or @here in a group DM.",
+            false,
+        ),
     ],
 };
 

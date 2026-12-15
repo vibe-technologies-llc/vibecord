@@ -1,7 +1,7 @@
 use serde_json::json;
 use vibecord_plugin_api::{
     HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest,
-    SettingKind, SettingSpec, SyntheticResponse,
+    SettingSpec, SyntheticResponse,
 };
 use vibecord_surface::{HostPattern, Surface};
 
@@ -16,11 +16,11 @@ static META: PluginMeta = PluginMeta {
     required: true,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "block_crash_reports",
-        description: "Also swallow Sentry crash and error reports.",
-        kind: SettingKind::Bool { default: true },
-    }],
+    settings: &[SettingSpec::bool(
+        "block_crash_reports",
+        "Also swallow Sentry crash and error reports.",
+        true,
+    )],
 };
 
 pub struct NoTrack {

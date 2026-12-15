@@ -6,11 +6,13 @@ use std::{
 
 use serde::Deserialize;
 use tracing::warn;
-use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError};
+use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError, TextRule};
 use vibecord_proxy::HostedPlugin;
 use vibecord_surface::SurfaceOverrides;
 
-pub const CURRENT_VERSION: i64 = 6;
+mod questify_lists;
+
+pub const CURRENT_VERSION: i64 = MIGRATIONS.len() as i64 + 1;
 
 const MIGRATIONS: &[fn(&mut toml_edit::Table)] = &[
     split_own_message_logging,
@@ -18,6 +20,7 @@ const MIGRATIONS: &[fn(&mut toml_edit::Table)] = &[
     drop_switches_of_required_plugins,
     drop_removed_plugins,
     rename_hide_open_dm_bubble,
+    settings_as_lists_and_checked_addresses,
 ];
 
 const MESSAGE_LOGGER: &str = "message-logger";
@@ -29,6 +32,9 @@ const MADE_REQUIRED_IN_VERSION_4: [&str; 2] = ["no-track", "hide-client-mods"];
 const REMOVED_IN_VERSION_5: [&str; 1] = ["platform-spoof"];
 const RETIRED_HIDE_OPEN_DM_BUBBLE: &str = "hide-open-dm-bubble";
 const FIX_DISCORD: &str = "fix-discord";
+const REPLACE_GOOGLE_SEARCH: &str = "replace-google-search";
+const CUSTOM_SEARCH_URL: &str = "custom_url";
+const SEARCH_PLACEHOLDER: &str = "%s";
 
 pub const VERSION_KEY: &str = "version";
 pub const PLUGINS_KEY: &str = "plugins";
@@ -90,6 +96,38 @@ fn rename_last_fm_rich_presence(table: &mut toml_edit::Table) {
 
 fn rename_hide_open_dm_bubble(table: &mut toml_edit::Table) {
     rename_plugin(table, RETIRED_HIDE_OPEN_DM_BUBBLE, FIX_DISCORD);
+}
+
+fn settings_as_lists_and_checked_addresses(table: &mut toml_edit::Table) {
+    if let Some(questify) = questify_lists::questify_table(table) {
+        questify_lists::migrate(questify);
+    }
+
+    drop_unusable_search_address(table);
+}
+
+fn drop_unusable_search_address(table: &mut toml_edit::Table) {
+    let rule = TextRule::UrlTemplate {
+        placeholder: SEARCH_PLACEHOLDER,
+    };
+
+    let Some(search) = table
+        .get_mut(PLUGINS_KEY)
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(|plugins| plugins.get_mut(REPLACE_GOOGLE_SEARCH))
+        .and_then(toml_edit::Item::as_table_like_mut)
+    else {
+        return;
+    };
+
+    let unusable = search
+        .get(CUSTOM_SEARCH_URL)
+        .and_then(toml_edit::Item::as_str)
+        .is_some_and(|address| !rule.accepts(address));
+
+    if unusable {
+        search.remove(CUSTOM_SEARCH_URL);
+    }
 }
 
 fn drop_switches_of_required_plugins(table: &mut toml_edit::Table) {
@@ -484,6 +522,35 @@ mod tests {
         assert!(!config.plugins.contains_key("platform-spoof"));
         assert!(config.plugins.contains_key("clear-urls"));
         assert!(!ids(&enabled(&config).unwrap()).contains(&"clear-urls"));
+    }
+
+    #[test]
+    fn version_six_drops_a_search_address_that_cannot_work() {
+        let config = parse(
+            r#"
+            version = 6
+
+            [plugins.replace-google-search]
+            enabled = true
+            engine = "custom"
+            custom_url = "javascript:%s"
+
+            [plugins.questify]
+            hide_orbs = true
+            auto_complete_quest_combinations = "4:WATCH_VIDEO"
+            "#,
+        )
+        .unwrap();
+
+        let ids = ids(&enabled(&config).unwrap());
+
+        assert_eq!(config.version, CURRENT_VERSION);
+        assert!(!config.plugins["replace-google-search"].contains_key("custom_url"));
+        assert!(ids.contains(&"replace-google-search"));
+        assert_eq!(
+            config.plugins["questify"]["hidden_rewards"],
+            toml::Value::Array(vec![toml::Value::String("orbs".into())])
+        );
     }
 
     #[test]

@@ -300,7 +300,7 @@ assumed.
   heading on one row, its switch row (whose description links **Back to all plugins** only when
   the arrow cannot be drawn, and names the `text` settings still
   changed with `/vibecord` when the text field below did not resolve), then its settings in
-  declared order, shown whether or not the plugin is on. A `bool` is a switch row. A `choice` is one switch row per option (`<Setting>: <option>`,
+  declared order, shown whether or not the plugin is on. A `bool` is a switch row. A `choice` is one switch row per option (`<Setting>: <option label>`,
   on for the chosen one); turning one on sends it with `SetValue`, and turning the chosen one off
   sends nothing, so the redraw leaves it on (`ValueTarget { send_when: true }`). An `integer` is a
   row labelled `<Setting>: <value>` whose description gives the range and page links
@@ -313,9 +313,10 @@ assumed.
   carry the value; with the same key its links stayed those of the first value drawn. Seen live
   on Message Logger's view: steps, the default link and the option switches land in
   `config.toml` and redraw at once.
-- A `multi_choice` setting is one toggle row per option, labelled `<Setting>: <option label>`;
-  a click writes the comma-separated list with that option added or removed (the stored `all`
-  reads as every option selected).
+- A `list` setting is one toggle row per option, labelled `<Setting>: <option label>`, on for
+  the entries in the list; a click sends the array with that option added or removed, in option
+  order (`page_model::list_toggled`). A setting whose `shown` is false is not drawn at all, so a
+  dependent row appears and disappears with the setting it needs.
 - A `text` setting is a row labelled `<Setting>: “<value>”` (`empty`, or the first 48
   characters and `…`), switched on while the value differs from the default (turning it off
   sends the default, as for integers, and the description names it), then a text field of

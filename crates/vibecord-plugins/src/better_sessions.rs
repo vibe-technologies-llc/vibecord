@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Dispatch, DispatchFlow,
     Effect, Fetch, Fetched, HookContext, Invocation, Notice, Plugin, PluginMeta, PluginSettings,
-    SettingKind, SettingSpec, Timestamp, TimestampStyle,
+    SettingSpec, Timestamp, TimestampStyle,
 };
 
 use crate::background;
@@ -57,11 +57,11 @@ static META: PluginMeta = PluginMeta {
             ],
         },
     ],
-    settings: &[SettingSpec {
-        key: "notify_new",
-        description: "Check for new logins at startup and tell you about them.",
-        kind: SettingKind::Bool { default: true },
-    }],
+    settings: &[SettingSpec::bool(
+        "notify_new",
+        "Check for new logins at startup and tell you about them.",
+        true,
+    )],
 };
 
 #[derive(Default)]

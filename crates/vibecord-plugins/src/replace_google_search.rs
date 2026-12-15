@@ -1,5 +1,5 @@
 use vibecord_plugin_api::{
-    HookContext, Plugin, PluginMeta, PluginSettings, SettingKind, SettingSpec,
+    Condition, HookContext, Options, Plugin, PluginMeta, PluginSettings, SettingSpec, TextRule,
 };
 
 const ENGINE: &str = "engine";
@@ -8,29 +8,29 @@ const CUSTOM: &str = "custom";
 const QUERY_PLACEHOLDER: &str = "%s";
 const GOOGLE_SEARCH: &str = "https://www.google.com/search?q=";
 
-const ENGINES: &[(&str, &str)] = &[
-    ("duckduckgo", "https://duckduckgo.com/?q=%s"),
-    ("brave", "https://search.brave.com/search?q=%s"),
-    ("bing", "https://www.bing.com/search?q=%s"),
-    ("startpage", "https://www.startpage.com/do/search?query=%s"),
-    ("ecosia", "https://www.ecosia.org/search?q=%s"),
-    ("kagi", "https://kagi.com/search?q=%s"),
-    ("yahoo", "https://search.yahoo.com/search?p=%s"),
-    ("yandex", "https://yandex.com/search/?text=%s"),
-    ("github", "https://github.com/search?q=%s"),
+const ENGINE_OPTIONS: Options = &[
+    ("duckduckgo", "DuckDuckGo"),
+    ("brave", "Brave"),
+    ("bing", "Bing"),
+    ("startpage", "Startpage"),
+    ("ecosia", "Ecosia"),
+    ("kagi", "Kagi"),
+    ("yahoo", "Yahoo"),
+    ("yandex", "Yandex"),
+    ("github", "GitHub"),
+    (CUSTOM, "Custom"),
 ];
 
-const ENGINE_NAMES: &[&str] = &[
-    "duckduckgo",
-    "brave",
-    "bing",
-    "startpage",
-    "ecosia",
-    "kagi",
-    "yahoo",
-    "yandex",
-    "github",
-    CUSTOM,
+const ENGINE_TEMPLATES: [&str; 9] = [
+    "https://duckduckgo.com/?q=%s",
+    "https://search.brave.com/search?q=%s",
+    "https://www.bing.com/search?q=%s",
+    "https://www.startpage.com/do/search?query=%s",
+    "https://www.ecosia.org/search?q=%s",
+    "https://kagi.com/search?q=%s",
+    "https://search.yahoo.com/search?p=%s",
+    "https://yandex.com/search/?text=%s",
+    "https://github.com/search?q=%s",
 ];
 
 static META: PluginMeta = PluginMeta {
@@ -43,20 +43,22 @@ static META: PluginMeta = PluginMeta {
     enabled_by_default: false,
     required: false,
     settings: &[
-        SettingSpec {
-            key: ENGINE,
-            description: "The search engine to use instead of Google.",
-            kind: SettingKind::Choice {
-                default: "duckduckgo",
-                options: ENGINE_NAMES,
-            },
-        },
-        SettingSpec {
-            key: CUSTOM_URL,
-            description: "With engine set to custom: the search address, with %s where the \
-                          search text goes (https://example.com/search?q=%s).",
-            kind: SettingKind::Text { default: "" },
-        },
+        SettingSpec::choice(
+            ENGINE,
+            "The search engine to use instead of Google.",
+            "duckduckgo",
+            ENGINE_OPTIONS,
+        ),
+        SettingSpec::text(
+            CUSTOM_URL,
+            "The search address, with %s where the search text goes \
+             (https://example.com/search?q=%s).",
+            "",
+        )
+        .accepting(TextRule::UrlTemplate {
+            placeholder: QUERY_PLACEHOLDER,
+        })
+        .requires(&[Condition::Is(ENGINE, CUSTOM)]),
     ],
     message_commands: &[],
     chat_commands: &[],
@@ -67,18 +69,11 @@ pub struct ReplaceGoogleSearch {
     template: Option<String>,
 }
 
-fn template_for(engine: &str, custom: &str) -> Option<String> {
-    if engine == CUSTOM {
-        let custom = custom.trim();
-        let web = custom.starts_with("https://") || custom.starts_with("http://");
-
-        return (web && custom.contains(QUERY_PLACEHOLDER)).then(|| custom.to_owned());
+fn template_for(engine: usize, custom: &str) -> Option<String> {
+    match ENGINE_TEMPLATES.get(engine) {
+        Some(template) => Some((*template).to_owned()),
+        None => Some(custom.trim().to_owned()).filter(|custom| !custom.is_empty()),
     }
-
-    ENGINES
-        .iter()
-        .find(|(name, _)| *name == engine)
-        .map(|(_, template)| (*template).to_owned())
 }
 
 pub fn replaced(link: &str, template: &str) -> Option<String> {
@@ -97,7 +92,7 @@ impl Plugin for ReplaceGoogleSearch {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.template = template_for(settings.text(ENGINE), settings.text(CUSTOM_URL));
+        self.template = template_for(settings.choice_index(ENGINE), settings.text(CUSTOM_URL));
     }
 
     fn on_open_link(&mut self, _context: HookContext<'_>, link: &mut String) {
@@ -160,14 +155,14 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_engine_needs_a_web_address_with_a_placeholder() {
+    fn a_custom_engine_uses_its_own_address() {
         let mut custom = configured(
             ReplaceGoogleSearch::default(),
             json!({ "engine": "custom", "custom_url": "https://search.example/?term=%s&safe=off" }),
         );
-        let mut broken = configured(
+        let mut empty = configured(
             ReplaceGoogleSearch::default(),
-            json!({ "engine": "custom", "custom_url": "javascript:%s" }),
+            json!({ "engine": "custom" }),
         );
 
         assert_eq!(
@@ -175,8 +170,21 @@ mod tests {
             "https://search.example/?term=cats&safe=off"
         );
         assert_eq!(
-            opened(&mut broken, "https://www.google.com/search?q=cats"),
+            opened(&mut empty, "https://www.google.com/search?q=cats"),
             "https://www.google.com/search?q=cats"
         );
+    }
+
+    #[test]
+    fn a_custom_address_without_a_placeholder_is_refused() {
+        let raw = json!({ "custom_url": "javascript:%s" });
+
+        assert!(PluginSettings::resolve(META.settings, raw.as_object().unwrap()).is_err());
+    }
+
+    #[test]
+    fn every_engine_but_custom_has_a_template() {
+        assert_eq!(ENGINE_TEMPLATES.len() + 1, ENGINE_OPTIONS.len());
+        assert_eq!(ENGINE_OPTIONS.last().map(|(value, _)| *value), Some(CUSTOM));
     }
 }

@@ -119,10 +119,30 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
 - **Time:** `HookContext::now` is the moment the host called the hook; tests use
   `testing::NOW`. `Timestamp::markdown` renders Discord's `<t:…>` markup, which the client shows
   in the user's own time zone.
-- **Settings:** declare a `SettingSpec` per key; `configure` receives validated values and reads them with
-  `settings.bool/integer/text(key)`. Reading an undeclared key panics, which disables the plugin.
+- **Settings:** declare each key with a constructor: `SettingSpec::bool(key, description,
+  default)`, `integer(.., default, min, max)`, `text(.., default)`, `choice(.., default, options)`
+  or `list(.., default: &[..], options)`. Options are `(value, label)` pairs (`Options`); the
+  value is stored, the label drawn. A group of switches that pick among related things is one
+  `list`, never a row of bools, and a set of named modes is one `choice`, never several bools.
+  `configure` receives validated values and reads them with `settings.bool`, `integer`, `text`,
+  `list(key)` (option values in option order) or `contains(key, value)`; a `choice` whose values
+  map to codes reads `choice_index(key)` into a table of the plugin's own, kept the same length
+  as its options by a test, instead of matching the text with a silent fallback.
+  - **Dependencies.** `.requires(&[Condition::On(key)])` (also `Off`, `Is(key, value)`,
+    `IsNot`) makes a setting matter only while its conditions hold. Until then the page and the
+    panel leave it out (`PluginSettings::shown`), `bool` reads `false` and `list` empty, so a
+    plugin needs no check of its own: what auto-completion runs never reads its sub-settings as
+    on while auto-completion is off. A condition names a setting declared before it (`bool` for
+    `On`/`Off`, `choice` for `Is`/`IsNot`), which the `lib.rs` test checks.
+  - **Text rules.** `.accepting(TextRule::UrlTemplate { placeholder })` refuses a non-empty text
+    that is not an http(s) address holding the placeholder (`SettingsError::Rejected`), so a
+    plugin never has to guess what a broken value meant.
+  - Reading an undeclared key panics, which disables the plugin. A setting that changes mid-session
+    must leave nothing stale behind: `configure` runs again with every change.
 - **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `request(..)`, `head(..)`, `context(..)` and `NOW`.
-  `lib.rs` tests check that ids are unique kebab-case and that every plugin accepts its defaults.
+  `lib.rs` tests check that ids are unique kebab-case, that every plugin accepts its defaults,
+  and that settings are consistent (unique keys, unique option values, conditions naming an
+  earlier setting of the right kind, message command names of at most 32 characters).
 
 Renaming or removing a plugin id or setting key breaks existing configs (unknown settings are errors): it needs a
 config migration (`.claude/rules/config.md`).

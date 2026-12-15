@@ -14,7 +14,9 @@ active slots are asked `wants_*` or run hooks.
   flag, except that turning off a plugin whose `PluginMeta::required` is set fails with
   `ControlError::Required` (No Track and Hide Client Mods, which the user made mandatory; a fault
   still stops one for the session, per fail-open); `update_setting` validates one value with `PluginSettings::update` and calls `configure`
-  again with the result. Both fail with `ControlError`. The `/vibecord` panel drives them
+  again with the result; when that `configure` panics, the old settings are put back and the
+  change is refused with `ControlError::FaultedOnSetting`, so a value that breaks the plugin is
+  never saved. Both fail with `ControlError`. The `/vibecord` panel drives them
   (`app.md`).
 - **Commands.** `message_commands()` lists the `MessageCommand`s of active plugins;
   `run_message_command`, `run_chat_command` and `run_fetched` call `on_message_command`,

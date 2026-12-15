@@ -1,7 +1,7 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestHead,
-    RestResponse, SettingKind, SettingSpec, Snowflake,
+    RestResponse, SettingSpec, Snowflake,
 };
 
 use crate::{bounded::Bounded, routes};
@@ -23,19 +23,17 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "format",
-            description: "lowercase shows they/them, capitalized shows They/Them.",
-            kind: SettingKind::Choice {
-                default: LOWERCASE,
-                options: &[LOWERCASE, CAPITALIZED],
-            },
-        },
-        SettingSpec {
-            key: "show_self",
-            description: "Also show your own pronouns on your messages.",
-            kind: SettingKind::Bool { default: false },
-        },
+        SettingSpec::choice(
+            "format",
+            "lowercase shows they/them, capitalized shows They/Them.",
+            LOWERCASE,
+            &[(LOWERCASE, "Lowercase"), (CAPITALIZED, "Capitalized")],
+        ),
+        SettingSpec::bool(
+            "show_self",
+            "Also show your own pronouns on your messages.",
+            false,
+        ),
     ],
 };
 

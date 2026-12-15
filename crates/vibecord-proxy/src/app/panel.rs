@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 use vibecord_control::setting_label;
-use vibecord_plugin_api::{PluginSettings, SettingKind, SettingSpec, SettingValue, Snowflake};
+use vibecord_plugin_api::{
+    Editor, PluginSettings, SettingKind, SettingSpec, SettingValue, Snowflake,
+};
 
 use crate::PluginState;
 
@@ -46,6 +48,11 @@ pub enum Action {
         key: String,
         value: String,
     },
+    Pick {
+        plugin: String,
+        key: String,
+        values: Vec<String>,
+    },
     Edit {
         plugin: String,
         page: usize,
@@ -84,6 +91,11 @@ impl Action {
                 plugin: owned()?,
                 key: owned()?,
                 value: values.first()?.clone(),
+            }),
+            "pick" => Some(Self::Pick {
+                plugin: owned()?,
+                key: owned()?,
+                values: values.to_vec(),
             }),
             "edit" => Some(Self::Edit {
                 plugin: owned()?,
@@ -142,21 +154,15 @@ pub fn plugin(state: &PluginState, plugins: &[PluginState], notice: Option<&str>
         format!("**Status:** {}", status_word(state)),
     ];
 
-    if !meta.settings.is_empty() {
+    if visible(state).next().is_some() {
         lines.push("**Settings**".to_owned());
-        lines.extend(
-            meta.settings
-                .iter()
-                .map(|spec| setting_line(spec, &state.settings)),
-        );
+        lines.extend(visible(state).map(|spec| setting_line(spec, &state.settings)));
     }
 
     let mut rows = vec![picker(plugins, Some(meta.id)), actions(state)];
     let mut dropped = false;
 
-    let toggles: Vec<Value> = meta
-        .settings
-        .iter()
+    let toggles: Vec<Value> = visible(state)
         .filter_map(|spec| toggle(meta.id, spec, &state.settings))
         .collect();
 
@@ -168,11 +174,7 @@ pub fn plugin(state: &PluginState, plugins: &[PluginState], notice: Option<&str>
         }
     }
 
-    for select in meta
-        .settings
-        .iter()
-        .filter_map(|spec| choice(meta.id, spec, &state.settings))
-    {
+    for select in visible(state).filter_map(|spec| choice(meta.id, spec, &state.settings)) {
         if rows.len() < MAX_ROWS {
             rows.push(row(vec![select]));
         } else {
@@ -180,7 +182,7 @@ pub fn plugin(state: &PluginState, plugins: &[PluginState], notice: Option<&str>
         }
     }
 
-    if edit_pages(meta.settings) * MAX_MODAL_INPUTS < typed_count(meta.settings) {
+    if edit_pages(state) * MAX_MODAL_INPUTS < typed_count(state) {
         dropped = true;
     }
 
@@ -199,15 +201,13 @@ pub fn plugin(state: &PluginState, plugins: &[PluginState], notice: Option<&str>
 
 pub fn editor(state: &PluginState, panel: Snowflake, page: usize) -> Option<Modal> {
     let meta = state.meta;
-    let pages = edit_pages(meta.settings);
+    let pages = edit_pages(state);
 
     if page >= pages {
         return None;
     }
 
-    let inputs: Vec<Value> = meta
-        .settings
-        .iter()
+    let inputs: Vec<Value> = visible(state)
         .filter(|spec| is_typed_in(spec))
         .skip(page * MAX_MODAL_INPUTS)
         .take(MAX_MODAL_INPUTS)
@@ -265,21 +265,34 @@ pub fn typed_value(spec: &SettingSpec, raw: &str) -> Value {
     }
 }
 
-fn typed_count(settings: &[SettingSpec]) -> usize {
-    settings.iter().filter(|spec| is_typed_in(spec)).count()
+fn visible(state: &PluginState) -> impl Iterator<Item = &'static SettingSpec> {
+    state
+        .meta
+        .settings
+        .iter()
+        .filter(|spec| state.settings.shown(spec.key))
 }
 
-fn edit_pages(settings: &[SettingSpec]) -> usize {
-    typed_count(settings)
+fn typed_count(state: &PluginState) -> usize {
+    visible(state).filter(|spec| is_typed_in(spec)).count()
+}
+
+fn edit_pages(state: &PluginState) -> usize {
+    typed_count(state)
         .div_ceil(MAX_MODAL_INPUTS)
         .min(MAX_EDIT_PAGES)
 }
 
 fn is_typed_in(spec: &SettingSpec) -> bool {
-    matches!(
-        spec.kind,
-        SettingKind::Integer { .. } | SettingKind::Text { .. } | SettingKind::MultiChoice { .. }
-    )
+    spec.kind.editor() == Editor::Typed
+}
+
+fn option_label(spec: &SettingSpec, value: &str) -> String {
+    spec.kind
+        .options()
+        .iter()
+        .find(|(option, _)| *option == value)
+        .map_or_else(|| value.to_owned(), |(_, label)| (*label).to_owned())
 }
 
 fn status_mark(state: &PluginState) -> &'static str {
@@ -304,8 +317,17 @@ fn setting_line(spec: &SettingSpec, settings: &PluginSettings) -> String {
         Some(SettingValue::Bool(true)) => "**on**".to_owned(),
         Some(SettingValue::Bool(false)) => "**off**".to_owned(),
         Some(SettingValue::Integer(value)) => format!("**{value}**"),
+        Some(SettingValue::Text(value)) if matches!(spec.kind, SettingKind::Choice { .. }) => {
+            format!("**{}**", option_label(spec, value))
+        }
         Some(SettingValue::Text(value)) if value.is_empty() => "*(empty)*".to_owned(),
         Some(SettingValue::Text(value)) => format!("`{}`", value.replace('`', "ˋ")),
+        Some(SettingValue::List(items)) if items.is_empty() => "*(none)*".to_owned(),
+        Some(SettingValue::List(items)) => items
+            .iter()
+            .map(|item| option_label(spec, item))
+            .collect::<Vec<_>>()
+            .join(", "),
         None => "*(unset)*".to_owned(),
     };
 
@@ -366,7 +388,7 @@ fn actions(state: &PluginState) -> Value {
         ));
     }
 
-    match edit_pages(state.meta.settings) {
+    match edit_pages(state) {
         0 => {}
         1 => buttons.push(button(
             format!("{PREFIX}:edit:{id}"),
@@ -407,26 +429,30 @@ fn toggle(plugin: &str, spec: &SettingSpec, settings: &PluginSettings) -> Option
 }
 
 fn choice(plugin: &str, spec: &SettingSpec, settings: &PluginSettings) -> Option<Value> {
-    let SettingKind::Choice { options, .. } = spec.kind else {
-        return None;
-    };
-
-    let current = match settings.get(spec.key) {
-        Some(SettingValue::Text(value)) => value.as_str(),
-        _ => "",
-    };
+    let (verb, chosen, max_values): (&str, Vec<&str>, usize) =
+        match (spec.kind, settings.get(spec.key)) {
+            (SettingKind::Choice { .. }, Some(SettingValue::Text(value))) => {
+                ("choose", vec![value.as_str()], 1)
+            }
+            (SettingKind::List { options, .. }, Some(SettingValue::List(items))) => (
+                "pick",
+                items.iter().map(String::as_str).collect(),
+                options.len().min(MAX_SELECT_OPTIONS),
+            ),
+            _ => return None,
+        };
 
     Some(json!({
         "type": STRING_SELECT,
-        "custom_id": format!("{PREFIX}:choose:{plugin}:{}", spec.key),
+        "custom_id": format!("{PREFIX}:{verb}:{plugin}:{}", spec.key),
         "placeholder": clip(&setting_label(spec.key), PLACEHOLDER_LIMIT),
-        "options": options.iter().take(MAX_SELECT_OPTIONS).map(|option| json!({
-            "label": clip(&format!("{}: {option}", setting_label(spec.key)), LABEL_LIMIT),
-            "value": option,
-            "default": *option == current,
+        "options": spec.kind.options().iter().take(MAX_SELECT_OPTIONS).map(|(value, label)| json!({
+            "label": clip(&format!("{}: {label}", setting_label(spec.key)), LABEL_LIMIT),
+            "value": value,
+            "default": chosen.contains(value),
         })).collect::<Vec<_>>(),
-        "min_values": 1,
-        "max_values": 1,
+        "min_values": if verb == "pick" { 0 } else { 1 },
+        "max_values": max_values,
     }))
 }
 
@@ -476,28 +502,22 @@ mod tests {
         message_commands: &[],
         chat_commands: &[],
         settings: &[
-            SettingSpec {
-                key: "log_edits",
-                description: "Log edits.",
-                kind: SettingKind::Bool { default: true },
-            },
-            SettingSpec {
-                key: "cache_size",
-                description: "Cache size.",
-                kind: SettingKind::Integer {
-                    default: 10,
-                    min: 1,
-                    max: 100,
-                },
-            },
-            SettingSpec {
-                key: "style",
-                description: "Style.",
-                kind: SettingKind::Choice {
-                    default: "red",
-                    options: &["red", "plain"],
-                },
-            },
+            SettingSpec::bool("log_edits", "Log edits.", true),
+            SettingSpec::integer("cache_size", "Cache size.", 10, 1, 100),
+            SettingSpec::choice(
+                "style",
+                "Style.",
+                "red",
+                &[("red", "Red"), ("plain", "Plain")],
+            ),
+            SettingSpec::list(
+                "kinds",
+                "Kinds.",
+                &["b"],
+                &[("a", "Kind A"), ("b", "Kind B"), ("c", "Kind C")],
+            ),
+            SettingSpec::integer("edit_limit", "Edit limit.", 5, 1, 9)
+                .requires(&[vibecord_plugin_api::Condition::On("log_edits")]),
         ],
     };
 
@@ -511,11 +531,7 @@ mod tests {
     }
 
     const fn text(key: &'static str) -> SettingSpec {
-        SettingSpec {
-            key,
-            description: "Text.",
-            kind: SettingKind::Text { default: "" },
-        }
+        SettingSpec::text(key, "Text.", "")
     }
 
     static WORDY: PluginMeta = PluginMeta {
@@ -550,6 +566,57 @@ mod tests {
                     .to_owned()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_list_is_a_multi_select_with_its_entries_chosen() {
+        let panel = plugin(&state(true), &[state(true)], None);
+
+        let select = panel
+            .components
+            .iter()
+            .flat_map(|row| row["components"].as_array().cloned().unwrap_or_default())
+            .find(|component| component["custom_id"] == "vibecord:pick:sample:kinds")
+            .unwrap();
+        let chosen: Vec<&str> = select["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|option| option["default"] == true)
+            .filter_map(|option| option["value"].as_str())
+            .collect();
+
+        assert_eq!(select["min_values"], 0);
+        assert_eq!(select["max_values"], 3);
+        assert_eq!(chosen, ["b"]);
+        assert!(panel.content.contains("Kind B"));
+        assert_eq!(
+            Action::parse("vibecord:pick:sample:kinds", &["a".into(), "c".into()]),
+            Some(Action::Pick {
+                plugin: "sample".into(),
+                key: "kinds".into(),
+                values: vec!["a".into(), "c".into()],
+            })
+        );
+    }
+
+    #[test]
+    fn a_setting_whose_condition_fails_is_left_out() {
+        let mut off = state(true);
+
+        off.settings.update("log_edits", &json!(false)).unwrap();
+
+        let shown = plugin(&state(true), &[state(true)], None);
+        let hidden = plugin(&off, &[off.clone()], None);
+
+        assert!(shown.content.contains("Edit limit"));
+        assert!(!hidden.content.contains("Edit limit"));
+        assert!(editor(&off, Snowflake(1), 0).is_some_and(|modal| {
+            !modal
+                .components
+                .iter()
+                .any(|row| row.to_string().contains("edit_limit"))
+        }));
     }
 
     #[test]
@@ -602,6 +669,7 @@ mod tests {
                 "vibecord:home",
                 "vibecord:flip:sample:log_edits",
                 "vibecord:choose:sample:style",
+                "vibecord:pick:sample:kinds",
             ]
         );
         assert!(panel.content.contains("## 🟢 Sample"));
@@ -650,7 +718,7 @@ mod tests {
         assert_eq!(editor(&state(true), Snowflake(9), 1), None);
 
         assert_eq!(modal.custom_id, "vibecord:save:sample:9");
-        assert_eq!(modal.components.len(), 1);
+        assert_eq!(modal.components.len(), 2);
         assert_eq!(
             modal.components[0]["components"][0]["custom_id"],
             json!("cache_size")

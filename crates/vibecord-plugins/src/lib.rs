@@ -1,3 +1,4 @@
+mod activity_types;
 mod always_trust;
 mod anonymise_file_names;
 mod auto_dnd_while_playing;
@@ -280,6 +281,63 @@ mod tests {
             let settings = vibecord_plugin_api::PluginSettings::defaults(plugin.meta().settings);
 
             plugin.configure(&settings);
+        }
+    }
+
+    #[test]
+    fn settings_specs_are_consistent() {
+        use vibecord_plugin_api::{Condition, PluginSettings, SettingKind};
+
+        for plugin in builtin(&Surface::default()) {
+            let meta = plugin.meta();
+            let specs = meta.settings;
+            let keys: HashSet<_> = specs.iter().map(|spec| spec.key).collect();
+
+            assert_eq!(keys.len(), specs.len(), "{} repeats a key", meta.id);
+            assert!(PluginSettings::resolve(specs, &serde_json::Map::new()).is_ok());
+
+            for (position, spec) in specs.iter().enumerate() {
+                let options = spec.kind.options();
+                let values: HashSet<_> = options.iter().map(|(value, _)| *value).collect();
+
+                assert_eq!(values.len(), options.len(), "{}.{}", meta.id, spec.key);
+
+                for condition in spec.requires {
+                    let target = specs[..position]
+                        .iter()
+                        .find(|earlier| earlier.key == condition.key())
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "{}.{} needs {}, which is not declared before it",
+                                meta.id,
+                                spec.key,
+                                condition.key()
+                            )
+                        });
+
+                    match (condition, target.kind) {
+                        (Condition::On(_) | Condition::Off(_), SettingKind::Bool { .. }) => {}
+                        (
+                            Condition::Is(_, value) | Condition::IsNot(_, value),
+                            SettingKind::Choice { options, .. },
+                        ) => assert!(
+                            options.iter().any(|(option, _)| option == value),
+                            "{}.{} names {value}",
+                            meta.id,
+                            spec.key
+                        ),
+                        _ => panic!("{}.{} has a condition of the wrong kind", meta.id, spec.key),
+                    }
+                }
+            }
+
+            for command in meta.message_commands {
+                assert!(
+                    (1..=32).contains(&command.name.chars().count()),
+                    "{}",
+                    command.name
+                );
+            }
         }
     }
 }

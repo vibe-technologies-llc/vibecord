@@ -1,17 +1,11 @@
 use serde_json::{Map, Value, json};
 use vibecord_plugin_api::{
-    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingKind,
-    SettingSpec, Snowflake, Timestamp,
+    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, PluginSettings, SendFlow, SettingSpec,
+    Snowflake, Timestamp,
 };
 
-const ACTIVITY_TYPES: &[(&str, u64)] = &[
-    ("playing", 0),
-    ("streaming", 1),
-    ("listening", 2),
-    ("watching", 3),
-    ("competing", 5),
-];
-const STREAMING: u64 = 1;
+use crate::activity_types;
+
 const MAX_FIELD_CHARS: usize = 128;
 const BUTTONS: [(&str, &str); 2] = [
     ("button_one_text", "button_one_url"),
@@ -29,84 +23,50 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "name",
-            description: "The activity's name, the part after Playing (empty shows nothing).",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "activity_type",
-            description: "How the activity is introduced.",
-            kind: SettingKind::Choice {
-                default: "playing",
-                options: &["playing", "streaming", "listening", "watching", "competing"],
-            },
-        },
-        SettingSpec {
-            key: "application_id",
-            description: "Id of a Discord application whose art assets the images name (optional).",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "details",
-            description: "First line under the name.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "state",
-            description: "Second line under the name.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "stream_url",
-            description: "Twitch or YouTube link for the streaming type.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "show_elapsed",
-            description: "Show how long the activity has been going, counted from when vibecord started it.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "large_image",
-            description: "Asset key of the application's large image.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "large_text",
-            description: "Tooltip of the large image.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "small_image",
-            description: "Asset key of the application's small image.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "small_text",
-            description: "Tooltip of the small image.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "button_one_text",
-            description: "Label of the first button.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "button_one_url",
-            description: "Link the first button opens.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "button_two_text",
-            description: "Label of the second button.",
-            kind: SettingKind::Text { default: "" },
-        },
-        SettingSpec {
-            key: "button_two_url",
-            description: "Link the second button opens.",
-            kind: SettingKind::Text { default: "" },
-        },
+        SettingSpec::text(
+            "name",
+            "The activity's name, the part after Playing (empty shows nothing).",
+            "",
+        ),
+        SettingSpec::choice(
+            "activity_type",
+            "How the activity is introduced.",
+            "playing",
+            activity_types::OPTIONS,
+        ),
+        SettingSpec::text(
+            "application_id",
+            "Id of a Discord application whose art assets the images name (optional).",
+            "",
+        ),
+        SettingSpec::text("details", "First line under the name.", ""),
+        SettingSpec::text("state", "Second line under the name.", ""),
+        SettingSpec::text(
+            "stream_url",
+            "Twitch or YouTube link for the streaming type.",
+            "",
+        ),
+        SettingSpec::bool(
+            "show_elapsed",
+            "Show how long the activity has been going, counted from when vibecord started it.",
+            true,
+        ),
+        SettingSpec::text(
+            "large_image",
+            "Asset key of the application's large image.",
+            "",
+        ),
+        SettingSpec::text("large_text", "Tooltip of the large image.", ""),
+        SettingSpec::text(
+            "small_image",
+            "Asset key of the application's small image.",
+            "",
+        ),
+        SettingSpec::text("small_text", "Tooltip of the small image.", ""),
+        SettingSpec::text("button_one_text", "Label of the first button.", ""),
+        SettingSpec::text("button_one_url", "Link the first button opens.", ""),
+        SettingSpec::text("button_two_text", "Label of the second button.", ""),
+        SettingSpec::text("button_two_url", "Link the second button opens.", ""),
     ],
 };
 
@@ -125,10 +85,7 @@ fn clipped(text: &str) -> Option<String> {
 
 fn build_activity(settings: &PluginSettings) -> Option<Map<String, Value>> {
     let name = clipped(settings.text("name"))?;
-    let kind = ACTIVITY_TYPES
-        .iter()
-        .find(|(label, _)| *label == settings.text("activity_type"))
-        .map_or(0, |(_, code)| *code);
+    let kind = activity_types::CODES[settings.choice_index("activity_type")];
 
     let mut activity = Map::new();
 
@@ -145,7 +102,7 @@ fn build_activity(settings: &PluginSettings) -> Option<Map<String, Value>> {
         }
     }
 
-    if kind == STREAMING
+    if kind == activity_types::STREAMING
         && let Some(url) = clipped(settings.text("stream_url"))
     {
         activity.insert("url".into(), url.into());

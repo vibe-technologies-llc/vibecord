@@ -1,14 +1,23 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, SettingKind,
-    SettingSpec,
+    Dispatch, DispatchFlow, HookContext, Options, Plugin, PluginMeta, PluginSettings, SettingSpec,
 };
 
 const FORUM: u64 = 15;
 const MEDIA: u64 = 16;
-const LAYOUTS: &[(&str, u64)] = &[("list", 1), ("gallery", 2)];
-const SORT_ORDERS: &[(&str, u64)] = &[("recent-activity", 0), ("date-posted", 1)];
 const KEEP: &str = "keep";
+const LAYOUT_OPTIONS: Options = &[
+    ("list", "List"),
+    ("gallery", "Gallery"),
+    (KEEP, "Keep the server's"),
+];
+const LAYOUT_CODES: [Option<u64>; 3] = [Some(1), Some(2), None];
+const SORT_OPTIONS: Options = &[
+    ("recent-activity", "Recent activity"),
+    ("date-posted", "Date posted"),
+    (KEEP, "Keep the server's"),
+];
+const SORT_CODES: [Option<u64>; 3] = [Some(0), Some(1), None];
 
 static META: PluginMeta = PluginMeta {
     id: "override-forum-defaults",
@@ -20,22 +29,18 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "layout",
-            description: "How forum posts are shown.",
-            kind: SettingKind::Choice {
-                default: "list",
-                options: &["list", "gallery", KEEP],
-            },
-        },
-        SettingSpec {
-            key: "sort_order",
-            description: "Which forum posts come first.",
-            kind: SettingKind::Choice {
-                default: "date-posted",
-                options: &["recent-activity", "date-posted", KEEP],
-            },
-        },
+        SettingSpec::choice(
+            "layout",
+            "How forum posts are shown.",
+            "list",
+            LAYOUT_OPTIONS,
+        ),
+        SettingSpec::choice(
+            "sort_order",
+            "Which forum posts come first.",
+            "date-posted",
+            SORT_OPTIONS,
+        ),
     ],
 };
 
@@ -43,13 +48,6 @@ static META: PluginMeta = PluginMeta {
 pub struct OverrideForumDefaults {
     layout: Option<u64>,
     sort_order: Option<u64>,
-}
-
-fn code(table: &[(&str, u64)], choice: &str) -> Option<u64> {
-    table
-        .iter()
-        .find(|(name, _)| *name == choice)
-        .map(|(_, code)| *code)
 }
 
 impl OverrideForumDefaults {
@@ -85,8 +83,8 @@ impl Plugin for OverrideForumDefaults {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        self.layout = code(LAYOUTS, settings.text("layout"));
-        self.sort_order = code(SORT_ORDERS, settings.text("sort_order"));
+        self.layout = LAYOUT_CODES[settings.choice_index("layout")];
+        self.sort_order = SORT_CODES[settings.choice_index("sort_order")];
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {

@@ -1,4 +1,4 @@
-use vibecord_plugin_api::{Plugin, PluginMeta, SettingKind, SettingSpec};
+use vibecord_plugin_api::{Plugin, PluginMeta, SettingSpec};
 
 static META: PluginMeta = PluginMeta {
     id: "loading-quotes",
@@ -12,21 +12,13 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "preset_quotes",
-            description: "Include vibecord's own quotes.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "discord_quotes",
-            description: "Keep Discord's own loading lines and tips in the mix.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: "custom_quotes",
-            description: "Quotes of your own, separated by |.",
-            kind: SettingKind::Text { default: "" },
-        },
+        SettingSpec::bool("preset_quotes", "Include vibecord's own quotes.", true),
+        SettingSpec::bool(
+            "discord_quotes",
+            "Keep Discord's own loading lines and tips in the mix.",
+            false,
+        ),
+        SettingSpec::text("custom_quotes", "Quotes of your own, separated by |.", ""),
     ],
 };
 

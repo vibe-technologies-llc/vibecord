@@ -1,7 +1,7 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestHead,
-    RestResponse, SettingKind, SettingSpec, Snowflake,
+    RestResponse, SettingSpec, Snowflake,
 };
 
 use crate::routes;
@@ -20,19 +20,21 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec {
-            key: "mode",
-            description: "nick-user shows Nickname (username), user-nick shows username (Nickname), user shows the username alone.",
-            kind: SettingKind::Choice {
-                default: NICK_USER,
-                options: &[NICK_USER, USER_NICK, USER_ONLY],
-            },
-        },
-        SettingSpec {
-            key: "in_replies",
-            description: "Also rename the author of the message a reply points to.",
-            kind: SettingKind::Bool { default: false },
-        },
+        SettingSpec::choice(
+            "mode",
+            "nick-user shows Nickname (username), user-nick shows username (Nickname), user shows the username alone.",
+            NICK_USER,
+            &[
+                (NICK_USER, "Nickname (username)"),
+                (USER_NICK, "Username (nickname)"),
+                (USER_ONLY, "Username only"),
+            ],
+        ),
+        SettingSpec::bool(
+            "in_replies",
+            "Also rename the author of the message a reply points to.",
+            false,
+        ),
     ],
 };
 

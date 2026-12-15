@@ -1,7 +1,7 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
-    HookContext, Plugin, PluginMeta, PluginSettings, RequestHead, RestResponse, SettingKind,
-    SettingSpec, Snowflake,
+    HookContext, Plugin, PluginMeta, PluginSettings, RequestHead, RestResponse, SettingSpec,
+    Snowflake,
 };
 
 use crate::routes;
@@ -19,11 +19,11 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec {
-        key: "hide_effects",
-        description: "Also hide profile effects, the animations drawn over a profile.",
-        kind: SettingKind::Bool { default: false },
-    }],
+    settings: &[SettingSpec::bool(
+        "hide_effects",
+        "Also hide profile effects, the animations drawn over a profile.",
+        false,
+    )],
 };
 
 #[derive(Default)]

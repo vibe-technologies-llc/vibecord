@@ -59,6 +59,8 @@ pub enum ControlError {
     },
     #[error("plugin `{id}` is off or stopped after a fault")]
     Off { id: &'static str },
+    #[error("plugin `{id}` stopped after a fault while taking the setting, so it was not kept")]
+    FaultedOnSetting { id: &'static str },
     #[error("plugin `{plugin}` refused its in-client control `{control}`")]
     Control {
         plugin: &'static str,
@@ -326,21 +328,30 @@ impl PluginHost {
         value: &Value,
     ) -> Result<(PluginState, SettingValue), ControlError> {
         let slot = self.slot(id)?;
+        let was_faulted = slot.faulted.load(Ordering::Relaxed);
 
-        let (settings, stored) = {
+        let (previous, settings, stored) = {
             let mut settings = slot.settings.lock();
 
+            let previous = settings.clone();
+
             let stored = settings
-                .update(slot.meta.settings, key, value)
+                .update(key, value)
                 .map_err(|source| ControlError::Setting {
                     plugin: slot.meta.id,
                     source,
                 })?;
 
-            (settings.clone(), stored)
+            (previous, settings.clone(), stored)
         };
 
         slot.call("configure", (), |plugin| plugin.configure(&settings));
+
+        if !was_faulted && slot.faulted.load(Ordering::Relaxed) {
+            *slot.settings.lock() = previous;
+
+            return Err(ControlError::FaultedOnSetting { id: slot.meta.id });
+        }
 
         Ok((slot.state(), stored))
     }
@@ -903,6 +914,32 @@ mod tests {
         }
     }
 
+    static FUSSY: PluginMeta = PluginMeta {
+        id: "fussy",
+        name: "Fussy",
+        description: "",
+        authors: &[],
+        enabled_by_default: true,
+        required: false,
+        settings: &[vibecord_plugin_api::SettingSpec::integer(
+            "level", "Level.", 1, 0, 10,
+        )],
+        message_commands: &[],
+        chat_commands: &[],
+    };
+
+    struct Fussy;
+
+    impl Plugin for Fussy {
+        fn meta(&self) -> &'static PluginMeta {
+            &FUSSY
+        }
+
+        fn configure(&mut self, settings: &PluginSettings) {
+            assert!(settings.integer("level") < 5, "too high");
+        }
+    }
+
     fn host(plugins: Vec<Box<dyn Plugin>>) -> PluginHost {
         PluginHost::new(
             plugins
@@ -976,6 +1013,24 @@ mod tests {
         assert!(matches!(first, Inbound::Rewritten(ref frames) if frames.len() == 1));
         assert_eq!(second, Inbound::Unchanged);
         assert_eq!(host.enabled().count(), 0);
+    }
+
+    #[test]
+    fn a_setting_that_makes_configure_panic_is_refused_and_not_kept() {
+        let host = host(vec![Box::new(Fussy)]);
+
+        let kept = host.update_setting("fussy", "level", &json!(3));
+        let refused = host.update_setting("fussy", "level", &json!(7));
+
+        let state = host.plugin("fussy").unwrap();
+
+        assert!(kept.is_ok());
+        assert!(matches!(
+            refused,
+            Err(ControlError::FaultedOnSetting { id: "fussy" })
+        ));
+        assert!(state.faulted);
+        assert_eq!(state.settings.integer("level"), 3);
     }
 
     #[test]

@@ -1,6 +1,61 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 use serde_json::{Map, Value};
+
+pub type Options = &'static [(&'static str, &'static str)];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Condition {
+    On(&'static str),
+    Off(&'static str),
+    Is(&'static str, &'static str),
+    IsNot(&'static str, &'static str),
+}
+
+impl Condition {
+    pub fn key(&self) -> &'static str {
+        match *self {
+            Self::On(key) | Self::Off(key) | Self::Is(key, _) | Self::IsNot(key, _) => key,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextRule {
+    Any,
+    UrlTemplate { placeholder: &'static str },
+}
+
+impl TextRule {
+    pub fn accepts(&self, text: &str) -> bool {
+        match *self {
+            Self::Any => true,
+            Self::UrlTemplate { placeholder } => {
+                text.is_empty()
+                    || ((text.starts_with("https://") || text.starts_with("http://"))
+                        && text.contains(placeholder))
+            }
+        }
+    }
+}
+
+impl fmt::Display for TextRule {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Any => formatter.write_str("any text"),
+            Self::UrlTemplate { placeholder } => {
+                write!(formatter, "an http(s) address holding `{placeholder}`")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Editor {
+    Toggle,
+    Select,
+    Typed,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SettingKind {
@@ -14,25 +69,60 @@ pub enum SettingKind {
     },
     Text {
         default: &'static str,
+        rule: TextRule,
     },
     Choice {
         default: &'static str,
-        options: &'static [&'static str],
+        options: Options,
     },
-    MultiChoice {
-        default: &'static str,
-        options: &'static [(&'static str, &'static str)],
+    List {
+        default: &'static [&'static str],
+        options: Options,
     },
 }
 
 impl SettingKind {
-    fn default_value(&self) -> SettingValue {
+    pub fn default_value(&self) -> SettingValue {
         match *self {
             Self::Bool { default } => SettingValue::Bool(default),
             Self::Integer { default, .. } => SettingValue::Integer(default),
-            Self::Text { default }
-            | Self::Choice { default, .. }
-            | Self::MultiChoice { default, .. } => SettingValue::Text(default.to_owned()),
+            Self::Text { default, .. } | Self::Choice { default, .. } => {
+                SettingValue::Text(default.to_owned())
+            }
+            Self::List { default, .. } => {
+                SettingValue::List(default.iter().map(|item| (*item).to_owned()).collect())
+            }
+        }
+    }
+
+    pub fn editor(&self) -> Editor {
+        match self {
+            Self::Bool { .. } => Editor::Toggle,
+            Self::Choice { .. } | Self::List { .. } => Editor::Select,
+            Self::Integer { .. } | Self::Text { .. } => Editor::Typed,
+        }
+    }
+
+    pub fn options(&self) -> Options {
+        match *self {
+            Self::Choice { options, .. } | Self::List { options, .. } => options,
+            _ => &[],
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match *self {
+            Self::Bool { default } => format!("bool, default {default}"),
+            Self::Integer { default, min, max } => {
+                format!("integer {min}..={max}, default {default}")
+            }
+            Self::Text { default, .. } => format!("text, default {default:?}"),
+            Self::Choice { default, options } => {
+                format!("one of {:?}, default {default:?}", values(options))
+            }
+            Self::List { default, options } => {
+                format!("any of {:?}, default {default:?}", values(options))
+            }
         }
     }
 
@@ -42,9 +132,13 @@ impl SettingKind {
             Self::Integer { .. } => "integer",
             Self::Text { .. } => "string",
             Self::Choice { .. } => "one of the listed choices",
-            Self::MultiChoice { .. } => "a comma-separated list of choices",
+            Self::List { .. } => "list of the listed choices",
         }
     }
+}
+
+fn values(options: Options) -> Vec<&'static str> {
+    options.iter().map(|(value, _)| *value).collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +146,74 @@ pub struct SettingSpec {
     pub key: &'static str,
     pub description: &'static str,
     pub kind: SettingKind,
+    pub requires: &'static [Condition],
+}
+
+impl SettingSpec {
+    const fn new(key: &'static str, description: &'static str, kind: SettingKind) -> Self {
+        Self {
+            key,
+            description,
+            kind,
+            requires: &[],
+        }
+    }
+
+    pub const fn bool(key: &'static str, description: &'static str, default: bool) -> Self {
+        Self::new(key, description, SettingKind::Bool { default })
+    }
+
+    pub const fn integer(
+        key: &'static str,
+        description: &'static str,
+        default: i64,
+        min: i64,
+        max: i64,
+    ) -> Self {
+        Self::new(key, description, SettingKind::Integer { default, min, max })
+    }
+
+    pub const fn text(key: &'static str, description: &'static str, default: &'static str) -> Self {
+        Self::new(
+            key,
+            description,
+            SettingKind::Text {
+                default,
+                rule: TextRule::Any,
+            },
+        )
+    }
+
+    pub const fn choice(
+        key: &'static str,
+        description: &'static str,
+        default: &'static str,
+        options: Options,
+    ) -> Self {
+        Self::new(key, description, SettingKind::Choice { default, options })
+    }
+
+    pub const fn list(
+        key: &'static str,
+        description: &'static str,
+        default: &'static [&'static str],
+        options: Options,
+    ) -> Self {
+        Self::new(key, description, SettingKind::List { default, options })
+    }
+
+    pub const fn requires(mut self, conditions: &'static [Condition]) -> Self {
+        self.requires = conditions;
+        self
+    }
+
+    pub const fn accepting(mut self, accepted: TextRule) -> Self {
+        if let SettingKind::Text { rule, .. } = &mut self.kind {
+            *rule = accepted;
+        }
+
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +221,7 @@ pub enum SettingValue {
     Bool(bool),
     Integer(i64),
     Text(String),
+    List(Vec<String>),
 }
 
 impl SettingValue {
@@ -67,6 +230,7 @@ impl SettingValue {
             Self::Bool(value) => Value::Bool(*value),
             Self::Integer(value) => Value::from(*value),
             Self::Text(value) => Value::String(value.clone()),
+            Self::List(items) => Value::Array(items.iter().cloned().map(Value::String).collect()),
         }
     }
 }
@@ -84,11 +248,17 @@ pub enum SettingsError {
         min: i64,
         max: i64,
     },
-    #[error("setting `{key}` is `{value}`, expected one of {options:?}")]
+    #[error("setting `{key}` is `{value}`, expected one of {allowed:?}")]
     InvalidChoice {
         key: String,
         value: String,
-        options: &'static [&'static str],
+        allowed: Vec<&'static str>,
+    },
+    #[error("setting `{key}` is `{value}`, expected {rule}")]
+    Rejected {
+        key: String,
+        value: String,
+        rule: TextRule,
     },
 }
 
@@ -98,19 +268,22 @@ impl SettingsError {
             Self::UnknownSetting { key }
             | Self::WrongType { key, .. }
             | Self::OutOfRange { key, .. }
-            | Self::InvalidChoice { key, .. } => key,
+            | Self::InvalidChoice { key, .. }
+            | Self::Rejected { key, .. } => key,
         }
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PluginSettings {
+    specs: &'static [SettingSpec],
     values: BTreeMap<&'static str, SettingValue>,
 }
 
 impl PluginSettings {
     pub fn defaults(specs: &'static [SettingSpec]) -> Self {
         Self {
+            specs,
             values: specs
                 .iter()
                 .map(|spec| (spec.key, spec.kind.default_value()))
@@ -144,17 +317,12 @@ impl PluginSettings {
         Ok(settings)
     }
 
-    pub fn update(
-        &mut self,
-        specs: &'static [SettingSpec],
-        key: &str,
-        value: &Value,
-    ) -> Result<SettingValue, SettingsError> {
-        let spec = specs.iter().find(|spec| spec.key == key).ok_or_else(|| {
-            SettingsError::UnknownSetting {
+    pub fn update(&mut self, key: &str, value: &Value) -> Result<SettingValue, SettingsError> {
+        let spec = self
+            .spec(key)
+            .ok_or_else(|| SettingsError::UnknownSetting {
                 key: key.to_owned(),
-            }
-        })?;
+            })?;
 
         let validated = Self::validate(spec, value)?;
 
@@ -163,10 +331,15 @@ impl PluginSettings {
         Ok(validated)
     }
 
-    fn validate(spec: &SettingSpec, value: &Value) -> Result<SettingValue, SettingsError> {
+    pub fn validate(spec: &SettingSpec, value: &Value) -> Result<SettingValue, SettingsError> {
         let wrong_type = || SettingsError::WrongType {
             key: spec.key.to_owned(),
             expected: spec.kind.type_name(),
+        };
+        let invalid_choice = |choice: &str, options: Options| SettingsError::InvalidChoice {
+            key: spec.key.to_owned(),
+            value: choice.to_owned(),
+            allowed: values(options),
         };
 
         match spec.kind {
@@ -188,37 +361,81 @@ impl PluginSettings {
 
                 Ok(SettingValue::Integer(number))
             }
-            SettingKind::Text { .. } => value
-                .as_str()
-                .map(|text| SettingValue::Text(text.to_owned()))
-                .ok_or_else(wrong_type),
+            SettingKind::Text { rule, .. } => {
+                let text = value.as_str().ok_or_else(wrong_type)?;
+
+                if !rule.accepts(text) {
+                    return Err(SettingsError::Rejected {
+                        key: spec.key.to_owned(),
+                        value: text.to_owned(),
+                        rule,
+                    });
+                }
+
+                Ok(SettingValue::Text(text.to_owned()))
+            }
             SettingKind::Choice { options, .. } => {
                 let choice = value.as_str().ok_or_else(wrong_type)?;
 
-                if !options.contains(&choice) {
-                    return Err(SettingsError::InvalidChoice {
-                        key: spec.key.to_owned(),
-                        value: choice.to_owned(),
-                        options,
-                    });
+                if !options.iter().any(|(option, _)| *option == choice) {
+                    return Err(invalid_choice(choice, options));
                 }
 
                 Ok(SettingValue::Text(choice.to_owned()))
             }
-            SettingKind::MultiChoice { .. } => value
-                .as_str()
-                .map(|text| SettingValue::Text(text.to_owned()))
-                .ok_or_else(wrong_type),
+            SettingKind::List { options, .. } => {
+                let items = value.as_array().ok_or_else(wrong_type)?;
+                let mut chosen = Vec::with_capacity(items.len());
+
+                for item in items {
+                    let item = item.as_str().ok_or_else(wrong_type)?;
+
+                    if !options.iter().any(|(option, _)| *option == item) {
+                        return Err(invalid_choice(item, options));
+                    }
+
+                    chosen.push(item);
+                }
+
+                Ok(SettingValue::List(
+                    options
+                        .iter()
+                        .filter(|(option, _)| chosen.contains(option))
+                        .map(|(option, _)| (*option).to_owned())
+                        .collect(),
+                ))
+            }
         }
+    }
+
+    fn spec(&self, key: &str) -> Option<&'static SettingSpec> {
+        self.specs.iter().find(|spec| spec.key == key)
     }
 
     pub fn get(&self, key: &str) -> Option<&SettingValue> {
         self.values.get(key)
     }
 
+    pub fn shown(&self, key: &str) -> bool {
+        self.spec(key).is_none_or(|spec| {
+            spec.requires
+                .iter()
+                .all(|condition| self.condition_holds(condition))
+        })
+    }
+
+    fn condition_holds(&self, condition: &Condition) -> bool {
+        match *condition {
+            Condition::On(key) => self.bool(key),
+            Condition::Off(key) => !self.bool(key),
+            Condition::Is(key, value) => self.shown(key) && self.text(key) == value,
+            Condition::IsNot(key, value) => !(self.shown(key) && self.text(key) == value),
+        }
+    }
+
     pub fn bool(&self, key: &str) -> bool {
         match self.values.get(key) {
-            Some(SettingValue::Bool(value)) => *value,
+            Some(SettingValue::Bool(value)) => *value && self.shown(key),
             other => panic!("plugin read undeclared boolean setting `{key}`: {other:?}"),
         }
     }
@@ -236,6 +453,31 @@ impl PluginSettings {
             other => panic!("plugin read undeclared text setting `{key}`: {other:?}"),
         }
     }
+
+    pub fn choice_index(&self, key: &str) -> usize {
+        let chosen = self.text(key);
+
+        self.spec(key)
+            .and_then(|spec| {
+                spec.kind
+                    .options()
+                    .iter()
+                    .position(|(option, _)| *option == chosen)
+            })
+            .unwrap_or_else(|| panic!("plugin read `{key}` as a choice, which it is not"))
+    }
+
+    pub fn list(&self, key: &str) -> &[String] {
+        match self.values.get(key) {
+            Some(SettingValue::List(items)) if self.shown(key) => items,
+            Some(SettingValue::List(_)) => &[],
+            other => panic!("plugin read undeclared list setting `{key}`: {other:?}"),
+        }
+    }
+
+    pub fn contains(&self, key: &str, option: &str) -> bool {
+        self.list(key).iter().any(|item| item == option)
+    }
 }
 
 #[cfg(test)]
@@ -245,28 +487,20 @@ mod tests {
     use super::*;
 
     const SPECS: &[SettingSpec] = &[
-        SettingSpec {
-            key: "enabled_thing",
-            description: "",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: "size",
-            description: "",
-            kind: SettingKind::Integer {
-                default: 10,
-                min: 1,
-                max: 100,
-            },
-        },
-        SettingSpec {
-            key: "mode",
-            description: "",
-            kind: SettingKind::Choice {
-                default: "a",
-                options: &["a", "b"],
-            },
-        },
+        SettingSpec::bool("enabled_thing", "", true),
+        SettingSpec::integer("size", "", 10, 1, 100),
+        SettingSpec::choice("mode", "", "a", &[("a", "A"), ("b", "B")]),
+        SettingSpec::list(
+            "kinds",
+            "",
+            &["x", "z"],
+            &[("x", "X"), ("y", "Y"), ("z", "Z")],
+        )
+        .requires(&[Condition::On("enabled_thing")]),
+        SettingSpec::bool("detail", "", true)
+            .requires(&[Condition::On("enabled_thing"), Condition::Is("mode", "a")]),
+        SettingSpec::text("template", "", "")
+            .accepting(TextRule::UrlTemplate { placeholder: "%s" }),
     ];
 
     fn raw(value: Value) -> Map<String, Value> {
@@ -280,19 +514,37 @@ mod tests {
         assert!(settings.bool("enabled_thing"));
         assert_eq!(settings.integer("size"), 10);
         assert_eq!(settings.text("mode"), "a");
+        assert_eq!(settings.choice_index("mode"), 0);
+        assert_eq!(settings.list("kinds"), ["x", "z"]);
     }
 
     #[test]
     fn provided_values_override_defaults() {
         let settings = PluginSettings::resolve(
             SPECS,
-            &raw(json!({ "size": 50, "mode": "b", "enabled_thing": false })),
+            &raw(json!({ "size": 50, "mode": "b", "kinds": ["z", "y", "z"] })),
         )
         .unwrap();
 
-        assert!(!settings.bool("enabled_thing"));
         assert_eq!(settings.integer("size"), 50);
-        assert_eq!(settings.text("mode"), "b");
+        assert_eq!(settings.choice_index("mode"), 1);
+        assert_eq!(settings.list("kinds"), ["y", "z"]);
+        assert!(settings.contains("kinds", "y"));
+        assert!(!settings.contains("kinds", "x"));
+    }
+
+    #[test]
+    fn a_setting_whose_conditions_fail_reads_as_off() {
+        let off = PluginSettings::resolve(SPECS, &raw(json!({ "enabled_thing": false }))).unwrap();
+        let other_mode = PluginSettings::resolve(SPECS, &raw(json!({ "mode": "b" }))).unwrap();
+
+        assert!(!off.shown("kinds"));
+        assert!(off.list("kinds").is_empty());
+        assert!(!off.bool("detail"));
+        assert_eq!(off.get("detail"), Some(&SettingValue::Bool(true)));
+        assert!(other_mode.shown("kinds"));
+        assert!(!other_mode.shown("detail"));
+        assert!(!other_mode.bool("detail"));
     }
 
     #[test]
@@ -300,19 +552,23 @@ mod tests {
         let mut settings = PluginSettings::defaults(SPECS);
 
         assert_eq!(
-            settings.update(SPECS, "size", &json!(42)),
+            settings.update("size", &json!(42)),
             Ok(SettingValue::Integer(42))
         );
         assert_eq!(settings.integer("size"), 42);
         assert!(matches!(
-            settings.update(SPECS, "size", &json!(0)),
+            settings.update("size", &json!(0)),
             Err(SettingsError::OutOfRange { value: 0, .. })
         ));
         assert_eq!(settings.integer("size"), 42);
         assert!(matches!(
-            settings.update(SPECS, "nope", &json!(true)),
+            settings.update("nope", &json!(true)),
             Err(SettingsError::UnknownSetting { .. })
         ));
+        assert_eq!(
+            settings.update("kinds", &json!(["y"])),
+            Ok(SettingValue::List(vec!["y".into()]))
+        );
     }
 
     #[test]
@@ -342,8 +598,28 @@ mod tests {
             Err(SettingsError::InvalidChoice {
                 key: "mode".into(),
                 value: "c".into(),
-                options: &["a", "b"]
+                allowed: vec!["a", "b"]
             })
+        );
+        assert_eq!(
+            PluginSettings::resolve(SPECS, &raw(json!({ "kinds": ["x", "w"] }))),
+            Err(SettingsError::InvalidChoice {
+                key: "kinds".into(),
+                value: "w".into(),
+                allowed: vec!["x", "y", "z"]
+            })
+        );
+        assert!(matches!(
+            PluginSettings::resolve(SPECS, &raw(json!({ "kinds": "x,y" }))),
+            Err(SettingsError::WrongType { .. })
+        ));
+        assert!(matches!(
+            PluginSettings::resolve(SPECS, &raw(json!({ "template": "https://e.org/" }))),
+            Err(SettingsError::Rejected { .. })
+        ));
+        assert!(
+            PluginSettings::resolve(SPECS, &raw(json!({ "template": "https://e.org/?q=%s" })))
+                .is_ok()
         );
     }
 }

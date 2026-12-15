@@ -1,6 +1,4 @@
-use vibecord_plugin_api::{
-    HookContext, Plugin, PluginMeta, PluginSettings, SettingKind, SettingSpec,
-};
+use vibecord_plugin_api::{HookContext, Plugin, PluginMeta, PluginSettings, SettingSpec};
 
 const SPOTIFY: &str = "spotify";
 const STEAM: &str = "steam";
@@ -38,31 +36,27 @@ static META: PluginMeta = PluginMeta {
     enabled_by_default: false,
     required: false,
     settings: &[
-        SettingSpec {
-            key: SPOTIFY,
-            description: "Open open.spotify.com links in the Spotify app.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: STEAM,
-            description: "Open Steam store and community links in the Steam client.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: EPIC,
-            description: "Open store.epicgames.com links in the Epic Games Launcher.",
-            kind: SettingKind::Bool { default: false },
-        },
-        SettingSpec {
-            key: TIDAL,
-            description: "Open tidal.com links in the Tidal app.",
-            kind: SettingKind::Bool { default: true },
-        },
-        SettingSpec {
-            key: APPLE_MUSIC,
-            description: "Open music.apple.com links in the Apple Music app.",
-            kind: SettingKind::Bool { default: false },
-        },
+        SettingSpec::bool(
+            SPOTIFY,
+            "Open open.spotify.com links in the Spotify app.",
+            true,
+        ),
+        SettingSpec::bool(
+            STEAM,
+            "Open Steam store and community links in the Steam client.",
+            true,
+        ),
+        SettingSpec::bool(
+            EPIC,
+            "Open store.epicgames.com links in the Epic Games Launcher.",
+            false,
+        ),
+        SettingSpec::bool(TIDAL, "Open tidal.com links in the Tidal app.", true),
+        SettingSpec::bool(
+            APPLE_MUSIC,
+            "Open music.apple.com links in the Apple Music app.",
+            false,
+        ),
     ],
     message_commands: &[],
     chat_commands: &[],
