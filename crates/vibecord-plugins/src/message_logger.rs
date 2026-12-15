@@ -1756,7 +1756,10 @@ mod tests {
             .rev()
             .find_map(|effect| match effect {
                 Effect::Save(document) => Some(document),
-                Effect::Notify(_) | Effect::Fetch(_) | Effect::Gateway(_) => None,
+                Effect::Notify(_)
+                | Effect::Fetch(_)
+                | Effect::Gateway(_)
+                | Effect::Timer { .. } => None,
             })
     }
 
@@ -2107,7 +2110,9 @@ mod tests {
             .into_iter()
             .flat_map(|effect| match effect {
                 Effect::Fetch(fetches) => fetches,
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) => Vec::new(),
+                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
+                    Vec::new()
+                }
             })
             .collect();
 
@@ -2163,7 +2168,9 @@ mod tests {
             .into_iter()
             .flat_map(|effect| match effect {
                 Effect::Fetch(fetches) => fetches,
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) => Vec::new(),
+                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
+                    Vec::new()
+                }
             })
             .collect();
 

@@ -1,6 +1,9 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use tokio::sync::{Semaphore, mpsc};
+use tokio::{
+    sync::{Semaphore, mpsc},
+    time::sleep,
+};
 use tracing::{debug, warn};
 use vibecord_plugin_api::Fetch;
 
@@ -64,6 +67,17 @@ pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<Backgr
                     "sending a plugin's gateway command"
                 );
                 shared.app.send_upstream(command);
+            }
+            BackgroundWork::Timer {
+                plugin,
+                after_millis,
+            } => {
+                let shared = Arc::clone(&shared);
+
+                tokio::spawn(async move {
+                    sleep(Duration::from_millis(after_millis)).await;
+                    shared.plugins.timer_fired(plugin);
+                });
             }
         }
     }

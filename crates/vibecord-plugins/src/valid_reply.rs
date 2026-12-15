@@ -275,7 +275,9 @@ mod tests {
             .into_iter()
             .flat_map(|effect| match effect {
                 Effect::Fetch(fetches) => fetches,
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) => Vec::new(),
+                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
+                    Vec::new()
+                }
             })
             .collect()
     }

@@ -105,8 +105,9 @@ loading message. A plugin turned off meanwhile answers that it stopped.
   conditional ones, so a borrowed `If-None-Match` never turns an answer into a bodiless `304`)
   and then the header hooks, as Phoenix itself would send it.
 - `FetchTarget::Web { url }` takes only `https://host/path` with no port or user info, and
-  carries nothing of the session: its only headers are `Host`, `User-Agent: vibecord/<version>`,
-  `Accept-Encoding: identity` and the body's type and length. It follows up to five redirects
+  carries nothing of the session: its headers are `Host`, `User-Agent: vibecord/<version>`,
+  `Accept-Encoding: identity`, the body's type and length and any the plugin added with
+  `Fetch::header` (unless it used `.without_redirects()`). It follows up to five redirects
   (`301`, `302`, `303`, `307`, `308`), each target checked the same way (so never to `http`),
   `303` turning it into a bodiless `GET`; a relative target resolves against the URL it came
   from (`//host`, `/path`, `?query`, `name`; dot segments are not removed); more end in `FetchError::TooManyRedirects`. Discord

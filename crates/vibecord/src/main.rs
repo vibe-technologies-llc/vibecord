@@ -109,6 +109,11 @@ fn describe_kind(kind: &SettingKind) -> String {
         SettingKind::Choice { default, options } => {
             format!("one of {options:?}, default {default:?}")
         }
+        SettingKind::MultiChoice { default, options } => {
+            let values: Vec<&str> = options.iter().map(|(value, _)| *value).collect();
+
+            format!("several of {values:?}, default {default:?}")
+        }
     }
 }
 

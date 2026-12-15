@@ -19,6 +19,10 @@ pub enum SettingKind {
         default: &'static str,
         options: &'static [&'static str],
     },
+    MultiChoice {
+        default: &'static str,
+        options: &'static [(&'static str, &'static str)],
+    },
 }
 
 impl SettingKind {
@@ -26,9 +30,9 @@ impl SettingKind {
         match *self {
             Self::Bool { default } => SettingValue::Bool(default),
             Self::Integer { default, .. } => SettingValue::Integer(default),
-            Self::Text { default } | Self::Choice { default, .. } => {
-                SettingValue::Text(default.to_owned())
-            }
+            Self::Text { default }
+            | Self::Choice { default, .. }
+            | Self::MultiChoice { default, .. } => SettingValue::Text(default.to_owned()),
         }
     }
 
@@ -38,6 +42,7 @@ impl SettingKind {
             Self::Integer { .. } => "integer",
             Self::Text { .. } => "string",
             Self::Choice { .. } => "one of the listed choices",
+            Self::MultiChoice { .. } => "a comma-separated list of choices",
         }
     }
 }
@@ -200,6 +205,10 @@ impl PluginSettings {
 
                 Ok(SettingValue::Text(choice.to_owned()))
             }
+            SettingKind::MultiChoice { .. } => value
+                .as_str()
+                .map(|text| SettingValue::Text(text.to_owned()))
+                .ok_or_else(wrong_type),
         }
     }
 

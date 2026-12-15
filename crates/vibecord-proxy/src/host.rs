@@ -94,6 +94,10 @@ pub enum BackgroundWork {
         plugin: &'static str,
         command: GatewayCommand,
     },
+    Timer {
+        plugin: &'static str,
+        after_millis: u64,
+    },
 }
 
 type BackgroundRoute = Arc<std::sync::OnceLock<mpsc::Sender<BackgroundWork>>>;
@@ -167,6 +171,12 @@ impl Slot {
                             plugin: self.meta.id,
                             command,
                         }),
+                        Effect::Timer { after_millis } => {
+                            self.to_background(BackgroundWork::Timer {
+                                plugin: self.meta.id,
+                                after_millis,
+                            })
+                        }
                         other => self.sink.emit(self.meta, other),
                     }
                 }
@@ -413,6 +423,16 @@ impl PluginHost {
 
     pub fn route_background_work(&self, route: mpsc::Sender<BackgroundWork>) -> bool {
         self.background.set(route).is_ok()
+    }
+
+    pub fn timer_fired(&self, plugin: &str) {
+        let Some(slot) = self.slot(plugin).ok().filter(|slot| slot.is_active()) else {
+            return;
+        };
+        let session = self.session.read();
+        let context = HookContext::new(&session);
+
+        slot.call("on_timer", (), |plugin| plugin.on_timer(context));
     }
 
     pub fn background_fetched(&self, plugin: &str, fetched: &[Fetched]) -> Vec<Dispatch> {

@@ -23,4 +23,5 @@ pub enum Effect {
     Save(Value),
     Fetch(Vec<Fetch>),
     Gateway(GatewayCommand),
+    Timer { after_millis: u64 },
 }

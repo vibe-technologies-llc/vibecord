@@ -600,7 +600,9 @@ mod tests {
             .into_iter()
             .flat_map(|effect| match effect {
                 Effect::Fetch(fetches) => fetches,
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) => Vec::new(),
+                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
+                    Vec::new()
+                }
             })
             .collect()
     }
@@ -636,7 +638,9 @@ mod tests {
             .iter()
             .map(|effect| match effect {
                 Effect::Fetch(fetches) => fetches.len(),
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) => 0,
+                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
+                    0
+                }
             })
             .sum()
     }

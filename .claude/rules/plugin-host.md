@@ -35,11 +35,14 @@ active slots are asked `wants_*` or run hooks.
 
 - **Effects.** `PluginHost::with_effects` takes an `EffectSink`; `new` uses `NoEffects`, which
   drops them. `Slot::call` calls `take_effects` after the hook, inside the same panic guard, and
-  emits each effect to the sink with the plugin's meta, except `Effect::Fetch` and
-  `Effect::Gateway`, which go to the background route the proxy set with
+  emits each effect to the sink with the plugin's meta, except `Effect::Fetch`, `Effect::Gateway`
+  and `Effect::Timer`, which go to the background route the proxy set with
   `route_background_work` as `BackgroundWork` (dropped with a log line
   when none is set or its queue is full). `background_fetched` later hands the results to the
   plugin's `on_background_fetched` under the same guard and returns the dispatches to push.
+  `BackgroundWork::Timer` sleeps off the queue and then calls `timer_fired`, which runs the
+  plugin's `on_timer` under the same guard if it is still active (effects it queues come out the
+  same way).
   `restore(id, saved)` hands a plugin its saved document.
 - **Panic isolation.** `Slot::call` runs every hook, `configure` and `wants_*` included, under
   `catch_unwind`. A panic marks the slot faulted, logs it, returns the hook's fallback (forward,

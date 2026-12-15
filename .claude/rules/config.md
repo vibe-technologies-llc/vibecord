@@ -33,5 +33,5 @@ paths:
   plugin removals.
 - `[plugins.<id>]` takes `enabled` plus the plugin's settings; `[phoenix]` takes `executable`, `install_roots` and
   `args`; `[inject]` takes `enabled` (default `true`, `inject.md`); `[surface]` takes `SurfaceOverrides`.
-- Settings are validated by kind (`bool`, `integer` within `min..=max`, `text`, `choice` among `options`) in
+- Settings are validated by kind (`bool`, `integer` within `min..=max`, `text`, `choice` among `options`, `multi_choice` as a comma-separated list of its option values, with `all` meaning every option) in
   `vibecord-plugin-api/src/settings.rs`; `vibecord plugins` prints each with its kind and default.

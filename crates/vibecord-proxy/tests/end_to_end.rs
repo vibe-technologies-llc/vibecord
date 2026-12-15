@@ -364,15 +364,29 @@ impl Plugin for BackgroundFetching {
     }
 
     fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
-        if command.data["status"] != json!("background") {
-            return SendFlow::Forward;
+        match command.data["status"].as_str() {
+            Some("background") => {
+                self.effects.push(Effect::Fetch(vec![
+                    Fetch::web(http::Method::GET, "https://fetch.example/greeting")
+                        .tagged("greeting"),
+                ]));
+
+                SendFlow::Drop
+            }
+            Some("timer") => {
+                self.effects.push(Effect::Timer { after_millis: 20 });
+
+                SendFlow::Drop
+            }
+            _ => SendFlow::Forward,
         }
+    }
 
-        self.effects.push(Effect::Fetch(vec![
-            Fetch::web(http::Method::GET, "https://fetch.example/greeting").tagged("greeting"),
-        ]));
-
-        SendFlow::Drop
+    fn on_timer(&mut self, _context: HookContext<'_>) {
+        self.effects.push(Effect::Gateway(GatewayCommand {
+            op: Opcode::PRESENCE_UPDATE,
+            data: json!({ "status": "timer-fired", "since": 0, "activities": [], "afk": false }),
+        }));
     }
 
     fn on_background_fetched(
@@ -1171,6 +1185,28 @@ async fn background_fetches_answer_with_dispatches_and_commands_over_the_gateway
     assert_eq!(echoed["t"], json!("ECHO"));
     assert_eq!(echoed["d"]["op"], json!(3));
     assert_eq!(echoed["d"]["d"]["status"], json!("injected"));
+
+    let timer =
+        json!({ "op": 3, "d": { "status": "timer", "since": 0, "activities": [], "afk": false } });
+
+    gateway
+        .send(Message::Text(timer.to_string().into()))
+        .await
+        .unwrap();
+
+    let fired = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let next = next_text(&mut gateway).await;
+
+            if next["t"] == json!("ECHO") && next["d"]["d"]["status"] == json!("timer-fired") {
+                break next;
+            }
+        }
+    })
+    .await
+    .expect("the timer hook fired");
+
+    assert_eq!(fired["d"]["d"]["status"], json!("timer-fired"));
 }
 
 #[tokio::test]

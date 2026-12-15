@@ -178,10 +178,10 @@ pub fn start(directory: PathBuf) -> Arc<EffectQueue> {
                         }
                     }
                     Effect::Notify(notice) => notifier.show(plugin, &notice).await,
-                    Effect::Fetch(_) | Effect::Gateway(_) => {
+                    Effect::Fetch(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
                         debug!(
                             plugin,
-                            "background fetches and gateway commands belong to the proxy; dropping them"
+                            "background fetches, gateway commands and timers belong to the proxy; dropping them"
                         );
                     }
                 }

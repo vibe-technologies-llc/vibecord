@@ -323,7 +323,7 @@ impl Fetcher {
     }
 
     async fn request(&self, fetch: &Fetch) -> Result<FetchResponse, FetchError> {
-        let (destination, headers) = match &fetch.target {
+        let (destination, mut headers) = match &fetch.target {
             FetchTarget::Discord { route } => {
                 let session = self.discord.as_ref().ok_or(FetchError::NoDiscordSession)?;
                 let destination = discord_destination(session, route)?;
@@ -354,8 +354,17 @@ impl Fetcher {
             FetchTarget::Stored { .. } => return Err(FetchError::UnsupportedStore),
         };
 
+        for (name, value) in &fetch.headers {
+            let header_name = http::HeaderName::from_bytes(name.as_bytes())
+                .map_err(|_| FetchError::InvalidHeaderName { name: name.clone() })?;
+            let header_value = HeaderValue::from_str(value)
+                .map_err(|_| FetchError::InvalidHeaderValue { name: name.clone() })?;
+
+            headers.insert(header_name, header_value);
+        }
+
         let host = destination.host.clone();
-        let follows = matches!(fetch.target, FetchTarget::Web { .. });
+        let follows = matches!(fetch.target, FetchTarget::Web { .. }) && fetch.follow_redirects;
 
         timeout(
             FETCH_TIMEOUT,

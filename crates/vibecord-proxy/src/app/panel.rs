@@ -278,7 +278,7 @@ fn edit_pages(settings: &[SettingSpec]) -> usize {
 fn is_typed_in(spec: &SettingSpec) -> bool {
     matches!(
         spec.kind,
-        SettingKind::Integer { .. } | SettingKind::Text { .. }
+        SettingKind::Integer { .. } | SettingKind::Text { .. } | SettingKind::MultiChoice { .. }
     )
 }
 

@@ -134,6 +134,14 @@ const QUEST_NEEDLES: &[&[u8]] = &[
     b"task_config_v2",
     b"join_operator",
     b"claimed_at",
+    b"video-progress",
+    b"heartbeat",
+    b"proxy-tickets",
+    b"oauth2/tokens",
+    b"oauth2/authorize",
+    b"discordsays.com",
+    b"traffic_metadata_sealed",
+    b"stack_trace",
 ];
 
 fn probe_binary(
@@ -539,14 +547,14 @@ fn probe_binary(
         Finding::new(
             "quests",
             Verdict::Pass,
-            "client fetches quests from the routes and fields Hide Quests answers and Questify filters",
+            "client fetches quests from the routes and fields Hide Quests answers and Questify filters and auto-completes",
         )
     } else {
         Finding::new(
             "quests",
             Verdict::Warn,
             format!(
-                "client no longer mentions {}; quests may come from elsewhere now, Hide Quests may let them show and Questify may stop filtering them",
+                "client no longer mentions {}; quests may come from elsewhere now, Hide Quests may let them show and Questify may stop filtering or auto-completing them",
                 missing_quests.join(", ")
             ),
         )

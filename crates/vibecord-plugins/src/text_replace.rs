@@ -467,7 +467,10 @@ mod tests {
             .rev()
             .find_map(|effect| match effect {
                 Effect::Save(document) => Some(document),
-                Effect::Notify(_) | Effect::Fetch(_) | Effect::Gateway(_) => None,
+                Effect::Notify(_)
+                | Effect::Fetch(_)
+                | Effect::Gateway(_)
+                | Effect::Timer { .. } => None,
             })
             .unwrap();
         let mut relaunched = TextReplace::default();

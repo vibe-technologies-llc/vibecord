@@ -823,7 +823,7 @@ mod tests {
             match effect {
                 Effect::Fetch(more) => fetches.extend(more),
                 Effect::Gateway(command) => presences.push(command.data),
-                Effect::Notify(_) | Effect::Save(_) => {}
+                Effect::Notify(_) | Effect::Save(_) | Effect::Timer { .. } => {}
             }
         }
 

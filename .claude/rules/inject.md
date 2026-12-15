@@ -313,6 +313,9 @@ assumed.
   carry the value; with the same key its links stayed those of the first value drawn. Seen live
   on Message Logger's view: steps, the default link and the option switches land in
   `config.toml` and redraw at once.
+- A `multi_choice` setting is one toggle row per option, labelled `<Setting>: <option label>`;
+  a click writes the comma-separated list with that option added or removed (the stored `all`
+  reads as every option selected).
 - A `text` setting is a row labelled `<Setting>: “<value>”` (`empty`, or the first 48
   characters and `…`), switched on while the value differs from the default (turning it off
   sends the default, as for integers, and the description names it), then a text field of

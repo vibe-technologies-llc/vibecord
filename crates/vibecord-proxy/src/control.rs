@@ -13,8 +13,8 @@ use tokio::{
 };
 use tracing::{debug, info, warn};
 use vibecord_control::{
-    AboutView, MAX_LINE, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response, Saved,
-    SettingKindView, SettingView,
+    AboutView, MAX_LINE, MenuEntry, MenuIcon, MultiChoiceOption, PluginView, Refusal, Request,
+    Response, Saved, SettingKindView, SettingView,
 };
 use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
@@ -521,6 +521,16 @@ fn kind_view(kind: &SettingKind) -> SettingKindView {
         },
         SettingKind::Choice { options, .. } => SettingKindView::Choice {
             options: options.iter().map(|option| (*option).to_owned()).collect(),
+        },
+        SettingKind::MultiChoice { default, options } => SettingKindView::MultiChoice {
+            default: default.to_owned(),
+            options: options
+                .iter()
+                .map(|(value, label)| MultiChoiceOption {
+                    value: (*value).to_owned(),
+                    label: (*label).to_owned(),
+                })
+                .collect(),
         },
     }
 }

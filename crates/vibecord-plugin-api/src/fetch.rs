@@ -22,6 +22,8 @@ pub struct Fetch {
     pub body: Option<Value>,
     pub raw: Option<RawBody>,
     pub store: Option<String>,
+    pub headers: Vec<(String, String)>,
+    pub follow_redirects: bool,
 }
 
 impl Fetch {
@@ -35,6 +37,8 @@ impl Fetch {
             body: None,
             raw: None,
             store: None,
+            headers: Vec::new(),
+            follow_redirects: true,
         }
     }
 
@@ -46,6 +50,8 @@ impl Fetch {
             body: None,
             raw: None,
             store: None,
+            headers: Vec::new(),
+            follow_redirects: true,
         }
     }
 
@@ -57,6 +63,8 @@ impl Fetch {
             body: None,
             raw: None,
             store: None,
+            headers: Vec::new(),
+            follow_redirects: true,
         }
     }
 
@@ -82,6 +90,16 @@ impl Fetch {
             data,
         });
         self.body = None;
+        self
+    }
+
+    pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
+    }
+
+    pub fn without_redirects(mut self) -> Self {
+        self.follow_redirects = false;
         self
     }
 }
@@ -131,6 +149,10 @@ pub enum FetchError {
     NoFileStore,
     #[error("only web fetches can be stored, and only stored files read or removed")]
     UnsupportedStore,
+    #[error("`{name}` is not a valid request header name")]
+    InvalidHeaderName { name: String },
+    #[error("the request header `{name}` has an invalid value")]
+    InvalidHeaderValue { name: String },
     #[error("storing or reading the plugin's file `{key}` failed")]
     FileStore { key: String },
 }

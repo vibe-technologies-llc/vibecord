@@ -200,4 +200,6 @@ pub trait Plugin: Send + 'static {
     ) -> Result<Value, ControlRefusal> {
         Err(ControlRefusal::UnknownControl)
     }
+
+    fn on_timer(&mut self, _context: HookContext<'_>) {}
 }

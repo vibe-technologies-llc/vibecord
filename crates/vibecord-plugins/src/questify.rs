@@ -2,15 +2,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use http::Method;
 use serde_json::{Map, Value, json};
+
+mod completion;
+
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Notice, Plugin, PluginMeta,
     PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SettingKind, SettingSpec,
     Snowflake, SyntheticResponse, Timestamp,
 };
 
+use self::completion::CompletionState;
 use crate::background;
 
-const SAVED_VERSION: u64 = 1;
+const SAVED_VERSION: u64 = 2;
 const QUESTS_ROUTE: &str = "quests";
 const MINE: [&str; 2] = [QUESTS_ROUTE, "@me"];
 const DECISIONS: [&str; 2] = [QUESTS_ROUTE, "get-decisions"];
@@ -36,6 +40,90 @@ const HIDDEN_TERMS: &str = "hidden_terms";
 const NOTIFY_NEW: &str = "notify_new";
 const NOTIFY_HIDDEN: &str = "notify_hidden";
 const FETCH_MINUTES: &str = "fetch_minutes";
+const AUTO_ENROLL: &str = "auto_enroll_quests";
+const AUTO_COMPLETE: &str = "auto_complete_quests";
+const AUTO_COMPLETE_COMBINATIONS: &str = "auto_complete_quest_combinations";
+const COMPLETE_VIDEO_QUICKER: &str = "complete_video_quests_quicker";
+const MAKE_MOBILE_VIDEO_DESKTOP: &str = "make_mobile_video_quests_desktop_compatible";
+const STAGGER_SEQUENTIAL: &str = "stagger_sequential_auto_completes";
+const SIMULTANEOUS_COMPLETE: &str = "auto_complete_quests_simultaneously";
+const RESUME_INTERRUPTED: &str = "resume_interrupted_quests";
+const HIDE_NON_AUTO_COMPLETABLE: &str = "hide_non_auto_completable_quests";
+const NOTIFY_COMPLETE: &str = "notify_quest_complete";
+
+const COMBINATION_OPTIONS: &[(&str, &str)] = &[
+    ("1:WATCH_VIDEO", "Reward codes · Watch video"),
+    (
+        "1:WATCH_VIDEO_ON_MOBILE",
+        "Reward codes · Watch video on mobile",
+    ),
+    (
+        "1:ACHIEVEMENT_IN_ACTIVITY",
+        "Reward codes · Achievement in activity",
+    ),
+    ("1:PLAY_ACTIVITY", "Reward codes · Play activity"),
+    ("1:PLAY_ON_DESKTOP", "Reward codes · Play on desktop"),
+    (
+        "1:PLAY_ON_PLAYSTATION",
+        "Reward codes · Play on PlayStation",
+    ),
+    ("1:PLAY_ON_XBOX", "Reward codes · Play on Xbox"),
+    ("2:WATCH_VIDEO", "In-game items · Watch video"),
+    (
+        "2:WATCH_VIDEO_ON_MOBILE",
+        "In-game items · Watch video on mobile",
+    ),
+    (
+        "2:ACHIEVEMENT_IN_ACTIVITY",
+        "In-game items · Achievement in activity",
+    ),
+    ("2:PLAY_ACTIVITY", "In-game items · Play activity"),
+    ("2:PLAY_ON_DESKTOP", "In-game items · Play on desktop"),
+    (
+        "2:PLAY_ON_PLAYSTATION",
+        "In-game items · Play on PlayStation",
+    ),
+    ("2:PLAY_ON_XBOX", "In-game items · Play on Xbox"),
+    ("3:WATCH_VIDEO", "Collectibles · Watch video"),
+    (
+        "3:WATCH_VIDEO_ON_MOBILE",
+        "Collectibles · Watch video on mobile",
+    ),
+    (
+        "3:ACHIEVEMENT_IN_ACTIVITY",
+        "Collectibles · Achievement in activity",
+    ),
+    ("3:PLAY_ACTIVITY", "Collectibles · Play activity"),
+    ("3:PLAY_ON_DESKTOP", "Collectibles · Play on desktop"),
+    (
+        "3:PLAY_ON_PLAYSTATION",
+        "Collectibles · Play on PlayStation",
+    ),
+    ("3:PLAY_ON_XBOX", "Collectibles · Play on Xbox"),
+    ("4:WATCH_VIDEO", "Orbs · Watch video"),
+    ("4:WATCH_VIDEO_ON_MOBILE", "Orbs · Watch video on mobile"),
+    (
+        "4:ACHIEVEMENT_IN_ACTIVITY",
+        "Orbs · Achievement in activity",
+    ),
+    ("4:PLAY_ACTIVITY", "Orbs · Play activity"),
+    ("4:PLAY_ON_DESKTOP", "Orbs · Play on desktop"),
+    ("4:PLAY_ON_PLAYSTATION", "Orbs · Play on PlayStation"),
+    ("4:PLAY_ON_XBOX", "Orbs · Play on Xbox"),
+    ("5:WATCH_VIDEO", "Nitro codes · Watch video"),
+    (
+        "5:WATCH_VIDEO_ON_MOBILE",
+        "Nitro codes · Watch video on mobile",
+    ),
+    (
+        "5:ACHIEVEMENT_IN_ACTIVITY",
+        "Nitro codes · Achievement in activity",
+    ),
+    ("5:PLAY_ACTIVITY", "Nitro codes · Play activity"),
+    ("5:PLAY_ON_DESKTOP", "Nitro codes · Play on desktop"),
+    ("5:PLAY_ON_PLAYSTATION", "Nitro codes · Play on PlayStation"),
+    ("5:PLAY_ON_XBOX", "Nitro codes · Play on Xbox"),
+];
 
 const REWARD_CODE: u64 = 1;
 const IN_GAME: u64 = 2;
@@ -57,7 +145,7 @@ const ACHIEVEMENT_TASKS: &[&str] = &["ACHIEVEMENT_IN_GAME", "ACHIEVEMENT_IN_ACTI
 static META: PluginMeta = PluginMeta {
     id: "questify",
     name: "Questify",
-    description: "Hides sponsored quest promos and the quests you do not care about (by reward, task, status or name), and tells you when new quests arrive. Hide Quests, when on, hides every quest first.",
+    description: "Hides sponsored quest promos and the quests you do not care about (by reward, task, status or name), tells you when new quests arrive, and can enrol in and auto-complete compatible quests. Auto-completing reports quest progress that did not happen, which Discord's platform manipulation policy forbids and can restrict quests or the account. Hide Quests, when on, hides every quest first.",
     authors: &["vibecord", "Equicord"],
     enabled_by_default: false,
     required: false,
@@ -145,6 +233,59 @@ static META: PluginMeta = PluginMeta {
                 min: 0,
                 max: 1440,
             },
+        },
+        SettingSpec {
+            key: AUTO_COMPLETE,
+            description: "Auto-complete eligible quests whose reward and task combination is listed below. Reports progress that did not happen, against Discord's platform manipulation policy.",
+            kind: SettingKind::Bool { default: false },
+        },
+        SettingSpec {
+            key: AUTO_ENROLL,
+            description: "Auto-enrol in eligible quests without auto-completing them.",
+            kind: SettingKind::Bool { default: false },
+        },
+        SettingSpec {
+            key: AUTO_COMPLETE_COMBINATIONS,
+            description: "Quest reward and task pairs to auto-complete. All supported pairs are selected by default; turn off any you do not want.",
+            kind: SettingKind::MultiChoice {
+                default: "all",
+                options: COMBINATION_OPTIONS,
+            },
+        },
+        SettingSpec {
+            key: COMPLETE_VIDEO_QUICKER,
+            description: "Use Discord's 24-second video leeway and time elapsed since enrolment when auto-completing video quests.",
+            kind: SettingKind::Bool { default: false },
+        },
+        SettingSpec {
+            key: MAKE_MOBILE_VIDEO_DESKTOP,
+            description: "Offer mobile-only video quests a desktop video task (and auto-complete them on desktop).",
+            kind: SettingKind::Bool { default: false },
+        },
+        SettingSpec {
+            key: STAGGER_SEQUENTIAL,
+            description: "Wait a random 5 seconds to 3 minutes between sequentially auto-completed quests.",
+            kind: SettingKind::Bool { default: true },
+        },
+        SettingSpec {
+            key: SIMULTANEOUS_COMPLETE,
+            description: "Auto-complete queued quests at the same time instead of one after another.",
+            kind: SettingKind::Bool { default: false },
+        },
+        SettingSpec {
+            key: RESUME_INTERRUPTED,
+            description: "Resume interrupted auto-completions for an hour after a restart or reload.",
+            kind: SettingKind::Bool { default: false },
+        },
+        SettingSpec {
+            key: HIDE_NON_AUTO_COMPLETABLE,
+            description: "Hide incomplete unclaimed quests with no enabled auto-completion reward and task combination.",
+            kind: SettingKind::Bool { default: false },
+        },
+        SettingSpec {
+            key: NOTIFY_COMPLETE,
+            description: "Show a desktop notification when a quest completes.",
+            kind: SettingKind::Bool { default: true },
         },
     ],
     message_commands: &[],
@@ -413,6 +554,8 @@ pub struct Questify {
     seen: BTreeMap<Snowflake, BTreeSet<Snowflake>>,
     last_fetch: Option<Timestamp>,
     effects: Vec<Effect>,
+    completion: CompletionState,
+    dirty: bool,
 }
 
 impl Default for Questify {
@@ -426,6 +569,8 @@ impl Default for Questify {
             seen: BTreeMap::new(),
             last_fetch: None,
             effects: Vec::new(),
+            completion: CompletionState::default(),
+            dirty: false,
         };
 
         plugin.configure(&PluginSettings::defaults(META.settings));
@@ -440,7 +585,7 @@ impl Questify {
             return;
         };
 
-        quests.retain(|quest| !self.filters.hides(&Quest(quest), now));
+        quests.retain(|quest| !self.listing_hides(quest, now));
     }
 
     fn observe_listing(&mut self, account: Snowflake, listing: &Value, now: Timestamp) {
@@ -471,7 +616,7 @@ impl Questify {
 
         if self.seen.get(&account) != Some(&current) {
             self.seen.insert(account, current);
-            self.save();
+            self.dirty = true;
         }
     }
 
@@ -503,10 +648,17 @@ impl Questify {
             })
             .collect();
 
+        let (resume, rate_limits) = self.completion.save_fields();
+
         self.effects.push(Effect::Save(json!({
             "version": SAVED_VERSION,
             "accounts": accounts,
+            "resume": resume,
+            "rate_limits": rate_limits,
         })));
+
+        self.dirty = false;
+        self.completion.clear_dirty();
     }
 
     fn fetch_due(&self, now: Timestamp) -> bool {
@@ -532,10 +684,13 @@ impl Plugin for Questify {
         self.notify_new = settings.bool(NOTIFY_NEW);
         self.notify_hidden = settings.bool(NOTIFY_HIDDEN);
         self.fetch_every = (minutes > 0).then(|| minutes * MILLIS_PER_MINUTE);
+        self.configure_completion(settings);
     }
 
     fn restore(&mut self, saved: &Value) {
-        if saved.get("version").and_then(Value::as_u64) != Some(SAVED_VERSION) {
+        let version = saved.get("version").and_then(Value::as_u64);
+
+        if !matches!(version, Some(1 | 2)) {
             return;
         }
 
@@ -554,9 +709,15 @@ impl Plugin for Questify {
                 Some((account.parse().ok()?, quests))
             })
             .collect();
+        self.completion.restore_fields(saved);
+        self.dirty = false;
     }
 
     fn take_effects(&mut self) -> Vec<Effect> {
+        if self.dirty || self.completion.is_dirty() {
+            self.save();
+        }
+
         std::mem::take(&mut self.effects)
     }
 
@@ -592,24 +753,36 @@ impl Plugin for Questify {
 
         self.last_fetch = Some(context.now);
 
+        let raw_quests = listing
+            .get("quests")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
         if let Some(account) = context.session.user_id {
             self.observe_listing(account, listing, context.now);
+            self.observe_completion_listing(account, &raw_quests, context.now);
         }
 
         self.filter_listing(listing, context.now);
+        self.inject_mobile_video_tasks(listing);
+        self.advance_completion(context.now);
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
-        self.fetch_every.is_some() && name == FETCH_TRIGGER
+        self.completion_wants_dispatch(name)
+            || (self.fetch_every.is_some() && name == FETCH_TRIGGER)
     }
 
-    fn on_dispatch(&mut self, context: HookContext<'_>, _event: &mut Dispatch) -> DispatchFlow {
+    fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
+        self.completion_on_dispatch(context, event);
+
         if context.session.user_id.is_some() && self.fetch_due(context.now) {
             self.last_fetch = Some(context.now);
 
             background::queue(
                 &mut self.effects,
-                vec![Fetch::discord(Method::GET, MINE.join("/")).tagged(FETCH_TAG)],
+                vec![Fetch::discord(Method::GET, "/quests/@me").tagged(FETCH_TAG)],
             );
         }
 
@@ -626,17 +799,32 @@ impl Plugin for Questify {
             .filter(|response| response.is_success())
             .and_then(|response| response.json());
 
-        if let (Some(listing), Some(account)) = (listing, context.session.user_id) {
-            self.observe_listing(account, &listing, context.now);
+        if let (Some(listing), Some(account)) = (listing.as_ref(), context.session.user_id) {
+            self.observe_listing(account, listing, context.now);
+
+            let raw = listing
+                .get("quests")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+
+            self.observe_completion_listing(account, &raw, context.now);
         }
 
+        self.completion_on_fetches(context, fetched);
+        self.advance_completion(context.now);
+
         Vec::new()
+    }
+
+    fn on_timer(&mut self, context: HookContext<'_>) {
+        self.completion_on_timer(context);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use vibecord_plugin_api::{FetchResponse, Session};
+    use vibecord_plugin_api::{Fetch, FetchResponse, FetchTarget, Session};
 
     use super::*;
     use crate::testing::{NOW, configured, context, head};
@@ -894,7 +1082,7 @@ mod tests {
         let body = serde_json::to_vec(&listing(vec![quest(9, "Background", NITRO, "WATCH_VIDEO")]))
             .unwrap();
         let fetched = [Fetched {
-            fetch: Fetch::discord(Method::GET, "quests/@me").tagged(FETCH_TAG),
+            fetch: Fetch::discord(Method::GET, "/quests/@me").tagged(FETCH_TAG),
             result: Ok(FetchResponse {
                 status: 200,
                 content_type: Some("application/json".into()),
@@ -911,5 +1099,977 @@ mod tests {
             notices(&mut plugin),
             vec![Notice::new("New quest", "Background: 700 Orbs")]
         );
+    }
+    fn context_at(session: &Session, millis: i64) -> HookContext<'_> {
+        HookContext {
+            session,
+            now: Timestamp::from_unix_millis(NOW.unix_millis + millis),
+        }
+    }
+
+    fn with_task(mut value: Value, task: &str, target: u64) -> Value {
+        value["config"]["task_config_v2"]["tasks"][task]["target"] = json!(target);
+
+        value
+    }
+
+    fn configured_quest(id: u64, reward: u64, task: &str, target: u64) -> Value {
+        with_task(quest(id, "Test Quest", reward, task), task, target)
+    }
+
+    fn fetched(fetch: Fetch, status: u16, body: Value) -> Fetched {
+        let bytes = if body.is_null() {
+            Vec::new()
+        } else {
+            body.to_string().into_bytes()
+        };
+
+        Fetched {
+            fetch,
+            result: Ok(FetchResponse {
+                status,
+                content_type: Some("application/json".into()),
+                body: bytes,
+            }),
+        }
+    }
+
+    fn fetched_effects(plugin: &mut Questify) -> Vec<Fetch> {
+        plugin
+            .take_effects()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Fetch(batch) => Some(batch),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    fn deliver(plugin: &mut Questify, fetch: Fetch, status: u16, body: Value) {
+        deliver_at(plugin, fetch, status, body, NOW);
+    }
+
+    fn deliver_at(plugin: &mut Questify, fetch: Fetch, status: u16, body: Value, now: Timestamp) {
+        let session = session();
+        let context_at = HookContext {
+            session: &session,
+            now,
+        };
+
+        plugin.on_background_fetched(context_at, &[fetched(fetch, status, body)]);
+    }
+
+    fn discord_route(fetch: &Fetch) -> &str {
+        match &fetch.target {
+            FetchTarget::Discord { route } => route,
+            other => panic!("expected a Discord fetch, got {other:?}"),
+        }
+    }
+
+    fn web_url(fetch: &Fetch) -> &str {
+        match &fetch.target {
+            FetchTarget::Web { url } => url,
+            other => panic!("expected a web fetch, got {other:?}"),
+        }
+    }
+
+    fn effect_after(plugin: &mut Questify) -> Option<u64> {
+        plugin
+            .take_effects()
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Timer { after_millis } => Some(after_millis),
+                _ => None,
+            })
+    }
+
+    #[test]
+    fn auto_completes_a_video_quest_from_enrollment_to_notice() {
+        let session = session();
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+                "complete_video_quests_quicker": true,
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        respond(
+            &mut plugin,
+            listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+        assert_eq!(fetches[0].method, Method::POST);
+        assert_eq!(fetches[0].body.as_ref().unwrap()["location"], json!(11));
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "enrolled_at": "2025-12-10T20:43:20Z" }),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/video-progress");
+        assert_eq!(fetches[0].body.as_ref().unwrap()["timestamp"], json!(30));
+        assert_eq!(fetches[0].body.as_ref().unwrap()["stack_trace"], json!(""));
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "completed_at": "2025-12-10T20:53:20Z", "claimed_at": null }),
+        );
+
+        assert_eq!(
+            notices(&mut plugin),
+            vec![Notice::new(
+                "Quest Completed!",
+                "The TEST Quest has completed."
+            )]
+        );
+        assert!(fetched_effects(&mut plugin).is_empty());
+
+        let _ = session;
+    }
+
+    #[test]
+    fn auto_enrollment_alone_does_not_queue_auto_completion() {
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_enroll_quests": true,
+                "auto_complete_quests": false,
+                "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+            }),
+        );
+
+        respond(
+            &mut plugin,
+            listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "enrolled_at": "2025-12-10T20:53:20Z" }),
+        );
+
+        assert!(fetched_effects(&mut plugin).is_empty());
+    }
+
+    #[test]
+    fn only_matching_reward_and_task_combinations_are_processed() {
+        for combinations in [
+            "",
+            "2:WATCH_VIDEO",
+            "4:PLAY_ON_DESKTOP",
+            "4:WATCH_VIDEO:bad",
+        ] {
+            let mut plugin = configured(
+                Questify::default(),
+                json!({
+                    "auto_complete_quests": true,
+                    "auto_complete_quest_combinations": combinations,
+                }),
+            );
+
+            respond(
+                &mut plugin,
+                listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
+            );
+
+            assert!(fetched_effects(&mut plugin).is_empty(), "{combinations}");
+        }
+
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "auto_complete_quest_combinations": "reward:4",
+            }),
+        );
+
+        respond(
+            &mut plugin,
+            listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
+        );
+
+        assert_eq!(fetched_effects(&mut plugin).len(), 1);
+    }
+
+    #[test]
+    fn a_play_quest_heartbeats_until_target_then_sends_terminal() {
+        let session = session();
+        let mut value = configured_quest(1, ORBS, "PLAY_ON_DESKTOP", 120);
+
+        value["config"]["task_config_v2"]["tasks"]["PLAY_ON_DESKTOP"]["applications"] =
+            json!([{ "id": "99" }]);
+        value["user_status"] = json!({
+            "enrolled_at": "2025-12-10T20:53:20Z",
+            "progress": { "PLAY_ON_DESKTOP": { "value": 0 } },
+        });
+
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "auto_complete_quest_combinations": "4:PLAY_ON_DESKTOP",
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        respond(&mut plugin, listing(vec![value]));
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/heartbeat");
+        assert_eq!(
+            fetches[0].body.as_ref().unwrap()["application_id"],
+            json!("99")
+        );
+        assert_eq!(fetches[0].body.as_ref().unwrap()["terminal"], json!(false));
+
+        let now = Timestamp::from_unix_millis(NOW.unix_millis);
+
+        deliver_at(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "progress": { "PLAY_ON_DESKTOP": { "value": 65 } } }),
+            now,
+        );
+
+        assert_eq!(effect_after(&mut plugin), Some(56_000));
+
+        plugin.on_timer(context_at(&session, 56_000));
+
+        let later = Timestamp::from_unix_millis(NOW.unix_millis + 56_000);
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/heartbeat");
+        assert_eq!(fetches[0].body.as_ref().unwrap()["terminal"], json!(false));
+
+        deliver_at(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "progress": { "PLAY_ON_DESKTOP": { "value": 120 } }, "completed_at": null }),
+            later,
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/heartbeat");
+        assert_eq!(fetches[0].body.as_ref().unwrap()["terminal"], json!(true));
+
+        deliver_at(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "progress": { "PLAY_ON_DESKTOP": { "value": 120 } }, "completed_at": "2025-12-10T20:54:16Z" }),
+            later,
+        );
+
+        assert_eq!(
+            notices(&mut plugin),
+            vec![Notice::new(
+                "Quest Completed!",
+                "The TEST Quest has completed."
+            )]
+        );
+    }
+
+    #[test]
+    fn completes_an_achievement_quest_through_discordsays_and_cleans_up_the_grant() {
+        let mut value = configured_quest(1, ORBS, "ACHIEVEMENT_IN_ACTIVITY", 300);
+
+        value["config"]["task_config_v2"]["tasks"]["ACHIEVEMENT_IN_ACTIVITY"]["applications"] =
+            json!([{ "id": "99" }]);
+        value["user_status"] = json!({ "enrolled_at": "2025-12-10T20:53:20Z" });
+
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "auto_complete_quest_combinations": "4:ACHIEVEMENT_IN_ACTIVITY",
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        respond(&mut plugin, listing(vec![value]));
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/oauth2/tokens");
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!([]),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert!(discord_route(&fetches[0]).starts_with("/oauth2/authorize?client_id=99"));
+        assert!(discord_route(&fetches[0]).contains("scope=identify%20applications.entitlements"));
+        assert_eq!(fetches[0].body.as_ref().unwrap()["authorize"], json!(true));
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "location": "https://discord.com/oauth2/authorized?code=abc123&state=" }),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/applications/99/proxy-tickets");
+        assert_eq!(fetches[0].body.as_ref().unwrap(), &json!({}));
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "ticket": "tick+et/=" }),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(
+            web_url(&fetches[0]),
+            "https://99.discordsays.com/.proxy/acf/authorize"
+        );
+        assert_eq!(fetches[0].body.as_ref().unwrap()["code"], json!("abc123"));
+        assert!(!fetches[0].follow_redirects);
+        assert!(
+            fetches[0]
+                .headers
+                .contains(&("X-Auth-Token".into(), "".into()))
+        );
+        assert!(
+            fetches[0]
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Referer"
+                    && value == "https://99.discordsays.com/?instance_id=example-cl-instance&platform=desktop&discord_proxy_ticket=tick%2Bet%2F%3D")
+        );
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "token": "jwt" }),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(
+            web_url(&fetches[0]),
+            "https://99.discordsays.com/.proxy/acf/quest/progress"
+        );
+        assert_eq!(
+            fetches[0].body.as_ref().unwrap(),
+            &json!({ "progress": 300, "quest_id": "1" })
+        );
+        assert!(
+            fetches[0]
+                .headers
+                .contains(&("X-Auth-Token".into(), "jwt".into()))
+        );
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "status": "ok" }),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/oauth2/tokens");
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!([{ "id": "55", "application": { "id": "99" } }]),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/oauth2/tokens/55");
+        assert_eq!(fetches[0].method, Method::DELETE);
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            204,
+            Value::Null,
+        );
+
+        assert!(fetched_effects(&mut plugin).is_empty());
+    }
+
+    #[test]
+    fn an_existing_oauth_grant_is_kept_after_an_achievement_quest() {
+        let mut value = configured_quest(1, ORBS, "ACHIEVEMENT_IN_ACTIVITY", 300);
+
+        value["config"]["task_config_v2"]["tasks"]["ACHIEVEMENT_IN_ACTIVITY"]["applications"] =
+            json!([{ "id": "99" }]);
+        value["user_status"] = json!({ "enrolled_at": "2025-12-10T20:53:20Z" });
+
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "auto_complete_quest_combinations": "4:ACHIEVEMENT_IN_ACTIVITY",
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        respond(&mut plugin, listing(vec![value]));
+
+        let fetches = fetched_effects(&mut plugin);
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!([{ "id": "55", "application": { "id": "99" } }]),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "location": "https://discord.com/oauth2/authorized?code=abc123" }),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "ticket": "ticket" }),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "token": "jwt" }),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            200,
+            json!({ "status": "ok" }),
+        );
+
+        assert!(fetched_effects(&mut plugin).is_empty());
+    }
+
+    #[test]
+    fn a_mobile_video_quest_is_offered_a_desktop_task_when_enabled() {
+        let mut value = configured_quest(1, ORBS, "WATCH_VIDEO_ON_MOBILE", 30);
+
+        value["user_status"] = json!({ "enrolled_at": "2025-12-10T20:53:20Z" });
+
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": false,
+                "make_mobile_video_quests_desktop_compatible": true,
+            }),
+        );
+
+        let body = respond(&mut plugin, listing(vec![value]));
+        let tasks = &body["quests"][0]["config"]["task_config_v2"]["tasks"];
+
+        assert_eq!(tasks["WATCH_VIDEO"]["type"], json!("WATCH_VIDEO"));
+        assert_eq!(tasks["WATCH_VIDEO"]["target"], json!(30));
+        assert_eq!(
+            tasks["WATCH_VIDEO_ON_MOBILE"]["type"],
+            json!("WATCH_VIDEO_ON_MOBILE")
+        );
+    }
+
+    #[test]
+    fn non_auto_completable_quests_are_hidden_when_asked() {
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+                "hide_non_auto_completable_quests": true,
+            }),
+        );
+
+        let body = respond(
+            &mut plugin,
+            listing(vec![
+                configured_quest(1, ORBS, "WATCH_VIDEO", 30),
+                configured_quest(2, ORBS, "PLAY_ON_DESKTOP", 30),
+                {
+                    let mut started = configured_quest(3, ORBS, "PLAY_ON_DESKTOP", 30);
+
+                    started["user_status"] = json!({
+                        "progress": { "PLAY_ON_DESKTOP": { "value": 1 } },
+                    });
+
+                    started
+                },
+            ]),
+        );
+
+        assert_eq!(names(&body), vec!["Test Quest", "Test Quest"]);
+    }
+
+    #[test]
+    fn a_completed_quest_event_notifies_once() {
+        let session = session();
+        let mut plugin = configured(
+            Questify::default(),
+            json!({ "notify_quest_complete": true }),
+        );
+
+        respond(
+            &mut plugin,
+            listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
+        );
+        plugin.take_effects();
+
+        let mut event = Dispatch::new(
+            "QUESTS_USER_STATUS_UPDATE",
+            Some(1),
+            json!({
+                "quest_id": "1",
+                "user_status": {
+                    "quest_id": "1",
+                    "completed_at": "2025-12-10T20:53:20Z",
+                    "claimed_at": null,
+                },
+            }),
+        );
+
+        plugin.on_dispatch(context(&session), &mut event);
+
+        assert_eq!(
+            notices(&mut plugin),
+            vec![Notice::new(
+                "Quest Completed!",
+                "The TEST Quest has completed."
+            )]
+        );
+
+        let mut duplicate = event.clone();
+
+        plugin.on_dispatch(context(&session), &mut duplicate);
+
+        assert!(notices(&mut plugin).is_empty());
+    }
+
+    #[test]
+    fn an_interrupted_video_completion_resumes_from_saved_state() {
+        let mut value = configured_quest(1, ORBS, "WATCH_VIDEO", 30);
+
+        value["user_status"] = json!({ "enrolled_at": "2025-12-10T20:43:20Z" });
+
+        let settings = json!({
+            "auto_complete_quests": true,
+            "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+            "complete_video_quests_quicker": true,
+            "resume_interrupted_quests": true,
+            "stagger_sequential_auto_completes": false,
+        });
+        let mut plugin = configured(Questify::default(), settings.clone());
+
+        respond(&mut plugin, listing(vec![value.clone()]));
+
+        let effects = plugin.take_effects();
+        let saved = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Save(document) => Some(document.clone()),
+                _ => None,
+            })
+            .expect("the active completion is saved");
+
+        assert_eq!(saved["version"], json!(2));
+        assert!(
+            saved["resume"][ACCOUNT.to_string()]["quest_ids"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("1"))
+        );
+
+        let mut relaunched = configured(Questify::default(), settings);
+
+        relaunched.restore(&saved);
+        respond(&mut relaunched, listing(vec![value]));
+
+        let fetches = fetched_effects(&mut relaunched);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/video-progress");
+    }
+
+    #[test]
+    fn a_quick_video_completion_walks_progress_to_the_target() {
+        let session = session();
+        let mut value = configured_quest(1, ORBS, "WATCH_VIDEO", 30);
+
+        value["user_status"] = json!({ "enrolled_at": "2025-12-10T20:53:16Z" });
+
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+                "complete_video_quests_quicker": true,
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        plugin.take_effects();
+
+        respond(&mut plugin, listing(vec![value]));
+
+        let mut now = NOW;
+        let mut completed = false;
+
+        for _ in 0..200 {
+            let effects = plugin.take_effects();
+            let mut timers = Vec::new();
+            let mut fetches = Vec::new();
+
+            for effect in effects {
+                match effect {
+                    Effect::Fetch(batch) => fetches.extend(batch),
+                    Effect::Timer { after_millis } => timers.push(after_millis),
+                    _ => {}
+                }
+            }
+
+            for fetch in fetches {
+                assert_eq!(discord_route(&fetch), "/quests/1/video-progress");
+
+                let timestamp = fetch.body.as_ref().unwrap()["timestamp"].as_f64().unwrap();
+
+                assert!(timestamp <= 30.0);
+
+                let done = timestamp >= 30.0;
+
+                deliver_at(
+                    &mut plugin,
+                    fetch,
+                    200,
+                    if done {
+                        json!({ "completed_at": "2025-12-10T20:53:20Z", "claimed_at": null })
+                    } else {
+                        json!({})
+                    },
+                    now,
+                );
+                completed = done;
+            }
+
+            if completed {
+                break;
+            }
+
+            let Some(after_millis) = timers.into_iter().min() else {
+                continue;
+            };
+
+            now = Timestamp::from_unix_millis(now.unix_millis + after_millis as i64);
+            plugin.on_timer(HookContext {
+                session: &session,
+                now,
+            });
+        }
+
+        assert!(completed);
+        assert_eq!(
+            notices(&mut plugin),
+            vec![Notice::new(
+                "Quest Completed!",
+                "The TEST Quest has completed."
+            )]
+        );
+    }
+
+    #[test]
+    fn a_rate_limited_enrollment_waits_out_retry_after() {
+        let session = session();
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_enroll_quests": true,
+                "auto_complete_quest_combinations": "",
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        plugin.take_effects();
+
+        respond(
+            &mut plugin,
+            listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+
+        deliver(
+            &mut plugin,
+            fetches.into_iter().next().unwrap(),
+            429,
+            json!({ "retry_after": 5.0, "global": false }),
+        );
+
+        assert_eq!(effect_after(&mut plugin), Some(5_000));
+
+        plugin.on_timer(context_at(&session, 5_000));
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+    }
+
+    #[test]
+    fn three_enrollment_failures_stop_the_batch() {
+        let session = session();
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_enroll_quests": true,
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        plugin.take_effects();
+
+        let quests = (1..=4)
+            .map(|id| configured_quest(id, ORBS, "WATCH_VIDEO", 30))
+            .collect();
+
+        respond(&mut plugin, listing(quests));
+
+        let mut now = NOW;
+
+        for attempt in 0..3 {
+            let fetches = fetched_effects(&mut plugin);
+
+            assert_eq!(fetches.len(), 1, "attempt {attempt}");
+            assert_eq!(
+                discord_route(&fetches[0]),
+                format!("/quests/{}/enroll", attempt + 1)
+            );
+
+            deliver_at(
+                &mut plugin,
+                fetches.into_iter().next().unwrap(),
+                404,
+                json!({ "message": "not found" }),
+                now,
+            );
+
+            if attempt < 2 {
+                assert_eq!(effect_after(&mut plugin), Some(1_000));
+
+                now = Timestamp::from_unix_millis(now.unix_millis + 1_000);
+                plugin.on_timer(HookContext {
+                    session: &session,
+                    now,
+                });
+            }
+        }
+
+        assert!(fetched_effects(&mut plugin).is_empty());
+        assert!(effect_after(&mut plugin).is_none());
+    }
+
+    #[test]
+    fn an_expired_resume_state_is_dropped() {
+        let mut value = configured_quest(1, ORBS, "WATCH_VIDEO", 30);
+
+        value["user_status"] = json!({ "enrolled_at": "2025-12-10T20:43:20Z" });
+
+        let settings = json!({
+            "auto_complete_quests": true,
+            "auto_complete_quest_combinations": "4:WATCH_VIDEO",
+            "complete_video_quests_quicker": true,
+            "resume_interrupted_quests": true,
+            "stagger_sequential_auto_completes": false,
+        });
+        let mut plugin = configured(Questify::default(), settings.clone());
+
+        respond(&mut plugin, listing(vec![value.clone()]));
+
+        let saved = plugin
+            .take_effects()
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Save(document) => Some(document),
+                _ => None,
+            })
+            .unwrap();
+        let mut expired = saved.clone();
+
+        expired["resume"][ACCOUNT.to_string()]["timestamp"] =
+            json!(NOW.unix_millis - 60 * 60 * 1000 - 1);
+
+        let mut relaunched = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": false,
+                "resume_interrupted_quests": true,
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        relaunched.restore(&expired);
+        respond(&mut relaunched, listing(vec![value]));
+
+        assert!(fetched_effects(&mut relaunched).is_empty());
+    }
+    #[test]
+    fn a_version_one_saved_state_still_remembers_seen_quests() {
+        let mut plugin = Questify::default();
+
+        let mut saved = json!({ "version": 1, "accounts": {} });
+
+        saved["accounts"][ACCOUNT.to_string()] = json!(["1"]);
+        plugin.restore(&saved);
+
+        respond(
+            &mut plugin,
+            listing(vec![
+                configured_quest(1, ORBS, "WATCH_VIDEO", 30),
+                configured_quest(2, ORBS, "WATCH_VIDEO", 30),
+            ]),
+        );
+
+        assert_eq!(
+            notices(&mut plugin),
+            vec![Notice::new("New quest", "Test Quest: 700 Orbs")]
+        );
+    }
+
+    #[test]
+    fn a_mobile_video_pair_injects_the_desktop_task_and_completes_on_desktop() {
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "auto_complete_quest_combinations": "4:WATCH_VIDEO_ON_MOBILE",
+                "complete_video_quests_quicker": true,
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        plugin.take_effects();
+
+        let body = respond(
+            &mut plugin,
+            listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO_ON_MOBILE", 30)]),
+        );
+        let tasks = &body["quests"][0]["config"]["task_config_v2"]["tasks"];
+
+        assert_eq!(tasks["WATCH_VIDEO"]["type"], json!("WATCH_VIDEO"));
+        assert_eq!(
+            tasks["WATCH_VIDEO_ON_MOBILE"]["type"],
+            json!("WATCH_VIDEO_ON_MOBILE")
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+    }
+    #[test]
+    fn auto_complete_defaults_to_every_supported_pair() {
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        plugin.take_effects();
+
+        respond(
+            &mut plugin,
+            listing(vec![configured_quest(1, ORBS, "PLAY_ON_DESKTOP", 30)]),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
+    }
+
+    #[test]
+    fn a_task_prefix_in_an_old_combination_value_still_matches() {
+        let mut plugin = configured(
+            Questify::default(),
+            json!({
+                "auto_complete_quests": true,
+                "auto_complete_quest_combinations": "4:WATCH",
+                "stagger_sequential_auto_completes": false,
+            }),
+        );
+
+        plugin.take_effects();
+
+        respond(
+            &mut plugin,
+            listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
+        );
+
+        let fetches = fetched_effects(&mut plugin);
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(discord_route(&fetches[0]), "/quests/1/enroll");
     }
 }

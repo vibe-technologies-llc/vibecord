@@ -103,6 +103,23 @@ name constraints.
   right now", the Claimed tab its empty state, and a server's member list showed no promo. The
   orb balance in the Quests header (`users/@me/virtual-currency/balance`) still shows; it is a
   count, not a promo.
+  Questify's auto-completion reads these request shapes from the binary's route strings and
+  Equicord's native helper, not yet seen on the wire: `POST /quests/{id}/enroll` with
+  `location: 11` (the `QUEST_HOME_DESKTOP` content value) and a quest's `metadata_sealed` and
+  `traffic_metadata_sealed` when present; `POST /quests/{id}/video-progress` with
+  `{timestamp, stack_trace}` (its `stack_trace` is the client's call stack, which Equicord
+  blanks); `POST /quests/{id}/heartbeat` with `{application_id, terminal, stack_trace}` and
+  optionally `stream_key`, `executable_path` and `executable_fingerprint` (the binary names
+  `HeartbeatBody` with those fields). An `ACHIEVEMENT_IN_ACTIVITY` quest goes through
+  `GET /oauth2/tokens` (`[{id, application: {id}}]`) and
+  `POST /oauth2/authorize?client_id=…&response_type=code&scope=identify%20applications.entitlements&state=`
+  with `{authorize: true}` answering `{location: "…?code=…"}`,
+  `POST /applications/{id}/proxy-tickets` with `{}` answering `{ticket}`, then over the web at
+  `https://{app}.discordsays.com/.proxy/acf/authorize` (headers `X-Auth-Token:`, empty for
+  authorize, `X-Discord-Quest-ID`, and a `Referer` carrying `discord_proxy_ticket`) with `{code}`
+  answering `{token}`, `…/.proxy/acf/quest/progress` with `X-Auth-Token: <token>` and
+  `{progress, quest_id}` answering `{status: "ok"}`, and `DELETE /oauth2/tokens/{grant}` when the
+  grant did not exist before.
 - Profiles come from `GET users/{id}/profile` (`with_mutual_guilds`, `with_mutual_friends`), whose
   `user_profile` and `guild_member_profile` carry `theme_colors` and `profile_effect` (read from
   the binary's profile customisation strings, not yet seen on the wire). No Profile Themes

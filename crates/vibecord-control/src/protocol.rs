@@ -154,6 +154,12 @@ pub struct SettingView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MultiChoiceOption {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SettingKindView {
     Bool,
@@ -168,6 +174,11 @@ pub enum SettingKindView {
     },
     Choice {
         options: Vec<String>,
+    },
+    MultiChoice {
+        #[serde(default)]
+        default: String,
+        options: Vec<MultiChoiceOption>,
     },
 }
 
