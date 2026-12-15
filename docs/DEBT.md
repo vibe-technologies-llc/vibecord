@@ -13,14 +13,6 @@ plugin and hook layers. Each entry is a refactor with no change in behaviour unl
   budget)`, `settle(key, &Fetched) -> Settled { Retry, Found, Refused }`, bounded results) and a
   `Waiting` helper for the pushed copies, then move the five onto them with their tests
   unchanged. **Done when** the five use the shared types and their tests pass as they are.
-- [M] **A typed saved document.** Eight plugins write and read their `Effect::Save` document by
-  hand, each with its own `version` check and field walking. Direction: `saved::Document<T:
-  Serialize + DeserializeOwned>` with `save` and `restore` taking upgrade functions per older
-  version; the stored formats stay byte-compatible. Today a malformed entry (one bad Text
-  Replace rule, one tag) is skipped and the rest kept, so the typed form must read lists item
-  by item (a lenient `Vec` wrapper) rather than refusing the whole document. **Done when** the
-  eight use it and their saved-state tests, older versions and a document with one broken
-  entry included, pass unchanged.
 - [S] **Test helpers for the remaining effects.** `testing::fetches` and `testing::saved` replaced
   the per-plugin copies; tests that pull timers, notices or gateway commands (Questify, Music
   Rich Presence, Relationship Notifier, Better Sessions, Who Reacted) still match `Effect` by
