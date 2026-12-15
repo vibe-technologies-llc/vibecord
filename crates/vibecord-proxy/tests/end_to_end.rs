@@ -554,7 +554,7 @@ async fn start_proxy_to(
             Box::new(vibecord_plugins::HideClientMods::default()),
             json!({}),
         ),
-        enabled(Box::new(vibecord_plugins::ClearUrls), json!({})),
+        enabled(Box::new(vibecord_plugins::ClearUrls::default()), json!({})),
         enabled(Box::new(vibecord_plugins::ViewRaw), json!({})),
         enabled(
             Box::new(vibecord_plugins::AnonymiseFileNames::default()),

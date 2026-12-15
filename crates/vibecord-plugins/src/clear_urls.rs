@@ -1,9 +1,20 @@
+mod rules;
+
+use http::Method;
 use serde_json::Value;
-use vibecord_plugin_api::{HookContext, Plugin, PluginMeta, RequestFlow, RequestHead, RestRequest};
+use vibecord_plugin_api::{
+    Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Plugin, PluginMeta,
+    PluginSettings, RequestFlow, RequestHead, RestRequest, SettingKind, SettingSpec, Timestamp,
+};
 
-use crate::routes;
+use self::rules::{RuleSet, strip_params};
+use crate::{background, routes};
 
-const TRACKING_PARAMS: &[&str] = &[
+const DEFAULT_RULES_URL: &str =
+    "https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json";
+const RULES_TAG: &str = "clearurls-rules";
+
+const EXTRA_PARAMS: &[&str] = &[
     "fbclid",
     "gclid",
     "dclid",
@@ -31,9 +42,9 @@ const TRACKING_PARAMS: &[&str] = &[
     "ref_url",
 ];
 
-const TRACKING_PREFIXES: &[&str] = &["utm_"];
+const EXTRA_PREFIXES: &[&str] = &["utm_"];
 
-const SITE_PARAMS: &[(&str, &[&str])] = &[
+const EXTRA_SITE_PARAMS: &[(&str, &[&str])] = &[
     ("youtube.com", &["si", "pp", "feature"]),
     ("youtu.be", &["si", "feature"]),
     ("spotify.com", &["si", "context", "nd"]),
@@ -71,16 +82,31 @@ const TRAILING_PUNCTUATION: &[char] = &[
 static META: PluginMeta = PluginMeta {
     id: "clear-urls",
     name: "Clear URLs",
-    description: "Removes tracking parameters from links in messages you send.",
+    description: "Removes tracking parameters from links in messages you send, with the ClearURLs \
+                  rules Vencord uses. Fetches their newest version from rules_url (GitHub) once \
+                  per launch; an empty rules_url keeps the copy built into vibecord.",
     authors: &["vibecord"],
     enabled_by_default: true,
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[],
+    settings: &[SettingSpec {
+        key: "rules_url",
+        description: "Where the newest ClearURLs rules are fetched from; empty to never fetch them.",
+        kind: SettingKind::Text {
+            default: DEFAULT_RULES_URL,
+        },
+    }],
 };
 
-pub struct ClearUrls;
+#[derive(Default)]
+pub struct ClearUrls {
+    rules: Option<RuleSet>,
+    rules_url: String,
+    refreshed: bool,
+    requested: Option<Timestamp>,
+    effects: Vec<Effect>,
+}
 
 fn host_of(url: &str) -> Option<String> {
     let rest = url.split_once("://")?.1;
@@ -100,49 +126,21 @@ fn host_under(host: &str, domain: &str) -> bool {
             .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
-fn is_tracking(host: &str, key: &str) -> bool {
-    TRACKING_PARAMS.contains(&key)
-        || TRACKING_PREFIXES
-            .iter()
-            .any(|prefix| key.starts_with(prefix))
-        || SITE_PARAMS
+fn is_extra_tracking(host: &str, key: &str) -> bool {
+    EXTRA_PARAMS.contains(&key)
+        || EXTRA_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+        || EXTRA_SITE_PARAMS
             .iter()
             .any(|(domain, params)| host_under(host, domain) && params.contains(&key))
 }
 
-pub fn clean_url(url: &str) -> Option<String> {
+pub fn clean_url(rules: &RuleSet, url: &str) -> Option<String> {
     let host = host_of(url)?;
+    let by_rules = rules.clean(url);
 
-    let (without_fragment, fragment) = match url.split_once('#') {
-        Some((before, after)) => (before, Some(after)),
-        None => (url, None),
-    };
-    let (base, query) = without_fragment.split_once('?')?;
+    let cleaned = strip_params(&by_rules, |key| is_extra_tracking(&host, key));
 
-    let pairs: Vec<&str> = query.split('&').filter(|pair| !pair.is_empty()).collect();
-    let kept: Vec<&str> = pairs
-        .iter()
-        .copied()
-        .filter(|pair| !is_tracking(&host, pair.split('=').next().unwrap_or_default()))
-        .collect();
-
-    if kept.len() == pairs.len() {
-        return None;
-    }
-
-    let mut cleaned = base.to_owned();
-
-    if !kept.is_empty() {
-        cleaned.push('?');
-        cleaned.push_str(&kept.join("&"));
-    }
-
-    if let Some(fragment) = fragment {
-        cleaned.push('#');
-        cleaned.push_str(fragment);
-    }
-
-    Some(cleaned)
+    (cleaned != url).then_some(cleaned)
 }
 
 fn url_extent(candidate: &str) -> usize {
@@ -164,7 +162,7 @@ fn url_extent(candidate: &str) -> usize {
     }
 }
 
-pub fn clean_text(text: &str) -> Option<String> {
+pub fn clean_text(rules: &RuleSet, text: &str) -> Option<String> {
     let mut output = String::with_capacity(text.len());
     let mut changed = false;
     let mut rest = text;
@@ -183,7 +181,7 @@ pub fn clean_text(text: &str) -> Option<String> {
 
         output.push_str(&rest[..start]);
 
-        match clean_url(url) {
+        match clean_url(rules, url) {
             Some(cleaned) => {
                 output.push_str(&cleaned);
                 changed = true;
@@ -199,9 +197,73 @@ pub fn clean_text(text: &str) -> Option<String> {
     changed.then_some(output)
 }
 
+impl ClearUrls {
+    fn wants_refresh(&self, now: Timestamp) -> bool {
+        !self.rules_url.is_empty()
+            && !self.refreshed
+            && self
+                .requested
+                .is_none_or(|since| !background::in_flight(since, now))
+    }
+}
+
 impl Plugin for ClearUrls {
     fn meta(&self) -> &'static PluginMeta {
         &META
+    }
+
+    fn configure(&mut self, settings: &PluginSettings) {
+        self.rules_url = settings.text("rules_url").trim().to_owned();
+    }
+
+    fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    fn wants_dispatch(&self, name: &str) -> bool {
+        name == "READY" && !self.rules_url.is_empty() && !self.refreshed
+    }
+
+    fn on_dispatch(&mut self, context: HookContext<'_>, _event: &mut Dispatch) -> DispatchFlow {
+        if self.wants_refresh(context.now) {
+            self.requested = Some(context.now);
+
+            let fetch = Fetch::web(Method::GET, self.rules_url.clone()).tagged(RULES_TAG);
+
+            background::queue(&mut self.effects, vec![fetch]);
+        }
+
+        DispatchFlow::Forward
+    }
+
+    fn on_background_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        fetched: &[Fetched],
+    ) -> Vec<Dispatch> {
+        let Some(answer) = Fetched::tagged(fetched, RULES_TAG) else {
+            return Vec::new();
+        };
+
+        self.requested = None;
+
+        if background::retry_later(answer) {
+            return Vec::new();
+        }
+
+        self.refreshed = true;
+
+        let fresh = answer
+            .response()
+            .filter(|response| response.is_success())
+            .and_then(|response| response.text())
+            .and_then(|text| RuleSet::parse(text).ok());
+
+        if let Some(fresh) = fresh {
+            self.rules = Some(fresh);
+        }
+
+        Vec::new()
     }
 
     fn wants_request(&self, head: &RequestHead) -> bool {
@@ -209,14 +271,21 @@ impl Plugin for ClearUrls {
     }
 
     fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
-        let content = request
+        let Some(Value::String(text)) = request
             .body
             .as_mut()
-            .and_then(|body| body.get_mut("content"));
+            .and_then(|body| body.get_mut("content"))
+        else {
+            return RequestFlow::Forward;
+        };
 
-        if let Some(Value::String(text)) = content
-            && let Some(cleaned) = clean_text(text)
-        {
+        if !text.contains("http") {
+            return RequestFlow::Forward;
+        }
+
+        let rules = self.rules.get_or_insert_with(RuleSet::bundled);
+
+        if let Some(cleaned) = clean_text(rules, text) {
             *text = cleaned;
         }
 
@@ -226,55 +295,211 @@ impl Plugin for ClearUrls {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use http::Method;
     use serde_json::json;
-    use vibecord_plugin_api::Session;
+    use vibecord_plugin_api::{FetchError, FetchResponse, Session};
 
     use super::*;
-    use crate::testing::{context, request};
+    use crate::testing::{configured, context, request};
+
+    static BUNDLED: LazyLock<RuleSet> = LazyLock::new(RuleSet::bundled);
+
+    fn clean(url: &str) -> Option<String> {
+        clean_url(&BUNDLED, url)
+    }
+
+    fn ready() -> Dispatch {
+        Dispatch::new("READY", Some(1), json!({}))
+    }
+
+    fn fetches(plugin: &mut ClearUrls) -> Vec<Fetch> {
+        plugin
+            .take_effects()
+            .into_iter()
+            .flat_map(|effect| match effect {
+                Effect::Fetch(fetches) => fetches,
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn answered(fetch: Fetch, status: u16, body: &str) -> Fetched {
+        Fetched {
+            fetch,
+            result: Ok(FetchResponse {
+                status,
+                content_type: Some("application/json".into()),
+                body: body.as_bytes().to_vec(),
+            }),
+        }
+    }
+
+    fn send(plugin: &mut ClearUrls, content: &str) -> Value {
+        let session = Session::default();
+        let mut request = request(
+            Method::POST,
+            "/api/v9/channels/1/messages",
+            json!({ "content": content }),
+        );
+
+        plugin.on_request(context(&session), &mut request);
+
+        request.body.unwrap()["content"].clone()
+    }
 
     #[test]
-    fn strips_global_and_site_specific_params() {
+    fn strips_share_and_tracking_params() {
         assert_eq!(
-            clean_url("https://youtu.be/dQw4w9WgXcQ?si=abc&t=42").as_deref(),
+            clean("https://youtu.be/dQw4w9WgXcQ?si=abc&t=42").as_deref(),
             Some("https://youtu.be/dQw4w9WgXcQ?t=42")
         );
         assert_eq!(
-            clean_url("https://example.com/a?utm_source=x&utm_medium=y#top").as_deref(),
+            clean("https://www.youtube.com/watch?v=1&pp=ygU&feature=shared").as_deref(),
+            Some("https://www.youtube.com/watch?v=1")
+        );
+        assert_eq!(
+            clean("https://open.spotify.com/track/1?si=zz&context=x").as_deref(),
+            Some("https://open.spotify.com/track/1")
+        );
+        assert_eq!(
+            clean("https://example.com/a?utm_source=x&utm_medium=y#top").as_deref(),
             Some("https://example.com/a#top")
         );
-        assert_eq!(clean_url("https://example.com/a?si=keep"), None);
-        assert_eq!(clean_url("https://example.com/a"), None);
+        assert_eq!(clean("https://example.com/a?si=keep"), None);
+        assert_eq!(clean("https://example.com/a"), None);
+    }
+
+    #[test]
+    fn applies_the_clearurls_providers() {
+        assert_eq!(
+            clean("https://www.amazon.com/dp/B0/ref=sr_1_1?crid=2&keywords=x&qid=1&th=1")
+                .as_deref(),
+            Some("https://www.amazon.com/dp/B0")
+        );
+        assert_eq!(
+            clean("https://www.reddit.com/r/rust/comments/1/x/?share_id=a&utm_name=b").as_deref(),
+            Some("https://www.reddit.com/r/rust/comments/1/x/")
+        );
+        assert_eq!(
+            clean("https://www.instagram.com/p/x/?igsh=abc").as_deref(),
+            Some("https://www.instagram.com/p/x/")
+        );
+        assert_eq!(
+            clean("https://shop.example/?gclid=1&fbclid=2&id=3").as_deref(),
+            Some("https://shop.example/?id=3")
+        );
     }
 
     #[test]
     fn rewrites_urls_inside_text_and_keeps_surroundings() {
         assert_eq!(
-            clean_text("look (https://x.com/u/status/1?s=20&t=abc) and <https://open.spotify.com/track/1?si=zz>.").as_deref(),
+            clean_text(&BUNDLED, "look (https://x.com/u/status/1?s=20&t=abc) and <https://open.spotify.com/track/1?si=zz>.").as_deref(),
             Some("look (https://x.com/u/status/1) and <https://open.spotify.com/track/1>.")
         );
         assert_eq!(
-            clean_text("wiki https://en.wikipedia.org/wiki/Rust_(language)?utm_campaign=a!")
-                .as_deref(),
+            clean_text(
+                &BUNDLED,
+                "wiki https://en.wikipedia.org/wiki/Rust_(language)?utm_campaign=a!"
+            )
+            .as_deref(),
             Some("wiki https://en.wikipedia.org/wiki/Rust_(language)!")
         );
-        assert_eq!(clean_text("nothing httpish here http"), None);
+        assert_eq!(clean_text(&BUNDLED, "nothing httpish here http"), None);
     }
 
     #[test]
     fn cleans_outgoing_message_content() {
-        let session = Session::default();
-        let mut send = request(
-            Method::POST,
-            "/api/v9/channels/1/messages",
-            json!({ "content": "https://www.youtube.com/watch?v=1&si=2" }),
-        );
-
-        ClearUrls.on_request(context(&session), &mut send);
+        let mut plugin = configured(ClearUrls::default(), json!({}));
 
         assert_eq!(
-            send.body.unwrap()["content"],
+            send(&mut plugin, "https://www.youtube.com/watch?v=1&si=2"),
             json!("https://www.youtube.com/watch?v=1")
         );
+    }
+
+    #[test]
+    fn fetches_the_newest_rules_once_and_uses_them() {
+        let session = Session::default();
+        let mut plugin = configured(ClearUrls::default(), json!({}));
+
+        assert!(plugin.wants_dispatch("READY"));
+
+        plugin.on_dispatch(context(&session), &mut ready());
+
+        let asked = fetches(&mut plugin);
+
+        assert_eq!(asked.len(), 1);
+        assert_eq!(
+            asked[0].target,
+            vibecord_plugin_api::FetchTarget::Web {
+                url: DEFAULT_RULES_URL.into()
+            }
+        );
+
+        plugin.on_dispatch(context(&session), &mut ready());
+
+        assert!(fetches(&mut plugin).is_empty());
+
+        let fresh = r#"{ "providers": { "site": {
+            "urlPattern": "^https?:\\/\\/site\\.example", "rules": ["tracker"]
+        } } }"#;
+
+        plugin.on_background_fetched(context(&session), &[answered(asked[0].clone(), 200, fresh)]);
+
+        assert!(!plugin.wants_dispatch("READY"));
+        assert_eq!(
+            send(&mut plugin, "https://site.example/?tracker=1&keep=2"),
+            json!("https://site.example/?keep=2")
+        );
+    }
+
+    #[test]
+    fn a_failed_fetch_keeps_the_bundled_rules_and_asks_again() {
+        let session = Session::default();
+        let mut plugin = configured(ClearUrls::default(), json!({}));
+
+        plugin.on_dispatch(context(&session), &mut ready());
+
+        let asked = fetches(&mut plugin).remove(0);
+        let failed = Fetched {
+            fetch: asked.clone(),
+            result: Err(FetchError::TimedOut {
+                host: "raw.githubusercontent.com".into(),
+            }),
+        };
+
+        plugin.on_background_fetched(context(&session), &[failed]);
+
+        assert!(plugin.wants_dispatch("READY"));
+        assert_eq!(
+            send(&mut plugin, "https://youtu.be/x?si=1"),
+            json!("https://youtu.be/x")
+        );
+
+        plugin.on_dispatch(context(&session), &mut ready());
+
+        assert_eq!(fetches(&mut plugin).len(), 1);
+
+        plugin.on_background_fetched(context(&session), &[answered(asked, 200, "not json")]);
+
+        assert!(!plugin.wants_dispatch("READY"));
+        assert_eq!(
+            send(&mut plugin, "https://youtu.be/x?si=1"),
+            json!("https://youtu.be/x")
+        );
+    }
+
+    #[test]
+    fn an_empty_rules_url_never_fetches() {
+        let session = Session::default();
+        let mut plugin = configured(ClearUrls::default(), json!({ "rules_url": "" }));
+
+        assert!(!plugin.wants_dispatch("READY"));
+
+        plugin.on_dispatch(context(&session), &mut ready());
+
+        assert!(fetches(&mut plugin).is_empty());
     }
 }

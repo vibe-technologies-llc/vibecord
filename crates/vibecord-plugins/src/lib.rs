@@ -145,7 +145,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(MessageLogger::new(surface)),
         Box::new(NoBlockedMessages),
         Box::new(NoReplyMention),
-        Box::new(ClearUrls),
+        Box::new(ClearUrls::default()),
         Box::new(FakeNitro::new(surface)),
         Box::new(AnonymiseFileNames::default()),
         Box::new(Experiments),

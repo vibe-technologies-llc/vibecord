@@ -87,6 +87,15 @@ UI checks happen in the user's test server only (never in their DMs).
 
 ## Network layer
 
+- [S] **Clear URLs with the ClearURLs rules.** The ruleset, its refresh at READY and the send
+  path are unit-tested (`clear_urls.rs`, `clear_urls/rules.rs`); the old hand-written list was
+  the one seen live. Not seen: the background fetch of `rules_url` through the real fetcher, and
+  a send cleaned by a rule only ClearURLs has. In the test server, send one message holding
+  `https://www.amazon.com/dp/B0/ref=sr_1_1?crid=2&qid=1` and
+  `https://youtu.be/dQw4w9WgXcQ?si=x&t=5`. **Done when** the log shows the rules fetched once
+  after READY and the message arrives as `https://www.amazon.com/dp/B0` and
+  `https://youtu.be/dQw4w9WgXcQ?t=5`.
+
 - [S] **Read All past 100 unread.** Pressed once on the user's account (December 2026): 86
   channels went out in one `ack-bulk`, Discord answered 204 and no server or DM badge was left.
   Not seen: more than 100 unread, where chunks go one at a time and a 429 waits out its
