@@ -77,9 +77,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
 - [L: blocked GPUI theming and message decorations] **Vencord's UI-only plugins.** Every
   Vencord plugin that the wire can reach has a built-in (`.claude/rules/builtin-plugins.md`)
   or an entry above. What is left changes only how Phoenix draws or behaves, so each needs a
-  hook of its own (notes from looking: DisableCallIdle's timer lives in
-  `discord-desktop-voice/src/voice/call_idle.rs`, `voice::HoldCallIdle` and
-  `call_idle::prevent_idle`, checkable only in a real call; NotificationVolume's sounds go to the
+  hook of its own (notes from looking: NotificationVolume's sounds go to the
   media process as `play_sound` requests with a gain, so the hook belongs where Phoenix builds
   that request; ShowHiddenThings' discovery part does not apply, since Phoenix's discovery sends
   no Algolia filters; NoMaskedUrlPaste found no masked-link-on-paste code in Phoenix, so check
@@ -91,7 +89,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   BetterFolders, SortFriendRequests, ImplicitRelationships (Phoenix has implicit-relationship
   strings of its own, so check its UI first), FavoriteEmojiFirst, NoServerEmojis,
   ServerListIndicators, MutedServersActivityBadge, UserVoiceShow, VcNarrator, VoiceMessages
-  (sending a file as a voice message), DisableCallIdle, NoOnboardingDelay,
+  (sending a file as a voice message), NoOnboardingDelay,
   PermissionFreeWill, AccountPanelServerProfile, AddAttachments (adding files while editing),
   AlwaysAnimate, AlwaysExpandRoles, BetterGifAltText, BetterRoleContext, BetterRoleDot,
   BetterSearch, BetterSettings, BetterUploadButton, BiggerStreamPreview, ClientTheme,
@@ -99,7 +97,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   deleting expressions and pruning frequently used ones; cloning is Expression Cloner),
   FixCodeblockGap, ForceOwnerCrown, FullSearchContext, GifPaste, ImageFilename,
   KeepCurrentChannel, MoreQuickReactions, NoMaskedUrlPaste,
-  NoUnblockToJump, NotificationVolume, Oneko,
+  NoUnblockToJump, NotificationVolume, Oneko (and its Equicord successor CursorBuddy),
   PictureInPicture, PlainFolderIcon, SecretRingTone, ShikiCodeblocks,
   ShowAllMessageButtons, ShowHiddenThings (timeout icons, the invites-paused tooltip, mod view
   and discovery's client-side filters), SpotifyControls, StickerPaste, SuperReactionTweaks,
@@ -114,6 +112,355 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   from one the user picked, so it needs the code that sets it). Split one out into its own
   entry when it is started. **Done when** each
   is built or ruled out here with its reason.
+- [L: blocked GPUI theming and message decorations] **Equicord's UI-only plugins.** From the
+  Equicord comparison of December 2026: plugins that change only how Phoenix draws or behaves,
+  each needing a hook of its own, grouped by where it lands. Split one out into its own entry
+  when it is started.
+  - Messages and markdown: BetterPollDetails, MarkdownTables, MessageColors (swatches for hex
+    codes), MessageLinkTooltip, PinIcon, RichMagnetLinks, ShowBadgesInChat, ShowRolesInChat,
+    MoreUserTags, CustomTimestamps, CustomUserColors, ToneIndicators, UrlHighlighter,
+    FriendshipRanks, BetterInvites (the data is in the invite response), TidalEmbeds,
+    BetterAudioPlayer, MediaPlaybackSpeed, BetterBackreading, MessageFetchTimer (the proxy can
+    time `GET channels/*/messages`).
+  - Composer and pickers: BetterCommands, BetterTimeMention (its parsing could extend Send
+    Timestamps), HideChatButtons, UniversalMention, WhitelistedEmojis, DragFavoriteEmotes,
+    FavoriteAnything, GifCollections, MoreStickers, DraftNavigator, KeyboardSounds, AutoZipper,
+    ClipUpload, GifMaker, BetterImageEditor, RemixRevived.
+  - Channel and server lists: ChannelBadges, CleanerChannelGroups, FastDeleteChannels,
+    ShowResourceChannels, UnreadCountBadge (Read All already tracks unread), CustomFolderIcons,
+    HideServers, ServerSearch, ChannelTabs, CollapsibleUI, SidebarChat.
+  - DMs, friends and profiles: Ghosted, MessagePeek, HomeTyping, RecentDMSwitcher, FriendTags,
+    FrequentQuickSwitcher, CommandPalette, AlwaysExpandProfiles, BetterMutualServers,
+    BannersEverywhere, BetterActivities, CancelFriendRequest, BetterBlockedUsers, SongSpotlight,
+    Streaks, ClickableRoles, UnlimitedAccounts.
+  - Voice and streams: AltKrispSwitch, BlockKrisp, FollowVoiceUser, FullVCPFP,
+    InstantScreenshare, LimitlessScreenshare, NeverPausePreviews, NoPushToTalk, RandomVoice,
+    StreamingCodecDisabler, ToggleVideoBind, VCPanelSettings, VoiceButtons,
+    VoiceMessagesInBackground, VoiceRejoin, WaitForSlot (the slot watch is wire), WhosWatching,
+    MicLoopbackTester, ClipsEnhancements, MusicControls (SpotifyControls' successor).
+  - Menus, dialogs and the rest: AdvancedPermissions, BetterBanReasons, InviteDefaults,
+    FlattenCopyServerInfo, CustomStatusTimeouts, StatusPresets, StopAutoUnread, AutoJumpToMessage,
+    NotificationTitle, ToastNotifications, CustomSounds (where Phoenix builds `play_sound`),
+    FontLoader, KeyboardNavigation, MiddleClickTweaks (beside `primary-paste`), Title, NoRPC
+    (the shim could refuse `bind` on `discord-ipc-*`), Dragify, NoRoleHeaders, Declutter's
+    upsells, shop and gift button.
+  **Done when** each is built or ruled out here with its reason.
+
+## Equicord plugins on the wire
+
+From the Equicord comparison of December 2026: plugins the proxy can build from REST and gateway
+traffic. Ones that only change how Phoenix draws are in the UI-only entries above; joke, meme
+and NSFW plugins were left out. Each is off by default unless its entry says otherwise, and one
+that sends anything to a third party names the host in its description.
+
+- [M: blocked decision] **Effects that write files or start programs.** Download All Attachments,
+  Export Messages, Guild Picker Dumper, Open In Mpv and Steam Status Sync need a plugin to write
+  into the user's files or start a program, which no `Effect` can do today (plugins only own
+  `~/.local/share/vibecord/plugins/<id>/`). Recommendation: an `Effect::Export { name, bytes }`
+  that writes into `$XDG_DOWNLOAD_DIR/vibecord/` under a sanitised name, never overwriting, and an
+  `Effect::Open(url)` limited to the `steam:` scheme and `mpv` with an `http(s)` argument through
+  `xdg-open`/a fixed program name, nothing taken from a message as a command. **Done when** the
+  user has ruled on both and the chosen effects exist with tests.
+- [S] **Base64 Decoder.** After Equicord's BaseDecoder: an Apps ▸ entry that finds base64 runs in
+  the message (at least 8 characters, valid padding, decoding to UTF-8 text) and answers each
+  decoded, as View Raw answers. **Done when** a message holding `dmliZWNvcmQ=` answers `vibecord`.
+- [S] **Better Forwards.** After Equicord's BetterForwards, its wire part: when Discord refuses a
+  forward (`message_reference` type 1, a 4xx), send the content and attachment links as a plain
+  message instead, with an optional `preface`. **Done when** a forward into a channel that
+  refuses it arrives as a plain message.
+- [S] **Plus Reacts.** After Equicord's BetterPlusReacts: a send that is only `+…:emoji:` (one `+`
+  per message back) is answered locally with 204 and the reaction is `PUT` on that message,
+  counted from the channel's messages the plugin saw. **Done when** `++:fire:` reacts to the
+  message two up and nothing is sent.
+- [S] **Block Keywords.** After Equicord's BlockKeywords: drop messages whose content matches a
+  `keywords` list (words, or regexes with `regex` on) from `MESSAGE_CREATE`/`UPDATE` and message
+  pages, as No Blocked Messages does, with `ignore_case` and `skip_own`. **Done when** a message
+  with a listed word never shows and others do.
+- [M] **Bypass Do Not Disturb.** After Equicord's BypassStatus: while the session's status is
+  `dnd`, a desktop notice for each `MESSAGE_CREATE` from a listed user, channel or server
+  (mentions only, with a setting). **Done when** a listed friend's message in Do Not Disturb
+  gives a notice and others stay silent.
+- [S] **Clean Channel Names.** After Equicord's CleanChannelName: strip emoji and decoration
+  characters from channel `name` in READY, `GUILD_CREATE` and `CHANNEL_*`. Phoenix's channel
+  editor then opens on the cleaned name, so it leaves channels the user can manage alone.
+  **Done when** a decorated channel shows its plain name and editing a managed one keeps its own.
+- [M] **Client-side Block.** After Equicord's ClientSideBlock: hide listed users nearly
+  everywhere for this client: their messages and replies to them, their member-list rows
+  (`GUILD_MEMBER_LIST_UPDATE` items), voice states and typing. **Done when** a listed user leaves
+  no trace in the test server's channel, member list and voice channel.
+- [S] **Content Warning.** After Equicord's ContentWarning: wrap listed words in received
+  content and message pages in `||…||` spoilers. **Done when** a listed word shows as a spoiler.
+- [S] **Copy Profile Colors.** After Equicord's CopyProfileColors: an Apps ▸ entry that fetches the
+  author's profile and answers its `theme_colors` as hex in a code block. **Done when** a themed
+  profile's two colours are answered.
+- [S] **Copy Status URLs.** After Equicord's CopyStatusUrls: an Apps ▸ entry that lists the
+  author's activity buttons with their `button_urls` (from the last `PRESENCE_UPDATE` seen, or
+  the activity metadata route). **Done when** an activity with buttons answers their links.
+- [S] **Disable Cameras.** After Equicord's DisableCameras: force `self_video: false` in the
+  client's op 4 while on. **Done when** joining a call with the camera set on joins with it off.
+- [S] **Duplicate Category.** After Equicord's DuplicateCategory: `/duplicate-category` fetches
+  the guild's channels and `POST`s a copy of the category and its children with their
+  `permission_overwrites`, paced for rate limits. **Done when** a category in the test server is
+  copied with its channels and overwrites.
+- [M] **Exit Sounds.** After Equicord's ExitSounds: hold the client's leaving op 4, `POST
+  channels/<id>/send-soundboard-sound` with the chosen sound, then let the op 4 through.
+  **Done when** leaving a voice channel plays the sound to those still in it.
+- [S: blocked Effects that write files or start programs] **Export Messages.** After Equicord's
+  ExportMessages: an Apps ▸ entry writing the message (JSON or text) to disk, and
+  `/export-friends` for the relationships list. **Done when** both files land where the effect
+  writes.
+- [S: blocked Effects that write files or start programs] **Download All Attachments.** After
+  Equicord's DownloadAllAttachments: an Apps ▸ entry that downloads every attachment of the
+  message to disk. **Done when** a message with three files leaves the three on disk.
+- [S] **Find Reply.** After Equicord's FindReply: an Apps ▸ entry that fetches the messages after
+  the target and answers a link to the first whose `message_reference` points at it. **Done
+  when** a replied-to message answers its earliest reply.
+- [S] **Fix File Extensions.** After Equicord's FixFileExtensions: rename uncommon extensions to
+  ones Discord embeds (`.mkv` to `.mp4`, `.bmp` to `.jpg`, …) in `POST channels/*/attachments`
+  and the send, sharing Anonymise File Names' upload matching. **Done when** an `.mkv` arrives
+  as `.mp4` and plays inline.
+- [S] **GitHub Repos.** After Equicord's GitHubRepos: an Apps ▸ entry that reads the author's
+  GitHub connection from their profile and lists their public repositories from GitHub's API
+  (names the host). **Done when** a user with GitHub connected answers their repositories.
+- [M] **Global Badges.** After Equicord's GlobalBadges: append other client mods' badges to
+  profiles' `badges` from the badge API and answer their icon requests on the CDN, USRBG-style.
+  **Done when** a profile with a Vencord badge shows it.
+- [S] **Google That.** After Equicord's GoogleThat: `/googlethat <query>` posts a search link,
+  with Replace Google Search's engine table. **Done when** the command posts the chosen engine's
+  link.
+- [S: blocked Effects that write files or start programs] **Server Expressions Dump.** After
+  Equicord's GuildPickerDumper: `/dump-expressions` downloads the server's emojis and stickers
+  and writes them to disk. **Done when** the test server's expressions are on disk.
+- [S] **Hide Messages.** After Equicord's HideMessages: an Apps ▸ entry that pushes a local
+  `MESSAGE_DELETE` and drops the message from later pages until the next launch. **Done when** a
+  hidden message stays gone through a channel reload and returns after a relaunch.
+- [S] **Ignore Calls.** After Equicord's IgnoreCalls: remove the user's id from `ringing` in
+  `CALL_CREATE`/`CALL_UPDATE` for listed users and groups. **Done when** a listed friend's call
+  does not ring.
+- [S] **In Role.** After Equicord's InRole: `/in-role <role>` lists the role's members from the
+  guild's role member ids route, as mentions. **Done when** a test-server role answers its
+  members.
+- [S] **Jump To, beyond the top.** After Equicord's JumpTo: Jump To Top also answers the channel's
+  last message and a user's first and last message in it (`messages/search?author_id=…`).
+  **Done when** the three new answers link the right messages.
+- [M] **Keyword Notify.** After Equicord's KeywordNotify: a desktop notice for each
+  `MESSAGE_CREATE` matching a keyword or regex, with server, channel and user ignore lists, and
+  `/keyword-log` listing recent matches. **Done when** a matching message gives a notice and
+  appears in the log.
+- [S] **Last Active.** After Equicord's LastActive: an Apps ▸ entry that searches the server for
+  the author's newest message (`author_id`, newest first) and answers a link. **Done when** it
+  links the author's last message in the test server.
+- [M] **Login With QR.** After Equicord's LoginWithQR: `/qr-login <link>` approves another
+  device's QR login (`POST users/@me/remote-auth` with the link's fingerprint, then `/finish`),
+  asking for confirmation with the device's details first. Reading a QR from an image is left
+  out. **Done when** a phone's login QR link logs it in after confirming.
+- [M] **Message Burst.** After Equicord's MessageBurst: a send within a few seconds of the user's
+  last message, still the newest in the channel, becomes a `PATCH` appending to it, and the
+  `POST` is answered with the edited message. **Done when** two quick sends end as one message.
+- [S] **Message Notifier.** After Equicord's MessageNotifier: a desktop notice for each
+  `MESSAGE_CREATE` from a listed user. **Done when** a listed user's message gives a notice.
+- [M] **Auto Translate.** After Equicord's MessageTranslate: translate incoming messages in the
+  background with Translate's service and push a `MESSAGE_UPDATE` with the translation as
+  subtext, DeArrow-style, with ignore lists and a language to skip. **Done when** a German
+  message in the test server gets its English subtext.
+- [M] **Orbolay Bridge.** After Equicord's OrbolayBridge: serve the Orbolay overlay's local
+  WebSocket from voice states, speaking events and messages. Mute and deafen sent back need
+  hooks. **Done when** Orbolay shows the test call's members and who speaks.
+- [M] **Ping Notifications.** After Equicord's PingNotifications: desktop notices for friends'
+  messages, mentions and DMs, with mentions made readable; Phoenix's own notices still fire, so
+  its description says to turn those off. **Done when** a mention gives the plugin's notice.
+- [S: blocked Effects that write files or start programs] **Open In mpv.** After Equicord's
+  OpenInMpv: an Apps ▸ entry that opens the message's video attachment or embed in mpv. **Done
+  when** a video attachment plays in mpv.
+- [S] **Polish Wording.** After Equicord's PolishWording: fix apostrophes, sentence capitals and
+  a final full stop in sent content. **Done when** `dont do that` is sent as `Don't do that.`
+- [M] **Profile Sets.** After Equicord's ProfileSets: `/profile-save <name>` keeps the user's
+  display name, bio, pronouns and colours in saved state, `/profile-load` applies them with
+  `PATCH users/@me` and `PATCH users/@me/profile`. **Done when** a saved set comes back after
+  editing the profile.
+- [S] **Reaction Timestamps.** After Equicord's ReactionTimestamps: Who Reacted remembers when it
+  saw each `MESSAGE_REACTION_ADD` and shows the time in its Apps ▸ answer. **Done when** a
+  reaction added while running shows its time.
+- [S] **Repeat Messages.** After Equicord's RepeatMessages: an Apps ▸ entry that posts the
+  message's content and attachment links again as the user, optionally as a reply. **Done
+  when** a message is repeated in the test channel.
+- [S] **Reply Ping Control.** After Equicord's ReplyPingControl: on a reply to the user's
+  message, add or remove the user's id in `mentions` per `mode` and allow and block lists, the
+  replied-to author taken from the message. **Done when** a reply from a blocked-list user does
+  not ping.
+- [L] **Rich Presence from other services.** After Equicord's RichPresence: Music Rich
+  Presence's pattern (background polls, then op 3) for AudioBookShelf, osu!, stats.fm,
+  Jellyfin, Plex and Navidrome, one service per entry when started. **Done when** each service
+  shows its activity or is ruled out here.
+- [M] **Activity Editor.** After Equicord's RPCEditor: rewrite activities of listed
+  `application_id`s in IDENTIFY and op 3 (type, name, details, state, images), after Ignore
+  Activities. **Done when** a game's activity shows the edited type and name.
+- [M] **Save Favorite GIFs.** After Equicord's SaveFavoriteGIFs: read the favourite GIFs from
+  `users/@me/settings-proto/2`, check each still loads and export the list. **Done when** the
+  list is exported with dead links marked. Blocked in part on Effects that write files.
+- [M] **Scheduled Messages.** After Equicord's ScheduledMessages: `/schedule <when> <message>`
+  keeps the message in saved state and `on_timer` posts it through the fetcher, surviving a
+  relaunch. **Done when** a message scheduled a minute ahead is sent on time, also across a
+  relaunch.
+- [S] **Sed Edit.** After Equicord's SedEnhanced: a send of the form `s/find/replace/flags` is
+  answered locally and `PATCH`es the user's last message in the channel with the regex result.
+  **Done when** `s/teh/the/` corrects the last message and nothing is sent.
+- [S] **Show Message Embeds.** After Equicord's ShowMessageEmbeds: an Apps ▸ entry that asks
+  Discord's unfurler for the message's links and pushes a `MESSAGE_UPDATE` with the embeds.
+  **Done when** a link without an embed gets one.
+- [S] **Show Song Name.** After Equicord's ShowSongName: set `status_display_type` to details on
+  others' Spotify activities in presence events. Whether Phoenix honours it is unknown; check
+  first. **Done when** the member list shows the song name, or the entry is ruled out.
+- [S] **Signature.** After Equicord's Signature: append a `signature` text to sent messages, with
+  a list of channels to skip. **Done when** a send carries the signature.
+- [S] **Silence Users.** After Equicord's SilenceUsers: empty `mentions`, `mention_roles` and
+  `mention_everyone` on listed users' messages, so they neither ping nor badge. **Done when** a
+  listed user's mention arrives without a ping.
+- [S] **Song Link.** After Equicord's SongLink: `/song-link <url>` and an Apps ▸ entry answering
+  the song's links on other services from the song.link API (names the host). **Done when** a
+  Spotify link answers its other services.
+- [M] **Split Large Messages.** After Equicord's SplitLargeMessages: split a send over the
+  account's limit into chunks at line or word breaks and post the rest through the fetcher.
+  Phoenix may refuse a long message before it reaches the wire; check that first. **Done
+  when** a 3000-character send arrives as two messages, or the entry moves to a hook.
+- [S] **Status While In Voice.** After Equicord's StatusWhileActive: like Auto DND While
+  Playing, keyed on the user's own voice state, setting a chosen status while in a call. **Done
+  when** joining voice sets the status and leaving restores it.
+- [S: blocked Effects that write files or start programs] **Steam Status Sync.** After Equicord's
+  SteamStatusSync: on the user's own status change, open `steam://friends/status/<status>`.
+  **Done when** setting Do Not Disturb sets Steam to busy.
+- [S] **Sticker Blocker.** After Equicord's StickerBlocker: remove listed sticker ids from
+  `sticker_items` in messages and pages, with an Apps ▸ entry to list a message's stickers.
+  **Done when** a blocked sticker no longer shows.
+- [S] **Local Time.** After Equicord's Timezones, its wire part: an Apps ▸ entry answering the
+  author's local time from the timezone database or a time zone the user set for them. **Done
+  when** a user with a known time zone answers their local time.
+- [S] **More Translate languages.** After Equicord's Translate+: Toki Pona, sitelen and Shavian
+  as targets for Translate (Toki Pona through a third-party service, named). **Done when** a
+  message translates to each.
+- [M] **Ask AI about a message.** After Equicord's TriviaAI: an Apps ▸ entry sending the message
+  and a few before it to a configured OpenAI-compatible endpoint (off, no default endpoint, the
+  user's key) and answering with the reply. **Done when** a configured endpoint answers about a
+  message.
+- [M] **UserPFP.** After Equicord's UserPFP: USRBG's pattern for avatars, a made-up `avatar` hash
+  answered from the UserPFP database's image. **Done when** a listed user shows their UserPFP
+  avatar.
+- [M] **Voice Channel Log.** After Equicord's VoiceChannelLog: record joins, leaves, mutes,
+  streams and soundboard sounds per voice channel from `VOICE_STATE_UPDATE`,
+  `VOICE_CHANNEL_EFFECT_SEND` and `STREAM_*`, listed by `/voice-log`. **Done when** the test
+  call's events are listed.
+- [S] **Voice Chat Utilities.** After Equicord's VoiceChatUtilities: slash commands that move,
+  mute or disconnect everyone in a voice channel (`PATCH guilds/<g>/members/<u>`, paced), for
+  moderators. **Done when** everyone in a test voice channel is moved.
+- [S] **Voice Join Messages.** After Equicord's VoiceJoinMessages: a local `MESSAGE_CREATE` in a
+  friend's DM when they join or leave voice. **Done when** a friend joining voice shows the
+  line in their DM.
+- [L] **Voice Message Transcriber.** After Equicord's VoiceMessageTranscriber: an Apps ▸ entry
+  that downloads a voice message and transcribes it with a local Whisper model, which is a heavy
+  dependency to weigh (pure-Rust inference, model download). **Done when** a voice message
+  answers its text, or the entry is ruled out.
+- [M] **Voice Stats.** After Equicord's VoiceStats: accumulate time shared in voice with each
+  user from voice states and answer it from an Apps ▸ entry. **Done when** time in a test call
+  is counted.
+- [S] **Write Upper Case.** After Equicord's WriteUpperCase: capitalise each sentence of sent
+  content. **Done when** `hi. ok` is sent as `Hi. Ok`.
+- [S] **Zip Preview.** After Equicord's ZipPreview: an Apps ▸ entry that fetches a ZIP attachment
+  (as Media Links does) and lists its entries. **Done when** a ZIP lists its files.
+- [L] **File Upload to other hosts.** After Equicord's FileUpload: answer Phoenix's upload `PUT`
+  locally, send the file to Zipline, Nest, S3 or WebDAV, and replace the attachment in the send
+  with the link. **Done when** a file sent with it lands on a test host and the message carries
+  its link.
+- [M] **Decor.** After Equicord's Decor: avatar decorations from the Decor service, USRBG-style
+  (`avatar_decoration_data` on user objects, the decoration's CDN request answered from Decor's).
+  Choosing your own needs Decor's sign-in and is left out. **Done when** a Decor user shows
+  their decoration.
+- [S] **Hide profile cosmetics.** After the wire part of Equicord's Declutter: with a list of
+  `avatar-decorations`, `nameplates`, `profile-effects` and `clan-tags`, null those fields on
+  others' user and member objects in dispatches, pages and profiles, as No Profile Themes does.
+  Declutter's upsell, shop and gift-button removal is UI work (the UI-only entries). **Done
+  when** each listed cosmetic is gone from the test server's members.
+
+## Settings missing from built-ins
+
+Equicord settings of plugins vibecord already has, from the same comparison. Parts that only
+Phoenix's drawing could do are named at the end of an entry as hook work and left for later.
+
+- [M] **Message Logger: what to log and for how long.** From Equicord's MessageLogger and
+  MessageLoggerEnhanced: ignore lists for users, channels and servers (or an allow list), ignore
+  webhooks, ignore muted servers, categories and channels (from READY's guild settings), save
+  any attachment type up to a size limit rather than images only, forget entries older than N
+  minutes or at each launch, and export and import the log. Hook work: diffs of edits, collapsed
+  deletions. **Done when** each setting holds in the test server.
+- [S] **Message Logger: hide from other loggers.** From MessageLoggerEnhanced's
+  `hideMessageFromMessageLoggers`: an Apps ▸ entry that edits the user's own message to a
+  placeholder and then deletes it. **Done when** another logger sees only the placeholder.
+- [M] **Fake Nitro: links and received fakes.** From Equicord's FakeNitro: masked
+  `[name](url)` links for emojis and stickers with a `hyperlink_text`, a `sticker_size`, skip the
+  embed permission check, and turn received fake-emoji and sticker links back into emojis and
+  stickers in others' messages. Hook work: stream quality bypass. **Done when** a sent fake emoji
+  goes as a masked link and a received one shows as an emoji.
+- [M] **No Blocked Messages: replies, ignored users and per-user choice.** From Equicord's
+  NoBlockedMessages: also hide ignored users, hide replies to blocked users, let AutoMod
+  messages through, silence notices from blocked users, and choose per user between hiding and
+  Phoenix's collapse. **Done when** each holds in the test server.
+- [M] **Silent Typing: hide others' typing.** From Equicord's SilentTyping: drop `TYPING_START`
+  of others, everywhere or per server and channel lists, show typing again for a few seconds
+  after a send, and always show it in the voice channel's chat. Hook work: per-place hiding
+  (chat box, member list, DM list). **Done when** others' typing is hidden where set.
+- [M] **Translate: own messages and more services.** From Equicord's Translate: a source
+  language, translating the user's own sends before they go (`auto_translate`, with source and
+  target), and DeepL (API key) and Kagi as services. **Done when** a send goes out translated
+  and DeepL answers with a key.
+- [S] **Show Me Your Name: name template.** From Equicord's ShowMeYourName: an order template
+  including friend nicknames, a separator, dropping duplicate names, and friend nicknames only in
+  DMs. Hook work: mentions, typing, member list, voice, reactions and profile placement, colours.
+  **Done when** a template with a friend nickname shows it.
+- [S] **Music Rich Presence: display choices.** From Equicord's MusicRichPresence: hide while any
+  other activity shows, which field the member list shows (`status_display_type`), what to do
+  without art, the service's logo as the small image, the album cover on or off, and buttons on
+  or off. **Done when** each changes the activity as set.
+- [S] **Questify: notice filters and ignored quests.** From Equicord's Questify: reward and task
+  filters for notices apart from the listing's, quests ignored by id, stripping the quest badge
+  from profiles, and a fetch interval in place of the message-driven one. Hook work: the account
+  panel, friends and member list promos. **Done when** each holds on a listing.
+- [S] **Anonymise File Names: methods and spoilers.** From Equicord's AnonymiseFileNames: a
+  `consistent` method (one fixed name), a timestamp method with a date pattern, and `SPOILER_` on
+  every file. **Done when** each method names a test upload.
+- [S] **Blur NSFW: everywhere and exceptions.** From Equicord's BlurNSFW: spoil attachments in
+  every channel, and channel ids to skip. **Done when** both hold.
+- [S] **Ignore Activities: allow list and application ids.** From Equicord's IgnoreActivities: an
+  allow-list mode and matching by `application_id`. **Done when** both hold on a presence.
+- [S] **Message Link Embeds: allow list and AutoMod style.** From Equicord's MessageLinkEmbeds:
+  `ignored_ids` as an allow list, and a compact AutoMod-style embed. Hook work: the background
+  colour. **Done when** both hold.
+- [S] **No Reply Mention: exceptions.** From Equicord's NoReplyMention: user and role lists that
+  are pinged (or the only ones not pinged); the replied-to author comes from the message cache.
+  Hook work: shift inverting, a DM toggle. **Done when** a listed user is still pinged.
+- [S] **One Ping Per DM: users never throttled.** From Equicord's OnePingPerDM: `ignore_users`.
+  Hook work: always play the sound. **Done when** a listed user's every message pings.
+- [S] **Platform Indicators: bots.** From Equicord's PlatformIndicators: `show_bots`. Hook work:
+  coloured mobile icon, a console icon. **Done when** bots show no icons with it off.
+- [S] **Relationship Notifier: role removals.** From Equicord's RelationshipNotifier: a notice
+  when a role is taken from the user, from their own `GUILD_MEMBER_UPDATE`. Hook work: the
+  in-app notice bar. **Done when** removing a role in the test server gives a notice.
+- [S] **ReviewDB: hide blocked users and times, new review notices.** From Equicord's ReviewDB.
+  Notices of new reviews need ReviewDB's sign-in and are left out unless that is built. **Done
+  when** reviews by blocked users and the times are hidden as set.
+- [S] **Better Sessions: periodic checks.** From Equicord's BetterSessions: check for new sessions
+  every N minutes, not only at READY. **Done when** a new session gives a notice without a
+  relaunch.
+- [S] **Silent Messages: one send and remembered state.** From Equicord's SilentMessageToggle:
+  turn off after one send, and remember the state across launches. **Done when** both hold.
+- [S] **View Icons: format and size.** From Equicord's ViewIcons: png, webp or jpg and a size in
+  place of the fixed 4096. **Done when** the links follow both.
+- [S] **View Raw: sorted keys, no secrets, channels and servers.** From Equicord's ViewRaw: sort
+  keys, strip sensitive fields, and `/view-raw-channel` and `/view-raw-server`. **Done when**
+  each answers as set.
+- [S] **Who Reacted: limits and read-only channels.** From Equicord's WhoReacted: how many
+  reactions and reactors to fetch, and leaving read-only channels alone. **Done when** both hold.
+- [S] **Smaller ones.** Copy Emoji Markdown `copy_unicode` (include Unicode emoji); Fake Profile
+  Themes `nitro_first` (which colours win); Greet Sticker Picker `greet_mode` (send the sticker as
+  a normal message); Show Connections `show_github_orgs`. **Done when** each holds.
 
 ## Platforms
 

@@ -632,6 +632,19 @@ r14; mov r8, rbx; call`, and the prologue before it. While No Middle Click Paste
 detour returns without calling it. Seen live in the settings search: with the plugin off a
 middle click pasted the selection, with it on nothing, and off again it pasted.
 
+## Solo-call timeout (`hooks/no_call_disconnect.rs`)
+
+Phoenix leaves a call it is alone in after a timeout (`discord-desktop-voice`'s `call_idle`,
+whose disconnect carries the reason `BOT_CALL_IDLE_DISCONNECT_2`). Before it disconnects, the
+expired timer asks a decision `(context, channel filter, channel) -> (present, channel)`, a
+pair in `rax:rdx`, whether the call is still the idle one. `no-call-disconnect` finds the
+`call` to it in the 0x200 bytes before each `lea` of the reason (`mov rdi, rsp; xor esi, esi;
+call; cmp rax, 1; jne`), and takes the site only when the callee has the decision's prologue
+and exactly one such site exists. While No Call Disconnect is on the detour answers `(0, 0)`, so
+the timer takes Phoenix's own cleanup branch and the call stays; otherwise it calls the
+original. Checked under the debugger on 2.0.101321 (both branches); a real solo call past the
+timeout is still to be seen (`docs/VERIFICATION.md`).
+
 ## The GIF picker's favourites (`hooks/gif_favourites.rs`)
 
 Phoenix's GIF picker (`discord_desktop_expressions::chat::gif_picker::GifPicker`, a 0x490-byte
