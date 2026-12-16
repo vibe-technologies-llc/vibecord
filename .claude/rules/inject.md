@@ -738,7 +738,16 @@ caller copies at once. When the call started comes from the plugin over the cont
 waits on the socket.
 
 `call-timer-redraw` hooks the status row and uses its native recompute path while a call timer
-is active. The lookup decorates that fresh text during the row render, so timed text does not
+is active. The row is `row(out, model, voice, context, flags: u32, kind: u32, &status, id, id_len,
+window, app) -> out` (eleven arguments, five on the stack; `0xe73edcf` in 2.0.101652): it reads
+the status's tag at `+0x20` and recomputes the text when it is 2, so the detour passes a status
+of its own with tag 2. It is found from the `lea` of `rtc-ping-chip`: the last stack-probing
+prologue (`push rbp … push rbx; sub rsp, 0x1000; mov qword [rsp], 0`) within 0x2000 bytes before
+it, taken only when, decoded, the frame size from its pushes and `sub rsp`s puts the first stack
+argument where a `mov r, [rsp+D]` loads the register whose byte at `+0x20` is loaded and compared
+with 2, and a later call gets the fourth stack argument (the window) in `rsi` and the fifth (the
+app) in another argument register, with `rsp` unmoved in between. 2.0.101321 had a 0x2a8-byte
+frame and passed the app in `r8`; 2.0.101652 has 0x298 and passes it in `rcx`. The lookup decorates that fresh text during the row render, so timed text does not
 enter Phoenix's status cache. The row queues one GPUI next-frame callback on the supplied
 window. Its layout, vector growth, allocator, frame scheduling and wake functions come from
 the instruction sequence in GPUI's animation-frame queue builder (`hooks/frames.rs`, shared
@@ -746,7 +755,7 @@ with the chat refresh above; a callback is a `FrameCallback<T>` vtable with the 
 called with, and queueing again while one with the same vtable waits only replaces its value). The callback gets the live
 window from GPUI, compares the current call and displayed unit to the row's last draw, and uses
 `Window::refresh` when they change. It waits for a pending call query and stops when there is no
-timer or when a refresh no longer renders the row.
+timer or when a refresh no longer renders the row. In 2.0.101652 `status_text` is `0x14d9c920`.
 
 ## The Read All button (`hooks/read_all_button.rs`)
 
@@ -776,28 +785,39 @@ Seen live: the tile under Home, aligned with it, with the gap the rail leaves be
 
 The rail (`discord_desktop_guild_rail`) keeps its unread DM bubbles in the `RailModel` as a `Vec`
 of 16-byte entries `{channel u64, count u32, shown u8, state u8}` (item kind 4 in the rail's item
-list indexes it). Its rebuild (`0xc6d4abf` in 2.0.101321) turns the `RailUnreadDms` selector's
-80-byte rows (channel at +24) into that list, keeps an entry that left the list for its shrink
-animation, and asks one check for each: `filter(&store, channel) -> bool` (`0xc6be5fe`, a borrow of
-the store and a set lookup at `+0x3c60`), whose `false` drops the channel, animation and all. The
-check takes no notice of the open channel, so a message in the DM being read put its bubble in the
-rail until Phoenix's ack cleared it again. `rail-dm-bubble` finds the check from the panic
-`Location` of `discord-desktop-guild-rail/src/rail/dms.rs` the rebuild passes to its insert: the
-last `call rel32; test al, al; jz` within 0x80 bytes before that `lea`, taken when the callee has
-the check's shape (prologue, the store borrow, `mov edi, imm32; add rdi, [r14]`, the lookup).
-While Fix Discord's `hide_open_dm_bubble` is on, the detour answers `false` for the private
-channel open; otherwise it calls the original.
+list indexes it). Its rebuild (`0xc50e588` in 2.0.101652) turns the `RailUnreadDms` selector's
+rows into that list, keeps an entry that left the list for its shrink animation, and asks one
+check for each: borrow the store, look the channel up in a set of it, release the store, and
+drop the channel, animation and all, when the lookup answers `false`. 2.0.101321 made that check
+a function, `filter(&store, channel) -> bool` (`0xc6be5fe`, the set at `+0x3c60`); 2.0.101652
+inlines it, spilling the channel to `[rsp+0x1F0]` and calling the set's `contains(set, &channel)
+-> bool` through a GOT slot (`0xc511729`, `rdi` the store plus `0x36A0`, a thunk adding `0x18`).
+The check takes no notice of the open channel, so a message in the DM being read put its bubble in
+the rail until Phoenix's ack cleared it again. `rail-dm-bubble` redirects that lookup's call
+(`redirect_call`), found from the panic `Location` of `discord-desktop-guild-rail/src/rail/dms.rs`
+the rebuild passes to its insert: in the 0x100 bytes before that `lea`, the slot call with an
+`add rdi, …` and a `lea rsi, [rsp+D]` among the four instructions before it, an earlier
+`mov [rsp+D], r64` storing the channel, its result copied at once (`mov r32, eax`) and that
+copy's low byte tested by a `test; je` jumping past the `lea` (the insert). The original is the
+slot's target, read at locate. While Fix Discord's `hide_open_dm_bubble` is on, the detour
+answers `false` for the private channel open; otherwise it calls the original. The detour now
+reads the channel through a pointer (it took it by value from the 2.0.101321 filter); that is
+not yet seen live.
 
 The open channel comes from `discord_desktop_shared::open_place::PlaceModel`. Every place change
-goes through one apply function, `(model, &place, cx)` (`0x11f91494`), which hands the 32-byte
-place to its setter for the requested and the shown place. The place is an enum on its first word:
-2 to 4 have no guild, 5 is a guild (+8) and 6 a guild channel (+8, +16), 7 Favorites, 0 and 1 a
-guild page with an optional guild; opening a private channel writes `{4, channel}`. `open-place`
-finds the apply as the direct call, within 0x200 bytes after a `lea` of a `Location` of
-`discord-desktop-shared/src/open_place.rs` (five sites, the `open_*` functions), whose target has
-the apply's prologue (`… mov rbx, rdx; mov r15, rsi; mov r12, rdi; mov ecx, [rsi]; add ecx, -3`).
-The detour keeps the first field of a place without a guild as the open private channel (0 for any
-other place) and calls the original. `rail-dm-bubble` refuses to install unless `open-place` did.
+goes through one apply function, `(model, &place, cx)` (`0x12ebdcf2` in 2.0.101652), which hands
+the 32-byte place to its setter for the requested and the shown place. The place is an enum on its
+first word: 2 to 4 have no guild, 5 is a guild (+8) and 6 a guild channel (+8, +16), 7 Favorites,
+0 and 1 a guild page with an optional guild; opening a private channel writes `{4, channel}`.
+`open-place` finds the apply among the direct calls within 0x200 bytes after each `lea` of a
+`Location` of `discord-desktop-shared/src/open_place.rs` (the `open_*` functions; eight call it
+in 2.0.101652): the target called after the most of those `lea`s, at least three and more than
+any other, whose code before its first call copies `rdi`, `rsi` and `rdx` into callee-saved
+registers and loads the place's tag from `[rsi]`. 2.0.101321's apply had `sub rsp, imm32` and
+`mov ecx, [rsi]; add ecx, -3`; 2.0.101652's has `sub rsp, 0x68` and `mov rsi, [rsi]; …; sub rax,
+2`. The detour keeps the first field of a place without a guild as the open private channel (0
+for any other place) and calls the original. `rail-dm-bubble` refuses to install unless
+`open-place` did.
 
 ## The Home button's count (`hooks/home_badge.rs`)
 
@@ -1290,20 +1310,35 @@ and copies the 0x2C8-byte bar out). Phoenix drops a box whose vtable size is 0 w
 it, so vibecord's handler data is a leaked `FileKey` with a static vtable of size 0.
 
 - `upload-tile` hooks the tile's entry and keeps the item in a thread-local while it draws. The
-  item's layout is read from the upload serializer (the function with the `lea`s of `filename`,
-  `file_size` and `is_clip`): the `lea rsi, [item+0x1E8]` passed to `String::clone` before
-  `file_size` gives the name, the clone's own code its pointer (+8) and length (+0x10, the load
-  it tests), and the first `mov r64, [item+D]` after `file_size` the size (0x388). The tile is
-  the last `push rbp … sub rsp, imm32` prologue before the one `lea` of `tile-media`, taken only
-  when it reads at most two stack arguments, copies `rsi` into a callee-saved register and reads
-  the name's pointer and length through it before anything overwrites it.
+  item's layout is read from the upload serializers, the functions that name `filename` and
+  `file_size`: a key is either a `lea` of the key's text (2.0.101321) or, as 2.0.101652 builds
+  `json!` keys inline, a `mov r64, imm64` of its first eight bytes followed within eight
+  instructions by a store of its length. The size is the first `mov r64, [item+D]` or
+  `add item, D` within eight instructions after `file_size` (0x388); the name is the
+  `lea rsi, [item+D]` after the last `filename` before it (0x1E8), passed to the first slot call
+  after it, a reader (`String::clone` `0x193c1cb0`, or the JSON value from a `&String`
+  `0x190aba90` in 2.0.101652) whose own code gives the pointer (+8) and length (+0x10): the
+  `[rsi+D]` loads into callee-saved registers, passed as `rsi` and `rdx` to its memcpy. Every
+  serializer found must agree (`0x179c0ffa` and `0x179bfb5c` in 2.0.101652; `is_clip` is gone).
+  The tile (`0xf9845b3` in 2.0.101652) is the last `push rbp … sub rsp, imm32` prologue before
+  the one `lea` of `tile-media`, taken only when it reads at most two stack arguments, copies
+  `rsi` into a callee-saved register and reads the name's pointer and length through it before
+  anything overwrites it.
 - `file-name-toggle` redirects the remove button's `child` call (`0xf5e8947`), the first slot
   call after `on_click` after the `lea` of `tile-remove`, inside the function two unique slot
   calls from the tile. The id layout comes from the stack stores around that `lea` (tag 5 at 0,
   `0x18` at +0x10, name at +0x18, length 11 at +0x20), the translate from the slot call after a
   `mov rcx, imm64` hash, `make` from the slot call after `mov ecx, imm32` that is followed by
-  `on_click` near a `lea` of `tile-modify` (where the forum composer calls it out of line),
-  checked by its exact bytes, and `on_click` and `child` by theirs. It refuses to install unless
+  `on_click` near a `lea` of `tile-modify` (where the forum composer calls it out of line), `on_click`
+  the first slot call after the translate that calls something else, and `child` the slot call
+  after it. Each is checked by decoding, not by bytes (2.0.101652 copies with `mov ecx, n; rep movsq` and
+  `mov edx, n` to a memcpy where 2.0.101321 used `push n; pop rcx; rep movsb`): `make` is a leaf
+  ending in `ret` that stores `cx` and reads 0x28 bytes through `rsi` and 0x18 through `rdx`;
+  `on_click` moves `rdx` to `rdi` and `rcx` to `rsi` for its first call and copies no more than
+  the scratch; `child` multiplies by an element size, copies at least twice, all within the
+  scratch. In 2.0.101652 the actions function is `0xf6459c4`, the redirected call `0xf645f4d`,
+  `make` `0xf45ff0e`, `on_click` `0xf45ff49` and `child` `0x119cc753`, with the same id layout
+  and the same 0x58-byte button and 0x2C8-byte bar. It refuses to install unless
   `upload-tile` did. While Anonymise File Names is on, the detour builds a button with the remove
   button's id renamed `vibecord-file-name`, `TextLock` (617) and "Keep File Name" for a file to
   be anonymised or `Text` (615) and "Anonymise File Name" for one that keeps its name, pushes it
