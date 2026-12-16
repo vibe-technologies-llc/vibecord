@@ -63,16 +63,21 @@ UI checks happen in the user's test server only (never in their DMs).
   it). Chat now puts its icon row in the header's first item, seen live right of the name and
   before the time, asks again for an unknown author after 100 ms, and catches up with status
   changes by itself, the member list hidden or not (`inject.md`). The GPUI rows get
-  `items_center` and the hooks ask the plugin during the draw; all 27 hooks install on
-  2.0.101321. With Platform Indicators on, in the test server, the
+  `items_center` and the hooks ask the plugin during the draw. On 2.0.101652 every site
+  resolves offline, but Phoenix changed what the detours call, all read statically: the member
+  rows call the crown builder with `(node, &{text, theme})` (the theme read from `+0x18`), the
+  icon size reads the UI scale through a thread-local key, the message container takes four
+  arguments with the items in `rcx`, and the Friends row is keyed by its avatar's user
+  (`inject.md`). The GPUI places and the message icon row's styling also wait on the Silent
+  Typing button's kit. With Platform Indicators on, in the test server, the
   user looks at someone online from a phone and a desktop. **Done when** the icons follow that
   person's name on the same line, vertically centred and spaced from the name and the time, on
   their messages (a live one and one loaded by scrolling up) within a second of the channel
   opening, on the Friends page, in their DM in the Direct Messages list (a group DM shows none),
   in their profile popout and full profile, right after Discord starts and without hovering; a
   status change shows at once; turning a place's switch off removes the icons there at the next
-  redraw; scrolling stays smooth; and the third member row builder (`0x1048c755`, likely the
-  group DM member list) shows them too.
+  redraw; scrolling stays smooth; and the third member row builder (`0x10ebd78e` in
+  2.0.101652, likely the group DM member list) shows them too.
 
 - [S] **A long name on an Active Now card with platform icons.** The icons were seen on the cards
   (December 2026), but no card had a name long enough to truncate. With Platform Indicators on,

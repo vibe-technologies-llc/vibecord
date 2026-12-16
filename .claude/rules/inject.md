@@ -1045,33 +1045,47 @@ dots, without a relaunch. The chat's "is typing" line never shows the user's own
 Phoenix's member list rows are not GPUI elements but a retained-node builder: every builder
 function takes a node handle (`u64`) and returns it, `new()` makes one and `append(parent,
 child)` adds a child. A row's name line runs through a few such steps, one of them the owner
-crown: a 39-byte wrapper `(node, &Option<text>, theme) -> node` (`0xf3ed057` in 2.0.101321) that
-passes `{text, theme}` to the crown builder (`0xf3ecb31`), which returns the node as it is for
-`None` and otherwise builds `new` → `style` → `set(n, 0x1c)` → three tooltip calls →
-`icon(n, &spec)` → `append(parent, n)`. The spec is 0x1c bytes: `{6, size, colour, 0, 0, icon id |
-0x01000000}`, the size `scale() * 14.0` and the colour a theme field (`icon-feedback-warning`,
-`0x5FC`), so the `theme` argument is the same base `theme_colours::field_offset` reads.
+crown builder `(node, &{text: Option<text>, theme}) -> node` (`0xd62d466` in 2.0.101652,
+`0xf3ecb31` in 2.0.101321, where a 39-byte wrapper `(node, &text, theme)` packed the argument
+and the row called that; 2.0.101652 inlines the wrapper and the row calls the builder itself),
+which returns the node as it is for `None` and otherwise builds `new` → `style` → `set(n,
+0x1c)` → three tooltip calls → `icon(n, &spec)` → `append(parent, n)`. The spec is 0x1c bytes:
+`{6, size, colour, 0, 0, icon id | 0x01000000}`, the size `scale * 14.0` and the colour a theme
+field (`icon-feedback-warning`, `0x5FC`) read through the theme pointer at `+0x18` of the
+argument, the same base `theme_colours::field_offset` reads. That offset is read from the
+builder (`theme_argument_at`: the register the colour is loaded through, loaded from `[rsi+D]`
+before anything writes `rsi`). The scale is a thread-local read, `scale(&'static LocalKey) ->
+f32` (`0x14cf6f99` through a GOT slot, `lea rdi, [key]` before it, the key `0x193e0e38`; about
+24,000 sites read it), where 2.0.101321 made a direct call with no argument; `UiScale` keeps the
+function and the key, and the GPUI places use the same one.
 
-`member-list-platforms`, `-2` and `-3` each redirect one call of a crown wrapper (`0xf3e387a`
-and `0xf3e575c` in the two copies of the guild member row, `0x1048d640` in a third row builder
-with a wrapper of its own, `0x10495b4c`). All of it comes from the row's own id: the `lea` of
-the `member-row-{}` format pieces (the text, or the byte before it, Rust's template length),
-the `mov r64, [rsp+S]` just before it that loads the user id it formats (`0x30`, `0x38`,
+`member-list-platforms`, `-2` and `-3` each redirect one call of the crown builder
+(`0xd622415` and `0xd625357` in the two copies of the guild member row, `0xd620fd6` and
+`0xd623ee4`, and `0x10ebed65` in a third row builder, `0x10ebd78e`, with a builder of its own,
+`0x10ecfbc6`; 2.0.101321: `0xf3e387a`, `0xf3e575c`, `0x1048d640`). All of it comes from the
+row's own id: the `lea` of the `member-row-{}` format pieces (the text, or the byte before it,
+the template's length byte; 2.0.101652 keeps one template per argument list,
+`\x0bmember-row-\xc0\x00` and a two-argument `member-row-{}-{}`, so each row has two such
+`lea`s), the last `mov r64, [rsp+S]` before it that loads the user id it formats (2.0.101652
+copies it into a temporary whose address goes into the `{&value, fmt}` argument, so the read
+sits a few instructions before the `lea`; `0x98`, `0xb8`, `0xa8`; 2.0.101321 `0x30`, `0x38`,
 `0x70`; decoding retried from 16 starting bytes until it syncs), and, decoding on from the
-`lea` for up to 4 KiB, the first `call [slot]` whose target is a wrapper around a builder that
-stores the `Crown` icon's id (156) into its spec. The stack has to stay where it was (only
-`push imm; pop reg` pairs between, no `add`/`sub rsp` or `ret`) and nothing may store to
-`[rsp+S]` on the way, so the slot still holds the id at the call. The builder is decoded up to
-its `ret` for its calls by position (the first three slot calls; `set`'s value from the `push
-imm; pop rsi` before the third), the direct `scale` call before the `mulss` and the factor it
-multiplies by, the two slot calls after the icon store (`icon`, `append`), and the spec from
-the stores into the icon store's base register: `and` with 0 and `mov` immediates become a
-template, the `movss` the size and the 32-bit register store the colour, and the stores must
-cover every byte up to the last.
+`lea` for up to 8 KiB (the call is `0x11ce` bytes after it in 2.0.101652), the first `call
+[slot]` whose target is a builder that stores the `Crown` icon's id (156) into its spec. The
+stack has to stay where it was (only `push imm; pop reg` pairs between, no `add`/`sub rsp` or
+`ret`) and nothing may store to `[rsp+S]` on the way, so the slot still holds the id at the
+call. The builder is decoded up to its `ret` for its calls by position (the first three slot
+calls; `set`'s value from the `mov esi, imm` or `push imm; pop rsi` before the third), the
+`scale` call before the `mulss` (direct or through a slot, with the `lea rdi` before it as its
+key) and the factor it multiplies by, the two slot calls after the icon store (`icon`,
+`append`), and the spec from the stores into the icon store's base register: `and` with 0 and
+`mov` immediates become a template, the `movss` the size and the 32-bit register store the
+colour, and the stores must cover every byte up to the last.
 
-The call is redirected to a naked stub, `mov rcx, [rsp]; lea r8, [rsp+8]; jmp crown_detour`,
+The call is redirected to a naked stub, `mov rdx, [rsp]; lea rcx, [rsp+8]; jmp crown_detour`,
 which gives the detour the return address (which site called) and the row builder's frame. The
-detour calls that site's wrapper, reads the user id at `frame + S`, and for each platform with a
+detour reads the theme pointer from the argument, calls that site's builder, reads the user id
+at `frame + S`, and for each platform with a
 status appends a node built the way the crown is (no tooltips yet) with the platform's icon
 (`Screen` 537, `MobilePhone` 406, `GlobeEarth` 314, `GameController` 311) in the theme's
 `icon-status-online`, `-idle` or `-dnd` colour (`0x620`, `0x618`, `0x614`; Discord's own colours
@@ -1079,34 +1093,46 @@ when a token is not found). The member detour also keeps the theme's three statu
 message headers below.
 
 **Messages** (`message-platforms`, `-2`). The message header is built with the same node builder
-(`new()` is the same function), in two copies (`0xf5a5bb7` and `0xf5a7d90` in 2.0.101321, found
-from the `lea`s of `message-time-text`). Each ends by handing the line to a container, `(time,
-name, &items) -> node` (`0xf5a5906` and `0xf5a5a60`, through their own GOT slots), which makes the
-line node and appends the time node first and the name second, then the items (tags and a
-spacer), each wrapped by the header's item wrapper `(node) -> node` (`0xf5aaba6`: a new node
+(`new()` is the same function), in two copies (`0xf6047b5` and `0xf605f33` in 2.0.101652,
+`0xf5a5bb7` and `0xf5a7d90` in 2.0.101321, found from the `lea`s of `message-time-text`). Each
+ends by handing the line to a container (`0xf604419` and `0xf6045e4`; 2.0.101321 `0xf5a5906` and
+`0xf5a5a60`, through their own GOT slots), which makes the line node and appends the time node
+first and the name second, then the items (tags and a spacer). 2.0.101321's container was
+`(time, name, &items) -> node`; 2.0.101652's takes a fourth argument first, a pointer to a
+stack value it hands its tail call, so it is `(extra, time, name, &items)` with the items in
+`rcx` (three in the first copy, four in the second). The items argument is found, not assumed:
+the one argument register whose last write before the call is `lea r, [rsp+D]` followed by
+64-bit stores through it at 0, 8 and 0x10 (`items_argument`; the second copy's `extra` gets a
+`mov [rdi], rax` too, so a single store is not enough). Each item is wrapped by the header's item
+wrapper `(node) -> node` (`0xf609ba9`; 2.0.101321 `0xf5aaba6`: a new node
 styled `display: flex`, `align-items: baseline`, 22 px minimum height, holding the node; the time
 node is such a wrapper too). The time draws right of the name although it is appended first, and
 an item wrapper put in its place drew left of the name with the time still right of it (seen
 live, December 2026), so the time is placed by something of its own and the first slot is not
 where it draws. The items draw after the name. So the hook leaves the name and the time alone and
-puts the icons in the first item: the container call is redirected to a naked stub (`mov rcx,
-[rsp]; lea r8, [rsp+8]; jmp container_detour`), and the detour hands the container a copy of the
-items (three in the first copy, four in the second; four words are copied) whose first is an
+puts the icons in the first item: the container call is redirected to a naked stub (`mov r8,
+[rsp]; lea r9, [rsp+8]; jmp container_detour`), and the detour passes the four argument
+registers on unchanged except the items, a copy (four words are copied) whose first is an
 item wrapper holding a row of the icons and then the item that was there, if any (`0` is an empty
 item). The row is styled with the member list's name line setters, `display: flex`
-(`0x104a228b`, byte `0x277` = 1) and `align-items: center` (`0x104a1fb2`, byte `0x279` = 4),
-spaced by that line's gap (`push 4; pop rdi; call [spacing]`, `0x13f4bf17`, units to pixels,
-then the setter after it, `0x104962ae`, `(node, f32)`, writing both gap lengths; `line_gap`),
+(`0x10ef2a09` in 2.0.101652, `0x104a228b` in 2.0.101321, byte `0x277` = 1) and `align-items:
+center` (`0x10ef25e7`, `0x104a1fb2`, byte `0x279` = 4), spaced by that line's gap (`mov edi, 4`
+or `push 4; pop rdi`, then `call [spacing]`, `0x14cfc38f`, `0x13f4bf17`, units to pixels, then
+the setter after it, `0x10ecd768`, `0x104962ae`, `(node, f32)`, writing both gap lengths;
+`line_gap`),
 with an empty node at each end so the gap also stands after the name and after the icons; the
 wrapper gets `align-items: center` too. Everything is found from the header: the container call is the last slot call before the
 `ret` after the `lea` whose target calls the function holding the `lea` of
 `display:inline;margin-inline-end:0.25rem` (its name styling), the item wrapper is the slot call
 just before it (checked by its first call making a wrapper whose first call is `new`), and the
-message is the header's first argument, which it passes on to the name builder (`0xf5a2cc5`, the
-one calling a function holding the `lea` of `name-probe-{}` within its first 0x40 bytes): the
-spill of the value that call gets in `rdi` (`[rsp+0x18]` and `[rsp+8]`; the second copy moves it
-through `r15`, so the register copies are followed), with the stack back where it was and the
-slot untouched up to the container call. The header's theme argument is not the colour struct,
+message is the header's first argument, which it passes on to the name builder (`0xf603754`,
+2.0.101321 `0xf5a2cc5`, the one calling a function holding the `lea` of `name-probe-{}` within
+its first 0x40 bytes, which formats that argument as the probe's `u64`; the call is up to 0x800
+bytes before the `message-time-text` `lea`, 0x56e in 2.0.101652's first copy): the spill of the
+value that call gets in `rdi` (`[rsp+0xa0]` and `[rsp+0x80]`; 2.0.101321 `[rsp+0x18]` and
+`[rsp+8]`, its second copy moving it through `r15`, so the register copies are followed), with
+the stack back where it was and the slot untouched up to the container call. The header's theme
+argument is not the colour struct,
 so the icons take the colours the member list last read (Discord's own until a member list has
 drawn).
 
@@ -1183,51 +1209,66 @@ element in a flex row of the name and one cell per platform, both with the setti
 flex`, row direction; the DM row's own style after its `div`, `0x13dd9e50`, stacks its children
 and drew the icons under the name on the Friends page and profiles, seen live December 2026) and
 `items_center` (without it the icons sat at the top of the line, seen live). `items_center` for
-a `Div` (`0x13dd8d90`) is found by its bytes: the setter prologue calling the style accessor,
-then the `mov byte [rax+D], V` the Silent Typing button's second centring setter stores (`0x279`,
-4) and the `mov edx, <size>` of the `Div` copy that the settings view's `Div::child` uses
-(0x88); 2.0.101321 has two identical copies and the first is taken. The cell is a `div` with
-`p_3` rewritten to
+a `Div` (`0x14b552d3` in 2.0.101652, `0x13dd8d90` in 2.0.101321) is found by its bytes: the
+setter prologue calling the style accessor, then the `mov byte [rax+D], V` the Silent Typing
+button's second centring setter stores (`0x279`, 4) and the `mov edx, <size>` of the `Div` copy
+that the settings view's `Div::child` uses (0x88); both builds have two identical copies and the
+first is taken. The cell is a `div` with `p_3` rewritten to
 0.25 rem on the left only, and an `Svg` built the way the Silent Typing button builds its icon
 (`Svg::new`, `icon_path`, `Svg::path`, `Svg::size` at 16 px times the scale, the colour), turned
-into an `AnyElement` with the conversion `Button::child` calls first (`0x134c7180`). The row is
+into an `AnyElement` with the conversion `Button::child` calls first (`0x134c7180` in
+2.0.101321). The scale is the member list's `UiScale` (above), not the button kit's, and 1.0
+when the member list did not resolve. The row is
 then turned into an element with the page view's `into_any`, so the name keeps its own styles and
-the icons sit after it on its line. Everything comes from the settings view's and the Silent
-Typing button's kits (resolved by hooks before these), plus:
+the icons sit after it on its line. The sites below (`Places`) need only the settings view's
+kit and resolve on their own, so `platform_badges::avatar_builder` does not wait on the button;
+drawing needs the Silent Typing button's kit too (its `svg`, `svg_location`, `icon_path`, `path`,
+`svg_size`, `colour`, `child` and, for `items_center`, `centring[1]`). Each site:
 
 - `dm-list-platforms` and `friends-page-platforms` redirect the call that hands the name element
-  to its parent: the `dm-name-box` row's `Div::child` (`0xb96509f`, the first slot call after the
-  `lea` whose target is the settings view's `Div::child`), and on the Friends page the
-  `friend-row-name` wrapper's own `child` (`0xcabe105`, the first slot call whose target is not
-  `Div::child` but starts with the same `AnyElement` conversion, `0xb3a88c0`). Their keys are
-  stack slots holding the user id. The Friends row's is the last `mov r64, [rsp+d]` before the
-  `lea` (the id passed to the id builder `0xc9d576c`). The DM row keys its element ids by the
-  channel (`[entry+0x58]`), and Phoenix's READY lists few private channels (`surface.md`), so the
-  channel could not be mapped to a person (seen live: no icons). Its key is instead the user the
-  row draws the avatar for (`[entry+8]`, `0x80` in the frame): the avatar builder (`0x11cd1e09`)
-  is the one slot both the DM row and the Friends row call (decoding 16 KiB before the DM `lea`
-  and 32 KiB before the Friends one) with `xor edx, edx` and `mov rsi, [rsp+d]` among the eight
-  instructions before the call, and the key is that `d` corrected by every `rsp` change between
-  the load and the hook site (`sub rsp, 0x30` around the avatar call). A group DM's avatar is
+  to its parent: the `dm-name-box` row's `Div::child` (`0xb637da5` in 2.0.101652, `0xb96509f` in
+  2.0.101321, the first slot call after the `lea` whose target is the settings view's
+  `Div::child`, `0x14b0cde0`), and on the Friends page the `friend-row-name` wrapper's own
+  `child` (`0xc9618b5` to `0x1186f1d9`; 2.0.101321 `0xcabe105`, the first slot call whose target
+  is not `Div::child` but starts with the same `AnyElement` conversion, `0xaf52340`). Their keys
+  are stack slots holding the user id, both taken from the avatar the row draws: the DM row keys
+  its element ids by the channel (`[entry+0x58]`), and Phoenix's READY lists few private
+  channels (`surface.md`), so the channel could not be mapped to a person (seen live: no icons),
+  and 2.0.101652's Friends row hashes its id key inline (the word 2.0.101321's rule took,
+  `[rsp+0xba8]`, is now the hasher's state). The avatar builder (`0x12b8f7b4` through slot
+  `0x19dbde70` in 2.0.101652, `0x11cd1e09` in 2.0.101321) is the one slot both rows call
+  (decoding 16 KiB before the DM `lea` and 40 KiB before the Friends one, whose avatar call
+  `0xc9594c7` is `0x81b3` bytes before it; each row's slots are compared with those within
+  64 KiB before the other's `lea`) whose last write to `rdx` among the sixteen instructions
+  before the call is `xor edx, edx` and last write to `rsi` a `mov rsi, [rsp+d]` (2.0.101652
+  passes the six stack arguments by `push`, which pushed the `xor` out of 2.0.101321's eight;
+  the last-write rule keeps a `memcpy` with `mov edx, 0x180` after the `xor` out). The key is that
+  `d` corrected by every `rsp` change between the load and the hook site (the pushes and `add
+  rsp, 0x30` around the avatar call): the DM row's user (`[entry+8]`, `0x80` in the frame, stored
+  once) and the Friends row's (`[rsp+0x60]`, the value its element id hashes too). A group DM's
+  avatar is
   not one person, so it shows nothing. The stack must stay put and nothing may store to the slot
   between the anchor and the call, as for the member list. Each call goes to a naked stub, `mov
   ecx, <site>; lea r8, [rsp+8]; jmp child_detour`, and the detour passes the wrapped name (or the
   original when the person shows no platform) to the real `child`.
-- `profile-platforms` hooks the profile name's render (`0xb72032e`, `(out, &name, …)` writing an
-  `AnyElement`), the direct call just before the one `lea` of `profile-open-name` (three sites
-  reference it; only one follows a call). The header builder around it (`0xb78d4fe`) has a single
+- `profile-platforms` hooks the profile name's render (`0xb37ed79` in 2.0.101652, `0xb72032e` in
+  2.0.101321, `(out, &name, …)` writing an `AnyElement`, five register arguments and no stack
+  ones), the direct call just before a `lea` of `profile-open-name` (two sites reference it in
+  2.0.101652, three in 2.0.101321; only one follows a call). The header builder around it
+  (`0xb408d2a`; 2.0.101321 `0xb78d4fe`) has a single
   caller, so the popout and the full profile are expected to share it. Seen live (December 2026):
   the icons drew on a profile, under the name until the row style above was fixed, so the key is
   the user. The name carries its element id `profile-name` keyed by the user id at the offset the render's first `add rsi, imm` gives (`0x180`; the key is the word after the id's
   tag), read before calling the original; afterwards the detour wraps the element in `out`.
 
 - `active-now-platforms` draws on the Active Now cards. Their header is built inline by the
-  Active Now render (`0xca976c5` in 2.0.101321): the name gets the element id `active-now-name`
-  keyed by the user id (the avatar's `active-now-avatar` takes the same key), a name component
-  is filled by `component(out, &id, text, user, size, flag)` (`0xff2d920`, through a GOT slot;
-  it stores the user at `+0xA8` with `mov [rax+0xA8], rcx`) and turned into an `AnyElement` by
-  `element(out, &component, …)` (`0x11ca1ee2`, a GOT slot eight sites share). The hook redirects
-  that one call (`redirect_call`), found from the one `lea` of `active-now-name`: the first slot
+  Active Now render (`0xc94099c` in 2.0.101652, `0xca976c5` in 2.0.101321): the name gets the
+  element id `active-now-name` keyed by the user id (the avatar's `active-now-avatar` takes the
+  same key), a name component is filled by `component(out, &id, text, user, size, flag)`
+  (`0x105c5af4`, `0xff2d920`, through a GOT slot; it stores the user at `+0xA8` with `mov
+  [rax+0xA8], rcx`) and turned into an `AnyElement` by `element(out, &component, …)`
+  (`0x12b57830` called at `0xc943294`; `0x11ca1ee2`, a GOT slot eight sites share). The hook
+  redirects that one call (`redirect_call`), found from the one `lea` of `active-now-name`: the first slot
   call after it whose target stores `rcx` exactly once (the offset is the key) and the next slot
   call whose `rsi` is the register the component's `rdi` came from, untouched in between. The
   detour reads the user from the component before calling the original (which moves it), then
