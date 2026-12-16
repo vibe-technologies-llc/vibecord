@@ -19,8 +19,13 @@ pub const FIELD_ANCHOR: &[u8] = b"user-settings-search";
 pub const READER_ANCHOR: &[u8] = b"text-input";
 pub const PLAIN_TYPE_NAME: &[u8] = b"leyline::hosted::text_input::TextInput";
 
-const CREATOR_PATTERN: &str = "55 41 57 41 56 41 54 53 48 81 ec ? ? 00 00 49 89 d4 48 89 f3 49 89 \
-     fe 48 ff 86 ? ? 00 00 4c 8d 7e 28 48 89 e7 4c 89 fe ff 15";
+const CREATOR_PATTERN: &str =
+    "48 81 ec ? ? 00 00 49 89 d4 48 89 f3 49 89 fe 48 ff 86 ? ? 00 00 4c 8d 7e 28";
+const PUSH: std::ops::RangeInclusive<u8> = 0x50..=0x57;
+const REX_B: u8 = 0x41;
+const PUSH_RBP: u8 = 0x55;
+const TEXT_ARGUMENT_REACH: usize = 4;
+const MOST_PUSHES: usize = 8;
 const PLAIN_NEW_PATTERN: &str = "53 48 89 fb 48 81 c7 ? ? ? ? ff 15";
 const PLAIN_NEW_OFFSET_AT: usize = 7;
 const PLAIN_NEW_CALL_AT: usize = 11;
@@ -125,8 +130,14 @@ pub struct TextFieldKit {
     pub create: usize,
     pub field: FieldKind,
     pub element: usize,
-    pub with_placeholder: Option<usize>,
+    pub with_placeholder: Option<PlaceholderSetter>,
     pub reader: Reader,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceholderSetter {
+    Message(usize),
+    Text(usize),
 }
 
 #[repr(C)]
@@ -147,6 +158,8 @@ type AsStr = extern "C-unwind" fn(*const SharedText) -> Pair;
 type DropSlow = extern "C-unwind" fn(*mut usize);
 type WithPlaceholder =
     extern "C-unwind" fn(*mut StateCopy, usize, *const Message) -> *mut StateCopy;
+type WithPlaceholderText =
+    extern "C-unwind" fn(*mut StateCopy, usize, *const u8, usize) -> *mut StateCopy;
 
 #[repr(C)]
 struct Message {
@@ -443,6 +456,30 @@ pub fn state_new_in(instructions: &[Instruction]) -> Option<(usize, usize)> {
     Some((slot_call(body[at])?, follower))
 }
 
+pub fn follower_takes_text(instructions: &[Instruction], follower_slot: usize) -> bool {
+    let Some(at) = instructions
+        .iter()
+        .position(|instruction| slot_call(instruction) == Some(follower_slot))
+    else {
+        return false;
+    };
+
+    let setup = &instructions[at.saturating_sub(TEXT_ARGUMENT_REACH)..at];
+
+    let points_at_text = setup.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && sets(instruction, Register::RDX)
+            && instruction.is_ip_rel_memory_operand()
+    });
+    let gives_length = setup.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Mov
+            && sets(instruction, Register::ECX)
+            && instruction.op1_kind() == OpKind::Immediate32
+    });
+
+    points_at_text && gives_length
+}
+
 pub fn pick_follower(followers: &[usize], plain: usize) -> Option<usize> {
     let mut counts: HashMap<usize, usize> = HashMap::new();
 
@@ -459,6 +496,37 @@ pub fn pick_follower(followers: &[usize], plain: usize) -> Option<usize> {
         [(first, most), (_, next), ..] if most > next => Some(first),
         _ => None,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextCreator {
+    pub address: usize,
+    pub setter: usize,
+    pub setter_uses: usize,
+    pub calls: usize,
+}
+
+pub fn pick_text_creator(creators: &[TextCreator]) -> Option<usize> {
+    let most = creators.iter().map(|creator| creator.setter_uses).max()?;
+
+    let mut setters: Vec<usize> = creators
+        .iter()
+        .filter(|creator| creator.setter_uses == most)
+        .map(|creator| creator.setter)
+        .collect();
+
+    setters.sort_unstable();
+    setters.dedup();
+
+    let [placeholder] = setters[..] else {
+        return None;
+    };
+
+    creators
+        .iter()
+        .filter(|creator| creator.setter == placeholder)
+        .min_by_key(|creator| (creator.calls, creator.address))
+        .map(|creator| creator.address)
 }
 
 pub fn pick_creator(candidates: &[(usize, Vec<Option<usize>>)]) -> Option<usize> {
@@ -556,6 +624,27 @@ fn resolve_reader(image: &MainImage, sites: &[usize]) -> Option<Reader> {
     })
 }
 
+pub fn pushes_start(code: &[u8]) -> Option<usize> {
+    let mut start = code.len();
+    let mut frame = None;
+
+    for _ in 0..MOST_PUSHES {
+        match code[..start] {
+            [.., REX_B, register] if PUSH.contains(&register) => start -= 2,
+
+            [.., PUSH_RBP] => {
+                start -= 1;
+                frame = Some(start);
+            }
+
+            [.., register] if PUSH.contains(&register) => start -= 1,
+            _ => break,
+        }
+    }
+
+    frame
+}
+
 fn resolve_creator(image: &MainImage, type_id: [u64; 2]) -> Option<usize> {
     let pattern = CREATOR_PATTERN.parse::<Pattern>().ok()?;
     let target = |slot| read_usize(image, slot).filter(|address| image.is_code(*address));
@@ -563,7 +652,11 @@ fn resolve_creator(image: &MainImage, type_id: [u64; 2]) -> Option<usize> {
     let candidates: Vec<(usize, Vec<Option<usize>>)> = image
         .find_all(&pattern)
         .into_iter()
-        .filter_map(|creator| {
+        .filter_map(|body| {
+            let creator = image
+                .code_before(body, 2 * MOST_PUSHES)
+                .and_then(|(from, code)| Some(from + pushes_start(code)?))?;
+
             let instructions = decode(image.code(creator, CREATOR_DECODE)?, creator);
             let creates = type_id_at(image, creator_type_id(&instructions)?)? == type_id;
 
@@ -571,7 +664,36 @@ fn resolve_creator(image: &MainImage, type_id: [u64; 2]) -> Option<usize> {
         })
         .collect();
 
-    pick_creator(&candidates)
+    let mut uses: HashMap<usize, usize> = HashMap::new();
+
+    let text_creators: Vec<TextCreator> = candidates
+        .iter()
+        .filter_map(|(address, calls)| {
+            let instructions = decode(image.code(*address, CREATOR_DECODE)?, *address);
+            let (_, follower_slot) = state_new_in(&instructions)?;
+            let setter = target(follower_slot)?;
+
+            follower_takes_text(&instructions, follower_slot).then(|| TextCreator {
+                address: *address,
+                setter,
+                setter_uses: *uses
+                    .entry(setter)
+                    .or_insert_with(|| setter_uses(image, setter)),
+                calls: calls.len(),
+            })
+        })
+        .collect();
+
+    match text_creators[..] {
+        [] => pick_creator(&candidates),
+        _ => pick_text_creator(&text_creators),
+    }
+}
+
+fn setter_uses(image: &MainImage, setter: usize) -> usize {
+    let slots = image.words_within(setter..setter + 1);
+
+    image.call_references(&slots).len()
 }
 
 fn first_slot_call_after(image: &MainImage, site: usize) -> Option<usize> {
@@ -582,12 +704,16 @@ fn first_slot_call_after(image: &MainImage, site: usize) -> Option<usize> {
         .find_map(slot_call)
 }
 
-fn resolve_with_placeholder(image: &MainImage, creator: usize) -> Option<usize> {
+fn resolve_with_placeholder(image: &MainImage, creator: usize) -> Option<PlaceholderSetter> {
     let target = |slot| read_usize(image, slot).filter(|address| image.is_code(*address));
 
     let creator_code = decode(image.code(creator, CREATOR_DECODE)?, creator);
     let (new_slot, plain_slot) = state_new_in(&creator_code)?;
     let plain = target(plain_slot)?;
+
+    if follower_takes_text(&creator_code, plain_slot) {
+        return Some(PlaceholderSetter::Text(plain));
+    }
 
     let (from, region) = image.code_around(creator, NEIGHBOURHOOD)?;
     let mut sites = Vec::new();
@@ -603,7 +729,7 @@ fn resolve_with_placeholder(image: &MainImage, creator: usize) -> Option<usize> 
         .filter_map(|site| target(first_slot_call_after(image, site)?))
         .collect();
 
-    pick_follower(&followers, plain)
+    pick_follower(&followers, plain).map(PlaceholderSetter::Message)
 }
 
 fn call_target_at(image: &MainImage, at: usize) -> Option<usize> {
@@ -746,23 +872,37 @@ fn set_placeholder(
     handle: &Handle,
     placeholder: Placeholder,
 ) {
-    let Some(with_placeholder) = kit.with_placeholder else {
+    let Some(setter) = kit.with_placeholder else {
         return;
     };
     let Some(state) = state(&kit.reader, app, handle) else {
         return;
     };
 
-    let message = Message {
-        key: placeholder.key.as_ptr(),
-        key_len: placeholder.key.len(),
-        default: placeholder.text.as_ptr(),
-        default_len: placeholder.text.len(),
-        hash: message_hash(placeholder.key),
-    };
     let mut moved_copy = Box::new(StateCopy([0; STATE_COPY_BYTES]));
 
-    function::<WithPlaceholder>(with_placeholder)(&mut *moved_copy, state, &message);
+    match setter {
+        PlaceholderSetter::Message(with_placeholder) => {
+            let message = Message {
+                key: placeholder.key.as_ptr(),
+                key_len: placeholder.key.len(),
+                default: placeholder.text.as_ptr(),
+                default_len: placeholder.text.len(),
+                hash: message_hash(placeholder.key),
+            };
+
+            function::<WithPlaceholder>(with_placeholder)(&mut *moved_copy, state, &message);
+        }
+
+        PlaceholderSetter::Text(with_placeholder) => {
+            function::<WithPlaceholderText>(with_placeholder)(
+                &mut *moved_copy,
+                state,
+                placeholder.text.as_ptr(),
+                placeholder.text.len(),
+            );
+        }
+    }
 
     std::mem::forget(moved_copy);
 }
@@ -1062,6 +1202,55 @@ mod tests {
         assert_eq!(pick_creator(&candidates), Some(0x20));
         assert_eq!(pick_creator(&tied), None);
         assert_eq!(pick_creator(&[]), None);
+    }
+
+    #[test]
+    fn a_creator_starts_at_the_push_of_rbp_before_its_other_pushes() {
+        let prologue = [
+            0x90, 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53,
+        ];
+        let frameless = [0x90, 0x41, 0x57, 0x53];
+
+        assert_eq!(pushes_start(&prologue), Some(1));
+        assert_eq!(pushes_start(&frameless), None);
+    }
+
+    #[test]
+    fn a_follower_taking_a_static_text_gets_its_pointer_and_length() {
+        let code = [
+            0x48, 0x8d, 0x15, 0x00, 0x10, 0x00, 0x00, 0x48, 0x8d, 0xbc, 0x24, 0x70, 0x01, 0x00,
+            0x00, 0xb9, 0x06, 0x00, 0x00, 0x00, 0xff, 0x15, 0x00, 0x01, 0x00, 0x00,
+        ];
+        let message = [
+            0x48, 0x8d, 0x54, 0x24, 0x20, 0x48, 0x8d, 0xbc, 0x24, 0x70, 0x01, 0x00, 0x00, 0xff,
+            0x15, 0x00, 0x01, 0x00, 0x00,
+        ];
+
+        assert!(follower_takes_text(&decode(&code, 0x1000), 0x111a));
+        assert!(!follower_takes_text(&decode(&code, 0x1000), 0x2222));
+        assert!(!follower_takes_text(&decode(&message, 0x1000), 0x1113));
+    }
+
+    #[test]
+    fn the_text_creator_sets_only_the_most_used_setter() {
+        let creator = |address, setter, setter_uses, calls| TextCreator {
+            address,
+            setter,
+            setter_uses,
+            calls,
+        };
+
+        let playground = [
+            creator(0x50, 0x900, 13, 12),
+            creator(0x40, 0x800, 89, 13),
+            creator(0x30, 0x800, 89, 12),
+            creator(0x20, 0x900, 13, 12),
+        ];
+        let tied = [creator(0x10, 0x800, 5, 12), creator(0x20, 0x900, 5, 12)];
+
+        assert_eq!(pick_text_creator(&playground), Some(0x30));
+        assert_eq!(pick_text_creator(&tied), None);
+        assert_eq!(pick_text_creator(&[]), None);
     }
 
     #[test]

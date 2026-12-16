@@ -40,11 +40,9 @@ const DISPATCH_TABLE_DISPLACEMENT: usize = 3;
 const DISPATCH_TABLE_NEXT_IP: usize = 7;
 const PAGE_LOAD_LENGTHS: std::ops::RangeInclusive<usize> = 5..=10;
 const DISPATCH_SEARCH_WINDOW: usize = 0x3000;
-const DISPATCH_ARM_SPREAD: usize = 0x8000;
 
-const VISIBILITY_FILTER: &str = "41 56 53 50 4c 8b 37 49 8b 3e 0f b6 1e 89 de e8 ? ? ? ? 84 c0 74 ? \
-     49 8b 46 08 0f b7 48 04 0f b6 50 06 c1 e2 10 09 ca 48 c1 e2 20 8b 30 48 09 d6 89 df 48 83 c4 08 \
-     5b 41 5e ff 25";
+const VISIBILITY_FILTER: &str =
+    "41 56 53 50 4c 8b 37 49 8b 3e 0f b6 1e 89 de e8 ? ? ? ? 84 c0 74 ? 49 8b 46 08";
 
 const BORROWED_DEFAULT_TAG: u64 = 1;
 
@@ -205,8 +203,7 @@ fn resolve(image: &MainImage) -> Option<SettingsPages> {
 
         Some(Candidate { page, provider })
     });
-    let view = table
-        .and_then(|table| settings_view::resolve(image, &dispatch_arms(image, table), translate));
+    let view = settings_view::resolve(image, translate);
     let spares = SPARE_KEYS.map(|key| candidate_page(image, title, key));
     let sections = section_table(image);
 
@@ -575,20 +572,6 @@ fn section_row_visible(role: Role) -> bool {
     let query = catch_unwind(settings_view::query).unwrap_or_default();
 
     role.matches_by_name(&query)
-}
-
-fn dispatch_arms(image: &MainImage, table: usize) -> Vec<usize> {
-    let Some(first) = table_target(image, table, 0) else {
-        return Vec::new();
-    };
-
-    (0..MAX_PAGES)
-        .map_while(|index| {
-            let arm = table_target(image, table, index)?;
-
-            (image.is_code(arm) && arm.abs_diff(first) < DISPATCH_ARM_SPREAD).then_some(arm)
-        })
-        .collect()
 }
 
 fn resolve_title(image: &MainImage) -> Option<(usize, usize)> {
