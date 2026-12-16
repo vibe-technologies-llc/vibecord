@@ -112,6 +112,22 @@ UI checks happen in the user's test server only (never in their DMs).
   **Remove From Log** between Delete Message and Copy Message ID and **Edit History** answers,
   pin and unpin go out without the dialog with Bypass Pin Prompt on (and show it off), and the
   launcher entry's `Update` carries `count 0` with No System Badge on and the count with it off.
+- [S] **The Silent Typing button and Read All on Phoenix 2.0.101652.** Both install again under
+  the shim-only offline check, but they now call Phoenix differently, read from the code alone
+  (`inject.md`): the composer's buttons `Vec` is pushed inline (Phoenix's `grow_one` for 32-byte
+  elements, then the element written at `len`) instead of through a push function; the button's
+  variant is read from the attach button's call (0 now, 4 was hard-coded); the rem scale is
+  `LocalKey::with(&KEY)` called with its key, through a thunk of vibecord's, where it was a
+  call without arguments; the button skips four setters the attach button now calls (a
+  `{0 px 4, 0 px 4}` length pair, its `ta-attach` test id, a style byte and a length from the
+  frame), so its look may differ; and the theme's colours are not found (the token lookup
+  changed, `theme_colours.rs`), so it draws in the fixed grey and red. The Read All tile's state
+  is now `[&selected, window, model+0x4D0, &model]` and its click handler is pushed inline into
+  the interactivity's `Vec` at `+0x2E8`. **Done when**, in the test server, the keyboard draws
+  among the composer's buttons, centred and sized like them, a click flips `silent-typing` in
+  `config.toml` and swaps the icon; a plugin's settings view shows the back arrow beside its
+  heading and a click returns to the grid; and with Read All on, the tile draws under Home after a
+  relaunch and a press marks everything read.
 
 ## Network layer
 

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
@@ -9,12 +10,15 @@ use std::{
     time::Duration,
 };
 
-use iced_x86::{Instruction, Mnemonic, OpKind};
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use tracing::warn;
 use vibecord_control::Client;
 
 use super::{
-    asm::{decode_at, read_word},
+    asm::{
+        InlinePush, WORD, decode_at, decode_up_to, general_register, inline_push, last_before,
+        offset_from, push_inline, slot_call_target,
+    },
     frames::remember_main_window,
     plugin_switches,
     settings_icon::{icon_index, icon_names},
@@ -29,22 +33,38 @@ use crate::{
 };
 
 const HOME_FACE: &[u8] = b"home-face";
-const RAIL_ITEM_PROLOGUE: &str =
-    "55 41 57 41 56 41 55 41 54 53 48 81 ec 00 10 00 00 48 c7 04 24 00 00 00 00 48 81 ec ? ? 00 00";
+const RAIL_ITEM_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec";
 const RAIL_ITEM_REACH: usize = 0x2000;
-const ITEMS_READ: &str = "48 3b 96 ? ? 00 00 0f 83 ? ? ? ? 89 cd 49 89 d5 48 8b 86 ? ? 00 00 48 \
-     89 d1 48 c1 e1 04 44 8b 34 08 41 83 fe ff";
-const ITEMS_READ_REACH: usize = 0x200;
-const ITEMS_LEN_AT: usize = 3;
-const ITEMS_PTR_AT: usize = 21;
-const ITEM_STRIDE: usize = 16;
+const ITEMS_DECODE: usize = 0x100;
 const HOME_KIND: u32 = 0;
 const DOWNLOAD_KEY: &[u8] = b"DOWNLOAD_APPS";
-const TILE_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? 00 00 4c 89 4c 24 40 4c 89 \
-     44 24 38 48 89 c8 49 89 d4 48 89 f3 48 89 7c 24 08 4c 8b b4 24";
+const DOWNLOAD_REACH: usize = 0x200;
 const DOWNLOAD_DECODE: usize = 0x200;
-const EXIT_DECODE: usize = 0x40;
-const INTERACTIVITY_CALL: usize = 1;
+const TILE_STACK_ARGUMENTS: usize = 3;
+const STATE_WORDS: usize = 4;
+const HANDLER_BYTES: usize = 2 * WORD;
+const EXIT_DECODE: usize = 0x60;
+const ARGUMENT_REGISTERS: [Register; 6] = [
+    Register::RDI,
+    Register::RSI,
+    Register::RDX,
+    Register::RCX,
+    Register::R8,
+    Register::R9,
+];
+const CALL_CLOBBERED: [Register; 9] = [
+    Register::RAX,
+    Register::RCX,
+    Register::RDX,
+    Register::RSI,
+    Register::RDI,
+    Register::R8,
+    Register::R9,
+    Register::R10,
+    Register::R11,
+];
+const MODEL: Register = Register::RSI;
+const WINDOW: Register = Register::R8;
 const READ_ALL: &str = "read-all";
 const READ_ALL_ACTION: &str = "read_all";
 const BUTTON_ID: &str = "rail-vibecord-read-all";
@@ -60,21 +80,51 @@ const LABEL_WORDS: usize = 9;
 const GAP_UNDER_HOME_REMS: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateWord {
+    Unselected,
+    Window,
+    ModelField(usize),
+    ModelSlot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DownloadPath {
     pub tile: usize,
+    pub state: [StateWord; STATE_WORDS],
     pub interactivity: usize,
-    pub handlers: usize,
-    pub push: usize,
+    pub handlers: InlinePush,
     pub into_any: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RailItems {
+    pub len: usize,
+    pub ptr: usize,
+    pub stride: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RailButton {
     pub rail_item: usize,
-    pub items_len: usize,
-    pub items_ptr: usize,
+    pub items: RailItems,
     pub path: DownloadPath,
     pub icon: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Value {
+    Argument(Register),
+    ArgumentPlus(Register, usize),
+    Stack(i64),
+    Byte,
+    Unknown,
+}
+
+struct Frame {
+    registers: BTreeMap<Register, Value>,
+    stack: BTreeMap<i64, Value>,
+    depth: i64,
+    lost: bool,
 }
 
 #[repr(C, align(16))]
@@ -123,7 +173,6 @@ type TileFn = extern "C-unwind" fn(
     *mut c_void,
 ) -> *mut u8;
 type InteractivityFn = extern "C-unwind" fn(*mut u8) -> *mut u8;
-type PushFn = extern "C-unwind" fn(*mut u8, *const usize, *const ClickVtable);
 type Restyle = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type Make = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
 type Combine = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
@@ -149,16 +198,165 @@ fn function<T: Copy>(address: usize) -> T {
     unsafe { std::mem::transmute_copy::<usize, T>(&address) }
 }
 
-fn read_i32(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.code(address, 4)?;
-
-    usize::try_from(i32::from_le_bytes(bytes.try_into().ok()?)).ok()
+fn full_register(register: Register) -> Register {
+    general_register(register).map_or(register, |(full, _)| full)
 }
 
-fn has_shape(image: &MainImage, at: usize, shape: &Pattern) -> bool {
-    image
-        .code(at, shape.len())
-        .is_some_and(|code| shape.find_all(code) == [0])
+fn width(register: Register) -> usize {
+    general_register(register).map_or(0, |(_, width)| width)
+}
+
+impl Frame {
+    fn entered() -> Self {
+        Self {
+            registers: ARGUMENT_REGISTERS
+                .iter()
+                .map(|&register| (register, Value::Argument(register)))
+                .collect(),
+            stack: BTreeMap::new(),
+            depth: 0,
+            lost: false,
+        }
+    }
+
+    fn value(&self, register: Register) -> Value {
+        self.registers
+            .get(&full_register(register))
+            .copied()
+            .unwrap_or(Value::Unknown)
+    }
+
+    fn set(&mut self, register: Register, value: Value) {
+        self.registers.insert(full_register(register), value);
+    }
+
+    fn stack_slot(&self, instruction: &Instruction) -> Option<i64> {
+        if let Some(offset) = offset_from(instruction, Register::RSP) {
+            return Some(self.depth + i64::try_from(offset).ok()?);
+        }
+
+        let Value::Stack(at) = self.value(instruction.memory_base()) else {
+            return None;
+        };
+
+        (instruction.memory_index() == Register::None)
+            .then_some(at + instruction.memory_displacement64() as i64)
+    }
+
+    fn step(&mut self, instruction: &Instruction) {
+        let target = instruction.op0_register();
+        let register_source =
+            (instruction.op1_kind() == OpKind::Register).then(|| instruction.op1_register());
+
+        match instruction.mnemonic() {
+            Mnemonic::Push => self.depth -= WORD as i64,
+
+            Mnemonic::Pop => {
+                self.depth += WORD as i64;
+                self.set(target, Value::Unknown);
+            }
+
+            Mnemonic::Sub | Mnemonic::Add if target == Register::RSP => {
+                let amount = match instruction.op1_kind() {
+                    OpKind::Immediate8to64 | OpKind::Immediate32to64 => {
+                        instruction.immediate(1) as i64
+                    }
+
+                    _ => {
+                        self.lost = true;
+                        0
+                    }
+                };
+
+                self.depth += if instruction.mnemonic() == Mnemonic::Sub {
+                    -amount
+                } else {
+                    amount
+                };
+            }
+
+            Mnemonic::Call => {
+                for register in CALL_CLOBBERED {
+                    self.set(register, Value::Unknown);
+                }
+            }
+
+            Mnemonic::Lea => {
+                let value = match (
+                    self.stack_slot(instruction),
+                    self.value(instruction.memory_base()),
+                ) {
+                    (Some(at), _) => Value::Stack(at),
+
+                    (None, Value::Argument(argument))
+                        if instruction.memory_index() == Register::None =>
+                    {
+                        usize::try_from(instruction.memory_displacement64() as i64)
+                            .map_or(Value::Unknown, |offset| {
+                                Value::ArgumentPlus(argument, offset)
+                            })
+                    }
+
+                    _ => Value::Unknown,
+                };
+
+                self.set(target, value);
+            }
+
+            Mnemonic::Mov if instruction.op0_kind() == OpKind::Memory => {
+                let (Some(at), Some(source)) = (self.stack_slot(instruction), register_source)
+                else {
+                    return;
+                };
+
+                let value = match width(source) {
+                    WORD => self.value(source),
+                    1 => Value::Byte,
+                    _ => Value::Unknown,
+                };
+
+                self.stack.insert(at, value);
+            }
+
+            Mnemonic::Mov
+                if instruction.op0_kind() == OpKind::Register
+                    && width(target) == WORD
+                    && register_source.is_some_and(|source| width(source) == WORD) =>
+            {
+                let value = register_source.map_or(Value::Unknown, |source| self.value(source));
+
+                self.set(target, value);
+            }
+
+            _ if instruction.op0_kind() == OpKind::Register => self.set(target, Value::Unknown),
+            _ => {}
+        }
+    }
+
+    fn state_word(&self, at: i64) -> Option<StateWord> {
+        match self.stack.get(&at)? {
+            Value::Argument(WINDOW) => Some(StateWord::Window),
+            Value::ArgumentPlus(MODEL, offset) => Some(StateWord::ModelField(*offset)),
+            Value::Stack(slot) => match self.stack.get(slot)? {
+                Value::Argument(MODEL) => Some(StateWord::ModelSlot),
+                Value::Byte => Some(StateWord::Unselected),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+fn is_direct_call(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Call && instruction.op0_kind() == OpKind::NearBranch64
+}
+
+fn decodes_to(image: &MainImage, start: usize, site: usize) -> bool {
+    site.checked_sub(start).is_some_and(|reach| {
+        decode_at(image, start, reach)
+            .last()
+            .is_some_and(|instruction| instruction.next_ip() as usize == site)
+    })
 }
 
 fn rail_item(image: &MainImage) -> Option<usize> {
@@ -168,9 +366,8 @@ fn rail_item(image: &MainImage) -> Option<usize> {
         .lea_references(&image.find_data(HOME_FACE))
         .into_iter()
         .filter_map(|site| {
-            let (from, window) = image.code_before(site, RAIL_ITEM_REACH)?;
-
-            prologue.find_all(window).last().map(|offset| from + offset)
+            last_before(image, site, RAIL_ITEM_REACH, &prologue)
+                .filter(|&start| decodes_to(image, start, site))
         })
         .collect();
 
@@ -183,70 +380,162 @@ fn rail_item(image: &MainImage) -> Option<usize> {
     }
 }
 
-fn items_offsets(image: &MainImage, rail_item: usize) -> Option<(usize, usize)> {
-    let read = ITEMS_READ.parse::<Pattern>().ok()?;
-    let code = image.code(rail_item, ITEMS_READ_REACH)?;
+pub fn items_in(instructions: &[Instruction]) -> Option<RailItems> {
+    let mut models = vec![MODEL];
 
-    let [offset] = read.find_all(code)[..] else {
+    let compare_at = instructions
+        .iter()
+        .enumerate()
+        .position(|(at, instruction)| {
+            if instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op1_kind() == OpKind::Register
+                && instruction.op1_register() == MODEL
+            {
+                models.push(instruction.op0_register());
+            }
+
+            instruction.mnemonic() == Mnemonic::Cmp
+                && instruction.op0_register() == Register::RDX
+                && instruction.op1_kind() == OpKind::Memory
+                && models.contains(&instruction.memory_base())
+                && instructions
+                    .get(at + 1)
+                    .is_some_and(|next| next.mnemonic() == Mnemonic::Jae)
+        })?;
+    let compare = &instructions[compare_at];
+    let len = offset_from(compare, compare.memory_base())?;
+    let after = &instructions[compare_at + 1..];
+
+    let ptr = after.iter().find_map(|instruction| {
+        if instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op1_kind() == OpKind::Register
+            && instruction.op1_register() == MODEL
+        {
+            models.push(instruction.op0_register());
+        }
+
+        (instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op1_kind() == OpKind::Memory
+            && models.contains(&instruction.memory_base()))
+        .then(|| offset_from(instruction, instruction.memory_base()))
+        .flatten()
+        .filter(|&ptr| ptr != len)
+    })?;
+    let shift = after.iter().find(|instruction| {
+        instruction.mnemonic() == Mnemonic::Shl && instruction.op1_kind() == OpKind::Immediate8
+    })?;
+
+    Some(RailItems {
+        len,
+        ptr,
+        stride: 1 << shift.immediate8(),
+    })
+}
+
+fn prologue_end(before: &[Instruction]) -> Option<usize> {
+    before.iter().enumerate().rposition(|(at, instruction)| {
+        instruction.mnemonic() == Mnemonic::Sub
+            && instruction.op0_register() == Register::RSP
+            && at
+                .checked_sub(1)
+                .is_some_and(|push| before[push].mnemonic() == Mnemonic::Push)
+    })
+}
+
+fn tile_call(after: &[Instruction]) -> Option<usize> {
+    let at = after.iter().position(is_direct_call)?;
+    let pushes = after.get(at.checked_sub(TILE_STACK_ARGUMENTS)?..at)?;
+
+    pushes
+        .iter()
+        .all(|instruction| instruction.mnemonic() == Mnemonic::Push)
+        .then_some(at)
+}
+
+struct TileCall {
+    at: usize,
+    state: [StateWord; STATE_WORDS],
+    out: i64,
+    frame: Frame,
+}
+
+fn tile_call_in(before: &[Instruction], after: &[Instruction]) -> Option<TileCall> {
+    let body = &before[prologue_end(before)? + 1..];
+    let at = tile_call(after)?;
+
+    let mut frame = Frame::entered();
+
+    for instruction in body.iter().chain(&after[..at]) {
+        frame.step(instruction);
+    }
+
+    let (Value::Stack(state_at), Value::Stack(out)) =
+        (frame.value(Register::RSI), frame.value(Register::RDI))
+    else {
         return None;
     };
 
-    let at = rail_item + offset;
+    if frame.lost {
+        return None;
+    }
 
-    Some((
-        read_i32(image, at + ITEMS_LEN_AT)?,
-        read_i32(image, at + ITEMS_PTR_AT)?,
-    ))
+    let mut state = [StateWord::Unselected; STATE_WORDS];
+
+    for (index, word) in state.iter_mut().enumerate() {
+        *word = frame.state_word(state_at + (index * WORD) as i64)?;
+    }
+
+    Some(TileCall {
+        at,
+        state,
+        out,
+        frame,
+    })
 }
 
-fn slot_target(image: &MainImage, call: &Instruction) -> Option<usize> {
-    call.is_ip_rel_memory_operand()
-        .then(|| read_word(image, call.ip_rel_memory_address() as usize))
-        .flatten()
-        .filter(|target| image.is_code(*target))
-}
+pub fn download_path_in(image: &MainImage, site: usize) -> Option<DownloadPath> {
+    let before = decode_up_to(image, site, DOWNLOAD_REACH)?;
+    let after = decode_at(image, site, DOWNLOAD_DECODE);
 
-fn is_direct_call(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Call && instruction.op0_kind() == OpKind::NearBranch64
-}
+    let TileCall {
+        at: tile_at,
+        state,
+        out: out_at,
+        mut frame,
+    } = tile_call_in(&before, &after)?;
+    let tile = after[tile_at].near_branch64() as usize;
 
-fn is_slot_call(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
-}
+    let interactivity_at = (tile_at..after.len()).find(|&at| {
+        let found = at > tile_at
+            && slot_call_target(image, &after[at]).is_some()
+            && frame.value(Register::RDI) == Value::Stack(out_at);
 
-pub fn download_path_in(
-    image: &MainImage,
-    site: usize,
-    tile_shape: &Pattern,
-) -> Option<DownloadPath> {
-    let instructions = decode_at(image, site, DOWNLOAD_DECODE);
+        frame.step(&after[at]);
 
-    let tile_at = instructions.iter().position(|instruction| {
-        is_direct_call(instruction)
-            && has_shape(image, instruction.near_branch64() as usize, tile_shape)
+        found
     })?;
-    let tile = instructions[tile_at].near_branch64() as usize;
-    let after_tile = &instructions[tile_at + 1..];
+    let interactivity = slot_call_target(image, &after[interactivity_at])?;
 
-    let interactivity_at = after_tile
-        .iter()
-        .enumerate()
-        .filter(|(_, instruction)| is_slot_call(instruction))
-        .nth(INTERACTIVITY_CALL)
-        .map(|(index, _)| index)?;
-    let interactivity = slot_target(image, &after_tile[interactivity_at])?;
-    let after_interactivity = &after_tile[interactivity_at + 1..];
+    let copy = after.get(interactivity_at + 1)?;
+    let base = copy.op0_register();
 
-    let add_at = after_interactivity.iter().position(|instruction| {
-        instruction.mnemonic() == Mnemonic::Add && instruction.op1_kind() == OpKind::Immediate32to64
-    })?;
-    let handlers = usize::try_from(after_interactivity[add_at].immediate32to64()).ok()?;
-    let after_add = &after_interactivity[add_at + 1..];
+    if copy.mnemonic() != Mnemonic::Mov
+        || copy.op1_kind() != OpKind::Register
+        || copy.op1_register() != Register::RAX
+    {
+        return None;
+    }
 
-    let push_at = after_add.iter().position(is_direct_call)?;
-    let push = after_add[push_at].near_branch64() as usize;
+    let (grow_at, handlers) = (interactivity_at + 2..after.len())
+        .take_while(|&at| full_register(after[at].op0_register()) != base)
+        .find_map(|at| Some((at, inline_push(image, &after, at)?)))?;
 
-    let exit = after_add[push_at + 1..]
+    if handlers.base != base || handlers.stride != HANDLER_BYTES {
+        return None;
+    }
+
+    let exit = after[grow_at..]
         .iter()
         .find(|instruction| {
             instruction.mnemonic() == Mnemonic::Jmp
@@ -255,25 +544,22 @@ pub fn download_path_in(
         .near_branch64() as usize;
     let into_any = decode_at(image, exit, EXIT_DECODE)
         .iter()
-        .find(|instruction| is_slot_call(instruction))
-        .and_then(|call| slot_target(image, call))?;
+        .find_map(|instruction| slot_call_target(image, instruction))?;
 
     Some(DownloadPath {
         tile,
+        state,
         interactivity,
         handlers,
-        push,
         into_any,
     })
 }
 
 fn download_path(image: &MainImage) -> Option<DownloadPath> {
-    let tile_shape = TILE_PROLOGUE.parse::<Pattern>().ok()?;
-
     let mut paths: Vec<DownloadPath> = image
         .lea_references(&image.find_data(DOWNLOAD_KEY))
         .into_iter()
-        .filter_map(|site| download_path_in(image, site, &tile_shape))
+        .filter_map(|site| download_path_in(image, site))
         .collect();
 
     paths.dedup();
@@ -286,13 +572,12 @@ fn download_path(image: &MainImage) -> Option<DownloadPath> {
 
 pub fn resolve(image: &MainImage) -> Option<RailButton> {
     let rail_item = rail_item(image)?;
-    let (items_len, items_ptr) = items_offsets(image, rail_item)?;
+    let items = items_in(&decode_at(image, rail_item, ITEMS_DECODE))?;
     let icon = icon_names(image).and_then(|names| icon_index(names, ICON))?;
 
     Some(RailButton {
         rail_item,
-        items_len,
-        items_ptr,
+        items,
         path: download_path(image)?,
         icon,
     })
@@ -304,15 +589,15 @@ fn is_home(button: &RailButton, model: *const u8, index: usize) -> bool {
     }
 
     unsafe {
-        let len = model.add(button.items_len).cast::<usize>().read_unaligned();
+        let len = model.add(button.items.len).cast::<usize>().read_unaligned();
         let items = model
-            .add(button.items_ptr)
+            .add(button.items.ptr)
             .cast::<*const u8>()
             .read_unaligned();
 
         index < len
             && !items.is_null()
-            && items.add(index * ITEM_STRIDE).cast::<u32>().read() == HOME_KIND
+            && items.add(index * button.items.stride).cast::<u32>().read() == HOME_KIND
     }
 }
 
@@ -376,12 +661,13 @@ fn read_all_tile(
     label[7] = usize::from(button.icon);
     label[8] = cx as usize;
 
-    let state = [
-        &NOT_SELECTED as *const u8 as usize,
-        &NOT_SELECTED as *const u8 as usize,
-        window as usize,
-        model as usize,
-    ];
+    let model_slot = model as usize;
+    let state = path.state.map(|word| match word {
+        StateWord::Unselected => &NOT_SELECTED as *const u8 as usize,
+        StateWord::Window => window as usize,
+        StateWord::ModelField(offset) => model as usize + offset,
+        StateWord::ModelSlot => &model_slot as *const usize as usize,
+    });
     let mut tile = Scratch::new();
 
     function::<TileFn>(path.tile)(
@@ -398,11 +684,19 @@ fn read_all_tile(
 
     let interactivity = function::<InteractivityFn>(path.interactivity)(tile.at());
 
-    function::<PushFn>(path.push)(
-        unsafe { interactivity.add(path.handlers) },
-        handler(),
-        &CLICK_VTABLE,
-    );
+    let element = [
+        handler() as usize,
+        &CLICK_VTABLE as *const ClickVtable as usize,
+    ];
+
+    unsafe {
+        push_inline(
+            &path.handlers,
+            interactivity.add(path.handlers.vec),
+            element.as_ptr().cast(),
+        );
+    }
+
     function::<Restyle>(path.into_any)(out, tile.at());
 }
 
@@ -528,5 +822,76 @@ impl Hook for ReadAllButton {
         plugin_switches::refresh_in_background();
 
         Ok(installed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::asm::decode, *};
+
+    const RAIL_ITEM_START: [u8; 89] = [
+        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xf8, 0x0f,
+        0x00, 0x00, 0x48, 0x89, 0xbc, 0x24, 0xe8, 0x01, 0x00, 0x00, 0x48, 0x89, 0x94, 0x24, 0x50,
+        0x04, 0x00, 0x00, 0x4c, 0x89, 0x8c, 0x24, 0x98, 0x00, 0x00, 0x00, 0x48, 0x3b, 0x96, 0x60,
+        0x03, 0x00, 0x00, 0x0f, 0x83, 0x92, 0x00, 0x00, 0x00, 0x89, 0xcd, 0x49, 0x89, 0xd7, 0x49,
+        0x89, 0xf6, 0x48, 0x8b, 0x86, 0x58, 0x03, 0x00, 0x00, 0x48, 0x89, 0xd1, 0x48, 0xc1, 0xe1,
+        0x04, 0x44, 0x8b, 0x2c, 0x08, 0x41, 0x83, 0xfd, 0xff, 0x74, 0x72, 0x45, 0x89, 0xc4,
+    ];
+    const DOWNLOAD_START: usize = 0xc51f292;
+    const DOWNLOAD_SITE: usize = 0xc51f33e;
+    const DOWNLOAD_TO_TILE: [u8; 296] = [
+        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x68, 0x04,
+        0x00, 0x00, 0x4d, 0x89, 0xcf, 0x49, 0x89, 0xd4, 0x49, 0x89, 0xf6, 0x48, 0x89, 0x7c, 0x24,
+        0x10, 0x8a, 0x86, 0x28, 0x07, 0x00, 0x00, 0x0a, 0x86, 0x2a, 0x07, 0x00, 0x00, 0x0f, 0xb6,
+        0x96, 0x29, 0x07, 0x00, 0x00, 0xa8, 0x01, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x44, 0xc2,
+        0x48, 0x8d, 0x54, 0x24, 0x0f, 0x88, 0x02, 0x40, 0x8a, 0xae, 0x32, 0x07, 0x00, 0x00, 0x48,
+        0x8d, 0x44, 0x24, 0x38, 0x48, 0x89, 0x30, 0x48, 0x8d, 0x9e, 0xd0, 0x04, 0x00, 0x00, 0x48,
+        0x89, 0x54, 0x24, 0x40, 0x4c, 0x89, 0x44, 0x24, 0x48, 0x48, 0x89, 0x5c, 0x24, 0x50, 0x48,
+        0x89, 0x44, 0x24, 0x58, 0x8b, 0x01, 0x83, 0xf8, 0x0c, 0x0f, 0x84, 0x7c, 0x01, 0x00, 0x00,
+        0x83, 0xf8, 0x0e, 0x0f, 0x85, 0x58, 0x02, 0x00, 0x00, 0x48, 0x8d, 0x05, 0xd6, 0x68, 0x41,
+        0xf5, 0x4c, 0x8d, 0x84, 0x24, 0x40, 0x02, 0x00, 0x00, 0x49, 0x89, 0x00, 0xbb, 0x0d, 0x00,
+        0x00, 0x00, 0x49, 0x89, 0x58, 0x08, 0x49, 0xc7, 0x40, 0x10, 0x01, 0x00, 0x00, 0x00, 0x49,
+        0xc7, 0x40, 0x18, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x35, 0xb8, 0x68, 0x41, 0xf5, 0x4c,
+        0x8d, 0xa4, 0x24, 0x50, 0x01, 0x00, 0x00, 0x48, 0xb9, 0x67, 0xb8, 0xf0, 0xac, 0x95, 0x3a,
+        0x0a, 0x70, 0xba, 0x0d, 0x00, 0x00, 0x00, 0x4c, 0x89, 0xe7, 0xff, 0x15, 0x4b, 0xd3, 0x87,
+        0x0d, 0x48, 0x8d, 0x15, 0x46, 0x68, 0x41, 0xf5, 0x49, 0x89, 0x54, 0x24, 0x18, 0x49, 0x89,
+        0x5c, 0x24, 0x20, 0x49, 0x89, 0x54, 0x24, 0x28, 0x49, 0x89, 0x5c, 0x24, 0x30, 0x66, 0x41,
+        0xc7, 0x44, 0x24, 0x38, 0xa6, 0x00, 0x4d, 0x89, 0x7c, 0x24, 0x40, 0x48, 0x83, 0xec, 0x08,
+        0x48, 0x8d, 0xbc, 0x24, 0x48, 0x02, 0x00, 0x00, 0x48, 0x8d, 0x74, 0x24, 0x48, 0xb9, 0x0d,
+        0x00, 0x00, 0x00, 0x41, 0xb9, 0x0d, 0x00, 0x00, 0x00, 0x49, 0x89, 0xd0, 0x41, 0x57, 0x41,
+        0x54, 0x68, 0xa6, 0x00, 0x00, 0x00, 0xe8, 0x73, 0x38, 0xfd, 0xff,
+    ];
+
+    #[test]
+    fn reads_the_rail_items_from_the_bounds_check() {
+        assert_eq!(
+            items_in(&decode(&RAIL_ITEM_START, 0xc5065d6)),
+            Some(RailItems {
+                len: 0x360,
+                ptr: 0x358,
+                stride: 16,
+            })
+        );
+    }
+
+    #[test]
+    fn reads_the_tile_state_from_the_download_tile() {
+        let split = DOWNLOAD_SITE - DOWNLOAD_START;
+        let before = decode(&DOWNLOAD_TO_TILE[..split], DOWNLOAD_START);
+        let after = decode(&DOWNLOAD_TO_TILE[split..], DOWNLOAD_SITE);
+
+        let tile = tile_call_in(&before, &after).expect("the tile call");
+
+        assert_eq!(after[tile.at].near_branch64(), 0xc4f2c2d);
+        assert_eq!(
+            tile.state,
+            [
+                StateWord::Unselected,
+                StateWord::Window,
+                StateWord::ModelField(0x4d0),
+                StateWord::ModelSlot,
+            ]
+        );
+        assert_eq!(tile.out, 0x240);
     }
 }
