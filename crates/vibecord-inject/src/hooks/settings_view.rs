@@ -646,7 +646,7 @@ fn resolve_switch_element(image: &MainImage) -> Option<SwitchElement> {
         .into_iter()
         .filter(|&site| names_switch_element(image, site))
         .filter_map(|site| {
-            let function = function_containing(image, site)?;
+            let function = asm::function_containing(image, site, FUNCTION_REACH)?;
             let size = decode_function(image, function, site - function)
                 .iter()
                 .find(|instruction| {
@@ -678,27 +678,6 @@ fn names_switch_element(image: &MainImage, site: usize) -> bool {
                 && is_immediate(store.op1_kind())
                 && store.immediate(1) == SWITCH_TYPE_NAME.len() as u64
         })
-}
-
-fn function_containing(image: &MainImage, site: usize) -> Option<usize> {
-    let mut starts: Vec<usize> = image
-        .words_within(site.saturating_sub(FUNCTION_REACH)..site)
-        .into_iter()
-        .filter_map(|slot| read_usize(image, slot))
-        .collect();
-
-    starts.sort_unstable();
-    starts.dedup();
-
-    starts.into_iter().rev().find(|&start| {
-        decode(image, start, site - start + 15)
-            .iter()
-            .take_while(|instruction| (instruction.ip() as usize) <= site)
-            .all(|instruction| instruction.mnemonic() != Mnemonic::Ret)
-            && decode(image, start, site - start + 15)
-                .iter()
-                .any(|instruction| instruction.ip() as usize == site)
-    })
 }
 
 fn seeded_switch(image: &MainImage) -> Option<usize> {

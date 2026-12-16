@@ -35,11 +35,16 @@ UI checks happen in the user's test server only (never in their DMs).
   offline check, but 2.0.101652 inlined the pill's id: `reaction-pill-ids` now redirects the
   hasher's `write` of the key and reads the message id from the caller's frame at an offset the
   code gives (`inject.md`), and the avatar builder is found by its own shape. None of it has run
-  in the live client; the avatars are not clickable there (the profile opener's `queue` no longer
-  matches) and sit at the row's top until the platform icons' kit gives `items_center`. **Done
-  when**, in the test server with Who Reacted on, a message the user reacted to draws the user's
-  16 px avatar right after the pill, 4 px from it and before the next pill, a super reaction
-  draws none, and Phoenix keeps running while the channel scrolls.
+  in the live client. The avatars sit at the row's top until the platform icons' kit gives
+  `items_center`. The profile opener resolves again in the offline check (`queue` found backwards
+  from the opener through the deferred task, `workspace_of` now returning a tagged `Option` whose
+  handle starts a word in), so each avatar is clickable once the Silent Typing button's kit, which
+  wraps it in a button, resolves too; the click itself, the handle passed from `workspace[1]` and
+  the popout's position have not run. **Done when**, in the test server with Who Reacted on, a
+  message the user reacted to draws the user's 16 px avatar right after the pill, 4 px from it
+  and before the next pill, a super reaction draws none, a click on the avatar opens that
+  reactor's server profile popout beside it, and Phoenix keeps running while the channel
+  scrolls.
 
 - [S] **Fix Discord in the real client.** Under the gdb harness on 2.0.101321 `open-place`,
   `rail-dm-bubble` and `home-badge` install (`inject.md`) and the locators are unit-tested, but

@@ -3,9 +3,9 @@ use std::{ffi::c_void, sync::OnceLock};
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::decode,
+    asm::{WORD, decode, function_containing},
     download_trust::locations_naming,
-    platform_icons::{function, read_usize, synced_before, until_return},
+    platform_icons::{function, gpr, read_usize, synced_before, until_return},
     text_field::slot_call,
 };
 use crate::{image::MainImage, scan::Pattern};
@@ -16,28 +16,64 @@ const CONTAINS: &str = "8b 16 8b 0f 89 d0 c1 f8 1f d1 e8 31 d0 89 ca c1 fa 1f d1
      66 0f 6e c1 f3 0f 58 47 08";
 const CONTAINS_REACH: usize = 0x30;
 const QUORUM: usize = 3;
-const QUEUE_TAIL: &str = "6a 68 59 48 89 d7 4c 89 fe f3 a4 4c 89 f7 48 89 de ff 15";
-const QUEUE_PROLOGUE: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec];
-const QUEUE_REACH: usize = 0x100;
-const TAIL_CALL_AT: usize = 17;
 const SHORT_DECODE: usize = 0x40;
 const LONG_DECODE: usize = 0x400;
 const SITE_DECODE: usize = 0x80;
-const CALL_ONCE: usize = 3 * size_of::<usize>();
-const CALL_MUT: usize = 4 * size_of::<usize>();
+const LOOKUP_DECODE: usize = 0x100;
+const FUNCTION_REACH: usize = 0x800;
+const CALL_ONCE: usize = 3 * WORD;
+const CALL_MUT: usize = 4 * WORD;
 const SOURCE: &str = "reaction";
 const REQUEST_WORDS: usize = 13;
-const WORKSPACE_WORDS: usize = 4;
+const REQUEST_LEN: usize = REQUEST_WORDS * WORD;
+const COPIED_WORDS: std::ops::RangeInclusive<usize> = 1..=8;
+const CALLER_SAVED: [Register; 9] = [
+    Register::RAX,
+    Register::RCX,
+    Register::RDX,
+    Register::RSI,
+    Register::RDI,
+    Register::R8,
+    Register::R9,
+    Register::R10,
+    Register::R11,
+];
+const POINT_AT: usize = 9 * WORD;
+const HANDLE_LEN: usize = 4 * WORD;
+const RESULT_WORDS: usize = 8;
+const SOME_TAG: u64 = 1;
 
 type QueueFn = extern "C-unwind" fn(*const usize, *mut c_void, *mut c_void, *const usize);
 type WorkspaceFn = extern "C-unwind" fn(*mut usize, u32, u32, *mut c_void) -> *mut usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Presence {
+    Tagged,
+    Niche,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HandleLayout {
+    presence: Presence,
+    at: usize,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Popout {
     queue: usize,
     workspace_of: usize,
+    handle: HandleLayout,
     window_id_at: usize,
     mouse_at: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Chain {
+    closure: usize,
+    deferred: usize,
+    boxer: usize,
+    queue: usize,
+    boxer_call: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -79,76 +115,49 @@ fn slot_targets(image: &MainImage, run: &[Instruction]) -> Vec<usize> {
         .collect()
 }
 
-fn ip_lea(run: &[Instruction], register: Register) -> Option<usize> {
-    run.iter()
-        .find(|instruction| {
-            instruction.mnemonic() == Mnemonic::Lea
-                && instruction.op0_register() == register
-                && instruction.is_ip_rel_memory_operand()
-        })
-        .map(|instruction| instruction.ip_rel_memory_address() as usize)
+fn unique(mut found: Vec<usize>) -> Vec<usize> {
+    found.sort_unstable();
+    found.dedup();
+
+    found
 }
 
-fn tail_jump(image: &MainImage, run: &[Instruction]) -> Option<usize> {
-    let jump = run.iter().find(|instruction| {
-        instruction.mnemonic() == Mnemonic::Jmp
-            && instruction.op0_kind() == OpKind::Memory
-            && instruction.is_ip_rel_memory_operand()
-    })?;
-
-    read_usize(image, jump.ip_rel_memory_address() as usize)
+fn containing(image: &MainImage, sites: Vec<usize>) -> Vec<usize> {
+    unique(
+        sites
+            .into_iter()
+            .filter_map(|site| function_containing(image, site, FUNCTION_REACH))
+            .collect(),
+    )
 }
 
-fn near_target(instruction: &Instruction) -> Option<usize> {
-    (instruction.op0_kind() == OpKind::NearBranch64).then(|| instruction.near_branch64() as usize)
+fn slot_calls_to(image: &MainImage, function: usize) -> Vec<usize> {
+    image.call_references(&image.words_within(function..function + 1))
 }
 
-fn workspace_lookup(image: &MainImage, site: usize) -> Option<usize> {
-    let helper = instructions(image, site, SITE_DECODE);
-    let collect = *slot_targets(image, &helper).get(1)?;
-
-    let iterator = instructions(image, collect, SHORT_DECODE)
-        .iter()
-        .find(|instruction| instruction.mnemonic() == Mnemonic::Call)
-        .and_then(near_target)?;
-
-    let mapper_slot = instructions(image, iterator, SHORT_DECODE)
-        .iter()
-        .find(|instruction| {
-            instruction.mnemonic() == Mnemonic::Mov
-                && instruction.op0_register() == Register::R13
-                && instruction.is_ip_rel_memory_operand()
-        })?
-        .ip_rel_memory_address() as usize;
-    let mapper = read_usize(image, mapper_slot)?;
-
-    let thunk = tail_jump(image, &instructions(image, mapper, SHORT_DECODE))?;
-    let thunk_run = instructions(image, thunk, SHORT_DECODE);
-
-    let reads: Vec<u64> = thunk_run
-        .iter()
-        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Jmp)
-        .filter(|instruction| {
-            instruction.mnemonic() == Mnemonic::Mov
-                && instruction.op1_kind() == OpKind::Memory
-                && instruction.memory_base() == Register::RSI
-        })
-        .map(Instruction::memory_displacement64)
+fn vtable_loads(
+    image: &MainImage,
+    function: usize,
+    entry: usize,
+    register: Register,
+) -> Vec<usize> {
+    let vtables: Vec<usize> = image
+        .words_within(function..function + 1)
+        .into_iter()
+        .filter_map(|word| word.checked_sub(entry))
         .collect();
 
-    match reads.as_slice() {
-        [low, high] if *high == low + 4 => tail_jump(image, &thunk_run),
-        _ => None,
-    }
-}
-
-fn workspace_of(image: &MainImage) -> Option<usize> {
-    let locations = locations_naming(image, WINDOW_WORKSPACES);
-
     image
-        .lea_references(&locations)
+        .lea_references(&vtables)
         .into_iter()
-        .find_map(|site| workspace_lookup(image, site))
+        .filter(|&site| {
+            instructions(image, site, SHORT_DECODE)
+                .first()
+                .is_some_and(|lea| {
+                    lea.mnemonic() == Mnemonic::Lea && lea.op0_register() == register
+                })
+        })
+        .collect()
 }
 
 fn profile_openers(image: &MainImage) -> Vec<usize> {
@@ -156,7 +165,7 @@ fn profile_openers(image: &MainImage) -> Vec<usize> {
         .find_data(VOICE_SOURCE)
         .into_iter()
         .flat_map(|text| image.words_within(text..text + 1))
-        .filter(|&word| read_usize(image, word + size_of::<usize>()) == Some(VOICE_SOURCE.len()))
+        .filter(|&word| read_usize(image, word + WORD) == Some(VOICE_SOURCE.len()))
         .flat_map(|word| image.lea_references(&[word]))
         .filter_map(|site| {
             let opener_entry =
@@ -169,25 +178,114 @@ fn profile_openers(image: &MainImage) -> Vec<usize> {
         .collect()
 }
 
-fn reaches_opener(image: &MainImage, boxer: usize, openers: &[usize]) -> Option<()> {
-    let first_vtable = ip_lea(&instructions(image, boxer, SITE_DECODE), Register::RDX)?;
-    let deferred = read_usize(image, first_vtable + CALL_ONCE)?;
+fn chains_to(image: &MainImage, opener: usize) -> Vec<Chain> {
+    let mut chains = Vec::new();
 
-    let window_update =
-        *slot_targets(image, &instructions(image, deferred, SHORT_DECODE)).first()?;
-    let second_vtable = ip_lea(
-        &instructions(image, window_update, SITE_DECODE),
-        Register::R8,
-    )?;
-    let in_window = read_usize(image, second_vtable + CALL_MUT)?;
+    for closure in containing(image, slot_calls_to(image, opener)) {
+        for in_window in containing(image, vtable_loads(image, closure, CALL_MUT, Register::R9)) {
+            let updates = containing(
+                image,
+                vtable_loads(image, in_window, CALL_MUT, Register::R8),
+            );
 
-    let third_vtable = ip_lea(&instructions(image, in_window, LONG_DECODE), Register::R9)?;
-    let closure = read_usize(image, third_vtable + CALL_MUT)?;
+            for deferred in updates
+                .into_iter()
+                .flat_map(|update| containing(image, slot_calls_to(image, update)))
+            {
+                for boxer in containing(
+                    image,
+                    vtable_loads(image, deferred, CALL_ONCE, Register::RDX),
+                ) {
+                    for boxer_call in slot_calls_to(image, boxer) {
+                        if let Some(queue) = function_containing(image, boxer_call, FUNCTION_REACH)
+                        {
+                            chains.push(Chain {
+                                closure,
+                                deferred,
+                                boxer,
+                                queue,
+                                boxer_call,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-    slot_targets(image, &body(image, closure))
+    chains
+}
+
+fn first_immediate(run: &[Instruction], register: Register) -> Option<usize> {
+    run.iter()
+        .find(|instruction| {
+            instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register() == register
+                && instruction.op1_kind() == OpKind::Immediate32
+        })
+        .map(|instruction| instruction.immediate32() as usize)
+}
+
+fn state_len(image: &MainImage, chain: &Chain) -> Option<usize> {
+    let window_at = body(image, chain.deferred)
         .iter()
-        .any(|target| openers.contains(target))
-        .then_some(())
+        .find(|instruction| {
+            instruction.mnemonic() == Mnemonic::Lea
+                && instruction.op0_register() == Register::RSI
+                && instruction.memory_base() == Register::RDI
+                && instruction.memory_index() == Register::None
+        })?
+        .memory_displacement64() as usize;
+
+    let copied = first_immediate(
+        &instructions(image, chain.boxer, SITE_DECODE),
+        Register::EDX,
+    )?;
+
+    (copied == window_at).then_some(window_at)
+}
+
+fn count_before(run: &[Instruction]) -> Option<usize> {
+    let at = run.iter().rposition(|instruction| {
+        instruction.op_count() > 0
+            && instruction.op0_kind() == OpKind::Register
+            && matches!(instruction.op0_register(), Register::ECX | Register::RCX)
+    })?;
+
+    let setter = &run[at];
+
+    match setter.mnemonic() {
+        Mnemonic::Mov if setter.op1_kind() == OpKind::Immediate32 => {
+            Some(setter.immediate32() as usize)
+        }
+
+        Mnemonic::Pop => {
+            let push = run[..at].last()?;
+
+            (push.mnemonic() == Mnemonic::Push && push.op0_kind() == OpKind::Immediate8to64)
+                .then(|| push.immediate8to64() as usize)
+        }
+
+        _ => None,
+    }
+}
+
+fn copied_len(run: &[Instruction]) -> Option<usize> {
+    let at = run.iter().rposition(|instruction| {
+        instruction.has_rep_prefix() && instruction.op0_kind() == OpKind::MemoryESRDI
+    })?;
+
+    Some(count_before(&run[..at])? * run[at].memory_size().size())
+}
+
+fn request_len(image: &MainImage, chain: &Chain) -> Option<usize> {
+    let before_call: Vec<Instruction> = body(image, chain.queue)
+        .into_iter()
+        .take_while(|instruction| (instruction.ip() as usize) < chain.boxer_call)
+        .collect();
+
+    copied_len(&before_call)
 }
 
 fn window_id_offset(image: &MainImage, boxer: usize) -> Option<usize> {
@@ -201,12 +299,271 @@ fn window_id_offset(image: &MainImage, boxer: usize) -> Option<usize> {
         .map(|instruction| instruction.memory_displacement64() as usize)
 }
 
-fn queue_entry(image: &MainImage, tail: usize) -> Option<usize> {
-    let (start, code) = image.code_before(tail, QUEUE_REACH)?;
+fn written_gpr(instruction: &Instruction) -> Option<usize> {
+    (instruction.op_count() > 0 && instruction.op0_kind() == OpKind::Register)
+        .then(|| gpr(instruction.op0_register()))
+        .flatten()
+}
 
-    code.windows(QUEUE_PROLOGUE.len())
-        .rposition(|window| window == QUEUE_PROLOGUE)
-        .map(|at| start + at)
+fn moves_stack(instruction: &Instruction) -> bool {
+    matches!(instruction.mnemonic(), Mnemonic::Push | Mnemonic::Pop)
+        || written_gpr(instruction) == gpr(Register::RSP)
+}
+
+#[derive(Default)]
+struct Frame {
+    pointers: Vec<(usize, i64)>,
+    stores: Vec<i64>,
+}
+
+impl Frame {
+    fn pointer(&self, register: Register) -> Option<i64> {
+        if register == Register::RSP {
+            return Some(0);
+        }
+
+        let held = gpr(register)?;
+
+        self.pointers
+            .iter()
+            .find(|&&(pointer, _)| pointer == held)
+            .map(|&(_, offset)| offset)
+    }
+
+    fn address(&self, instruction: &Instruction) -> Option<i64> {
+        (instruction.memory_index() == Register::None)
+            .then(|| self.pointer(instruction.memory_base()))
+            .flatten()
+            .map(|offset| offset + instruction.memory_displacement64() as i64)
+    }
+
+    fn forget(&mut self, register: Register) {
+        if let Some(held) = gpr(register) {
+            self.forget_gpr(held);
+        }
+    }
+
+    fn forget_gpr(&mut self, held: usize) {
+        self.pointers.retain(|&(pointer, _)| pointer != held);
+    }
+
+    fn hold(&mut self, held: usize, offset: i64) {
+        self.forget_gpr(held);
+        self.pointers.push((held, offset));
+    }
+
+    fn forget_caller_saved(&mut self) {
+        for register in CALLER_SAVED {
+            self.forget(register);
+        }
+    }
+}
+
+fn request_reads(run: &[Instruction]) -> Option<Vec<(Register, i64)>> {
+    let framed = run.iter().position(|instruction| {
+        instruction.mnemonic() == Mnemonic::Sub && instruction.op0_register() == Register::RSP
+    })? + 1;
+
+    let mut frame = Frame::default();
+    let mut base = None;
+    let mut reads = Vec::new();
+
+    for instruction in &run[framed..] {
+        if moves_stack(instruction) {
+            break;
+        }
+
+        let memory_written = instruction.op_count() > 0 && instruction.op0_kind() == OpKind::Memory;
+        let memory_read = instruction.op_count() > 1 && instruction.op1_kind() == OpKind::Memory;
+
+        if instruction.has_rep_prefix() && instruction.op0_kind() == OpKind::MemoryESRDI {
+            let destination = frame.pointer(Register::RDI);
+
+            if base.is_none()
+                && let Some(destination) = destination
+            {
+                let word = WORD as i64;
+
+                let tag_stored_before = frame.stores.contains(&(destination - word));
+
+                base = Some(if tag_stored_before {
+                    destination - word
+                } else {
+                    destination
+                });
+            }
+
+            for register in [Register::RDI, Register::RSI, Register::RCX] {
+                frame.forget(register);
+            }
+
+            continue;
+        }
+
+        if memory_written && let Some(offset) = frame.address(instruction) {
+            frame.stores.push(offset);
+        }
+
+        if let Some(start) = base
+            && memory_read
+            && matches!(instruction.mnemonic(), Mnemonic::Mov | Mnemonic::Movss)
+            && let Some(offset) = frame.address(instruction)
+        {
+            reads.push((instruction.op0_register(), offset - start));
+        }
+
+        if instruction.mnemonic() == Mnemonic::Call {
+            frame.forget_caller_saved();
+
+            continue;
+        }
+
+        let Some(written) = written_gpr(instruction) else {
+            continue;
+        };
+
+        let pointed = match instruction.mnemonic() {
+            Mnemonic::Lea => frame.address(instruction),
+
+            Mnemonic::Mov if instruction.op1_kind() == OpKind::Register => {
+                frame.pointer(instruction.op1_register())
+            }
+
+            _ => None,
+        };
+
+        match pointed {
+            Some(offset) => frame.hold(written, offset),
+            None => frame.forget_gpr(written),
+        }
+    }
+
+    base.map(|_| reads)
+}
+
+fn reads_request(reads: &[(Register, i64)]) -> bool {
+    let read = |register: Register, offset: usize| reads.contains(&(register, offset as i64));
+    let read_whole = |offset: usize| {
+        reads
+            .iter()
+            .any(|&(register, at)| at == offset as i64 && register.is_gpr64())
+    };
+
+    COPIED_WORDS.clone().all(|word| read_whole(word * WORD))
+        && read_whole(REQUEST_LEN)
+        && read(Register::XMM0, POINT_AT)
+        && read(Register::XMM1, POINT_AT + 4)
+}
+
+fn handle_layout(run: &[Instruction]) -> Option<HandleLayout> {
+    let out = run
+        .iter()
+        .find(|instruction| {
+            instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op1_kind() == OpKind::Register
+                && instruction.op1_register() == Register::RDI
+        })?
+        .op0_register();
+
+    let stores: Vec<&Instruction> = run
+        .iter()
+        .filter(|instruction| {
+            instruction.op_count() > 1
+                && instruction.op0_kind() == OpKind::Memory
+                && instruction.memory_base() == out
+                && instruction.memory_index() == Register::None
+        })
+        .collect();
+
+    let end = stores
+        .iter()
+        .map(|store| store.memory_displacement64() as usize + store.memory_size().size())
+        .max()?;
+
+    let tags: Vec<u64> = stores
+        .iter()
+        .filter(|store| store.memory_displacement64() == 0 && store.op1_kind() != OpKind::Register)
+        .filter_map(|store| store.try_immediate(1).ok())
+        .collect();
+
+    let layout = if tags.contains(&SOME_TAG) {
+        HandleLayout {
+            presence: Presence::Tagged,
+            at: stores
+                .iter()
+                .map(|store| store.memory_displacement64() as usize)
+                .filter(|&offset| offset > 0)
+                .min()?,
+        }
+    } else {
+        HandleLayout {
+            presence: Presence::Niche,
+            at: 0,
+        }
+    };
+
+    let fits = layout.at % WORD == 0 && end - layout.at == HANDLE_LEN && end <= RESULT_WORDS * WORD;
+
+    fits.then_some(layout)
+}
+
+fn id_pair_call(image: &MainImage, site: usize) -> Option<usize> {
+    let mut low = None;
+    let mut high = None;
+
+    for instruction in instructions(image, site, LOOKUP_DECODE) {
+        if instruction.mnemonic() == Mnemonic::Call {
+            let pair = low.zip(high).is_some_and(
+                |((low_base, low_at), (high_base, high_at)): ((Register, u64), (Register, u64))| {
+                    low_base == high_base && high_at == low_at + 4
+                },
+            );
+
+            if pair && let Some(slot) = slot_call(&instruction) {
+                return read_usize(image, slot);
+            }
+
+            low = None;
+            high = None;
+
+            continue;
+        }
+
+        let loads_half = instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op1_kind() == OpKind::Memory
+            && instruction.memory_index() == Register::None
+            && !matches!(instruction.memory_base(), Register::RIP | Register::RSP);
+        let half = (
+            instruction.memory_base(),
+            instruction.memory_displacement64(),
+        );
+
+        match instruction.op0_register() {
+            Register::ESI if loads_half => low = Some(half),
+            Register::EDX if loads_half => high = Some(half),
+            _ => {}
+        }
+    }
+
+    None
+}
+
+fn workspace_of(image: &MainImage) -> Option<usize> {
+    let locations = locations_naming(image, WINDOW_WORKSPACES);
+
+    let found = unique(
+        image
+            .lea_references(&locations)
+            .into_iter()
+            .filter_map(|site| id_pair_call(image, site))
+            .collect(),
+    );
+
+    match found[..] {
+        [only] => Some(only),
+        _ => None,
+    }
 }
 
 fn point_load(run: &[Instruction]) -> Option<usize> {
@@ -289,23 +646,42 @@ fn mouse_position_offset(image: &MainImage) -> Option<usize> {
     )
 }
 
+fn queue_chain(image: &MainImage) -> Option<Chain> {
+    let mut chains: Vec<Chain> = unique(profile_openers(image))
+        .into_iter()
+        .flat_map(|opener| chains_to(image, opener))
+        .collect();
+
+    chains.sort_unstable();
+    chains.dedup();
+
+    match chains[..] {
+        [only] => Some(only),
+        _ => None,
+    }
+}
+
 fn resolve(image: &MainImage) -> Option<Popout> {
-    let openers = profile_openers(image);
-    let tail = QUEUE_TAIL.parse::<Pattern>().ok()?;
+    let chain = queue_chain(image)?;
 
-    let (queue, window_id_at) = image.find_all(&tail).into_iter().find_map(|found| {
-        let call = instructions(image, found + TAIL_CALL_AT, SHORT_DECODE);
-        let boxer = *slot_targets(image, &call[..1.min(call.len())]).first()?;
+    let state = state_len(image, &chain)?;
+    let request = request_len(image, &chain)?;
+    let reads = request_reads(&body(image, chain.closure))?;
 
-        reaches_opener(image, boxer, &openers)?;
+    let laid_out =
+        request == REQUEST_LEN && state == REQUEST_LEN + HANDLE_LEN && reads_request(&reads);
 
-        Some((queue_entry(image, found)?, window_id_offset(image, boxer)?))
-    })?;
+    if !laid_out {
+        return None;
+    }
+
+    let workspace_of = workspace_of(image)?;
 
     Some(Popout {
-        queue,
-        workspace_of: workspace_of(image)?,
-        window_id_at,
+        queue: chain.queue,
+        workspace_of,
+        handle: handle_layout(&body(image, workspace_of))?,
+        window_id_at: window_id_offset(image, chain.boxer)?,
         mouse_at: mouse_position_offset(image),
     })
 }
@@ -371,19 +747,25 @@ pub fn open(window: *mut c_void, app: *mut c_void, user: u64, place: Place) -> b
         (id.read_unaligned(), id.add(1).read_unaligned())
     };
 
-    let mut workspace = [0_usize; WORKSPACE_WORDS];
+    let mut workspace = [0_usize; RESULT_WORDS];
 
     function::<WorkspaceFn>(popout.workspace_of)(workspace.as_mut_ptr(), low, high, app);
 
-    if workspace[0] == 0 {
+    let present = match popout.handle.presence {
+        Presence::Tagged => workspace[0] == SOME_TAG as usize,
+        Presence::Niche => workspace[0] != 0,
+    };
+
+    if !present {
         return false;
     }
 
     let (x, y) = mouse_position(window, popout);
 
     let request = request(user, place, x, y);
+    let handle = workspace[popout.handle.at / WORD..].as_ptr();
 
-    function::<QueueFn>(popout.queue)(workspace.as_ptr(), window, app, request.as_ptr());
+    function::<QueueFn>(popout.queue)(handle, window, app, request.as_ptr());
 
     true
 }
@@ -398,9 +780,71 @@ mod tests {
             .collect()
     }
 
+    const CLOSURE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec f8 01 00 00 49 89 f6 48 8b 37 4c 8b 2e \
+                48 c7 06 02 00 00 00 49 83 fd 02 0f 84 4b 01 00 00 49 89 cf 48 89 fb 48 83 c6 \
+                08 48 8d 7c 24 68 4c 89 6f f8 b9 0d 00 00 00 f3 48 a5 4c 8d a4 24 d0 00 00 00 \
+                4c 89 e7 4c 89 f6 ff 52 18 66 41 0f 6f 04 24 66 0f 74 05 f3 8d f1 f1 66 0f d7 \
+                c0 3d ff ff 00 00 0f 85 0f 01 00 00 4c 89 74 24 30 48 89 5c 24 08 48 8b 73 08 \
+                4c 8d 64 24 40 4c 89 e7 ff 15 78 0f 69 0a 4d 89 7c 24 f8 48 8d b4 24 b0 00 00 \
+                00 48 8b 46 18 48 89 44 24 28 48 8b 5e f0 4c 8b 76 b8 4c 8b 7e c0 48 8b 46 c8 \
+                48 89 44 24 10 4c 8b 66 d0 48 8b 6e d8 48 8b 46 e0 48 89 44 24 20 48 8b 46 e8 \
+                48 89 44 24 18 f3 0f 10 46 f8 f3 0f 10 4e fc 48 8d bc 24 10 01 00 00 ff 15 9b \
+                59 7c 0a";
+    const WORKSPACE_OF: &str = "53 48 83 ec 20 48 89 fb 89 f7 89 d6 48 89 ca ff 15 1a e2 d5 09 48 85 c0 74 4d \
+                48 89 44 24 08 48 8b 48 10 48 ba ff ff ff ff ff ff ff 7f 48 39 d1 73 75 48 8d \
+                51 01 48 89 50 10 8b 50 18 85 d2 74 2f 8b 78 1c 48 8b 70 20 48 83 fe ff 74 0e \
+                f0 48 ff 46 08 7e 5f 48 8b 48 10 48 ff c9 0f 10 40 28 0f 29 44 24 10 eb 09 48 \
+                c7 03 00 00 00 00 eb 2e 48 89 48 10 89 53 08 89 7b 0c 48 89 73 10 0f 28 44 24 \
+                10 0f 11 43 18 48 c7 03 01 00 00 00 48 ff 08 75 0b 48 8d 7c 24 08 ff 15 e1 bf \
+                d5 09 48 89 d8 48 83 c4 20 5b c3";
+
+    fn closure_reads(hex: &str) -> Option<Vec<(Register, i64)>> {
+        request_reads(&decode(&bytes(hex), 0xf70_b638))
+    }
+
+    #[test]
+    fn the_open_closure_reads_the_request_where_it_is_filled() {
+        let reads = closure_reads(CLOSURE).unwrap();
+
+        assert!(reads_request(&reads));
+        assert!(reads.contains(&(Register::XMM0, 0x48)));
+        assert!(reads.contains(&(Register::RBX, 0x40)));
+    }
+
+    #[test]
+    fn a_point_read_elsewhere_is_refused() {
+        let moved = CLOSURE.replace("f3 0f 10 46 f8", "f3 0f 10 46 f0");
+
+        assert!(!reads_request(&closure_reads(&moved).unwrap()));
+    }
+
+    #[test]
+    fn the_workspace_lookup_tags_its_handle() {
+        let run = until_return(decode(&bytes(WORKSPACE_OF), 0x1019_aa79));
+
+        assert_eq!(
+            handle_layout(&run),
+            Some(HandleLayout {
+                presence: Presence::Tagged,
+                at: WORD,
+            })
+        );
+    }
+
+    #[test]
+    fn the_queued_request_length_comes_from_its_copy() {
+        let quadwords = decode(
+            &bytes("b9 0d 00 00 00 48 89 d7 4c 89 fe f3 48 a5 4c 89 f7"),
+            0x1000,
+        );
+        let bytewise = decode(&bytes("6a 68 59 48 89 d7 4c 89 fe f3 a4 4c 89 f7"), 0x1000);
+
+        assert_eq!(copied_len(&quadwords), Some(REQUEST_LEN));
+        assert_eq!(copied_len(&bytewise), Some(REQUEST_LEN));
+    }
+
     #[test]
     fn the_patterns_parse() {
-        assert!(QUEUE_TAIL.parse::<Pattern>().is_ok());
         assert!(CONTAINS.parse::<Pattern>().is_ok());
     }
 

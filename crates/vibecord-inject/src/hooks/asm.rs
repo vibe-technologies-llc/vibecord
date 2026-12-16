@@ -346,6 +346,34 @@ pub unsafe fn push_inline(push: &InlinePush, vec: *mut u8, element: *const u8) {
     }
 }
 
+pub fn function_containing(image: &MainImage, site: usize, reach: usize) -> Option<usize> {
+    let mut starts: Vec<usize> = image
+        .words_within(site.saturating_sub(reach)..site + 1)
+        .into_iter()
+        .filter_map(|word| read_word(image, word))
+        .collect();
+
+    starts.sort_unstable();
+    starts.dedup();
+
+    starts
+        .into_iter()
+        .rev()
+        .find(|&start| reaches_without_return(image, start, site))
+}
+
+fn reaches_without_return(image: &MainImage, start: usize, site: usize) -> bool {
+    let run = decode_at(image, start, site - start + LONGEST_INSTRUCTION);
+    let mut before = run
+        .iter()
+        .take_while(|instruction| (instruction.ip() as usize) < site);
+
+    before.all(|instruction| instruction.mnemonic() != Mnemonic::Ret)
+        && run
+            .iter()
+            .any(|instruction| instruction.ip() as usize == site)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

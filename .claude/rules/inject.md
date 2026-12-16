@@ -64,7 +64,8 @@ or GOT slots. A hook that can reach its target from a stable string (a translati
 `DESKTOP_PHOENIX_DEV`) does that first, and keeps byte patterns for code with no anchor. Hooks share
 their disassembly helpers (`decode`, `decode_at`, `decode_up_to` for the code leading to a site,
 `decode_following` through direct `jmp`s, `read_word`, `matches_at`, `last_before` for the last
-prologue before a site, `saved_registers_start` to walk back over a prologue's pushes) in
+prologue before a site, `saved_registers_start` to walk back over a prologue's pushes,
+`function_containing` for a function's start from the pointers to it) in
 `hooks/asm.rs`; a hook never keeps a copy. A short,
 generic prologue is never enough on its own: the settings title prologue matches 79 functions.
 `vibecord-inject`, `iced-x86` and `memchr` are built at `opt-level = 3` even in dev, because these
@@ -1419,53 +1420,83 @@ the one reactor's 16 px avatar right after the pill, 4 px from it and 4 px befor
 and a click on the avatar opened that reactor's server profile beside it.
 
 **Clicking a reactor avatar** (`hooks/profile_popout.rs`). Every profile popout goes through
-one `open(host, &request, window, cx)` (`0xfda0eb0` in 2.0.101321), which a click reaches by
-queueing it: `queue(&WeakEntity<Workspace>, &mut Window, &mut App, &request)` (`0xf56d75d`)
-upgrades the borrowed weak handle, downgrades it again into a 0x88-byte state (the 0x68-byte
-request, then the handle), boxes that with the window's own handle and defers it (`App::defer`);
-the deferred task runs `update_window`, downcasts the root view to
-`discord_desktop_workspace::workspace::Workspace` and calls `open`. So a caller passes only a
-borrowed `{entity id, the App's entity map Weak, TypeId}` of the window's Workspace and the
-request, and Phoenix does every reference count. The request, read live from an author avatar
-click: guild, channel and message as `Option<u64>` (tag word, value; +0x00, +0x10, +0x20), the
-analytics source slice `&[&str]` (+0x30, Phoenix's own say `"avatar"` or `"voice user"`;
-vibecord passes `"reaction"`), the user (+0x40), the click point as two `f32` (+0x48) and an
-optional anchor rectangle (+0x50, left `None`). Without the guild the popout is the global profile;
-with it, the server's (seen: its **Add role** row).
+one `open(host, &request, window, cx)` (`0xfda0eb0` in 2.0.101321, `0x103a3c3f` in
+2.0.101652), which a click reaches by queueing it: `queue(&WeakEntity<Workspace>, &mut Window,
+&mut App, &request)` (`0xf56d75d`; `0xf5c7318`) upgrades the borrowed weak handle, downgrades it
+again into a 0x88-byte state (the 0x68-byte request, then the 0x20-byte handle: `{entity id,
+the App's entity map Weak}` and the Workspace `TypeId` as two immediates), and the boxer
+(`0xf52d843`, `(window, app, &state)`) copies it with the window's own 0x28-byte handle (from
+`Window+0x37A0`) into a 0xB0-byte closure and defers it (`App::defer`). The deferred task
+(`0xf7ebecc`, `call_once` of vtable `0x19710de0`) calls the window update `(app, &window handle,
+&state)` (`0xf661a0d`), which runs `update_window` with the in-window closure (`0xf6d537b`, `lea
+r8` of its vtable); that one takes the state and updates the Workspace entity, named by its type
+name, with the innermost closure (`0xf70b638`, `lea r9`), which downcasts the root view, copies
+the request and the `&mut Window` after it out of an `Option` (the tag is the request's first
+word, 2 for none) and calls `open`. So a caller passes only a borrowed handle of the window's
+Workspace and the request, and Phoenix does every reference count. The request, read live from an
+author avatar click in 2.0.101321 and unchanged in 2.0.101652 (its other caller, `0xf8d95ec`,
+fills it field by field): guild, channel and message as `Option<u64>` (tag word, value; +0x00,
++0x10, +0x20), the analytics source slice `&[&str]` (+0x30, Phoenix's own say `"avatar"` or
+`"voice user"`; vibecord passes `"reaction"`), the user (+0x40), the click point as two `f32`
+(+0x48) and an optional anchor rectangle (+0x50, a `u32` tag then four `f32`; left `None`).
+Without the guild the popout is the global profile; with it, the server's (seen: its **Add role**
+row).
 
-How each part is found:
-- `queue`'s tail (`6a 68 59 48 89 d7 4c 89 fe f3 a4 4c 89 f7 48 89 de ff 15`, the request copy
-  and the boxer's slot call) matches twice: `queue` and a twin (`0xda3f3d9`) whose deferred task
-  ends in another opener. The one taken follows the boxer's `lea rdx, [vtable]` (`call_once` at
-  `+0x18`) to the window update, its `lea r8, [vtable]` (`+0x20`), that closure's
-  `lea r9, [vtable]` (`+0x20`) and a closure that calls a profile opener, the last slot call of
-  the function behind the site of the `"voice user"` source slice. `queue`'s entry is the last
-  `push r15; push r14; push r12; push rbx; sub rsp` within 0x100 bytes before the tail.
+How each part is found (2.0.101652 dropped the `push 0x68; pop rcx; … rep movsb` copy the
+earlier byte pattern for `queue`'s tail matched, copying with `mov ecx, 0xd; rep movsq`, so
+everything is walked from the opener now):
+- The opener is the last slot call of the function behind the site of the `"voice user"` source
+  slice (the slice's word pair, its `lea`, the first slot call after it; of the two sites only
+  the one whose callee calls through a slot counts in 2.0.101652, the other reaches `open`
+  through a direct call).
+- From the opener backwards, each step takes a function's start as the highest function pointer
+  in read-only data within 0x800 bytes before a site that decodes to the site without a `ret`
+  (`asm::function_containing`): the functions calling the opener through its GOT slot (the
+  innermost closure), those loading with `lea r9` a vtable whose `call_mut` (`+0x20`) is that
+  closure (the in-window closure), those loading with `lea r8` a vtable whose `call_mut` is that
+  (the window update), the functions calling it through its slot (the deferred task), those
+  loading with `lea rdx` a vtable whose `call_once` (`+0x18`) is that (the boxer), and the
+  functions calling the boxer through its slot (`queue`). Exactly one chain must come out; the
+  twin `queue` that ends in another opener (`0xda3f3d9` in 2.0.101321) is never reached.
+- The shapes are checked, not assumed: the deferred task's `lea rsi, [rdi+D]` (the window handle
+  after the state) must equal the boxer's first `mov edx, imm32` (its copy of the state, 0x88);
+  `queue`'s copy into the state before the boxer call (a `rep movs` with its count from `mov
+  ecx, imm` or `push imm; pop rcx`, times the element size) must be the request's 0x68 bytes; the
+  state must be the request plus 0x20; and the innermost closure, its frame followed from its
+  `sub rsp` (`lea`s and `mov`s of `rsp`-based pointers, the copy's base one word before the `rep
+  movs` destination when the taken tag was stored there), must read every request word from
+  +0x08 to +0x40 and the window at +0x68 as whole registers and the point into `xmm0`/`xmm1` from
+  +0x48 and +0x4C. A mismatch leaves the click disabled.
 - The window id is the first two `u32`s at the offset the boxer copies from the `Window` with
-  `movups xmm, [rdi+D]` (0x37A0). The Workspace handle comes from
-  `workspace_of(out, id low, id high, &App)` (`0xfd74ad8`), which looks the window up in the
-  `discord_desktop_workspace::window_workspaces` global: from a `window_workspaces.rs`
-  `Location`'s `lea`, its helper's second slot call (collect), that function's first direct call
-  (the iterator), the slot it loads into `r13`, a `jmp [slot]` to a thunk reading the id at
-  `+0xE8`/`+0xEC` of an entry, and that thunk's `jmp [slot]`.
+  `movups xmm, [rdi+D]` (0x37A0 in both builds). The Workspace handle comes from
+  `workspace_of(out, id low, id high, &App)` (`0xfd74ad8`; `0x1019aa79`), which looks the window
+  up in the `discord_desktop_workspace::window_workspaces` global: among the code after each
+  `window_workspaces.rs` `Location`'s `lea` (0x100 bytes), the slot call whose `esi` and `edx`
+  were loaded since the previous call from `[r+D]` and `[r+D+4]` of one register (an entry's id
+  at `+0xE8`/`+0xEC`); every site must agree on one target. 2.0.101321 reached it through a
+  collect, an iterator and two thunks instead. Its result is read from its own stores: in
+  2.0.101652 it writes a tag word (`mov qword [out], 0` or `1`) and the 0x20-byte handle at +8
+  (`Presence::Tagged`); 2.0.101321 returned the handle at +0 with a zero id for none
+  (`Presence::Niche`). The handle must be 0x20 bytes and word aligned. The weak count
+  `workspace_of` takes is never given back (one per click).
 - The click point is the window's mouse position, read from the `Window` at the offset GPUI's
   hover checks load it from: `Bounds::contains(&bounds, &point)` (`0x14106c70`, found by its
   bytes, unique) is called through its GOT slot from 216 sites, and the offset most of them load
   the point from (`movsd`/`movups xmm, [reg+D]`, spilled with `movsd [rsp+X]`, then
   `lea rsi, [rsp+X]`) is taken when it has at least three votes and twice the runner-up's
-  (0x4068: 17 votes, no other offset more than two). The `ClickEvent` the button's handler gets
-  holds no coordinates in its first 32 words. Without the offset the popout opens at the
-  window's top-left.
+  (0x4068 in both builds: 17 votes in 2.0.101321, no other offset more than two). The
+  `ClickEvent` the button's handler gets holds no coordinates in its first 32 words. Without the
+  offset the popout opens at the window's top-left.
 - The place comes from Who Reacted's answer (the message's channel and the guild `Session`
   knows for it), kept per message; each button's data is a leaked `RcBox` of the reactor and
   the message, its element id `vibecord-reactor-<user>`.
 
-When the opener resolves, each avatar is pushed into a button of the Silent Typing kit
-(`element_button`, with the push `Button::child` makes after converting its `Svg`) whose click
-queues the request. Seen live (December 2026, test server): a click on the reactor avatar opened
-that reactor's server profile popout beside the avatar. On 2.0.101652 the opener does not
-resolve: `queue`'s tail bytes (`push 0x68; pop rcx; … rep movsb`) occur nowhere, so the avatars
-draw as plain avatars and a click does nothing until `profile_popout.rs` is found again.
+The whole resolution takes about 15 ms with a debug shim and no scan cache. When the opener
+resolves, each avatar is pushed into a button of the Silent Typing kit (`element_button`, with
+the push `Button::child` makes after converting its `Svg`) whose click queues the request, so a
+click also needs that kit. Seen live on 2.0.101321 (December 2026, test server): a click on the
+reactor avatar opened that reactor's server profile popout beside the avatar. On 2.0.101652 the
+opener resolves in the offline check; the click is not yet seen live (`docs/VERIFICATION.md`).
 
 ## vibecord's own icons (`hooks/svg_assets.rs`)
 
