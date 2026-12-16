@@ -13,7 +13,7 @@ use tracing::warn;
 use vibecord_control::{Client, Request, Response};
 
 use super::{
-    asm::{decode_at, read_word},
+    asm::{InlinePush, decode_at, decode_up_to, inline_push, offset_from, push_inline, read_word},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_page::settings_pages,
@@ -28,25 +28,25 @@ use crate::{
     scan::Pattern,
 };
 
-const SLOT_LOOP: &str = "49 83 fe 06 0f 84 ? ? ? ? 47 0f b6 2c 3e 48 8b 44 24 ? 48 8b 38 44 89 ee \
-     ff d5 80 fa ff 0f 84";
-const BUTTONS_INIT: &str = "48 c7 40 08 08 00 00 00 48 83 60 10 00 45 31 f6 4c 8d 3d";
-const BUTTONS_LEA_BACK: usize = 12;
-const BUTTONS_OFFSET_AT: usize = 4;
 const COMPOSER_REACH: usize = 0x8000;
+const CHILDREN_REACH: usize = 0x2000;
+const CHILDREN_CALL_REACH: usize = 6;
+const ELEMENT_BYTES: usize = 32;
 const ATTACH_KEY: &[u8] = b"CHAT_ATTACH_PLUS_BUTTON_A11Y_LABEL";
 const STICKER_KEY: &[u8] = b"STICKER_BUTTON_LABEL";
-const RUN_DECODE: usize = 0x500;
+const RUN_DECODE: usize = 0x800;
 const STICKER_DECODE: usize = 0x200;
 const CHILD_DECODE: usize = 0x80;
 const SETTER_DECODE: usize = 0x100;
+const COPY_DECODE: usize = 0x40;
+const KEY_TO_SCALE_CALL: usize = 2;
+const LOCATION_TO_SVG_CALL: usize = 3;
 const LOCATION_TO_CALL: usize = 4;
 const CLICK_STORE: &str = "4c 89 bb ? ? ? ? 48 8d 05 ? ? ? ? 48 89 83";
 const CLICK_SLOT_AT: usize = 3;
 const BUTTON_NEW_CALL: usize = 1;
 const VARIANT_CALL: usize = 2;
 const CENTRING_CALLS: usize = 3;
-const COMPOSER_VARIANT: u32 = 4;
 const SILENT_TYPING: &str = "silent-typing";
 const BUTTON_ID: &str = "vibecord-silent-typing";
 const LABEL_KEY: &str = "VIBECORD_SILENT_TYPING_BUTTON";
@@ -65,13 +65,21 @@ const SHARED_FOREVER: usize = 1 << 40;
 const SCRATCH_BYTES: usize = 0x1000;
 const LABEL_WORDS: usize = 3;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScaleCall {
+    pub function: usize,
+    pub key: Option<usize>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ButtonKit {
     pub new: usize,
     pub variant: usize,
+    pub variant_value: u32,
     pub size: usize,
     pub centring: [usize; CENTRING_CALLS],
     pub scale: usize,
+    pub scale_call: ScaleCall,
     pub button_size: f32,
     pub svg: usize,
     pub svg_location: usize,
@@ -91,7 +99,7 @@ pub struct ButtonKit {
 pub struct ComposerButton {
     pub children: usize,
     pub children_original: usize,
-    pub push: usize,
+    pub push: InlinePush,
     pub kit: ButtonKit,
     pub icon: u16,
     pub back_icon: Option<u16>,
@@ -169,6 +177,7 @@ type VariantFn = extern "C-unwind" fn(*mut u8, *mut u8, u32, u32) -> *mut u8;
 type SizeFn = extern "C-unwind" fn(*mut u8, *mut u8, f32) -> *mut u8;
 type StyleFn = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type ScaleFn = extern "C-unwind" fn() -> f32;
+type KeyedScaleFn = extern "C-unwind" fn(*const c_void) -> f32;
 type MakeFn = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
 type IconPathFn = extern "C-unwind" fn(u32) -> IconPath;
 type PathFn = extern "C-unwind" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
@@ -183,11 +192,22 @@ extern "C" fn keep(_: *mut usize) {}
 static CLICK_VTABLE: ClickVtable = ClickVtable::new(clicked);
 static BACK_VTABLE: ClickVtable = ClickVtable::new(back_clicked);
 static BUTTON: OnceLock<ComposerButton> = OnceLock::new();
+static SCALE: OnceLock<ScaleCall> = OnceLock::new();
 static CHILDREN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static HANDLER: OnceLock<usize> = OnceLock::new();
 
 fn function<T: Copy>(address: usize) -> T {
     unsafe { std::mem::transmute_copy::<usize, T>(&address) }
+}
+
+extern "C-unwind" fn current_scale() -> f32 {
+    SCALE.get().map_or(1.0, |call| {
+        let key = call
+            .key
+            .map_or(std::ptr::null(), |key| key as *const c_void);
+
+        function::<KeyedScaleFn>(call.function)(key)
+    })
 }
 
 fn read_f32(image: &MainImage, address: usize) -> Option<f32> {
@@ -253,18 +273,16 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
     let next_slot_call = |after: usize| slot_calls.iter().copied().find(|&index| index > after);
 
     let new = target(*slot_calls.get(BUTTON_NEW_CALL)?)?;
-    let variant = target(*slot_calls.get(VARIANT_CALL)?)?;
+    let variant_at = *slot_calls.get(VARIANT_CALL)?;
+    let variant = target(variant_at)?;
+    let variant_value = immediate_in_edx(&run[*slot_calls.get(BUTTON_NEW_CALL)? + 1..variant_at])?;
 
     let mulss: Vec<usize> = (0..run.len())
         .filter(|&index| mulss_constant(image, &run[index]).is_some())
         .collect();
     let (&first_mulss, &second_mulss) = (mulss.first()?, mulss.get(1)?);
 
-    let scale_call = run.get(first_mulss.checked_sub(1)?)?;
-
-    if scale_call.mnemonic() != Mnemonic::Call || scale_call.op0_kind() != OpKind::NearBranch64 {
-        return None;
-    }
+    let scale_call = scale_call(image, &run[..first_mulss])?;
 
     let size_at = next_slot_call(first_mulss)?;
     let size = target(size_at)?;
@@ -277,22 +295,16 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
         *setter = target(previous)?;
     }
 
-    let icon_id_at = (0..run.len()).find(|&index| {
+    let icon_id_at = (first_mulss + 1..run.len()).find(|&index| {
         let instruction = &run[index];
 
-        index > first_mulss
-            && instruction.mnemonic() == Mnemonic::Mov
+        instruction.mnemonic() == Mnemonic::Mov
             && instruction.op0_register() == Register::EDI
             && instruction.op1_kind() == OpKind::Immediate32
+            && svg_location(&run[..index]).is_some()
     })?;
-    let svg_at = *slot_calls.iter().rev().find(|&&index| index < icon_id_at)?;
-    let location = run[..svg_at]
-        .iter()
-        .rev()
-        .find(|instruction| {
-            instruction.mnemonic() == Mnemonic::Lea && instruction.op0_register() == Register::RSI
-        })?
-        .ip_rel_memory_address() as usize;
+    let svg_at = icon_id_at - 1;
+    let location = svg_location(&run[..icon_id_at])?;
     let icon_path_at = next_slot_call(icon_id_at)?;
     let path_at = next_slot_call(icon_path_at)?;
     let svg_size_at = next_slot_call(second_mulss)?;
@@ -309,9 +321,11 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
     Some(ButtonKit {
         new,
         variant,
+        variant_value,
         size,
         centring,
-        scale: scale_call.near_branch64() as usize,
+        scale: current_scale as *const () as usize,
+        scale_call,
         button_size: mulss_constant(image, &run[first_mulss])?,
         svg: target(svg_at)?,
         svg_location: location,
@@ -328,6 +342,98 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
     })
 }
 
+fn immediate_in_edx(arguments: &[Instruction]) -> Option<u32> {
+    let set_at = arguments.iter().rposition(|instruction| {
+        matches!(
+            instruction.op0_register(),
+            Register::EDX | Register::RDX | Register::DL
+        )
+    })?;
+    let set = &arguments[set_at];
+
+    match set.mnemonic() {
+        Mnemonic::Xor
+            if set.op1_kind() == OpKind::Register && set.op1_register() == set.op0_register() =>
+        {
+            Some(0)
+        }
+
+        Mnemonic::Mov if set.op1_kind() == OpKind::Immediate32 => Some(set.immediate32()),
+        Mnemonic::Mov if set.op1_kind() == OpKind::Immediate8 => Some(u32::from(set.immediate8())),
+
+        Mnemonic::Pop => {
+            let push = arguments.get(set_at.checked_sub(1)?)?;
+
+            (push.mnemonic() == Mnemonic::Push)
+                .then(|| u32::try_from(push.immediate64()).ok())
+                .flatten()
+        }
+
+        _ => None,
+    }
+}
+
+fn scale_call(image: &MainImage, before_mulss: &[Instruction]) -> Option<ScaleCall> {
+    let call = before_mulss.last()?;
+
+    if call.mnemonic() != Mnemonic::Call {
+        return None;
+    }
+
+    if call.op0_kind() == OpKind::NearBranch64 {
+        return Some(ScaleCall {
+            function: call.near_branch64() as usize,
+            key: None,
+        });
+    }
+
+    let function = slot_target(image, call)?;
+    let arguments = &before_mulss
+        [before_mulss.len().saturating_sub(KEY_TO_SCALE_CALL + 1)..before_mulss.len() - 1];
+
+    let key = arguments.iter().rev().find_map(|instruction| {
+        (instruction.mnemonic() == Mnemonic::Lea
+            && instruction.op0_register() == Register::RDI
+            && instruction.is_ip_rel_memory_operand())
+        .then(|| instruction.ip_rel_memory_address() as usize)
+    })?;
+
+    Some(ScaleCall {
+        function,
+        key: Some(key),
+    })
+}
+
+fn svg_location(before_icon: &[Instruction]) -> Option<usize> {
+    let (svg, arguments) = before_icon.split_last()?;
+
+    if !is_slot_call(svg) {
+        return None;
+    }
+
+    arguments
+        .iter()
+        .rev()
+        .take(LOCATION_TO_SVG_CALL)
+        .find(|instruction| {
+            instruction.mnemonic() == Mnemonic::Lea
+                && instruction.op0_register() == Register::RSI
+                && instruction.is_ip_rel_memory_operand()
+        })
+        .map(|lea| lea.ip_rel_memory_address() as usize)
+}
+
+fn copy_size(image: &MainImage, function: usize) -> Option<u32> {
+    decode_at(image, function, COPY_DECODE)
+        .iter()
+        .find(|instruction| {
+            instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_register() == Register::EDX
+                && instruction.op1_kind() == OpKind::Immediate32
+        })
+        .map(Instruction::immediate32)
+}
+
 fn pushed_by(image: &MainImage, child: usize) -> Option<usize> {
     let calls: Vec<usize> = decode_at(image, child, CHILD_DECODE)
         .iter()
@@ -342,7 +448,7 @@ fn pushed_by(image: &MainImage, child: usize) -> Option<usize> {
     }
 }
 
-fn sticker_into_any(image: &MainImage, site: usize) -> Option<(usize, usize)> {
+fn sticker_into_any(image: &MainImage, site: usize, button_bytes: u32) -> Option<(usize, usize)> {
     let run = decode_at(image, site, STICKER_DECODE);
 
     run.iter().enumerate().find_map(|(index, lea)| {
@@ -360,73 +466,82 @@ fn sticker_into_any(image: &MainImage, site: usize) -> Option<(usize, usize)> {
             .take(LOCATION_TO_CALL)
             .find(|instruction| instruction.mnemonic() == Mnemonic::Call)?;
 
-        Some((
-            slot_target(image, call)?,
-            lea.ip_rel_memory_address() as usize,
-        ))
+        let into_any = slot_target(image, call)?;
+
+        (copy_size(image, into_any) == Some(button_bytes))
+            .then_some((into_any, lea.ip_rel_memory_address() as usize))
     })
 }
 
-fn composer_vector(image: &MainImage) -> Option<(usize, usize)> {
-    let slot_loop = SLOT_LOOP.parse::<Pattern>().ok()?;
-    let init = BUTTONS_INIT.parse::<Pattern>().ok()?;
+fn copies_vec_to_rdx(instructions: &[Instruction], at: usize, vec: usize) -> Option<usize> {
+    let load = &instructions[at];
+    let store = instructions.get(at + 1)?;
 
-    let Located::At(loop_at) = image.locate(&slot_loop) else {
-        return None;
-    };
-    let (from, around) = image.code_around(loop_at, COMPOSER_REACH)?;
+    let copied = load.mnemonic() == Mnemonic::Movups
+        && load.op0_kind() == OpKind::Register
+        && offset_from(load, Register::RSP) == Some(vec)
+        && store.mnemonic() == Mnemonic::Movaps
+        && store.memory_base() == Register::RDX
+        && store.memory_displacement64() == 0
+        && store.op1_kind() == OpKind::Register
+        && store.op1_register() == load.op0_register();
 
-    let [init_at] = init.find_all(around)[..] else {
-        return None;
-    };
-    let lea_at = init_at.checked_sub(BUTTONS_LEA_BACK)?;
-    let offset = read_i32(around, lea_at + BUTTONS_OFFSET_AT)?;
-    let offset_bytes = offset
-        .to_le_bytes()
-        .map(|byte| format!("{byte:02x}"))
-        .join(" ");
-
-    let push_pattern = format!("48 8d bc 24 {offset_bytes} 4c 89 e6 e8")
-        .parse::<Pattern>()
-        .ok()?;
-    let pushes: Vec<usize> = push_pattern
-        .find_all(around)
-        .into_iter()
-        .filter_map(|at| {
-            let call = from + at + push_pattern.len() - 1;
-            let displacement = read_i32(around, at + push_pattern.len())?;
-
-            Some((call + 5).wrapping_add_signed(displacement as isize))
-        })
-        .collect();
-    let (&push, others) = pushes.split_first()?;
-
-    if others.iter().any(|&other| other != push) {
+    if !copied {
         return None;
     }
 
-    let children_pattern = format!(
-        "0f 10 84 24 {offset_bytes} 0f 29 02 31 db 48 8d bc 24 ? ? ? ? 48 8d b4 24 ? ? ? ? ff 15"
-    )
-    .parse::<Pattern>()
-    .ok()?;
-    let [children_at] = children_pattern.find_all(around)[..] else {
+    instructions
+        .iter()
+        .enumerate()
+        .skip(at + 2)
+        .take(CHILDREN_CALL_REACH)
+        .take_while(|(_, instruction)| {
+            !matches!(instruction.op0_register(), Register::RDX | Register::EDX)
+        })
+        .find(|(_, instruction)| instruction.mnemonic() == Mnemonic::Call)
+        .filter(|(_, call)| is_slot_call(call))
+        .map(|(_, call)| call.ip() as usize)
+}
+
+pub fn composer_at(image: &MainImage, site: usize) -> Option<(usize, InlinePush)> {
+    let before = decode_up_to(image, site, COMPOSER_REACH)?;
+    let after = decode_at(image, site, CHILDREN_REACH);
+
+    let pushes: Vec<InlinePush> = (0..before.len())
+        .filter_map(|at| inline_push(image, &before, at))
+        .filter(|push| push.base == Register::RSP && push.stride == ELEMENT_BYTES)
+        .collect();
+
+    let calls: Vec<(usize, InlinePush)> = (0..after.len())
+        .filter_map(|at| {
+            pushes
+                .iter()
+                .find_map(|push| copies_vec_to_rdx(&after, at, push.vec).map(|call| (call, *push)))
+        })
+        .collect();
+
+    let [(children, push)] = calls[..] else {
         return None;
     };
 
-    let children = from + children_at + children_pattern.len() - 2;
-
-    Some((children, push))
+    pushes
+        .iter()
+        .filter(|other| other.vec == push.vec)
+        .all(|other| *other == push)
+        .then_some((children, push))
 }
 
 pub fn resolve(image: &MainImage) -> Option<ComposerButton> {
-    let (children, push) = composer_vector(image)?;
+    let (children, push) = agreed(image, ATTACH_KEY, |site| composer_at(image, site))?;
     let children_call = decode_at(image, children, 6).into_iter().next()?;
     let children_original = slot_target(image, &children_call)?;
 
     let mut kit = agreed(image, ATTACH_KEY, |site| attach_run(image, site))?;
-    let (into_any, into_any_location) =
-        agreed(image, STICKER_KEY, |site| sticker_into_any(image, site))?;
+
+    let button_bytes = copy_size(image, kit.size)?;
+    let (into_any, into_any_location) = agreed(image, STICKER_KEY, |site| {
+        sticker_into_any(image, site, button_bytes)
+    })?;
 
     kit.into_any = into_any;
     kit.into_any_location = into_any_location;
@@ -584,7 +699,7 @@ fn build_icon_button(kit: ButtonKit, out: *mut u8, spec: &IconButton) -> bool {
     function::<VariantFn>(kit.variant)(
         second.at(),
         first.at(),
-        COMPOSER_VARIANT,
+        kit.variant_value,
         u32::from(spec.selected),
     );
     function::<SizeFn>(kit.size)(first.at(), second.at(), scale * spec.size);
@@ -649,7 +764,7 @@ pub fn element_button(out: *mut u8, child: *mut u8, spec: &ElementButton) -> boo
         spec.id.len(),
         label.as_mut_ptr().cast(),
     );
-    function::<VariantFn>(kit.variant)(second.at(), first.at(), COMPOSER_VARIANT, 0);
+    function::<VariantFn>(kit.variant)(second.at(), first.at(), kit.variant_value, 0);
     function::<SizeFn>(kit.size)(first.at(), second.at(), scale * spec.size);
 
     for setter in kit.centring {
@@ -713,7 +828,7 @@ extern "C-unwind" fn children_detour(
         let built = catch_unwind(AssertUnwindSafe(|| build(button, element.at(), frame)));
 
         if built.unwrap_or(false) {
-            function::<PushFn>(button.push)(buttons, element.at());
+            unsafe { push_inline(&button.push, buttons, element.at()) };
         }
     }
 
@@ -740,6 +855,7 @@ impl Hook for SilentTypingButton {
 
         match resolve(image).filter(|_| view.is_some()) {
             Some(button) => {
+                let _ = SCALE.set(button.kit.scale_call);
                 let _ = BUTTON.set(button);
 
                 Located::At(button.children)
@@ -766,13 +882,24 @@ impl Hook for SilentTypingButton {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::asm::decode, *};
 
     #[test]
-    fn the_composer_patterns_parse() {
-        for pattern in [SLOT_LOOP, BUTTONS_INIT, CLICK_STORE] {
-            assert!(pattern.parse::<Pattern>().is_ok(), "{pattern}");
-        }
+    fn the_click_store_parses() {
+        assert!(CLICK_STORE.parse::<Pattern>().is_ok());
+    }
+
+    #[test]
+    fn reads_the_variant_from_its_argument() {
+        let cleared = decode(&[0x31, 0xd2, 0x0f, 0xb6, 0x4c, 0x24, 0x97], 0x1000);
+        let moved = decode(&[0xba, 0x04, 0x00, 0x00, 0x00], 0x1000);
+        let pushed = decode(&[0x6a, 0x04, 0x5a], 0x1000);
+        let unknown = decode(&[0x8b, 0x54, 0x24, 0x10], 0x1000);
+
+        assert_eq!(immediate_in_edx(&cleared), Some(0));
+        assert_eq!(immediate_in_edx(&moved), Some(4));
+        assert_eq!(immediate_in_edx(&pushed), Some(4));
+        assert_eq!(immediate_in_edx(&unknown), None);
     }
 
     #[test]

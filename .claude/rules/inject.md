@@ -528,8 +528,9 @@ restored 500, typing `xy` into Edited prefix saved it a second later and its swi
 `""`; **Back to all plugins** returned to the page; the bar narrowed it to `43 plugins match
 “message”`; the sidebar search kept the section with Plugins for "message", all three rows for
 "vibecord" and none for "billing"; Themes showed its stub and About the status heading, the
-in-client switch and its links. The view has no back arrow there, since the Silent Typing
-button's kit does not resolve on 2.0.101652, so its description keeps the link.
+in-client switch and its links. The view had no back arrow then, since the Silent Typing
+button's kit did not resolve on 2.0.101652 yet; it resolves now and the arrow waits on a live
+check (`docs/VERIFICATION.md`).
 
 Seen live on a normal account (2.0.101321): the row sits in Other between Developer and Log Out with the
 puzzle-piece icon; the overview shows the status heading, the in-client switch and the
@@ -867,18 +868,39 @@ timer or when a refresh no longer renders the row. In 2.0.101652 `status_text` i
 
 ## The Read All button (`hooks/read_all_button.rs`)
 
-The guild rail draws each top item with `rail_item(out, …, window, cx)` (eight arguments, the
-last two on the stack; `0xc6cd0fc` in 2.0.101321), found from the `lea` of `home-face` and its
-prologue. Its item list is read with the `ITEMS_READ` pattern (length at +3, pointer at +21,
-16-byte items, Home is kind 0). The tile is built the way the rail builds **Download Apps**,
-decoded from the `lea` of `DOWNLOAD_APPS`: the tile builder (the first direct call matching
-`TILE_PROLOGUE`), its interactivity (the second slot call after it), the handler `Vec` offset
-(the `add` immediate), the push (the next direct call) and `into_any` (the first slot call at
-the exit `jmp`'s target). The tile's label struct is nine words (label, id, id length, id, id
-length, icon, `cx`) and its state `[&false, &false, window, model]`. While Read All is on, the
-detour draws Home into a scratch buffer, builds the tile (`VIBECORD_RAIL_READ_ALL`, id
-`rail-vibecord-read-all`, `DoubleCheckmark` 163), pushes a leaked `RcBox` with a static vtable
-into the handler `Vec`, and writes a column of Home and a row holding the tile. The row gets
+The guild rail draws each top item with `rail_item(out, model, index, …, window, cx)` (eight
+arguments, the last two on the stack; `0xc5065d6` in 2.0.101652, `0xc6cd0fc` in 2.0.101321),
+found as the last `push rbp; push r15 … push rbx; sub rsp, imm32` within 0x2000 bytes before the
+`lea` of `home-face`, taken only when decoding from it lands on that `lea` (2.0.101652 dropped the
+stack probe the earlier prologue pattern required). Its item list is read from its bounds check,
+decoded: `cmp rdx, [model+len]; jae`, then the first `mov r, [model+ptr]` and the `shl` giving
+the item size (`0x360`, `0x358`, 16 bytes in 2.0.101652; an item's first `u32` is its kind, and
+Home is kind 0, the jump table's first arm leading to `home-face`). The tile is built the way the
+rail builds **Download Apps**, decoded around the `lea` of `DOWNLOAD_APPS` (`0xc51f292`, called
+from `rail_item` with `(out, model, index, &kind, window, cx)`):
+
+- The tile builder is the first direct call after the `lea` with three `push`es right before it
+  (`0xc4f2c2d`): `(out, &state, id, len, id, len, icon, &label, cx)`. The label struct is nine
+  words (label, id, id length, id, id length, icon, `cx`). The state is four words the builder's
+  caller fills before the `lea`, read by following the registers and stack stores from its
+  prologue (`Frame` in the hook): in 2.0.101652 `[&selected, window, model+0x4D0, &model]`
+  (`StateWord::Unselected`, `Window`, `ModelField`, `ModelSlot`; the byte at `+0x4D0` is an
+  `Option` with `0xFF` for none, and `selected` is read only for `rail-discover`); in 2.0.101321 it
+  was `[&false, &false, window, model]`. A word of another shape leaves the hook `NotFound`.
+- Its interactivity is the first slot call after it given the tile in `rdi` (`0x11ab3bc8`), whose
+  result is copied to a register; the click handler `Vec` is the inline push through that
+  register (`asm::inline_push`: `mov r, [base+len]; cmp r, [base+cap]; jne; rdi = base+vec;
+  call [grow_one]`, the items load and the `shl` after it; `grow_one`'s `mov r8d, <size>` must equal
+  the stride). In 2.0.101652 it sits at `+0x2E8` with 16-byte `{RcBox, vtable}` items and
+  `grow_one` `0xa708780`; 2.0.101321 called a push function instead.
+- `into_any(out, &tile)` is the first slot call into the image at the target of the first `jmp`
+  after the push (`0x1334186b`, after a 0xF0-byte copy of the tile).
+
+While Read All is on, the detour draws Home into a scratch buffer, builds the tile
+(`VIBECORD_RAIL_READ_ALL`, id `rail-vibecord-read-all`, `DoubleCheckmark` 163) with the state
+built from those words (a `&false`, the window, the model's field, a slot on its stack holding
+the model), pushes a leaked `RcBox` with a static vtable into the handler `Vec` (calling
+`grow_one` when it is full), and writes a column of Home and a row holding the tile. The row gets
 `p_3` and then 0.5 rem above and nothing on its other sides, written at the padding fields `p_3`
 itself stores to (`PaddingFields` in `flex_style.rs`: the style pointer at `[[div+8]+0x410]`,
 `{top, right}` at the lower of its two 16-byte stores, 0x198, then `{bottom, left}`; a length is
@@ -887,7 +909,9 @@ side (the 15 in 2.0.101321 are flags, `w_full`, `size_full`, `p_3`, `border_1` a
 zero-length stores), and a full `p_3` pushed the tile right of Home. The click
 spawns a thread that sends `act read-all read_all` over the control socket. Home is a cached
 view, so turning Read All on shows the button only after the rail is rebuilt (a relaunch).
-Seen live: the tile under Home, aligned with it, with the gap the rail leaves between its items.
+Seen live on 2.0.101321: the tile under Home, aligned with it, with the gap the rail leaves
+between its items. On 2.0.101652 it installs in the offline check; the new state and the inline
+push are not yet seen live (`docs/VERIFICATION.md`).
 
 ## The open DM's rail bubble (`hooks/open_dm_bubble.rs`)
 
@@ -964,37 +988,58 @@ or the flex setters, the view draws the plain heading and keeps the **Back to al
 in the plugin's description.
 
 The composer collects its right-hand buttons (gift, GIF, sticker, emoji) in a `Vec` of 32-byte
-`AnyElement`s on its stack and hands it to `Div::children(out, div, &vec)` through a GOT slot.
-`silent-typing-button` redirects that one call (`0xf93e718` in 2.0.101321) and pushes its own
-button with Phoenix's push function before calling the real `children`. All of it is found from
-the composer's slot loop (`49 83 fe 06 0f 84 …`, unique): the `Vec`'s stack offset from the
-`lea` before its initialisation (`48 c7 40 08 08 00 00 00 …`, 0x1e8), the push as the
-`call rel32` after `lea rdi, [rsp+offset]; mov rsi, r12` (two sites, one function), and the
-`children` call as the `movups` of that offset into the call's argument. The button is built
-the way the composer builds its attach button, decoded from the `lea` of
-`CHAT_ATTACH_PLUS_BUTTON_A11Y_LABEL` (three sites; the one that decodes is used):
-`Button::new(out, id, len, &label)` and the variant `(out, button, variant, selected)` are its
-second and third slot calls; the size is the slot call after the first `mulss` (32.0, after the
-direct scale call), and the three slot calls after it are the centring setters (`display: flex`,
-`align-items: center`, `justify-content: center`; each writes one style byte and moves the
+`AnyElement`s on its stack, moves it into a copy and hands that to `Div::children(out, div,
+&vec)` through a GOT slot (`0x14b0d1c0` in 2.0.101652, reading `{capacity, ptr, len}`).
+`silent-typing-button` redirects that one call (`0xf9cb97f` in 2.0.101652, `0xf93e718` in
+2.0.101321) and pushes its own button into the copy before calling the real `children`. All of
+it is decoded around the `lea` of `CHAT_ATTACH_PLUS_BUTTON_A11Y_LABEL` (three sites; only the
+composer's, `0xf9cac97`, yields one): before it, the inline pushes into a stack `Vec` of 32-byte
+items (`asm::inline_push`, the slot loop's two pushes into `[rsp+0x110]` with `grow_one`
+`0xafa6590`, which allocates 0x20-byte items), and after it the call that the `movups xmm,
+[rsp+V]; movaps [rdx], xmm` copy of that `Vec` feeds, with `rdx` untouched up to the slot call.
+2.0.101321 pushed through a function found with byte patterns of the slot loop
+(`49 83 fe 06 0f 84 …`) and the `Vec`'s initialisation; 2.0.101652 inlines the push and the
+loop counts up to 6 in another register, so those patterns are gone. The button is built the way
+the composer builds its attach button, decoded from that `lea`: `Button::new(out, id, len,
+&label)` (`0x1173fe44`) and the variant `(out, button, variant, selected)` (`0x1380fca0`, the
+variant a byte in a lazily allocated style, `selected` at `+0x6F1`) are its second and third
+slot calls, the variant value the immediate (or `xor`) given to `edx` before that call (0 in
+2.0.101652; 2.0.101321's 4 was hard-coded); the size is the slot call after the first `mulss`
+(32.0, `0x118854cd`, whose `mov edx, 0x6F8` gives the button's size), and the three slot calls
+after it are the centring setters (`display: flex`, `align-items: center`, `justify-content:
+center`; `0x13d0ec10`, `0x13d0ebd0`, `0x13d0ebf0`; each writes one style byte and moves the
 0x6F8-byte button), without which the icon sits in the button's top-left corner, 6 px above the
-other buttons' icons; the `Svg` is made by the last slot call before `mov edi, <icon>` with its
-`Location` from the `lea rsi` before it, then `icon_path(id) -> (ptr, len)`, `Svg::path`,
-`Svg::size` (after the second `mulss`, 20.0), the colour `(out, svg, rgba)`, Phoenix's group
-hover (skipped) and `Button::child`. The click slot is the offset its on-click setter stores
-the `RcBox` at (`mov [rbx+D], r15; lea rax, [vtable]; mov [rbx+D+8], rax`, 0x6b0), and the
-button becomes an element with `into_any(out, &button, &Location)`, taken from the sticker
+other buttons' icons. The scale before the `mulss` was a direct call with no arguments in
+2.0.101321; in 2.0.101652 it is `LocalKey::with(&KEY) -> f32` (`0x14cf6f99`, `lea rdi, [KEY]`
+`0x193e0e38` right before the slot call), so `ScaleCall` keeps the function and the key, and the
+kit's `scale` is vibecord's own `current_scale()` thunk, which other hooks call with no
+arguments as before. The 2.0.101652 attach button also calls four setters the kit skips (a
+`{0 px 4, 0 px 4}` length pair, `0x1335e860`; its `ta-attach` test id; a style byte at `+0x275`;
+a length from the frame at `+0x1C8`). The `Svg` is made by the slot call right before
+`mov edi, <icon>` that has a `lea rsi, [Location]` among the three instructions before it
+(`0x1515c260`; a `mov edi, 2` for another call now comes first), then `icon_path(id) -> (ptr,
+len)`, `Svg::path`, `Svg::size` (after the second `mulss`, 20.0), the colour `(out, svg, rgba)`,
+Phoenix's group hover (skipped) and `Button::child` (`0x12afcc15`). The click slot is the offset
+its on-click setter stores the `RcBox` at (`mov [rbx+D], r15; lea rax, [vtable]; mov [rbx+D+8],
+rax`, 0x6b0, `0xf477714`), which lies 0x5D5 bytes after the anchor in 2.0.101652, so the run is
+decoded for 0x800 bytes. The button becomes an element with `into_any(out, &button, &Location)`
+(`0x13c2bf60`, wrapping it as `leyline::hosted::clickable::Clickable`), taken from the sticker
 button's builder (the slot call within four instructions of a `lea rdx` in the run after the
-`lea` of `STICKER_BUTTON_LABEL`; of its two sites the one that decodes is used). The detour
-builds `vibecord-silent-typing` with variant 4, the `Keyboard` icon (368) in the theme's icon
+`lea` of `STICKER_BUTTON_LABEL`) and only when its first `mov edx, imm32` copies the button's
+size: the second sticker site's first such call builds a lottie button. The detour
+builds `vibecord-silent-typing` with the attach button's variant, the `Keyboard` icon (368) in
+the theme's icon
 colour while Silent Typing is off, and selected with vibecord's crossed keyboard
 (`vibecord/KeyboardSlash.svg`, `svg-assets` below) in its danger colour while it is on (the
 plain keyboard when `svg-assets` did not install, and `0xb5bac1ff` and `0xf23f43ff` when the
 theme is not found), writes a leaked `RcBox` and a
-static vtable into the click slot, and the click flips `silent-typing` with `set_enabled` and
-calls `Window::refresh` on the window it was given. Seen live in a preview drawn in the rail
-(the composer needs an open channel): the keyboard draws, and clicks turn the plugin on and off
-in `config.toml` with the icon changing between the grey keyboard and the red crossed one.
+static vtable into the click slot, pushes the element (`asm::push_inline`), and the click flips
+`silent-typing` with `set_enabled` and calls `Window::refresh` on the window it was given. Seen
+live on 2.0.101321 in a preview drawn in the rail (the composer needs an open channel): the
+keyboard draws, and clicks turn the plugin on and off in `config.toml` with the icon changing
+between the grey keyboard and the red crossed one. On 2.0.101652 the kit resolves in the offline
+check (and with it the back arrow and the GPUI platform icons); not yet seen live
+(`docs/VERIFICATION.md`).
 
 The colours are the theme's (`hooks/theme_colours.rs`). Phoenix's theme is a struct of `u32`
 RGBA fields filled from its token file by a lookup `(theme, name, len) -> &mut u32` that matches
@@ -1011,7 +1056,12 @@ between may move `rsp`). The call is redirected to a naked stub, `lea rcx, [rsp+
 children_detour`, so the detour gets the composer's frame as a fourth argument and reads the
 colour there; a null pointer or an unknown tag falls back to the fixed colours. Seen live: the
 offsets resolve on 2.0.101321 as above; the colours themselves wait on the composer check
-(`docs/VERIFICATION.md`).
+(`docs/VERIFICATION.md`). On 2.0.101652 the frame reads still match (`[rsp+0x130]` tag,
+`[rsp+0x138]` pointer, `[rax+0x6B0]` for the attach icon), but `field_offset` finds nothing:
+`interactive-text-default` has no code `lea` any more, only a `{ptr, len}` entry in a table of
+token names, and `icon-feedback-critical` is compared through a slot call in two 39 KiB
+functions, so `theme_colours::resolve` answers `None` and the button draws in the fixed colours
+until `theme_colours.rs` reads the new lookup.
 
 ## Hiding the user's own typing (`hooks/own_typing.rs`)
 
