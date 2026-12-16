@@ -786,8 +786,9 @@ title, the tiles getter inlined, the `push 3; pop rsi` of the button closure bel
 Seen live on 2.0.101321 (December 2026, test server): right after a relaunch and again with the
 front page cached, the picker opened on Favorites; **Back** showed the tiles and stayed,
 Trending and **Back** worked, and with the plugin off it opened on the tiles. On 2.0.101652 the
-hook installs (offline check) but its direct read of the tile list is not yet seen live
-(`docs/VERIFICATION.md`). In 2.0.101652 the trending and category arms store `view` and
+hook installs in the live client, but its direct read of the tile list is not yet seen: the
+picker opened empty because Discord refused the front page's `GET gifs/trending` that day
+(`surface.md`, `docs/VERIFICATION.md`). In 2.0.101652 the trending and category arms store `view` and
 `result` together as one word (`mov word [picker+view], 3` and `0x202`); `GifPicker::new` stores
 `0xff00` (`0xcd52822`).
 
@@ -998,7 +999,9 @@ push r14; push rbx; sub rsp, imm8; mov r14, rdx; mov rbx, rdi`). The selector's 
 `hide_pending_count` is on, the detour answers 0 without calling the original; otherwise it
 calls it. The selector caches its answer until a store it depends on changes, so a switch
 flipped mid-session shows at the next friend request, message request or relaunch. Seen
-installing under the gdb harness on 2.0.101321 (all 39 hooks); the badge itself is not yet
+installing under the gdb harness on 2.0.101321 (all 39 hooks), and on 2.0.101652 the detour
+was seen called during a launch under gdb, the Home button then showing no count; with nothing
+pending that day the count was not there with the setting off either, so the badge is not yet
 seen gone (`VERIFICATION.md`).
 
 ## The Silent Typing button (`hooks/silent_typing_button.rs`)
@@ -1069,7 +1072,7 @@ live on 2.0.101321 in a preview drawn in the rail (the composer needs an open ch
 keyboard draws, and clicks turn the plugin on and off in `config.toml` with the icon changing
 between the grey keyboard and the red crossed one. Seen live on 2.0.101652 (December 2026, test
 server, nothing sent): the crossed keyboard at the end of the row after the send button, sized
-like the other buttons, in the fixed red (the theme's colours did not resolve that day); a click
+like the other buttons, in the fixed red (that build predated the theme colours' repair); a click
 set `enabled = false` and drew the grey keyboard, typing then sent `POST channels/<c>/typing`,
 and with it on again typing sent none.
 
