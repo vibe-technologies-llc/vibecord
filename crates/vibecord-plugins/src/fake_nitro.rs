@@ -151,10 +151,12 @@ impl FakeNitro {
                     rest = &candidate[emoji.length..];
                     changed = true;
                 }
+
                 Some(emoji) => {
                     output.push_str(&candidate[..emoji.length]);
                     rest = &candidate[emoji.length..];
                 }
+
                 None => {
                     output.push('<');
                     rest = &candidate[1..];
@@ -187,6 +189,7 @@ impl FakeNitro {
                 ));
                 false
             }
+
             _ => true,
         });
 

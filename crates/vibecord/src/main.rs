@@ -188,10 +188,13 @@ async fn main() -> ExitCode {
                 .map_or(ExitCode::FAILURE, ExitCode::from),
             Err(error) => report(&error),
         },
+
         Command::Plugins => {
             list_plugins(&paths).map_or_else(|error| report(&error), |()| ExitCode::SUCCESS)
         }
+
         Command::Doctor => print_doctor(&paths),
+
         Command::Paths => {
             println!("config        {}", paths.config_file.display());
             println!("data          {}", paths.data_directory.display());
@@ -206,6 +209,7 @@ async fn main() -> ExitCode {
             println!("autostart     {}", paths.autostart_entry.display());
             ExitCode::SUCCESS
         }
+
         Command::Hooks => print_hooks(&paths),
         Command::Sync(command) => run_sync(&paths, command).await,
         Command::Install => match install::install(&paths) {
@@ -213,14 +217,17 @@ async fn main() -> ExitCode {
                 println!("installed     {}", installed.binary.display());
                 println!("              {}", installed.shim.display());
                 println!("menu entry    {}", installed.entry.display());
+
                 if let Some(autostart) = &installed.autostart {
                     println!("autostart     {}", autostart.display());
                 }
+
                 println!(
                     "\nDiscord's menu entry, discord:// links and Discord's own start-at-login entry now start Discord through vibecord. Run `vibecord install` again after rebuilding to update the installed copy."
                 );
                 ExitCode::SUCCESS
             }
+
             Err(error) => report(&error),
         },
         Command::Uninstall => match install::uninstall(&paths) {
@@ -228,15 +235,18 @@ async fn main() -> ExitCode {
                 println!("Nothing to remove; vibecord is not installed.");
                 ExitCode::SUCCESS
             }
+
             Ok(uninstalled) => {
                 for path in uninstalled.removed {
                     println!("removed       {}", path.display());
                 }
+
                 if let Some(path) = uninstalled.restored {
                     println!("restored      {}", path.display());
                 }
                 ExitCode::SUCCESS
             }
+
             Err(error) => report(&error),
         },
     }
@@ -362,6 +372,7 @@ fn print_hooks(paths: &Paths) -> ExitCode {
             println!("No hook status yet. Launch Phoenix once with `vibecord run`.");
             ExitCode::SUCCESS
         }
+
         Ok(report) => {
             println!(
                 "{} of {} hooks installed in {}\n",

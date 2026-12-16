@@ -190,9 +190,11 @@ impl MessageTags {
                 self.tags[index].content = content;
                 true
             }
+
             None if self.tags.len() >= MAX_TAGS => {
                 return format!("Message Tags keeps at most {MAX_TAGS} tags; remove one first.");
             }
+
             None => {
                 self.tags.push(Tag {
                     name: name.clone(),
@@ -307,6 +309,7 @@ impl Plugin for MessageTags {
                     .tagged(SEND_TAG),
                 ])
             }
+
             ADD => CommandReply::text(self.add(invocation)),
             REMOVE => CommandReply::text(self.remove(invocation)),
             _ => CommandReply::text(self.list()),
@@ -323,6 +326,7 @@ impl Plugin for MessageTags {
             Invocation::Chat(invocation) => {
                 normalized_name(invocation.text(NAME).unwrap_or_default())
             }
+
             Invocation::Message(_) => String::new(),
         };
 

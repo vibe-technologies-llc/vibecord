@@ -115,6 +115,7 @@ pub(super) fn drive_watch(
                     now.unix_millis + WATCH_TICK_MILLIS,
                 ));
             }
+
             WatchAction::Report(report) => {
                 if let Some(at) = report.retry_at {
                     if now < at {
@@ -175,6 +176,7 @@ impl Questify {
                 WatchAction::Report(report) => {
                     (report.kind, report.progress, report.next_threshold_after)
                 }
+
                 WatchAction::Tick => return,
             };
 
@@ -183,12 +185,14 @@ impl Questify {
                     finish = Some(true);
                     *progress = Some(watch.completion_target);
                 }
+
                 ReportKind::Initial => {
                     watch.has_reported_initial = true;
                     watch.next_threshold = clamp_float(report.1 + random_between(6.0, 8.0));
                     watch.action = WatchAction::Tick;
                     watch.last_tick = now;
                 }
+
                 ReportKind::Threshold => {
                     watch.next_threshold = report
                         .2

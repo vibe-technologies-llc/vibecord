@@ -61,6 +61,7 @@ fn custom_emoji_names(text: &str) -> String {
                 output.push(':');
                 rest = &candidate[consumed..];
             }
+
             None => {
                 output.push('<');
                 rest = &candidate[1..];

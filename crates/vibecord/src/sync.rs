@@ -173,6 +173,7 @@ fn load_profile(path: &Path) -> Result<Option<Profile>, SyncError> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+
         Err(source) => {
             return Err(SyncError::ProfileRead {
                 path: path.to_owned(),
@@ -316,6 +317,7 @@ fn apply(
                     })?;
                     written += 1;
                 }
+
                 Some(Write::Value(value)) => {
                     settings.apply(SettingsChange::Value {
                         plugin: &change.plugin,
@@ -324,8 +326,10 @@ fn apply(
                     })?;
                     written += 1;
                 }
+
                 None => skipped += 1,
             },
+
             None if file
                 .get(&change.plugin)
                 .is_some_and(|table| table.contains_key(&change.key)) =>
@@ -333,6 +337,7 @@ fn apply(
                 settings.remove(&change.plugin, &change.key)?;
                 written += 1;
             }
+
             None => {}
         }
     }
@@ -458,6 +463,7 @@ fn merge_documents(
         let take_theirs = match (ours, theirs) {
             (_, None) => false,
             (None, Some(_)) => true,
+
             (Some(ours), Some(theirs)) => {
                 theirs_changed
                     && (!ours_changed
@@ -483,12 +489,14 @@ fn merge_documents(
                     merge.base.insert(plugin.clone(), before.clone());
                 }
             }
+
             (_, Some(ours), _) => {
                 merge.merged.insert(plugin.clone(), ours.clone());
                 merge
                     .base
                     .insert(plugin.clone(), our_hash.unwrap_or_default());
             }
+
             _ => {}
         }
     }
@@ -659,10 +667,12 @@ impl Syncer {
                 );
                 outcome.written > 0
             }
+
             Ok(Err(error)) => {
                 warn!(error = %crate::launch::report_chain(&error), "syncing settings failed; launching with the local ones");
                 false
             }
+
             Err(_) => {
                 warn!(
                     seconds = LAUNCH_TIMEOUT.as_secs(),
@@ -682,10 +692,12 @@ impl Syncer {
                     pushed = outcome.pushed,
                     "settings synced after a change"
                 ),
+
                 Err(error) => {
                     warn!(error = %crate::launch::report_chain(&error), "syncing a settings change failed; trying again later");
                 }
             },
+
             Err(error) => {
                 warn!(error = %crate::launch::report_chain(&error), "reading the settings to sync failed");
             }
@@ -792,6 +804,7 @@ async fn wait_for_code(listener: TcpListener, state: &str) -> Result<String, Syn
                 .await;
                 return Ok(code);
             }
+
             Some(Err(_)) => {
                 answer_browser(
                     &mut stream,
@@ -800,6 +813,7 @@ async fn wait_for_code(listener: TcpListener, state: &str) -> Result<String, Syn
                 )
                 .await;
             }
+
             None => answer_browser(&mut stream, "404 Not Found", "").await,
         }
     }
@@ -826,9 +840,11 @@ fn ask_existing_passphrase(user_id: &str, envelope: &Envelope) -> Result<String,
 
         match open(&key, user_id, envelope) {
             Ok(_) => return Ok(key.encoded()),
+
             Err(CryptoError::Decrypt) => {
                 println!("That passphrase does not open the stored settings.")
             }
+
             Err(error) => return Err(error.into()),
         }
     }
@@ -914,6 +930,7 @@ pub async fn login(
             profile.key = ask_existing_passphrase(&profile.user_id, envelope)?;
             profile.kdf = envelope.kdf.clone();
         }
+
         None => {
             let passphrase = ask_new_passphrase()?;
 
@@ -974,6 +991,7 @@ pub async fn logout(syncer: &Syncer, forget: bool) -> Result<bool, SyncError> {
     match fs::remove_file(&syncer.profile_path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+
         Err(source) => {
             return Err(SyncError::ProfileWrite {
                 path: syncer.profile_path.clone(),

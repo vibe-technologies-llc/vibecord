@@ -522,6 +522,7 @@ impl MessageLogger {
 
         match self.deleted_style {
             DeletedStyle::Faint => lines.extend(self.faint_deleted(content)),
+
             DeletedStyle::Red => {
                 let readable = if content.trim().is_empty() {
                     DELETED_NOTE.to_owned()
@@ -535,6 +536,7 @@ impl MessageLogger {
 
                 lines.push(format!("```ansi\n{}\n```", red.join("\n")));
             }
+
             DeletedStyle::Subtext if !content.is_empty() => lines.push(content.to_owned()),
             DeletedStyle::Subtext => {}
         }
@@ -632,6 +634,7 @@ impl MessageLogger {
                     kept.insert(key.clone(), value.clone());
                 }
             }
+
             _ => remembered.message = event.data.clone(),
         }
 
@@ -907,6 +910,7 @@ impl MessageLogger {
                         },
                     );
                 }
+
                 None if !self.is_ignored(context, message) => self.remember(id, message.clone()),
                 None => {}
             }
@@ -2104,6 +2108,7 @@ mod tests {
             .into_iter()
             .flat_map(|effect| match effect {
                 Effect::Fetch(fetches) => fetches,
+
                 Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
                     Vec::new()
                 }
@@ -2162,6 +2167,7 @@ mod tests {
             .into_iter()
             .flat_map(|effect| match effect {
                 Effect::Fetch(fetches) => fetches,
+
                 Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
                     Vec::new()
                 }

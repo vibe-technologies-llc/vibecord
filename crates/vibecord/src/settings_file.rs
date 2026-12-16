@@ -112,6 +112,7 @@ fn prepared_document(path: &Path, text: &str) -> Result<DocumentMut, SaveError> 
                 (left.get() != VERSION_KEY).cmp(&(right.get() != VERSION_KEY))
             });
         }
+
         Some(found)
             if found > CURRENT_VERSION || !config::migrate(document.as_table_mut(), found) =>
         {
@@ -121,6 +122,7 @@ fn prepared_document(path: &Path, text: &str) -> Result<DocumentMut, SaveError> 
                 current: CURRENT_VERSION,
             });
         }
+
         Some(found) if found < CURRENT_VERSION => {
             if let Some(version) = document.get_mut(VERSION_KEY).and_then(Item::as_value_mut) {
                 let decor = version.decor().clone();
@@ -129,6 +131,7 @@ fn prepared_document(path: &Path, text: &str) -> Result<DocumentMut, SaveError> 
                 *version.decor_mut() = decor;
             }
         }
+
         Some(_) => {}
     }
 
@@ -163,6 +166,7 @@ fn updated_document(
     let (plugin, key, stored) = match change {
         SettingsChange::Enabled { plugin, enabled } => (plugin, ENABLED_KEY, value(enabled)),
         SettingsChange::Value { plugin, key, value } => (plugin, key, item_for(value)),
+
         SettingsChange::Inject { enabled } => {
             let inject = table_at(path, document.as_table_mut(), INJECT_KEY, INJECT_KEY)?;
 

@@ -327,7 +327,9 @@ impl GifProviderSwitcher {
             Route::Search | Route::TrendingGifs => {
                 Some(Value::Array(self.gifs(&results, webp)?)).filter(|gifs| gifs != &json!([]))
             }
+
             Route::Suggest => self.suggestions(&results).map(Value::Array),
+
             Route::Trending => {
                 let categories = self.categories(&results)?;
                 let preview: Vec<Value> = json_of(fetched, PREVIEW_TAG)

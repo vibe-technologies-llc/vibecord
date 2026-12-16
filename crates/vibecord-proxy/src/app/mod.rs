@@ -134,6 +134,7 @@ impl App {
             Interaction::MessageCommand { origin, target, .. } => {
                 Some((origin.channel_id, *target))
             }
+
             _ => None,
         }
     }
@@ -174,6 +175,7 @@ impl App {
                     panel,
                 ))
             }
+
             Interaction::ChatCommand { name, options, .. } => {
                 let shape = Shape {
                     message_type: CHAT_INPUT_MESSAGE,
@@ -196,6 +198,7 @@ impl App {
 
                         self.run_command(reply, shape, state.meta, call, host, now)
                     }
+
                     None => self.answered(
                         reply,
                         shape,
@@ -207,6 +210,7 @@ impl App {
                     ),
                 }
             }
+
             Interaction::MessageCommand {
                 name, target: id, ..
             } => {
@@ -232,6 +236,7 @@ impl App {
 
                         self.run_command(reply, shape, state.meta, call, host, now)
                     }
+
                     None => self.answered(
                         reply,
                         shape,
@@ -243,6 +248,7 @@ impl App {
                     ),
                 }
             }
+
             Interaction::Component {
                 message_id,
                 custom_id,
@@ -266,6 +272,7 @@ impl App {
                 Some(Action::Save { plugin, panel }) => {
                     reply.updated(panel, self.save_fields(host, &plugin, fields))
                 }
+
                 _ => reply.created(
                     self.mint(now),
                     CHAT_INPUT_MESSAGE,
@@ -346,6 +353,7 @@ impl App {
                     }),
                 }
             }
+
             Some(result) if result.quiet => {
                 let mut events = reply.retired(self.mint(now), &shape);
 
@@ -353,6 +361,7 @@ impl App {
 
                 Answer::now(events)
             }
+
             Some(result) => self.answered(
                 reply,
                 shape,
@@ -401,7 +410,9 @@ impl App {
             Action::Home | Action::Save { .. } | Action::Edit { .. } => {
                 return panel::overview(&plugins_now(), None);
             }
+
             Action::Open { plugin } => (plugin, None),
+
             Action::SetEnabled { plugin, enabled } => {
                 let notice = match self.set_enabled(host, &plugin, enabled) {
                     Ok((_, saved)) => Some(notice(
@@ -417,6 +428,7 @@ impl App {
 
                 (plugin, notice)
             }
+
             Action::Flip { plugin, key } => {
                 let current = host
                     .plugin(&plugin)
@@ -430,11 +442,13 @@ impl App {
 
                 (plugin, Some(notice))
             }
+
             Action::Choose { plugin, key, value } => {
                 let notice = self.change(host, &plugin, &key, &Value::String(value));
 
                 (plugin, Some(notice))
             }
+
             Action::Pick {
                 plugin,
                 key,
@@ -1040,6 +1054,7 @@ fn chat_catalog(plugins: &[PluginState]) -> Vec<(Snowflake, &PluginState, &'stat
 fn push(object: &mut Map<String, Value>, key: &str, item: Value) {
     match object.get_mut(key) {
         Some(Value::Array(items)) => items.push(item),
+
         _ => {
             object.insert(key.to_owned(), Value::Array(vec![item]));
         }

@@ -139,6 +139,7 @@ pub fn form_encode(text: &str) -> String {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
                 encoded.push(char::from(byte));
             }
+
             _ => encoded.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -196,11 +197,13 @@ impl HttpsClient {
         let secure = match uri.scheme_str() {
             Some(HTTPS) => true,
             Some(HTTP) if is_loopback_host(&host) => false,
+
             Some(HTTP) => {
                 return Err(HttpError::InsecureUrl {
                     url: outgoing.url.clone(),
                 });
             }
+
             _ => return Err(invalid()),
         };
         let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
@@ -279,6 +282,7 @@ where
             builder = builder.header(header::CONTENT_TYPE, content_type);
             Bytes::from(bytes)
         }
+
         None => Bytes::new(),
     };
     let request = builder.body(Full::new(body)).map_err(HttpError::Request)?;

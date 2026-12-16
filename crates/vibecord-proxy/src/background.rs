@@ -60,6 +60,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<Backgr
                     drop(slot);
                 });
             }
+
             BackgroundWork::Gateway { plugin, command } => {
                 debug!(
                     plugin,
@@ -68,6 +69,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<Backgr
                 );
                 shared.app.send_upstream(command);
             }
+
             BackgroundWork::Timer {
                 plugin,
                 after_millis,

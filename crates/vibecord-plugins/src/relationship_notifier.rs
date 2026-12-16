@@ -381,12 +381,15 @@ impl RelationshipNotifier {
                 Some(FRIEND) if self.choices.friends => {
                     self.notify(format!("{name} removed you as a friend."));
                 }
+
                 Some(INCOMING_REQUEST) if self.choices.requests => {
                     self.notify(format!("{name} cancelled their friend request."));
                 }
+
                 Some(OUTGOING_REQUEST) if self.choices.requests => {
                     self.notify(format!("{name} declined your friend request."));
                 }
+
                 _ => {}
             }
         }
@@ -496,6 +499,7 @@ impl Plugin for RelationshipNotifier {
 
         match event.name.as_str() {
             "READY" => self.observe_ready(context.session.user_id, data),
+
             "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
                 if let Some((id, kind, name)) = Self::relationship_entry(data, &[]) {
                     let name = match self.current.relationships.get(&id) {
@@ -510,7 +514,9 @@ impl Plugin for RelationshipNotifier {
                     }
                 }
             }
+
             "RELATIONSHIP_REMOVE" => self.relationship_removed(data),
+
             "GUILD_CREATE" | "GUILD_UPDATE" => {
                 if let (Some(id), Some(name)) = (Snowflake::field(data, "id"), guild_name(data))
                     && (is_member(data) || self.current.guilds.contains_key(&id))
@@ -519,7 +525,9 @@ impl Plugin for RelationshipNotifier {
                     self.save();
                 }
             }
+
             "GUILD_DELETE" => self.guild_removed(data),
+
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" if is_group(data) => {
                 if let Some(id) = Snowflake::field(data, "id") {
                     let name = group_name(data, &[]);
@@ -529,11 +537,13 @@ impl Plugin for RelationshipNotifier {
                     }
                 }
             }
+
             "CHANNEL_DELETE" if is_group(data) => {
                 if let Some(id) = Snowflake::field(data, "id") {
                     self.group_removed(id);
                 }
             }
+
             "CHANNEL_RECIPIENT_REMOVE" => {
                 let removed = data.pointer("/user/id").and_then(Snowflake::from_json);
 
@@ -543,6 +553,7 @@ impl Plugin for RelationshipNotifier {
                     self.group_removed(id);
                 }
             }
+
             _ => {}
         }
 
@@ -598,6 +609,7 @@ mod tests {
             .iter()
             .filter_map(|effect| match effect {
                 Effect::Notify(notice) => Some(notice.body.as_str()),
+
                 Effect::Save(_) | Effect::Fetch(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
                     None
                 }

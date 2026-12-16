@@ -331,6 +331,7 @@ fn quantity_at(text: &str, start: usize) -> Option<Quantity> {
         Dimension::Temperature if alias.unit.system == System::Imperial => {
             (value - 32.0) * 5.0 / 9.0
         }
+
         _ => value * alias.unit.per_base,
     };
 
@@ -368,6 +369,7 @@ fn quantities(text: &str) -> Vec<Quantity> {
 
                 found.push(quantity);
             }
+
             _ => found.push(quantity),
         }
     }
@@ -427,9 +429,11 @@ fn render(base: f64, dimension: Dimension, system: System) -> String {
             m if m < 0.1 * MILE.per_base => in_unit(base, &FOOT),
             _ => in_unit(base, &MILE),
         },
+
         (Dimension::Mass, System::Metric) => {
             in_unit(base, if magnitude < 1.0 { &GRAM } else { &KILOGRAM })
         }
+
         (Dimension::Mass, System::Imperial) => in_unit(
             base,
             if magnitude < POUND.per_base {
@@ -438,9 +442,11 @@ fn render(base: f64, dimension: Dimension, system: System) -> String {
                 &POUND
             },
         ),
+
         (Dimension::Volume, System::Metric) => {
             in_unit(base, if magnitude < 1.0 { &MILLILITRE } else { &LITRE })
         }
+
         (Dimension::Volume, System::Imperial) => in_unit(
             base,
             match magnitude {
@@ -450,6 +456,7 @@ fn render(base: f64, dimension: Dimension, system: System) -> String {
             },
         ),
         (Dimension::Temperature, System::Metric) => format!("{}°C", number(base)),
+
         (Dimension::Temperature, System::Imperial) => {
             format!("{}°F", number(base * 9.0 / 5.0 + 32.0))
         }

@@ -211,11 +211,13 @@ impl CompletionState {
 
         match self.rate_limits.get(&account).copied() {
             Some(until) if until > now => Some(until),
+
             Some(_) => {
                 self.rate_limits.remove(&account);
                 self.dirty = true;
                 None
             }
+
             None => None,
         }
     }
@@ -604,6 +606,7 @@ impl Questify {
                     );
                 }
             }
+
             FETCH_TRIGGER => {
                 if context.session.user_id.is_some() && self.completion.refresh_pending {
                     self.completion.refresh_pending = false;
@@ -614,9 +617,11 @@ impl Questify {
                     );
                 }
             }
+
             "QUESTS_USER_STATUS_UPDATE" | "QUESTS_USER_COMPLETION_UPDATE" => {
                 self.handle_quest_status_event(&event.data, now);
             }
+
             _ => {}
         }
 
@@ -1104,6 +1109,7 @@ impl Questify {
                     Some(displayed),
                 ))
             }
+
             Kind::Play => {
                 let progress = clamp_float(stored.min(target));
 
@@ -1120,6 +1126,7 @@ impl Questify {
                     Some(progress),
                 ))
             }
+
             Kind::Achievement => {
                 let app_id = entry.task.application_id.filter(|id| id.0 != 0)?;
 
@@ -1171,12 +1178,15 @@ impl Questify {
 
                 (None, true)
             }
+
             Step::Wake(at) => (Some(at), false),
+
             Step::Finish(success) => {
                 self.finish_entry(id, success, now);
 
                 (None, true)
             }
+
             Step::Idle => (None, false),
         }
     }

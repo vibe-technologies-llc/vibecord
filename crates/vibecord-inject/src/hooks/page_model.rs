@@ -118,6 +118,7 @@ impl PageLink {
             PLUGINS_PATH => Some(Self::Plugins),
             CONFIG_PATH => Some(Self::OpenConfig),
             DATA_PATH => Some(Self::OpenData),
+
             _ => {
                 if let Some(target) = path.strip_prefix(SET_PATH) {
                     return Self::parse_set(target);

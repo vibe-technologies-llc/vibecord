@@ -633,6 +633,7 @@ impl MusicRichPresence {
 
                 background::queue(&mut self.effects, vec![fetch]);
             }
+
             None => self.send_presence(),
         }
     }

@@ -126,6 +126,7 @@ impl Connection {
 
             match Uri::builder().path_and_query(target).build() {
                 Ok(uri) => *request.uri_mut() = uri,
+
                 Err(error) => {
                     warn!(%error, path = %head.path, "a plugin rewrote a request target into an invalid URI; sending the original");
                     head.path = request.uri().path().to_owned();
@@ -243,6 +244,7 @@ impl Connection {
                 .await?
             {
                 Hooked::Forward(body) => body,
+
                 Hooked::Respond(response) => {
                     debug!(
                         method = %head.method,
@@ -381,10 +383,12 @@ impl Connection {
 
         let response = match self.send(request, false).await {
             Ok(response) if response.status().is_success() => response,
+
             Ok(response) => {
                 debug!(status = %response.status(), "fetching the message a command targets was refused");
                 return None;
             }
+
             Err(error) => {
                 debug!(%error, "fetching the message a command targets failed");
                 return None;
@@ -441,6 +445,7 @@ impl Connection {
 
             step = match timeout_at(deadline, fetcher.run_all(fetches)).await {
                 Ok(fetched) => plugins.request_fetched(plugin, request, &fetched),
+
                 Err(_) => {
                     debug!(
                         plugin,
@@ -519,7 +524,9 @@ impl Connection {
 
                 *request.uri_mut() = Uri::builder().path_and_query(target).build()?;
             }
+
             GatewayPlan::Passthrough(PassthroughReason::NotGateway) => {}
+
             GatewayPlan::Passthrough(reason) => {
                 warn!(host = %self.host, ?reason, "gateway connection has an unrecognised shape; relaying it without plugins");
             }
@@ -590,6 +597,7 @@ async fn relay(
             )
             .await
         }
+
         GatewayPlan::Passthrough(_) => {
             tokio::io::copy_bidirectional(&mut downstream, &mut upstream)
                 .await

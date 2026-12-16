@@ -94,6 +94,7 @@ pub fn percent_decode(text: &str) -> String {
                 decoded.push(byte);
                 index += 3;
             }
+
             None => {
                 decoded.push(if bytes[index] == b'+' {
                     b' '

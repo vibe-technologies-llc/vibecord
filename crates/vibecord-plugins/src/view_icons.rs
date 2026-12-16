@@ -202,6 +202,7 @@ impl Plugin for ViewIcons {
 
                 CommandReply::text(self.author_icons(author, invocation.guild_id, profile.as_ref()))
             }
+
             Invocation::Chat(_) => match fetched_json(fetched, GUILD_TAG) {
                 Some(guild) => CommandReply::text(self.guild_icons(&guild)),
                 None => CommandReply::text("Discord did not send this server's details."),

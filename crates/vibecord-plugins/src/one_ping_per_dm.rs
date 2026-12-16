@@ -179,12 +179,15 @@ impl Plugin for OnePingPerDm {
                     self.learn_channel(channel);
                 }
             }
+
             "CHANNEL_CREATE" => self.learn_channel(&event.data),
+
             "MESSAGE_ACK" => {
                 if let Some(channel) = Snowflake::field(&event.data, "channel_id") {
                     self.pinged.remove(&channel);
                 }
             }
+
             _ => self.on_message(context.session.user_id, &mut event.data),
         }
 

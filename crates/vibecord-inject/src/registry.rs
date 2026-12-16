@@ -42,6 +42,7 @@ fn install_one(hook: &dyn Hook, image: &MainImage) -> (HookState, String, Option
             "pattern matched more than one site".into(),
             None,
         ),
+
         Located::At(address) => {
             let target = address as *mut u8;
 

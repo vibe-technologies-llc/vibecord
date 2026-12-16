@@ -35,8 +35,10 @@ fn longest_fixed_run(bytes: &[Nibble]) -> (usize, Vec<u8>) {
                 if run.1.is_empty() {
                     run.0 = index;
                 }
+
                 run.1.push(*value);
             }
+
             Nibble::Any => run.1.clear(),
         }
 
@@ -149,6 +151,7 @@ impl FromStr for Pattern {
             .split_whitespace()
             .map(|token| match token {
                 "?" | "??" => Ok(Nibble::Any),
+
                 hex if hex.len() == 2 => {
                     u8::from_str_radix(hex, 16).map(Nibble::Byte).map_err(|_| {
                         PatternError::InvalidToken {
@@ -156,6 +159,7 @@ impl FromStr for Pattern {
                         }
                     })
                 }
+
                 _ => Err(PatternError::InvalidToken {
                     token: token.to_owned(),
                 }),

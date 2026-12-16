@@ -246,6 +246,7 @@ fn refresh(client: &mut Option<Client>) {
                 known.chat_outdated = true;
             }
         }
+
         Err(error) => {
             if !known.failed {
                 warn!(%error, "asking Platform Indicators for people's platforms failed");

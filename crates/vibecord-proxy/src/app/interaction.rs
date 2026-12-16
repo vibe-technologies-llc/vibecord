@@ -95,6 +95,7 @@ impl Interaction {
                     .collect(),
                 origin,
             }),
+
             MODAL_SUBMIT => {
                 let mut fields = Vec::new();
 
@@ -106,6 +107,7 @@ impl Interaction {
                     fields,
                 })
             }
+
             _ => None,
         }
     }
@@ -136,6 +138,7 @@ fn collect_fields(components: Option<&Value>, fields: &mut Vec<(String, String)>
                 collect_fields(Some(item), fields);
             }
         }
+
         Value::Object(object) => {
             if let (Some(Value::String(id)), Some(Value::String(value))) =
                 (object.get("custom_id"), object.get("value"))
@@ -146,6 +149,7 @@ fn collect_fields(components: Option<&Value>, fields: &mut Vec<(String, String)>
             collect_fields(object.get("components"), fields);
             collect_fields(object.get("component"), fields);
         }
+
         _ => {}
     }
 }

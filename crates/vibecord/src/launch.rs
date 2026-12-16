@@ -174,7 +174,9 @@ fn point_autostart_at(entry: &Path, binary: &Path) -> bool {
             info!(entry = %entry.display(), "Discord's start-at-login entry now starts it through vibecord");
             true
         }
+
         Ok(false) => true,
+
         Err(error) => {
             warn!(error = %report_chain(&error), "Discord's start-at-login entry could not be pointed at vibecord");
             false
@@ -228,6 +230,7 @@ fn hand_off_to_running(install: &Install, running: &[u32], args: &[String]) {
         Ok(()) => {
             info!(pids = ?running, ?args, "Phoenix already runs through vibecord; handed this launch to it")
         }
+
         Err(error) => warn!(
             pids = ?running,
             dropped_args = ?args,
@@ -334,6 +337,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
 
     let control = match proxy.bind_control(&paths.control_socket, about) {
         Ok(control) => Some(control),
+
         Err(error) => {
             warn!(
                 error = %report_chain(&error),
@@ -443,6 +447,7 @@ fn settings_syncer(
     ) {
         Ok(syncer) if syncer.is_set_up() => Some(Arc::new(syncer)),
         Ok(_) => None,
+
         Err(error) => {
             warn!(error = %report_chain(&error), "settings sync is unavailable for this launch");
             None

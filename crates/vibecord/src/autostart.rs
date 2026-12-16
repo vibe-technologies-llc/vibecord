@@ -64,6 +64,7 @@ fn arguments_of(exec: &str) -> &str {
 
             end.map_or("", |end| &quoted[end..])
         }
+
         None => exec.split_once(' ').map_or("", |(_, rest)| rest),
     };
 

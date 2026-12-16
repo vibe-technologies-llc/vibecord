@@ -126,6 +126,7 @@ impl UserMessagesPronouns {
 
         let target = match nick {
             Some(nick) => nick,
+
             None => {
                 let Some(author) = message.get_mut("author").and_then(Value::as_object_mut) else {
                     return;

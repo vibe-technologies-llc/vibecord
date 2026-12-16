@@ -399,6 +399,7 @@ impl Plugin for Lookup {
             Some(response) if response.text() == Some("again") => {
                 CommandReply::fetching(vec![Fetch::web(http::Method::GET, "https://example.com/")])
             }
+
             Some(response) => CommandReply::text(format!(
                 "{} in {}: {}",
                 invocation.command(),

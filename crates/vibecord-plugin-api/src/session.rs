@@ -81,27 +81,33 @@ impl Session {
             "GUILD_CREATE" => self.observe_guild(data),
             "GUILD_DELETE" => self.forget_guild(data),
             "CHANNEL_CREATE" | "THREAD_CREATE" => self.observe_channel(data, None),
+
             "CHANNEL_DELETE" => {
                 if let Some(channel) = Snowflake::field(data, "id") {
                     self.channel_guilds.remove(&channel);
                 }
             }
+
             "GUILD_EMOJIS_UPDATE" => {
                 if let Some(guild) = Snowflake::field(data, "guild_id") {
                     Self::replace_owned(&mut self.emoji_guilds, guild, data.get("emojis"));
                 }
             }
+
             "GUILD_STICKERS_UPDATE" => {
                 if let Some(guild) = Snowflake::field(data, "guild_id") {
                     Self::replace_owned(&mut self.sticker_guilds, guild, data.get("stickers"));
                 }
             }
+
             "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => self.observe_relationship(data),
+
             "RELATIONSHIP_REMOVE" => {
                 if let Some(user) = Snowflake::field(data, "id") {
                     self.blocked_users.remove(&user);
                 }
             }
+
             _ => {}
         }
     }

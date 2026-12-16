@@ -30,6 +30,7 @@ impl TextRule {
     pub fn accepts(&self, text: &str) -> bool {
         match *self {
             Self::Any => true,
+
             Self::UrlTemplate { placeholder } => {
                 text.is_empty()
                     || ((text.starts_with("https://") || text.starts_with("http://"))
@@ -43,6 +44,7 @@ impl fmt::Display for TextRule {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Any => formatter.write_str("any text"),
+
             Self::UrlTemplate { placeholder } => {
                 write!(formatter, "an http(s) address holding `{placeholder}`")
             }
@@ -86,9 +88,11 @@ impl SettingKind {
         match *self {
             Self::Bool { default } => SettingValue::Bool(default),
             Self::Integer { default, .. } => SettingValue::Integer(default),
+
             Self::Text { default, .. } | Self::Choice { default, .. } => {
                 SettingValue::Text(default.to_owned())
             }
+
             Self::List { default, .. } => {
                 SettingValue::List(default.iter().map(|item| (*item).to_owned()).collect())
             }
@@ -113,13 +117,17 @@ impl SettingKind {
     pub fn describe(&self) -> String {
         match *self {
             Self::Bool { default } => format!("bool, default {default}"),
+
             Self::Integer { default, min, max } => {
                 format!("integer {min}..={max}, default {default}")
             }
+
             Self::Text { default, .. } => format!("text, default {default:?}"),
+
             Self::Choice { default, options } => {
                 format!("one of {:?}, default {default:?}", values(options))
             }
+
             Self::List { default, options } => {
                 format!("any of {:?}, default {default:?}", values(options))
             }
@@ -347,6 +355,7 @@ impl PluginSettings {
                 .as_bool()
                 .map(SettingValue::Bool)
                 .ok_or_else(wrong_type),
+
             SettingKind::Integer { min, max, .. } => {
                 let number = value.as_i64().ok_or_else(wrong_type)?;
 
@@ -361,6 +370,7 @@ impl PluginSettings {
 
                 Ok(SettingValue::Integer(number))
             }
+
             SettingKind::Text { rule, .. } => {
                 let text = value.as_str().ok_or_else(wrong_type)?;
 
@@ -374,6 +384,7 @@ impl PluginSettings {
 
                 Ok(SettingValue::Text(text.to_owned()))
             }
+
             SettingKind::Choice { options, .. } => {
                 let choice = value.as_str().ok_or_else(wrong_type)?;
 
@@ -383,6 +394,7 @@ impl PluginSettings {
 
                 Ok(SettingValue::Text(choice.to_owned()))
             }
+
             SettingKind::List { options, .. } => {
                 let items = value.as_array().ok_or_else(wrong_type)?;
                 let mut chosen = Vec::with_capacity(items.len());

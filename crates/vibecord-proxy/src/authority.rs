@@ -91,6 +91,7 @@ impl CertificateAuthority {
                 path: key_path.to_owned(),
                 source,
             })?,
+
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let key = EcdsaKey::generate().map_err(AuthorityError::GenerateKey)?;
                 let pem = key.pkcs8_pem().map_err(AuthorityError::EncodeKey)?;
@@ -98,6 +99,7 @@ impl CertificateAuthority {
                 write_private(key_path, pem.as_bytes())?;
                 key
             }
+
             Err(source) => {
                 return Err(AuthorityError::ReadKey {
                     path: key_path.to_owned(),

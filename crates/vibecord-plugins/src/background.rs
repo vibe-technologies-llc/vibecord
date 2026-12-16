@@ -16,6 +16,7 @@ pub fn retry_later(fetched: &Fetched) -> bool {
         Some(response) => {
             response.status == TOO_MANY_REQUESTS || response.status >= FIRST_SERVER_ERROR
         }
+
         None => true,
     }
 }

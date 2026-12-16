@@ -126,6 +126,7 @@ fn compile(rule: Rule) -> Result<Compiled, regex::Error> {
 
             (pattern, flags.contains('g'))
         }
+
         None => (rule.find.clone(), true),
     };
 
@@ -148,6 +149,7 @@ impl Compiled {
         match &self.matcher {
             Matcher::Plain if self.rule.find.is_empty() => text.to_owned(),
             Matcher::Plain => text.replace(&self.rule.find, &self.rule.replace),
+
             Matcher::Pattern { regex, every_match } => {
                 let replacement = self.rule.replace.replace("$&", "${0}");
 
@@ -227,6 +229,7 @@ impl TextReplace {
 
                 format!("Added rule {line}")
             }
+
             Err(error) => format!("That is not a regular expression vibecord can use: {error}"),
         }
     }

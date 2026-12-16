@@ -230,10 +230,12 @@ pub fn pick_into_any(arms: &[Vec<Step>], div: usize) -> Option<usize> {
                     after_div = *target == Some(div);
                     loaded = false;
                 }
+
                 Step::Call { target } => {
                     after_div = *target == Some(div);
                     loaded = false;
                 }
+
                 Step::LoadRdi => loaded = after_div,
                 Step::Lea { .. } => {}
             }
@@ -375,9 +377,11 @@ fn step_of(image: &MainImage, instruction: &Instruction) -> Option<Step> {
                 target: target.filter(|target| image.is_code(*target)),
             })
         }
+
         Mnemonic::Lea if instruction.is_ip_rel_memory_operand() => Some(Step::Lea {
             address: instruction.ip_rel_memory_address() as usize,
         }),
+
         Mnemonic::Mov
             if instruction.op0_register() == Register::RDI
                 && instruction.op1_kind() == OpKind::Memory
@@ -385,6 +389,7 @@ fn step_of(image: &MainImage, instruction: &Instruction) -> Option<Step> {
         {
             Some(Step::LoadRdi)
         }
+
         _ => None,
     }
 }
@@ -998,6 +1003,7 @@ fn open_path(path: &std::path::Path) {
         Ok(mut child) => {
             std::thread::spawn(move || child.wait());
         }
+
         Err(error) => {
             warn!(%error, path = %path.display(), "opening a path from the vibecord page failed")
         }
@@ -1012,16 +1018,19 @@ pub fn follow(url: &str) -> bool {
     match link {
         PageLink::Plugins => *OPEN.lock() = None,
         PageLink::Plugin(id) => *OPEN.lock() = Some(id),
+
         PageLink::OpenConfig => {
             if let Some(about) = about() {
                 open_path(&about.config_file);
             }
         }
+
         PageLink::OpenData => {
             if let Some(about) = about() {
                 open_path(&about.data_dir);
             }
         }
+
         PageLink::SetNumber { plugin, key, value } => send_value(&plugin, &key, Value::from(value)),
     }
 
@@ -1355,6 +1364,7 @@ fn set_inject(enabled: bool) {
                 listing.about = Some(about);
             }
         }
+
         Err(error) => warn!(%error, "changing the in-client switch from the vibecord page failed"),
     }
 }
@@ -1689,6 +1699,7 @@ impl Page {
                     self.add_row(checked, setting_row(plugin, setting), &SETTING_VTABLE);
                 }
             }
+
             SettingKindView::Choice { options, .. } => {
                 for option in options {
                     let spec = RowSpec::option(plugin, setting, option);
@@ -1700,6 +1711,7 @@ impl Page {
                     self.add_row(checked, text, &VALUE_VTABLE);
                 }
             }
+
             SettingKindView::Integer { default, .. } => {
                 let Some(row) = page_model::number_row(setting, links_ready()) else {
                     return;
@@ -1711,6 +1723,7 @@ impl Page {
 
                 self.add_row(checked, text, &VALUE_VTABLE);
             }
+
             SettingKindView::Text { .. } => self.add_text(plugin, setting),
             SettingKindView::List { options, .. } => self.add_list(plugin, setting, options),
         }
@@ -1809,6 +1822,7 @@ impl Page {
                 function::<FieldBuilder>(plain.new)(builder.at(), handle);
                 function::<Combine>(plain.child)(holder.at(), div.at(), builder.at());
             }
+
             FieldKind::Search(search) => {
                 let mut named = Scratch::new();
 
@@ -2002,6 +2016,7 @@ fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *
         (Role::About, Some(heading), _) => draw_status(&mut page, heading, &plugins),
         (_, None, _) => draw_plain(&mut page, &plugins, &query),
         (_, Some(heading), Some((index, plugin))) => draw_opened(&mut page, heading, index, plugin),
+
         (Role::Plugins, Some(heading), None) => {
             let field = search.as_ref().map(|(fields, handle, _)| (*fields, handle));
 
@@ -2013,9 +2028,11 @@ fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *
                 draw_search(&mut page, heading, &plugins, &query, field);
             }
         }
+
         (_, Some(heading), None) if !query.trim().is_empty() => {
             draw_search(&mut page, heading, &plugins, &query, None)
         }
+
         (_, Some(heading), None) => {
             draw_status(&mut page, heading, &plugins);
             page.add_spaced_heading(PLUGINS_HEADING);

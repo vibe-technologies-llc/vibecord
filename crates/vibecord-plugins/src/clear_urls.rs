@@ -185,6 +185,7 @@ pub fn clean_text(rules: &RuleSet, text: &str) -> Option<String> {
                 output.push_str(&cleaned);
                 changed = true;
             }
+
             None => output.push_str(url),
         }
 

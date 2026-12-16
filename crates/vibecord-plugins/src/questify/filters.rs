@@ -62,6 +62,7 @@ impl Term {
             TermField::Any => {
                 contains(quest.name()) || contains(quest.game()) || contains(quest.publisher())
             }
+
             TermField::Name => contains(quest.name()),
             TermField::Game => contains(quest.game()),
             TermField::Publisher => contains(quest.publisher()),

@@ -55,6 +55,7 @@ fn load(directory: &Path, plugin: &str) -> Option<Value> {
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+
         Err(error) => {
             warn!(plugin, path = %path.display(), %error, "reading a plugin's saved state failed; it starts fresh");
             return None;
@@ -87,6 +88,7 @@ impl Notifier {
         if self.connection.is_none() && !self.unavailable {
             match Connection::session().await {
                 Ok(connection) => self.connection = Some(connection),
+
                 Err(error) => {
                     warn!(%error, "no session bus to show desktop notifications on; plugin notifications are dropped");
                     self.unavailable = true;
@@ -177,7 +179,9 @@ pub fn start(directory: PathBuf) -> Arc<EffectQueue> {
                             Err(error) => warn!(plugin, %error, "saving plugin state stopped"),
                         }
                     }
+
                     Effect::Notify(notice) => notifier.show(plugin, &notice).await,
+
                     Effect::Fetch(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
                         debug!(
                             plugin,

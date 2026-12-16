@@ -122,11 +122,13 @@ impl EditUsers {
                     self.rename(nested);
                 }
             }
+
             Value::Array(items) => {
                 for item in items {
                     self.rename(item);
                 }
             }
+
             _ => {}
         }
     }

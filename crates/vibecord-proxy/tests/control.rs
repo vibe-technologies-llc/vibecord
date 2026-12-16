@@ -45,9 +45,11 @@ impl SettingsStore for RecordingStore {
             SettingsChange::Enabled { plugin, enabled } => {
                 Recorded::Enabled(plugin.to_owned(), enabled)
             }
+
             SettingsChange::Value { plugin, key, value } => {
                 Recorded::Value(plugin.to_owned(), key.to_owned(), value.clone())
             }
+
             SettingsChange::Inject { enabled } => Recorded::Inject(enabled),
         });
 

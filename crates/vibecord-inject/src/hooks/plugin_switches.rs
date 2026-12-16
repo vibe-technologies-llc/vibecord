@@ -149,6 +149,7 @@ pub fn learn_one(plugin: &PluginView) {
     };
 
     known.on.retain(|running| running.id != plugin.id);
+
     if running(plugin) {
         known.on.push(summarise(plugin));
     }
@@ -175,6 +176,7 @@ pub fn refresh_in_background() {
 fn refresh(timeout: Duration) {
     match Client::from_env(timeout).and_then(|mut client| client.plugins()) {
         Ok(plugins) => learn(&plugins),
+
         Err(error) => {
             warn!(%error, "reading which plugins are on failed, so the last answer stands");
 

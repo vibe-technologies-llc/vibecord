@@ -177,6 +177,7 @@ impl Plugin for AutomodContext {
 
                 lines.extend(page.iter().map(line));
             }
+
             _ => lines.push("-# Discord did not let you read that channel.".to_owned()),
         }
 

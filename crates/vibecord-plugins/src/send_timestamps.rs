@@ -69,6 +69,7 @@ impl SendTimestamps {
                     rest = &after[close + 1..];
                     changed = true;
                 }
+
                 _ => {
                     output.push_str(&rest[..=open]);
                     rest = after;

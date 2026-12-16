@@ -218,6 +218,7 @@ fn run(cli: Cli) -> Result<(), XrefError> {
                 elf.relative.len()
             )?;
         }
+
         Command::Strings { text } => {
             let rodata = elf.section(".rodata")?;
             let haystack = elf
@@ -230,6 +231,7 @@ fn run(cli: Cli) -> Result<(), XrefError> {
                 writeln!(out, "{address:#x} {:?}", elf.text_preview(address))?;
             }
         }
+
         Command::StringRefs { text, back } => {
             let index = Index::build(&elf)?;
             let rodata = elf.section(".rodata")?;
@@ -252,11 +254,13 @@ fn run(cli: Cli) -> Result<(), XrefError> {
                 )?;
             }
         }
+
         Command::Refs { address, len } => {
             let index = Index::build(&elf)?;
 
             print_references(out, &elf, &index, address, address + len)?;
         }
+
         Command::Function {
             address,
             disassemble: listing,
@@ -269,7 +273,9 @@ fn run(cli: Cli) -> Result<(), XrefError> {
                 }
             }
         }
+
         Command::Disassemble { address, count } => disassemble(out, &elf, address, count, None)?,
+
         Command::Callees { address } => {
             let index = Index::build(&elf)?;
 
@@ -286,6 +292,7 @@ fn run(cli: Cli) -> Result<(), XrefError> {
                 }
             }
         }
+
         Command::Words { address, count } => {
             for word in 0..count {
                 let at = address + word * 8;
@@ -306,6 +313,7 @@ fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.is_closed_output() => ExitCode::SUCCESS,
+
         Err(error) => {
             eprintln!("vibecord-xref: {error}");
 

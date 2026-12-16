@@ -60,6 +60,7 @@ pub fn detour_jmp(from: u64, to: u64) -> Vec<u8> {
             bytes.extend_from_slice(&relative.to_le_bytes());
             bytes
         }
+
         Err(_) => abs_jmp(to).to_vec(),
     }
 }

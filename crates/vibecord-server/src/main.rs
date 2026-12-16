@@ -39,6 +39,7 @@ async fn main() -> ExitCode {
 
     match vibecord_server::serve(&arguments.config).await {
         Ok(()) => ExitCode::SUCCESS,
+
         Err(error) => {
             report(&error);
             ExitCode::FAILURE

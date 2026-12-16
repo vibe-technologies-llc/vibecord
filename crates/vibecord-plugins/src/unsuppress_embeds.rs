@@ -78,9 +78,11 @@ impl Plugin for UnsuppressEmbeds {
             Ok(response) if response.status == 403 => CommandReply::text(
                 "Discord refused: only the author or someone who can manage messages may do this.",
             ),
+
             Ok(response) => {
                 CommandReply::text(format!("Discord refused (HTTP {}).", response.status))
             }
+
             Err(error) => CommandReply::text(format!("Asking Discord failed: {error}.")),
         }
     }

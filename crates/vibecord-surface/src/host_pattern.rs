@@ -50,11 +50,13 @@ impl HostPattern {
 
         match &self.shape {
             Shape::Exact => host.eq_ignore_ascii_case(&self.raw),
+
             Shape::AnySubdomain { domain } => {
                 host.len() > domain.len() + 1
                     && host[host.len() - domain.len()..].eq_ignore_ascii_case(domain)
                     && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
             }
+
             Shape::LabelGlob {
                 prefix,
                 suffix,
@@ -100,6 +102,7 @@ impl FromStr for HostPattern {
 
         let shape = match raw.matches('*').count() {
             0 => Shape::Exact,
+
             1 => {
                 let (label, domain) = raw
                     .split_once('.')
@@ -127,6 +130,7 @@ impl FromStr for HostPattern {
                     }
                 }
             }
+
             _ => return Err(HostPatternError::MultipleWildcards(raw)),
         };
 

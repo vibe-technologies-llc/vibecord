@@ -71,6 +71,7 @@ impl NormalizeMessageLinks {
                     rest = &candidate[replaced..];
                     changed = true;
                 }
+
                 None => {
                     output.push_str("http");
                     rest = &candidate["http".len()..];

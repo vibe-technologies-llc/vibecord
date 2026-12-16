@@ -109,6 +109,7 @@ pub fn exec_argument(path: &Path) -> String {
                 quoted.push_str("\\\\");
                 quoted.push(character);
             }
+
             '\\' => quoted.push_str("\\\\\\\\"),
             '%' => quoted.push_str("%%"),
             other => quoted.push(other),

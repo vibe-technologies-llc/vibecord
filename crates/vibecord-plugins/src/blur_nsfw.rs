@@ -83,9 +83,11 @@ impl BlurNsfw {
             Some(true) => {
                 self.channels.insert(id);
             }
+
             Some(false) => {
                 self.channels.remove(&id);
             }
+
             None => {}
         }
     }
@@ -103,9 +105,11 @@ impl BlurNsfw {
             Some(AGE_RESTRICTED) => {
                 self.guilds.insert(id);
             }
+
             Some(_) => {
                 self.guilds.remove(&id);
             }
+
             None => {}
         }
 
@@ -157,10 +161,13 @@ impl Plugin for BlurNsfw {
                     self.learn_guild(guild);
                 }
             }
+
             "GUILD_CREATE" | "GUILD_UPDATE" => self.learn_guild(&event.data),
+
             "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
                 self.on_message(context.session, &mut event.data)
             }
+
             _ => self.learn_channel(&event.data),
         }
 

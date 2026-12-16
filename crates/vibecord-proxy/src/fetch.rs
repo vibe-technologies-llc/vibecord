@@ -323,9 +323,11 @@ impl Fetcher {
             FetchTarget::Stored { key } if fetch.store.is_none() => {
                 return self.stored(&fetch.method, key).await;
             }
+
             FetchTarget::Discord { .. } | FetchTarget::Stored { .. } if fetch.store.is_some() => {
                 return Err(FetchError::UnsupportedStore);
             }
+
             _ => self.request(fetch).await?,
         };
 
@@ -357,6 +359,7 @@ impl Fetcher {
 
                 (destination, headers)
             }
+
             FetchTarget::Web { url } => {
                 let mut headers = HeaderMap::new();
 
@@ -364,6 +367,7 @@ impl Fetcher {
 
                 (parse_web_url(url)?, headers)
             }
+
             FetchTarget::Stored { .. } => return Err(FetchError::UnsupportedStore),
         };
 
@@ -444,6 +448,7 @@ impl Fetcher {
                 headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
                 body
             }
+
             (None, Some(raw)) => {
                 let content_type =
                     HeaderValue::from_str(&raw.content_type).map_err(|_| exchange())?;
@@ -453,6 +458,7 @@ impl Fetcher {
                 headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
                 body
             }
+
             (None, None) => Bytes::new(),
         };
 

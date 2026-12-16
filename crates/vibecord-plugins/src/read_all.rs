@@ -480,15 +480,19 @@ impl Plugin for ReadAll {
             "READY" => self.observe_ready(data),
             "GUILD_CREATE" => self.observe_guild(data),
             "GUILD_DELETE" => self.forget_guild(data),
+
             "CHANNEL_CREATE" | "THREAD_CREATE" => {
                 self.observe_channel(data, Place::of_event(data));
             }
+
             "CHANNEL_DELETE" | "THREAD_DELETE" => {
                 if let Some(id) = Snowflake::field(data, "id") {
                     self.channels.remove(&id);
                 }
             }
+
             "MESSAGE_CREATE" => self.observe_message(&context, data),
+
             "MESSAGE_ACK" => {
                 if let (Some(channel), Some(message)) = (
                     Snowflake::field(data, "channel_id"),
@@ -497,6 +501,7 @@ impl Plugin for ReadAll {
                     self.read_exactly_to(channel, message);
                 }
             }
+
             "CHANNEL_UNREAD_UPDATE" => {
                 let guild = Snowflake::field(data, "guild_id");
 
@@ -504,6 +509,7 @@ impl Plugin for ReadAll {
                     self.observe_channel(update, Place::Guild(guild));
                 }
             }
+
             _ => {}
         }
 

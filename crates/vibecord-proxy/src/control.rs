@@ -163,6 +163,7 @@ fn remove_stale(path: &Path) -> Result<(), ControlSocketError> {
                 source,
             })
         }
+
         Ok(_) => Err(ControlSocketError::NotASocket {
             path: path.to_owned(),
         }),
@@ -229,17 +230,22 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
                 plugins: host.plugins().iter().map(view).collect(),
             };
         }
+
         Request::SetEnabled { plugin, enabled } => shared.app.set_enabled(host, &plugin, enabled),
+
         Request::SetValue { plugin, key, value } => {
             shared.app.set_value(host, &plugin, &key, &value)
         }
+
         Request::OpenLink { url } => {
             return Response::Link {
                 url: host.open_link(&url),
             };
         }
+
         Request::Query { plugin, question } => match host.query(&plugin, &question) {
             Ok(answer) => return Response::Answer { answer },
+
             Err(error) => {
                 return Response::Refused {
                     refusal: refusal(error),
@@ -248,12 +254,14 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
         },
         Request::Act { plugin, action } => match host.act(&plugin, &action) {
             Ok(answer) => return Response::Answer { answer },
+
             Err(error) => {
                 return Response::Refused {
                     refusal: refusal(error),
                 };
             }
         },
+
         Request::Control {
             plugin,
             control,
@@ -266,6 +274,7 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
                 },
             };
         }
+
         Request::MenuEntries { message } => {
             return Response::Entries {
                 entries: host
@@ -279,6 +288,7 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
                     .collect(),
             };
         }
+
         Request::RunMessageCommand {
             plugin,
             command,
@@ -297,11 +307,13 @@ pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
                 Err(refusal) => Response::Refused { refusal },
             };
         }
+
         Request::About => {
             return Response::About {
                 about: state.about.lock().view(),
             };
         }
+
         Request::SetInject { enabled } => {
             let saved = shared.app.set_inject(enabled);
             let mut about = state.about.lock();
@@ -518,9 +530,11 @@ fn kind_view(kind: &SettingKind) -> SettingKindView {
 
     match *kind {
         SettingKind::Bool { default } => SettingKindView::Bool { default },
+
         SettingKind::Integer { default, min, max } => {
             SettingKindView::Integer { min, max, default }
         }
+
         SettingKind::Text { default, .. } => SettingKindView::Text {
             default: default.to_owned(),
         },

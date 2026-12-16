@@ -234,6 +234,7 @@ impl MessageLinkEmbeds {
 
         let (guild, path) = match path.strip_prefix(DIRECT_MESSAGES) {
             Some(rest) => (None, rest),
+
             None => {
                 let (guild, rest) = digits(path);
 
@@ -630,6 +631,7 @@ mod tests {
             .iter()
             .map(|effect| match effect {
                 Effect::Fetch(fetches) => fetches.len(),
+
                 Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
                     0
                 }

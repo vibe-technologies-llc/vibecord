@@ -100,10 +100,12 @@ fn percent_decode(text: &str) -> String {
                 decoded.push(byte);
                 index += 3;
             }
+
             (b'+', _) => {
                 decoded.push(b' ');
                 index += 1;
             }
+
             (byte, _) => {
                 decoded.push(byte);
                 index += 1;
@@ -214,6 +216,7 @@ impl App {
 
         let user_id = match self.discord.user_of(code).await {
             Ok(user_id) => user_id,
+
             Err(failure) => {
                 warn!(error = %failure, "a Discord login failed");
                 return page(
@@ -256,6 +259,7 @@ impl App {
 
         let token = match random_token() {
             Ok(token) => token,
+
             Err(failure) => {
                 warn!(error = %failure, "issuing a token failed");
                 return error(StatusCode::INTERNAL_SERVER_ERROR, "random_failed");
@@ -279,6 +283,7 @@ impl App {
         match self.store.user_of(&token) {
             Ok(Some(user_id)) if self.config.allows(&user_id) => Ok(Signed { token, user_id }),
             Ok(_) => Err(error(StatusCode::UNAUTHORIZED, "invalid_token")),
+
             Err(failure) => {
                 warn!(error = %failure, "reading the tokens failed");
                 Err(error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed"))
@@ -289,6 +294,7 @@ impl App {
     fn sign_out(&self, signed: &Signed) -> Answer {
         match self.store.revoke(&signed.token) {
             Ok(()) => respond(StatusCode::NO_CONTENT, "application/json", ""),
+
             Err(failure) => {
                 warn!(error = %failure, "revoking a token failed");
                 error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed")
@@ -299,6 +305,7 @@ impl App {
     fn read(&self, signed: &Signed) -> Answer {
         match self.store.settings(&signed.user_id) {
             Ok(stored) => json(StatusCode::OK, &stored),
+
             Err(failure) => {
                 warn!(error = %failure, "reading settings failed");
                 error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed")
@@ -323,6 +330,7 @@ impl App {
                 },
             ),
             Ok(Saved::Conflict(revision)) => json(StatusCode::CONFLICT, &Conflict { revision }),
+
             Err(failure) => {
                 warn!(error = %failure, "saving settings failed");
                 error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed")
@@ -336,6 +344,7 @@ impl App {
                 info!("an account was forgotten");
                 respond(StatusCode::NO_CONTENT, "application/json", "")
             }
+
             Err(failure) => {
                 warn!(error = %failure, "forgetting an account failed");
                 error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed")

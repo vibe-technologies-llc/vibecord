@@ -55,6 +55,7 @@ fn run(cache: Option<PathBuf>) -> InjectReport {
             Some(cache) => image.remembering(cache),
             None => image,
         },
+
         Err(error) => {
             warn!(%error, "injection engine could not inspect the running image");
             return InjectReport::engine_failure(format!("{error}"));

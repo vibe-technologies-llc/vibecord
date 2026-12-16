@@ -166,11 +166,13 @@ impl Plugin for MutualGroupDms {
                     self.learn(channel);
                 }
             }
+
             "CHANNEL_DELETE" => {
                 if let Some(id) = Snowflake::field(&event.data, "id") {
                     self.groups.remove(&id);
                 }
             }
+
             "CHANNEL_RECIPIENT_ADD" => self.recipient(&event.data, true),
             "CHANNEL_RECIPIENT_REMOVE" => self.recipient(&event.data, false),
             _ => self.learn(&event.data),

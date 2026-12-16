@@ -226,6 +226,7 @@ impl Plugin for Petpet {
                         .tagged(SEND_TAG),
                     ])
                 }
+
                 Err(reason) => CommandReply::text(reason),
             };
         }

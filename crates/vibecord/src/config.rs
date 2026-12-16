@@ -304,11 +304,13 @@ impl Config {
             .and_then(|table| table.get(ENABLED_KEY))
         {
             None => Ok(meta.enabled_by_default || meta.required),
+
             Some(toml::Value::Boolean(false)) if meta.required => {
                 Err(ConfigError::RequiredPluginOff {
                     plugin: meta.id.to_owned(),
                 })
             }
+
             Some(toml::Value::Boolean(enabled)) => Ok(*enabled),
             Some(_) => Err(ConfigError::EnabledNotBoolean {
                 plugin: meta.id.to_owned(),
@@ -355,10 +357,12 @@ impl Config {
             let enabled = self.is_enabled(plugin.as_ref())?;
             let settings = match self.settings_for(plugin.as_ref()) {
                 Ok(settings) => settings,
+
                 Err(error) if !enabled => {
                     warn!(plugin = plugin.meta().id, error = %error, "a turned-off plugin has invalid settings; it starts with its defaults if turned on");
                     PluginSettings::defaults(plugin.meta().settings)
                 }
+
                 Err(error) => return Err(error),
             };
 

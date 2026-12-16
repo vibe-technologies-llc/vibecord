@@ -78,6 +78,7 @@ impl Plugin for PauseInvitesForever {
                 (Ok(_), true) => {
                     "Invites to this server are paused until you run /resume-invites.".to_owned()
                 }
+
                 (Ok(_), false) => "Invites to this server work again.".to_owned(),
                 (Err(reason), _) => reason,
             });
@@ -108,6 +109,7 @@ impl Plugin for PauseInvitesForever {
             (true, true) => {
                 return CommandReply::text("Invites to this server are already paused.");
             }
+
             (false, false) => return CommandReply::text("Invites to this server are not paused."),
             (true, false) => features.push(INVITES_DISABLED.to_owned()),
             (false, true) => features.retain(|feature| feature != INVITES_DISABLED),

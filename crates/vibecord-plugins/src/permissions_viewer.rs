@@ -253,6 +253,7 @@ fn describe(
                 ),
             });
         }
+
         None => lines.push("-# Discord did not send this channel's overwrites.".to_owned()),
     }
 

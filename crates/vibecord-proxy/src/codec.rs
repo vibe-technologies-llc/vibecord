@@ -25,6 +25,7 @@ impl GatewayEncoder {
             Some(TransportCompression::ZstdStream) => Self::Zstd {
                 header_written: false,
             },
+
             Some(TransportCompression::ZlibStream) => {
                 Self::Zlib(Box::new(Compress::new(Compression::fast(), true)))
             }
@@ -41,9 +42,11 @@ impl GatewayEncoder {
     pub fn encode_binary(&mut self, payload: &[u8]) -> Result<Message, ProxyError> {
         match self {
             Self::Plain => Ok(Message::binary(payload.to_vec())),
+
             Self::Zstd { header_written } => {
                 Ok(Message::binary(zstd_raw_chunk(header_written, payload)))
             }
+
             Self::Zlib(compress) => Ok(Message::binary(zlib_sync_chunk(compress, payload)?)),
         }
     }
@@ -188,6 +191,7 @@ mod tests {
         for payload in &payloads {
             stream.extend(bytes(encoder.encode(payload.clone()).unwrap()));
         }
+
         stream.extend_from_slice(&[0x01, 0x00, 0x00]);
 
         let mut decoded = Vec::new();

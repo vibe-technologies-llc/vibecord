@@ -211,6 +211,7 @@ impl ExpressionCloner {
                             .tagged(format!("{UPLOAD_TAG}{index}")),
                     );
                 }
+
                 Some(_) => problems.push(format!(
                     "`:{}:` is larger than Discord's 256 KiB",
                     emoji.name

@@ -617,6 +617,7 @@ impl MainImage {
             match pattern.find_unique(Self::region(range)) {
                 FindResult::NotFound => {}
                 FindResult::Unique(offset) => sites.push(range.start + offset),
+
                 FindResult::Ambiguous { first, second } => {
                     sites.extend([range.start + first, range.start + second]);
                 }

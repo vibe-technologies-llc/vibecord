@@ -173,18 +173,21 @@ impl Slot {
                             plugin: self.meta.id,
                             command,
                         }),
+
                         Effect::Timer { after_millis } => {
                             self.to_background(BackgroundWork::Timer {
                                 plugin: self.meta.id,
                                 after_millis,
                             })
                         }
+
                         other => self.sink.emit(self.meta, other),
                     }
                 }
 
                 value
             }
+
             Err(_) => {
                 self.faulted.store(true, Ordering::Relaxed);
                 error!(
@@ -594,6 +597,7 @@ impl PluginHost {
             .transpose()
         {
             Ok(data) => data.unwrap_or(Value::Null),
+
             Err(error) => {
                 warn!(event = %name, %error, "dispatch payload is not valid JSON; forwarding untouched");
                 return Inbound::Unchanged;

@@ -86,6 +86,7 @@ fn describe(guild: &Value) -> Option<String> {
         (Some(members), Some(online)) => {
             lines.push(format!("**Members:** {members}, {online} online"));
         }
+
         (Some(members), None) => lines.push(format!("**Members:** {members}")),
         _ => {}
     }

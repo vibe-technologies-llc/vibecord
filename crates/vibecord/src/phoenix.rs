@@ -132,6 +132,7 @@ fn install_root_of(executable: &Path) -> PathBuf {
         Some(name) if name == CLIENT_BINARY_DIRECTORY => {
             parent.parent().unwrap_or(parent).to_owned()
         }
+
         _ => parent.to_owned(),
     }
 }

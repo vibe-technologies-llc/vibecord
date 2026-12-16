@@ -165,6 +165,7 @@ fn probe_binary(
                     ),
                 ))
             }
+
             Ok(_) => findings.push(Finding::new(
                 "preload",
                 Verdict::Pass,
@@ -212,6 +213,7 @@ fn probe_binary(
 
     let found = match scan(binary, &needles) {
         Ok(found) => found,
+
         Err(error) => {
             findings.push(Finding::new(
                 "binary",
@@ -592,6 +594,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
             ));
             config
         }
+
         Err(error) => {
             findings.push(Finding::new("config", Verdict::Fail, format!("{error}")));
             Config::default()
@@ -610,6 +613,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
             ));
             surface
         }
+
         Err(error) => {
             findings.push(Finding::new("surface", Verdict::Fail, format!("{error}")));
             Surface::default()
@@ -657,6 +661,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
             ));
             install
         }
+
         Err(error) => {
             findings.push(Finding::new("install", Verdict::Fail, format!("{error}")));
             return findings;
@@ -665,6 +670,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
 
     match phoenix::running_processes(&install.root) {
         Ok(pids) if pids.is_empty() => {}
+
         Ok(pids) if launch::vibecord_is_serving(&paths.control_socket) => {
             findings.push(Finding::new(
                 "running",
@@ -672,6 +678,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
                 format!("Phoenix runs through vibecord (pid {pids:?})"),
             ))
         }
+
         Ok(pids) => findings.push(Finding::new(
             "running",
             Verdict::Warn,
@@ -831,6 +838,7 @@ fn probe_inject(config: &Config, paths: &Paths, findings: &mut Vec<Finding>) {
             Verdict::Warn,
             "in-client injection is on but no status was reported yet; run vibecord once with Phoenix",
         )),
+
         Ok(report) => {
             findings.push(Finding::new(
                 "inject",
@@ -865,6 +873,7 @@ fn shim_finding(shim: &Path) -> Finding {
         Some(found) if found == FINGERPRINT_TAG => {
             Finding::new("shim", Verdict::Pass, format!("{}", shim.display()))
         }
+
         _ => Finding::new(
             "shim",
             Verdict::Fail,

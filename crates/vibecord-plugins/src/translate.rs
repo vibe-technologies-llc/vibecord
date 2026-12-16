@@ -153,12 +153,14 @@ impl Plugin for Translate {
 
         let response = match &result.result {
             Ok(response) if response.is_success() => response,
+
             Ok(response) => {
                 return CommandReply::text(format!(
                     "Google Translate refused the request (HTTP {}).",
                     response.status
                 ));
             }
+
             Err(error) => {
                 return CommandReply::text(format!("Translating failed: {error}."));
             }
@@ -173,6 +175,7 @@ impl Plugin for Translate {
                     markdown::subtext(&format!("Translated{from} by Google Translate"))
                 ))
             }
+
             None => CommandReply::text("Google Translate answered with nothing to show."),
         }
     }

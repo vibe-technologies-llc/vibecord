@@ -63,6 +63,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Task, TaskError>
 
     match task.as_str() {
         "help" | "-h" | "--help" => Ok(Task::Help),
+
         "install" => {
             let mut profile = Profile::Release;
 
@@ -70,6 +71,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Task, TaskError>
                 match option.as_str() {
                     "--debug" => profile = Profile::Debug,
                     "--release" => profile = Profile::Release,
+
                     _ => {
                         return Err(TaskError::UnknownOption {
                             task: "install",
@@ -81,6 +83,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Task, TaskError>
 
             Ok(Task::Install(profile))
         }
+
         _ => Err(TaskError::UnknownTask(task)),
     }
 }
@@ -169,11 +172,13 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             Ok(())
         }
+
         Task::Install(profile) => install(profile),
     });
 
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
+
         Err(error) => {
             report(&error);
             ExitCode::FAILURE

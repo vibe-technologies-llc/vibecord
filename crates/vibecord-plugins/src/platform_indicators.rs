@@ -138,6 +138,7 @@ impl PlatformIndicators {
                         self.record(user, packed(status));
                     }
                 }
+
                 None => object.values().for_each(|inner| self.walk(inner)),
             },
             Value::Array(items) => items.iter().for_each(|inner| self.walk(inner)),

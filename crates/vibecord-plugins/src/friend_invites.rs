@@ -144,6 +144,7 @@ impl Plugin for FriendInvites {
                     || "Discord created an invite but sent no code back.".to_owned(),
                     |line| format!("Your new friend invite:\n{line}"),
                 ),
+
             VIEW => {
                 let lines: Vec<String> = answer
                     .as_ref()
@@ -159,6 +160,7 @@ impl Plugin for FriendInvites {
                     lines.join("\n")
                 }
             }
+
             _ => "Revoked all your friend invites.".to_owned(),
         };
 

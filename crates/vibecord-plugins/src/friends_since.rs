@@ -109,9 +109,11 @@ impl Plugin for FriendsSince {
                 since.markdown(TimestampStyle::ShortDateTime),
                 since.markdown(TimestampStyle::Relative)
             ),
+
             Some(None) => {
                 format!("You and **{name}** are friends, but Discord did not say since when.")
             }
+
             None => format!("You and **{name}** are not friends."),
         })
     }

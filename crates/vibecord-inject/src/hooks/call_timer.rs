@@ -193,6 +193,7 @@ fn refresh() {
         .and_then(|mut client| client.query(CALL_TIMER, CALL_QUESTION))
     {
         Ok(answer) => read_call(&answer),
+
         Err(error) => {
             warn!(%error, "asking the call timer when the call started failed");
             KNOWN.lock().as_ref().and_then(|known| known.call)
@@ -321,6 +322,7 @@ impl Hook for CallTimer {
 
                 Located::At(status.call)
             }
+
             None => Located::NotFound,
         }
     }
@@ -516,9 +518,11 @@ mod tests {
 
         put(memory, LEA_AT, &[0x48, 0x8d, 0x0d]);
         put(memory, LEA_AT + 3, &relative(lea + 7, table));
+
         if with_shape {
             put(memory, LEA_AT + 7, &SHAPE_AFTER_LEA);
         }
+
         put(memory, LEA_AT + LOOKUP_CALL_AT, &[0xff, 0x15]);
         put(
             memory,

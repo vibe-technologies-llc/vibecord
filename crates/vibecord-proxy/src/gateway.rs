@@ -83,6 +83,7 @@ impl GatewayPlan {
             None => None,
             Some(name) => match surface.compression(name) {
                 Some(compression) => Some(compression),
+
                 None => {
                     return Self::Passthrough(PassthroughReason::UnknownCompression(
                         name.to_owned(),
@@ -134,10 +135,12 @@ where
 {
     match shared.plugins.inbound(&text) {
         Inbound::Unchanged => client.send(encoder.encode(text)?).await?,
+
         Inbound::Rewritten(frames) => {
             for frame in frames {
                 client.feed(encoder.encode(frame)?).await?;
             }
+
             client.flush().await?;
         }
     }
@@ -157,6 +160,7 @@ where
 {
     let (value, style) = match decode_etf(&payload) {
         Ok(decoded) => decoded,
+
         Err(error) => {
             debug!(%error, "an ETF gateway payload could not be read; forwarding it without plugins");
             return Ok(client.send(encoder.encode_binary(&payload)?).await?);
@@ -167,12 +171,14 @@ where
 
     match shared.plugins.inbound(&value.to_string()) {
         Inbound::Unchanged => client.send(encoder.encode_binary(&payload)?).await?,
+
         Inbound::Rewritten(frames) => {
             for frame in frames.iter().filter_map(|frame| json_frame(frame)) {
                 client
                     .feed(encoder.encode_binary(&encode_etf(&frame, style))?)
                     .await?;
             }
+
             client.flush().await?;
         }
     }
@@ -232,12 +238,14 @@ async fn next_from<T: Clone>(feed: &mut Receiver<T>) -> Option<T> {
     loop {
         match feed.recv().await {
             Ok(item) => return Some(item),
+
             Err(RecvError::Lagged(skipped)) => {
                 warn!(
                     skipped,
                     "dropped vibecord replies or plugin commands the bridge was too slow to take"
                 );
             }
+
             Err(RecvError::Closed) => return None,
         }
     }
@@ -256,9 +264,11 @@ fn client_opens_session(message: &Message, encoding: GatewayEncoding) -> bool {
         (Message::Text(text), _) => {
             opens_session(json_frame(text.as_str()).as_ref().and_then(op_of))
         }
+
         (Message::Binary(bytes), GatewayEncoding::Etf) => {
             opens_session(decode_etf(bytes).ok().and_then(|(frame, _)| op_of(&frame)))
         }
+
         _ => false,
     }
 }
@@ -278,11 +288,13 @@ where
             Outbound::Rewritten(text) => server.send(Message::text(text)).await?,
             Outbound::Drop => {}
         },
+
         Message::Binary(bytes) if encoding == GatewayEncoding::Etf => {
             if let Some(message) = outbound_etf(shared, &bytes) {
                 server.send(message).await?;
             }
         }
+
         other => server.send(other).await?,
     }
 

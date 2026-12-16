@@ -372,11 +372,13 @@ pub fn section_slices(
         .enumerate()
         .map(|(index, list)| match index {
             _ if index == staff_index => slots.to_vec(),
+
             _ if index == other_index => {
                 let below = [&pages[staff_index][..], list].concat();
 
                 without_slots(&below)
             }
+
             _ => without_slots(list),
         })
         .collect()
@@ -395,6 +397,7 @@ pub fn arm_stub(marker: usize, page: u8, stub: usize, target: usize) -> Vec<u8> 
             code.push(REL_JMP);
             code.extend(displacement.to_le_bytes());
         }
+
         Err(_) => code.extend(abs_jmp(target as u64)),
     }
 
@@ -1201,6 +1204,7 @@ mod tests {
         put(memory, TRANSLATE, &[0xc3]);
 
         put(memory, CODE_LEN + KEY_AT, TITLE_ANCHOR_KEY);
+
         for (index, arm) in [0x40, ARM_ONE].into_iter().enumerate() {
             put(
                 memory,
@@ -1208,6 +1212,7 @@ mod tests {
                 &rel32(table, code + arm),
             );
         }
+
         put(memory, CODE_LEN + TABLE_AT + 8, &i32::MAX.to_le_bytes());
         put(
             memory,

@@ -216,21 +216,27 @@ async fn upstream_service(
     let response = match path.as_str() {
         attachment if attachment.starts_with("/attachments/") => json!({ "query": query }),
         "/echo" => json!({ "content_type": content_type, "length": body.len() }),
+
         "/greeting" => {
             json!({ "greeting": "hello", "super_properties": super_properties })
         }
+
         "/api/v9/users/@me" => {
             json!({ "id": "3", "username": "tester", "super_properties": super_properties })
         }
+
         "/api/v9/channels/2/messages" if body.is_empty() => {
             assert_eq!(query.as_deref(), Some("around=1&limit=3"));
             json!([{ "id": "0", "content": "older" }, { "id": "1", "channel_id": "2", "content": "raw *text*" }])
         }
+
         "/api/v9/channels/2/messages" => serde_json::from_slice(&body).unwrap(),
         "/api/v9/channels/2/attachments" => upload_slots(&serde_json::from_slice(&body).unwrap()),
+
         "/api/v9/users/@me/application-command-index" => {
             json!({ "applications": [], "application_commands": [], "version": "7" })
         }
+
         other => json!({ "unexpected": other }),
     };
 
@@ -373,11 +379,13 @@ impl Plugin for BackgroundFetching {
 
                 SendFlow::Drop
             }
+
             Some("timer") => {
                 self.effects.push(Effect::Timer { after_millis: 20 });
 
                 SendFlow::Drop
             }
+
             _ => SendFlow::Forward,
         }
     }
@@ -441,6 +449,7 @@ impl Plugin for Answering {
     fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
         match request.head.query_value("q").as_deref() {
             Some("pass") => return RequestFlow::Forward,
+
             Some("store") => {
                 return RequestFlow::Fetch(vec![
                     Fetch::web(http::Method::GET, "https://fetch.example/greeting")
@@ -448,6 +457,7 @@ impl Plugin for Answering {
                         .tagged("saved"),
                 ]);
             }
+
             Some("bytes") => {
                 return RequestFlow::Respond(SyntheticResponse::bytes(
                     200,
@@ -455,6 +465,7 @@ impl Plugin for Answering {
                     vec![0x89, b'P', b'N', b'G'],
                 ));
             }
+
             _ => {}
         }
 

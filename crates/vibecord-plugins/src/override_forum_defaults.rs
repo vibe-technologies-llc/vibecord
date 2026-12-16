@@ -108,6 +108,7 @@ impl Plugin for OverrideForumDefaults {
                     self.apply_all(guild.get_mut("channels"));
                 }
             }
+
             "GUILD_CREATE" => self.apply_all(event.data.get_mut("channels")),
             _ => self.apply(&mut event.data),
         }

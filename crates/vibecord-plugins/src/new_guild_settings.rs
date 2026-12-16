@@ -167,6 +167,7 @@ impl Plugin for NewGuildSettings {
     fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
         match event.name.as_str() {
             "READY" => self.learn_ready(&event.data),
+
             "GUILD_DELETE" => {
                 let left = event.data.get("unavailable") != Some(&json!(true));
 
@@ -174,6 +175,7 @@ impl Plugin for NewGuildSettings {
                     self.known.remove(&id);
                 }
             }
+
             _ => self.apply_to(&context, &event.data),
         }
 

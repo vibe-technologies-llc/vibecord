@@ -221,6 +221,7 @@ pub fn editor(state: &PluginState, panel: Snowflake, page: usize) -> Option<Moda
                 SettingKind::Integer { min, max, .. } => {
                     format!("{} ({min}–{max})", setting_label(spec.key))
                 }
+
                 _ => setting_label(spec.key),
             };
             let style = if current.chars().count() > PARAGRAPH_THRESHOLD {
@@ -317,9 +318,11 @@ fn setting_line(spec: &SettingSpec, settings: &PluginSettings) -> String {
         Some(SettingValue::Bool(true)) => "**on**".to_owned(),
         Some(SettingValue::Bool(false)) => "**off**".to_owned(),
         Some(SettingValue::Integer(value)) => format!("**{value}**"),
+
         Some(SettingValue::Text(value)) if matches!(spec.kind, SettingKind::Choice { .. }) => {
             format!("**{}**", option_label(spec, value))
         }
+
         Some(SettingValue::Text(value)) if value.is_empty() => "*(empty)*".to_owned(),
         Some(SettingValue::Text(value)) => format!("`{}`", value.replace('`', "ˋ")),
         Some(SettingValue::List(items)) if items.is_empty() => "*(none)*".to_owned(),
@@ -434,6 +437,7 @@ fn choice(plugin: &str, spec: &SettingSpec, settings: &PluginSettings) -> Option
             (SettingKind::Choice { .. }, Some(SettingValue::Text(value))) => {
                 ("choose", vec![value.as_str()], 1)
             }
+
             (SettingKind::List { options, .. }, Some(SettingValue::List(items))) => (
                 "pick",
                 items.iter().map(String::as_str).collect(),

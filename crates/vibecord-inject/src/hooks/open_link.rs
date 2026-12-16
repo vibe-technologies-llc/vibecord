@@ -175,6 +175,7 @@ mod tests {
         put(memory, OPENER_AT, &PROLOGUE);
         put(memory, ANCHOR_SITE, &[0x48, 0x8d, 0x3d]);
         put(memory, ANCHOR_SITE + 3, &displacement.to_le_bytes());
+
         if anchored {
             put(memory, CODE_LEN + ANCHOR_AT, OPENER_ANCHOR);
         }

@@ -59,6 +59,7 @@ pub(super) fn drive_achievement(
 
             Fetch::discord(Method::GET, "/oauth2/tokens").tagged(format!("ach:{id}:{suffix}"))
         }
+
         AchievementStep::Authorize => {
             let scope = percent_encode("identify applications.entitlements");
             let route = format!(
@@ -69,12 +70,14 @@ pub(super) fn drive_achievement(
                 .json(json!({ "authorize": true }))
                 .tagged(format!("ach:{id}:authorize"))
         }
+
         AchievementStep::Ticket => Fetch::discord(
             Method::POST,
             format!("/applications/{app_id}/proxy-tickets"),
         )
         .json(json!({}))
         .tagged(format!("ach:{id}:ticket")),
+
         AchievementStep::DiscordSaysAuthorize => {
             let Some(code) = ach.auth_code.as_deref() else {
                 return Step::Finish(false);
@@ -94,6 +97,7 @@ pub(super) fn drive_achievement(
             .without_redirects()
             .tagged(format!("ach:{id}:dsauth"))
         }
+
         AchievementStep::DiscordSaysProgress => {
             let Some(token) = ach.token.as_deref() else {
                 return Step::Finish(false);
@@ -115,10 +119,12 @@ pub(super) fn drive_achievement(
             .without_redirects()
             .tagged(format!("ach:{id}:dsprogress"))
         }
+
         AchievementStep::CleanupDelete { grant_id } => {
             Fetch::discord(Method::DELETE, format!("/oauth2/tokens/{grant_id}"))
                 .tagged(format!("ach:{id}:cleanup-delete"))
         }
+
         AchievementStep::Done => return Step::Finish(ach.outcome),
     };
 
@@ -214,10 +220,12 @@ impl Questify {
                             ach.had_grant = !grant.is_empty();
                             ach.step = AchievementStep::Authorize;
                         }
+
                         Some(Ok(None)) => {
                             ach.had_grant = false;
                             ach.step = AchievementStep::Authorize;
                         }
+
                         _ => {
                             ach.outcome = false;
                             ach.step = AchievementStep::Done;
@@ -228,6 +236,7 @@ impl Questify {
                     ach.step = AchievementStep::Done;
                 }
             }
+
             AchievementStep::Authorize => {
                 let code = success
                     .then(|| {
@@ -246,6 +255,7 @@ impl Questify {
                     ach.step = AchievementStep::Done;
                 }
             }
+
             AchievementStep::Ticket => {
                 let ticket = success
                     .then(|| {
@@ -269,6 +279,7 @@ impl Questify {
                     finish = achievement_fail(ach);
                 }
             }
+
             AchievementStep::DiscordSaysAuthorize => {
                 let token = success
                     .then(|| {
@@ -286,6 +297,7 @@ impl Questify {
                     finish = achievement_fail(ach);
                 }
             }
+
             AchievementStep::DiscordSaysProgress => {
                 let ok = success
                     && body
@@ -309,6 +321,7 @@ impl Questify {
                     finish = achievement_fail(ach);
                 }
             }
+
             AchievementStep::CleanupCheckGrant => {
                 let grant = success
                     .then(|| {
@@ -325,10 +338,12 @@ impl Questify {
                     finish = Some(ach.outcome);
                 }
             }
+
             AchievementStep::CleanupDelete { .. } => {
                 ach.step = AchievementStep::Done;
                 finish = Some(ach.outcome);
             }
+
             AchievementStep::Done => {
                 finish = Some(ach.outcome);
             }

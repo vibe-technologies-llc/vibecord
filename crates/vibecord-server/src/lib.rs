@@ -121,6 +121,7 @@ pub async fn accept(listener: TcpListener, app: Arc<App>, tls: Option<TlsAccepto
     loop {
         let (stream, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
+
             Err(error) => {
                 debug!(%error, "accepting a connection failed");
                 continue;
@@ -138,11 +139,13 @@ pub async fn accept(listener: TcpListener, app: Arc<App>, tls: Option<TlsAccepto
                             .serve_connection(TokioIo::new(stream), service)
                             .await
                     }
+
                     Err(error) => {
                         debug!(%peer, %error, "a TLS handshake failed");
                         return;
                     }
                 },
+
                 None => {
                     http1::Builder::new()
                         .serve_connection(TokioIo::new(stream), service)

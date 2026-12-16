@@ -125,11 +125,13 @@ impl<'a> Reader<'a> {
 
         let (key, style) = match tag {
             ATOM | SMALL_ATOM | ATOM_UTF8 | SMALL_ATOM_UTF8 => (self.atom(tag)?, EtfKeys::Atom),
+
             BINARY => {
                 let length = self.u32()?;
 
                 (self.text(length)?, EtfKeys::Binary)
             }
+
             other => return Err(EtfError::UnsupportedKey { tag: other }),
         };
 
@@ -150,11 +152,13 @@ impl<'a> Reader<'a> {
 
         Ok(match tag {
             SMALL_INTEGER => Value::Number(self.byte()?.into()),
+
             INTEGER => {
                 let bytes = self.take(4)?;
 
                 Value::Number(i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]).into())
             }
+
             NEW_FLOAT => {
                 let bytes = self.take(8)?;
                 let value = f64::from_be_bytes(bytes.try_into().map_err(|_| EtfError::Truncated)?);
@@ -163,6 +167,7 @@ impl<'a> Reader<'a> {
                     .map(Value::Number)
                     .ok_or(EtfError::BadFloat)?
             }
+
             FLOAT => {
                 let text = self.text(FLOAT_TEXT_LENGTH)?;
                 let value: f64 = text
@@ -175,23 +180,28 @@ impl<'a> Reader<'a> {
                     .map(Value::Number)
                     .ok_or(EtfError::BadFloat)?
             }
+
             ATOM | SMALL_ATOM | ATOM_UTF8 | SMALL_ATOM_UTF8 => match self.atom(tag)?.as_str() {
                 "true" => Value::Bool(true),
                 "false" => Value::Bool(false),
                 "nil" | "null" => Value::Null,
                 other => Value::String(other.to_owned()),
             },
+
             SMALL_TUPLE => {
                 let arity = usize::from(self.byte()?);
 
                 Value::Array(self.list(arity, depth)?)
             }
+
             LARGE_TUPLE => {
                 let arity = self.u32()?;
 
                 Value::Array(self.list(arity, depth)?)
             }
+
             NIL => Value::Array(Vec::new()),
+
             STRING => {
                 let length = self.u16()?;
 
@@ -202,6 +212,7 @@ impl<'a> Reader<'a> {
                         .collect(),
                 )
             }
+
             LIST => {
                 let length = self.u32()?;
                 let items = self.list(length, depth)?;
@@ -212,21 +223,25 @@ impl<'a> Reader<'a> {
 
                 Value::Array(items)
             }
+
             BINARY => {
                 let length = self.u32()?;
 
                 Value::String(self.text(length)?)
             }
+
             SMALL_BIG => {
                 let digits = usize::from(self.byte()?);
 
                 self.big(digits)?
             }
+
             LARGE_BIG => {
                 let digits = self.u32()?;
 
                 self.big(digits)?
             }
+
             MAP => {
                 let arity = self.u32()?;
                 let mut object = Map::new();
@@ -240,6 +255,7 @@ impl<'a> Reader<'a> {
 
                 Value::Object(object)
             }
+
             other => return Err(EtfError::UnsupportedTag { tag: other }),
         })
     }
@@ -278,6 +294,7 @@ fn write_atom(output: &mut Vec<u8>, name: &str) {
             output.push(SMALL_ATOM_UTF8);
             output.push(length);
         }
+
         Err(_) => {
             let length = u16::try_from(name.len()).expect("atoms stay below 64 KiB");
 
@@ -309,10 +326,12 @@ fn write_number(output: &mut Vec<u8>, number: &Number) {
     if let Some(value) = number.as_u64() {
         match (u8::try_from(value), i32::try_from(value)) {
             (Ok(small), _) => output.extend_from_slice(&[SMALL_INTEGER, small]),
+
             (_, Ok(value)) => {
                 output.push(INTEGER);
                 output.extend_from_slice(&value.to_be_bytes());
             }
+
             _ => write_big(output, false, value),
         }
     } else if let Some(value) = number.as_i64() {
@@ -321,6 +340,7 @@ fn write_number(output: &mut Vec<u8>, number: &Number) {
                 output.push(INTEGER);
                 output.extend_from_slice(&value.to_be_bytes());
             }
+
             Err(_) => write_big(output, true, value.unsigned_abs()),
         }
     } else {
@@ -336,6 +356,7 @@ fn write_term(output: &mut Vec<u8>, value: &Value, keys: EtfKeys) {
         Value::Number(number) => write_number(output, number),
         Value::String(text) => write_binary(output, text),
         Value::Array(items) if items.is_empty() => output.push(NIL),
+
         Value::Array(items) => {
             output.push(LIST);
             write_length(output, items.len());
@@ -346,6 +367,7 @@ fn write_term(output: &mut Vec<u8>, value: &Value, keys: EtfKeys) {
 
             output.push(NIL);
         }
+
         Value::Object(object) => {
             output.push(MAP);
             write_length(output, object.len());
