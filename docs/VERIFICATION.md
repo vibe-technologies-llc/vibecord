@@ -101,6 +101,18 @@ UI checks happen in the user's test server only (never in their DMs).
   shows the tiles, a favourite GIF sent from it lands with the picker open again, and with the
   plugin off the picker opens on the tiles.
 
+- [S] **The hooks repaired for 2.0.101652 that changed what they call.** All install under the
+  shim-only offline check, but three now call Phoenix differently, read from the code alone:
+  `message-menu` pushes its section into the menu's inlined sections `Vec` itself (with Phoenix's
+  `grow_one`) from a redirected developer-section builder and allocates with
+  `__rust_alloc(size, align)`, the message and channel ids read at `state+0x88`/`+0x80`;
+  `pin-prompt` drops the dialog's `Rc` state by decrementing it and calling `drop_slow`;
+  `system-badge` redirects the badge sum's call instead of the inlined dot decision. **Done
+  when**, in the test server, a kept deletion's message menu shows **Edit History** and
+  **Remove From Log** between Delete Message and Copy Message ID and **Edit History** answers,
+  pin and unpin go out without the dialog with Bypass Pin Prompt on (and show it off), and the
+  launcher entry's `Update` carries `count 0` with No System Badge on and the count with it off.
+
 ## Network layer
 
 - [S] **Clear URLs with the ClearURLs rules.** The ruleset, its refresh at READY and the send

@@ -5,6 +5,12 @@ use crate::{image::MainImage, scan::Pattern};
 pub const WORD: usize = size_of::<usize>();
 const LONGEST_INSTRUCTION: usize = 15;
 const MOST_JUMPS_FOLLOWED: usize = 4;
+const SYNC_TRIES: usize = 16;
+const PUSH_REX: u8 = 0x41;
+const PUSH_RBP: u8 = 0x55;
+const PUSH_RBX: u8 = 0x53;
+const PUSH_R12_TO_R15: std::ops::RangeInclusive<u8> = 0x54..=0x57;
+const MOST_PUSHES: usize = 6;
 
 pub fn decode(code: &[u8], at: usize) -> Vec<Instruction> {
     Decoder::with_ip(64, code, at as u64, DecoderOptions::NONE)
@@ -18,6 +24,33 @@ pub fn decode_at(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction>
         .code(at, bytes)
         .map(|code| decode(code, at))
         .unwrap_or_default()
+}
+
+pub fn decode_up_to(image: &MainImage, site: usize, reach: usize) -> Option<Vec<Instruction>> {
+    let (start, code) = image.code_before(site, reach)?;
+
+    (0..SYNC_TRIES).find_map(|skip| {
+        let instructions: Vec<Instruction> = decode(code.get(skip..)?, start + skip)
+            .into_iter()
+            .take_while(|instruction| (instruction.ip() as usize) < site)
+            .collect();
+
+        (instructions.last()?.next_ip() as usize == site).then_some(instructions)
+    })
+}
+
+pub fn saved_registers_start(code: &[u8], end: usize) -> usize {
+    let mut start = end;
+
+    for _ in 0..MOST_PUSHES {
+        match code[..start] {
+            [.., PUSH_REX, register] if PUSH_R12_TO_R15.contains(&register) => start -= 2,
+            [.., PUSH_RBP | PUSH_RBX] => start -= 1,
+            _ => break,
+        }
+    }
+
+    start
 }
 
 pub fn decode_following(image: &MainImage, at: usize, count: usize) -> Vec<Instruction> {
@@ -75,4 +108,20 @@ pub fn last_before(
     let (from, window) = image.code_before(site, reach)?;
 
     Some(from + prologue.find_all(window).last()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walks_back_over_the_saved_registers() {
+        let code = [
+            0x90, 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec,
+        ];
+
+        assert_eq!(saved_registers_start(&code, 11), 1);
+        assert_eq!(saved_registers_start(&code[2..], 9), 0);
+        assert_eq!(saved_registers_start(&code, 1), 1);
+    }
 }

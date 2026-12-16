@@ -62,8 +62,10 @@ byte pattern, `code_before` returns the
 code leading up to a site so a known prologue can be found backwards, and `readable` reads data
 or GOT slots. A hook that can reach its target from a stable string (a translation key such as
 `DESKTOP_PHOENIX_DEV`) does that first, and keeps byte patterns for code with no anchor. Hooks share
-their disassembly helpers (`decode`, `decode_at`, `read_word`, `matches_at`,
-`last_before` for the last prologue before a site) in `hooks/asm.rs`; a hook never keeps a copy. A short,
+their disassembly helpers (`decode`, `decode_at`, `decode_up_to` for the code leading to a site,
+`decode_following` through direct `jmp`s, `read_word`, `matches_at`, `last_before` for the last
+prologue before a site, `saved_registers_start` to walk back over a prologue's pushes) in
+`hooks/asm.rs`; a hook never keeps a copy. A short,
 generic prologue is never enough on its own: the settings title prologue matches 79 functions.
 `vibecord-inject`, `iced-x86` and `memchr` are built at `opt-level = 3` even in dev, because these
 scans run over the whole 220 MB `.text` and 170 MB of read-only data before Phoenix's `main`. With
@@ -476,9 +478,12 @@ Phoenix opens every link through one opener, a zero-sized closure kept as an
 (twice). It takes `(closure, url, url_len, token, token_len)` in `rdi`..`r8`, where `token` is
 an optional `XDG_ACTIVATION_TOKEN` (null when absent), with no stack arguments. It checks the
 scheme, then tries the opener commands (`xdg-open`, `gio`, `open`) and the OpenURI portal.
-`open-link` finds it from that string and walks back to its prologue, which saves the four
-argument registers and passes `(url, url_len)` straight to the scheme check; that prologue is
-unique across the whole 2.0.101321 binary. The detour asks the plugins over the control socket
+`open-link` finds it from that string: the last stack-probing prologue (`push rbp … push rbx;
+sub rsp, 0x1000; mov qword [rsp], 0; sub rsp, …`) before the first `lea`, taken only when the
+code up to its first call copies `rsi`, `rdx`, `rcx` and `r8` away and passes `(url, url_len)`
+straight to the scheme check (`mov rdi, rsi; mov rsi, rdx; call`). The registers it keeps them
+in change between builds (2.0.101652, `0x11f003c9`, keeps `url` in `rbp` where 2.0.101321 used
+`rbx`, and spills the token with `sub rsp, imm32`), so they are decoded, not matched as bytes. The detour asks the plugins over the control socket
 (`open_link`, 250 ms timeout) and calls the original with their link, or with Phoenix's own
 when the socket fails, the link is not UTF-8 or no plugin changed it. The opener returns an
 error object in `rax` (`not an absolute URL a launcher can take` and the like) that its caller
@@ -548,18 +553,25 @@ so `page-links` refused it rather than a browser opening) with no dialog; with `
 ## Skipping the pin prompt (`hooks/pin_prompt.rs`)
 
 **Pin Message** and **Unpin Message** run the dialog handler
-`dialog(window, &message, state, &extra, cx)` (2.0.101321: `0xf8f87fd`), which moves its
-arguments into a `PinMessageDialog` and opens it as `chat-pin-message`; confirming pins or
-unpins. A shift-click instead reaches `pin(window, &message, skip_confirm, &extra, cx)`
-(`0xf8fa7fc`) with `skip_confirm` set, which toggles the pin at once (`PUT` or
+`dialog(window, &message, state, &extra, cx)` (2.0.101652: `0xf97be13`; 2.0.101321:
+`0xf8f87fd`), which moves its arguments into a `PinMessageDialog` and opens it as
+`chat-pin-message`; confirming pins or unpins. A shift-click instead reaches
+`pin(window, &message, skip_confirm, &extra, cx)` (`0xf97d5ab`; `0xf8fa7fc`) with
+`skip_confirm` set, which toggles the pin at once (`PUT` or
 `DELETE channels/<c>/messages/pins/<m>`) and consumes the message and `extra` the same way.
 `pin-prompt` finds both from their panic locations, `chat/dialogs/pin_message.rs` and
-`chat/dialogs/pin_message_shared.rs` (`download_trust::locations_naming`), each by the last
-prologue before a location lea (`... 4d 89 c7 49 89 ce 49 89 d5 48 89 f3 49 89 fc` for the
-dialog, `... 89 d5 ...` for the shared one, which keeps the bool in `ebp`), and the drop of the
-dialog's third argument from the handler's own body (`mov [rsp+D], rdx`, then
-`lea rdi, [rsp+D]; call drop`). While Bypass Pin Prompt is on the detour drops `state` and calls
-`pin` with `skip_confirm` true; otherwise it calls the handler. Seen live (December 2026):
+`chat/dialogs/pin_message_shared.rs` (`download_trust::locations_naming`): the last `push rbx;
+sub rsp, imm32` before a location `lea`, walked back over the pushes before it (2.0.101652 added
+`push rbp` to the dialog's), and taken only when the code up to its first call copies `rdi`,
+`rsi`, `rcx` and `r8` away and `rdx` whole for the dialog's `state` or `edx` for the shared
+one's bool. The second `pin_message.rs` location sits in another function that has no such
+entry. `state` is an `Rc`: the handler spills it (`mov [rsp+D], rdx`) and drops it on its unwind
+path, which 2.0.101321 did with `lea rdi, [rsp+D]; call drop` and 2.0.101652 inlines as
+`mov rax, [rsp+D]; dec qword [rax]; jne; mov rdi, rsp; call [drop_slow]`; both shapes are read
+(`StateDrop::Whole`, `StateDrop::CountThenSlow`, a `lock dec` meaning an `Arc`). While Bypass
+Pin Prompt is on the detour drops `state` the way the handler would and calls `pin` with
+`skip_confirm` true; otherwise it calls the handler. The inlined drop on 2.0.101652 is not yet
+seen live (`docs/VERIFICATION.md`). Seen live (December 2026):
 unpin and pin went out with no dialog with the plugin on, and the dialog showed with it off.
 
 ## Trusting every download (`hooks/download_trust.rs`)
@@ -583,36 +595,39 @@ itself and returns `out` without calling the check; otherwise it calls the origi
 
 Phoenix publishes its unread badge as a `com.canonical.Unity.LauncherEntry` `Update` signal
 with `count` and `count-visible` (`count != 0`). The function building it, the one code
-referencing `count-visible`, first sums the unread state into a badge, `(kind, count)` in
-`eax:edx` (kind 0 none, 1 a dot, 2 a count), and passes it through a decision
-`(kind, count, &App) -> (kind, count)` called through its GOT slot right after
-`mov edi, eax; mov esi, edx; mov rdx, r14`, which drops the dot unless the user's
-notification setting asks for it (`0x1119ad0a` in 2.0.101321, also called from `0xc519f33`).
-`system-badge` finds that call within 0x800 bytes before the `lea` of `count-visible`, reads
-the slot, and takes the target only when it has the decision's shape (prologue, `mov ebx, esi;
-mov ebp, edi`, the settings read, `cmp ebp, 1`). The pair comes back in `rax:rdx`, so the
-detour returns a `#[repr(C)]` pair of `u64`. While No System Badge is on it returns `(0, 0)`
-without calling the decision; otherwise it calls the original. The caller compares the result
-with the badge it sent last and sends only a change. Seen live: with the plugin off Phoenix
+referencing `count-visible` (`0x1207d958` in 2.0.101652), first sums the unread state into a
+badge with `sum(units: Vec<(kind, count)>) -> (kind, count)` in `eax:edx` (kind 0 none, 1 a
+dot, 2 a count; `0x11ce4c86`, called through a GOT slot from that one site, `0x1207da23`),
+which consumes the `Vec`, then drops the dot unless the user's notification setting asks for
+it. 2.0.101321 made that a separate decision `(kind, count, &App)`; 2.0.101652 inlines it
+(`test bl, bl; cmovne r13d, ebp; cmp ebp, 1; cmovne r13d, ebp`). `system-badge` redirects the
+sum's call (`redirect_call`): the slot call within 0x800 bytes before the `lea` of
+`count-visible` whose callee ends in `mov eax, 2; cmove eax, r32; … mov edx, r32` and whose
+caller copies `eax` within four instructions and compares that copy with 1. The detour always
+calls the sum, since it frees the `Vec`, and while No System Badge is on returns `(0, 0)` in
+place of its answer (a `#[repr(C)]` pair of `u64` in `rax:rdx`). The caller compares the result
+with the badge it sent last and sends only a change. The redirected call on 2.0.101652 is not
+yet seen live (`docs/VERIFICATION.md`); what follows was seen with the decision hook. Seen live: with the plugin off Phoenix
 sent `count 76`; after turning it on, an update went out with `count 0`, `count-visible false`
 (the first one still carried the count, before the switch cache refreshed when it went stale).
 The tray icon carries no badge of its own: Phoenix's `StatusNotifierItem` (`Title` "Discord", no
 icon names, no overlay or attention pixmap) is a fixed 24×24 `IconPixmap` of the plain logo,
-read unchanged over D-Bus with unread DMs and the plugin off. The decision's other caller
-(`0xc519f33`) builds a "Discord" label with a page name (`INTEGRATIONS`), not the tray.
+read unchanged over D-Bus with unread DMs and the plugin off.
 
 ## The loading screen's line (`hooks/loading_quotes.rs`)
 
 The connecting screen (the function referencing `connecting-text` and `LOADING_DID_YOU_KNOW`)
-draws its line with `loading_line(out, index) -> out`, where `index` (0..=0x39 in 2.0.101321) was
-chosen once when the screen's state was made. Each arm of its jump table passes a
-`LOADING_LINE_n`, `ACCESSIBILITY_LOADING_TIP_n` or `LOADING_KEYBIND_TIP_n` key, hash and default
-to the plain translate; plain arms meet in a tail that translates into a scratch, writes 0 to
-`out[0]` and copies the 24-byte text to `out[1..4]`. `loading-quotes` finds the function from
-the `lea`s of `LOADING_LINE_1` (walking back to the prologue `push rbp … sub rsp, imm32; mov rbx,
-rdi; cmp rsi, imm8; ja`, whose `imm8` is the last index), and the translate from the GOT slot in
-that tail (`mov rdi, r14; call [slot]; mov rax, [r14+0x10]; mov [rbx+0x18], rax; …; and qword
-[rbx], 0`, unique). Phoenix calls the line on every frame of the screen, so the detour's pick is
+draws its line with `loading_line(out, index) -> out` (`0x119e451c` in 2.0.101652), where
+`index` (0..=0x39 in 2.0.101321 and 2.0.101652) was chosen once when the screen's state was
+made. Each arm of its jump table passes a `LOADING_LINE_n`, `ACCESSIBILITY_LOADING_TIP_n` or
+`LOADING_KEYBIND_TIP_n` key, hash and default to the plain translate; plain arms jump to a tail
+that translates into a scratch, writes 0 to `out[0]` and copies the 24-byte text to
+`out[1..4]`. `loading-quotes` finds the function from the `lea` of `LOADING_LINE_1`: the last
+`cmp rsi, imm8; ja` before it (the `imm8` is the last index), preceded by `mov r, rdi` (the
+`out` register), `sub rsp, imm` and the pushes, walked back to the first (2.0.101652 dropped
+`push rbp`). The translate is the first slot call reached from that `lea` following the arm's
+`jmp`s (`decode_following`), taken when the instructions after it store to `out+0x8` and
+`out+0x18`. Phoenix calls the line on every frame of the screen, so the detour's pick is
 a function of `index` and a seed taken once per launch: `(index + seed) % (quotes + Discord's
 lines)`, a quote below the quote count and Phoenix's own line above it. A quote is translated
 under `VIBECORD_LOADING_QUOTE_<hash>` with the quote as its default and written the way the tail
@@ -1262,28 +1277,42 @@ installed, so a caller falls back to one of Phoenix's icons otherwise.
 
 ## The message menu's own entries (`hooks/message_menu.rs`)
 
-Phoenix builds the chat's message menu (2.0.101321: one function, its telemetry name
-`MessageContextMenu`) as a list of sections, each a `Vec` of 0x210-byte items, pushed with one
-direct `push(&sections, &section)` call. The kind-based items (Edit, Reply, Copy Text, Delete,
-...) come from a loop; **Search with Google** (only with a selection) is built by hand: an item
-allocated with Phoenix's allocator `alloc(align 8, 0x210)`, the selection turned into a Google
-URL `String` by `search_url(out, text, len)`, the label translated, then
-`search_item(out, window, &label, &url)`, `set_id(out, item, id, len)` and an icon. The menu is
-rebuilt on every frame it is open, and another function that builds a similar menu from
-`COPY_MESSAGE_LINK` is not the one shown.
+Phoenix builds the chat's message menu (one function, its telemetry name `MessageContextMenu`,
+`0xf90dfe8` in 2.0.101652, `(out, &state, window, …)`) as a `Vec` of sections, each a `Vec` of
+items (0x210 bytes in 2.0.101321, 0x218 in 2.0.101652); a `Vec` here is `{capacity, ptr, len}`.
+The kind-based items (Edit, Reply, Copy Text, Delete, ...) come from kind lists a layout
+function fills; each list becomes a section through `build_section(out, &iter)` (through a GOT
+slot), and the last list is the developer one (**Copy Message ID**, kind 0x1C, reading the
+message id the state holds). **Search with Google** (only with a selection) is built by hand:
+an item allocated with Phoenix's allocator, the selection turned into a Google URL `String` by
+`search_url(out, text, len)` (`usize::MAX` in its first word for none), the label translated,
+then `search_item(out, window, &label, &url)`, `set_id(out, item, id, len)` and an icon. The
+menu is rebuilt on every frame it is open, and another function that builds a similar menu
+from `COPY_MESSAGE_LINK` is not the one shown. 2.0.101321 pushed every section with a direct
+`push(&sections, &section)` call and allocated with `alloc(align, size)`; 2.0.101652 inlines
+every push (`mov r, [rsp+V+len]; cmp r, [rsp+V]; jne; lea rdi, [rsp+V]; call [grow_one]`, then
+the 24-byte store) and allocates with `__rust_alloc(size, align)` through a GOT slot.
 
-`message-menu` decodes around the lea of `SEARCH_WITH_GOOGLE` and requires that shape: before
-it, the allocator call (its `esi` the item size), the URL builder slot call, the `rdi` stack
-slot holding the message, and the prologue's `mov r,[rsp+M]; mov rax,[r+id]; ...;
-mov rax,[r+channel]` that gives the message and channel id fields; after it, the translate,
-item and id slot calls (the `rsi` read between the first two is the window), the push with its
-`lea rdi,[rsp+V]`, and the next push into the same `V`, which is the unconditional push of the
-developer section (**Copy Message ID**). That one site is redirected
-(`redirect_direct_call`) through a naked stub passing the caller's frame. The detour reads the
-ids, asks the plugins `menu_entries` over the control socket (150 ms timeout, kept per message
-for one second since the menu redraws every frame), builds each entry as a Search with Google
-item whose URL carries the marker `vibecord-menu-<n>`, pushes them as one section and then the
-original section, so they sit between **Delete Message** and **Copy Message ID**. Labels go
+`message-menu` decodes around the lea of `SEARCH_WITH_GOOGLE` (three code sites; only the menu
+has the shape) and requires: before it, the allocator call, whose `edi`/`esi` immediates give the
+item size and the argument order (the one that is 8 is the alignment); the URL builder, the slot
+call followed by `cmp qword [rsp+X], -1` on its out slot; the menu state's stack slot `M`, the
+`mov r, [rsp+M]` whose register the builder's `rsi`/`rdx` (text and length) are read through
+(`0x30`); and the first `mov r, [rsp+M]; …; mov rax, [r+A]; mov [..], rax; mov rax, [r+B]` with
+`r` unchanged in between, which gives the message id at `A` and the channel id at `B` (`0x88`,
+`0x80` in 2.0.101652; Copy Message ID reads `0x88`). After it: the translate, item and id slot
+calls (the `rsi` read between the first two is the window), the first inline push after them,
+which gives the sections' stack offset `V` (`0x58`), the `Vec` field layout and `grow_one`, and
+the one slot call whose `rdi` is `lea [rsp+S]`, followed at once by a push into `V` that reads
+`[rsp+S]`: the developer section's `build_section` (`0xf9105c7`). That call is redirected
+(`redirect_call`) through a naked stub passing the caller's frame. The detour reads the ids,
+asks the plugins `menu_entries` over the control socket (150 ms timeout, kept per message for
+one second since the menu redraws every frame), builds each entry as a Search with Google item
+whose URL carries the marker `vibecord-menu-<n>`, pushes them into `V` as one section the way
+the inline push does (calling `grow_one` when full), and then calls `build_section`, so they sit
+between **Delete Message** and **Copy Message ID**. The redirected builder, the allocator order
+and the id offsets on 2.0.101652 are read statically and not yet seen live
+(`docs/VERIFICATION.md`). Labels go
 through translate with an FNV-hashed `VIBECORD_MENU_<PLUGIN>_<COMMAND>` key, which misses the
 catalog and draws the command's name. A click opens the marked URL; `open-link` hands it to
 `message_menu::follow`, which refuses the link and sends `run_message_command` from its own
@@ -1294,7 +1323,7 @@ none, and **Edit History** answered in the channel.
 An entry whose command declares a `MenuIcon` gets Phoenix's own icon: the item icon setter
 `set_icon(out, item, icon: u32)` is the slot call after `set_id` with a `mov edx, imm32` among
 the three instructions before it (`0xfd30b6b` in 2.0.101321, which Search with Google calls with
-`MagnifyingGlass`, 388), and the ids are the positions of `Pencil` (485) and `Trash` (641) in
+`MagnifyingGlass`, 388; `0x1031c7cc` and 395 in 2.0.101652), and the ids are the positions of `Pencil` (485) and `Trash` (641) in
 Phoenix's icon name list (`settings_icon::icon_names`). The detour then sets the id into a
 scratch item and the icon into the section's slot; without the setter or the name the entry is
 drawn as before, without an icon. Seen live (December 2026, test server): **Edit History** with
