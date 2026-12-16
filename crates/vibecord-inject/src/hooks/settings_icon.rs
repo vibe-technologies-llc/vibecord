@@ -23,7 +23,7 @@ const ICON_NAMES_START: &[u8] = b"A Accessibility Achievements ";
 const ICON_NAMES_WINDOW: usize = 0x8000;
 const ROLES: [Role; 4] = [Role::Combined, Role::Plugins, Role::Themes, Role::About];
 const BADGE_PATH: &[u8] = b"web/poggermode/poggermode_settings_badge.svg";
-const BADGE_LOOKUP: &str = "31 c0 40 80 ff ? 48 8d 0d ? ? ? ? 48 0f 44 c1 6a ? 5a c3";
+const BADGE_LOOKUP: &str = "31 c0 40 80 ff ? 48 8d 0d ? ? ? ? 48 0f 44 c1";
 const BADGE_LEA_AT: usize = 6;
 
 static ICONS: OnceLock<[Option<u16>; 4]> = OnceLock::new();

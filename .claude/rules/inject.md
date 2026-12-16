@@ -134,7 +134,7 @@ dispatch is in flight; a job queued meanwhile rides with it. Jobs run inside `ca
 
 
 
-Phoenix 2.0.101321's user settings pages are a `u8` enum (32 values). The sidebar reads a static
+Phoenix's user settings pages are a `u8` enum (31 values in 2.0.101321 and 2.0.101652). The sidebar reads a static
 table of six sections (General, Billing, Experience, Games & Apps, Staff Only, Other), each a
 translation message plus a slice of page ids, and filters each slice through a visibility
 closure before drawing a row per page with the page's title and icon. vibecord **borrows a page
@@ -146,14 +146,19 @@ Phoenix Dev (`DESKTOP_PHOENIX_DEV`, in Other), then Party Mode (`POGGERMODE`, in
 taking the first one Phoenix's own visibility check hides. If both are shown, no row appears.
 
 - `settings-title` finds the page title function from the one `lea` of `DESKTOP_PHOENIX_DEV`,
-  walks back to its prologue and reads the translation function's address from the shared tail.
+  walks back to its prologue and reads the translation function's address from the shared tail
+  (in 2.0.101652 the tail reaches the call through a `jmp`, which `decode_following` follows).
   Each candidate's page id comes from its key's `lea` inside the title function (Party Mode's key
   also occurs inside other strings, so only references inside the title function count) and the
   title's jump table. The detour answers the borrowed page with vibecord's own key, hash and
   default text, so the sidebar row and the page header say vibecord.
 - `settings-body-phoenix-dev` / `settings-body-party-mode` redirect the provider call in that
   page's arm of the content dispatcher (`host/section.rs`; found from the one `lea` of
-  `phoenix-switch-loading` and the `movzx`/jump-table pattern before it) through a pointer slot
+  `phoenix-switch-loading` and, within 0x3000 bytes before it, the one `lea rcx, [table];
+  movsxd rax, [rcx+rax*4]; add rax, rcx` run that directly follows a `movzx` of a byte from
+  memory, whatever the registers: 2.0.101652 loads the page through `r12`. In 2.0.101652 the
+  dispatcher is `0xa5f56f1`, its table `0x17fcd34`, Phoenix Dev's arm `0xa5f66ee` and Party
+  Mode's `0xa5f5ee8`) through a pointer slot
   of vibecord's (`InlineHook::redirect_call`, which rewrites only the `call [rip+slot]`
   displacement). Every feature page draws its body through such a provider: the getter returns a
   `(data, build)` pair, `data == 0` means "draw nothing", and `build()` returns a builder called
@@ -163,7 +168,8 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   calls Phoenix's getter, so Phoenix Dev stays intact for staff. Both body hooks report
   `NotFound` unless the page view below resolved, so a broken view takes the row away rather
   than showing an empty page.
-- `settings-sidebar-entry` patches the visibility closure (byte pattern, unique). For a
+- `settings-sidebar-entry` patches the visibility closure (byte pattern, unique; `0xa79227a` in
+  2.0.101652). For a
   candidate page it asks the original closure about every candidate whose body hook installed,
   records the borrowed page, and reports it visible. It refuses to install when no body hook
   installed, so a borrowed page can never show Phoenix's body under vibecord's name.
@@ -220,7 +226,11 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     `Role::Combined` is the old single page. The title, icon and visibility detours answer by
     `role_of(page)`; Themes and About are listed by a search that their title or "vibecord"
     contains, Plugins by the plugin search.
-  - Seen live on both accounts: the section shows under Games & Apps with the three rows and
+  - Seen live on 2.0.101652 (December 2026, the staff account): the section under Games & Apps
+    with Plugins, Themes and About and their icons, Staff Only below it with Experiments, Build
+    Overrides, Developer Options, Developer and Phoenix Dev, and each vibecord row opening its
+    page.
+  - Seen live on 2.0.101321 on both accounts: the section shows under Games & Apps with the three rows and
     their icons, each opens its page, and the search narrows the rows. On the staff account,
     Staff Only follows it and Phoenix Dev opens Phoenix's own page. On the two-page account the
     section holds Plugins and About, both open their pages, and Staff Only follows it.
@@ -237,7 +247,9 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
 - `settings-badge` (same file) keeps Party Mode's confetti cannon off the vibecord row on its
   page. The icon is not the culprit: after the row is built, the sidebar asks a 21-byte badge
   lookup, `(page) -> (path, len)` (`0x11c95b73`, `cmp dil, 0xd; lea rcx,
-  [web/poggermode/poggermode_settings_badge.svg]; cmove`), and with a path it replaces the row's
+  [web/poggermode/poggermode_settings_badge.svg]; cmove`; `0x12b459e2` in 2.0.101652, which
+  ends `mov edx, 0x2c; ret` where 2.0.101321 had `push 0x2c; pop rdx; ret`, so the pattern stops
+  at the `cmove`), and with a path it replaces the row's
   icon with that SVG. The lookup is found from the path's `lea` (two code sites use it; the one
   inside the lookup's byte shape is taken) and its one caller through its GOT slot (`0xac94caa`),
   whose call is redirected. The detour answers none (`(null, 0)`) for a page with a vibecord role
@@ -246,21 +258,48 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
 
 ## The page body (`hooks/settings_view.rs`)
 
-The body is built from Phoenix's own GPUI functions, called in the order the Developer arm of
-the content dispatcher calls them to draw its native "Developer Mode" switch row. `resolve`
-finds that arm as the dispatcher arm holding the one `lea` of `set-devmode`, decodes it into
-`Step`s (calls, RIP-relative `lea`s, `mov rdi, [mem]`), and `pick_arm` takes the functions by
-position around the switch id, checked against two anchors: the plain translate must be the
-one `settings-title` resolved, and the `lea` before the keyed wrapper must point at
-`developer_mode`. Before the switch id: `div(out, &Location)` and two column styles. After it:
-`Switch::new(out, id: &'static str, checked)`, translate, `label(out, row, text)`, a URL
-conversion, the rich translate, `description(out, row, rich)`, a weak-handle getter,
-`on_click`, `row_element(out, row)`, `keyed(out, id: &'static str, element, app)` and
-`child(out, column, keyed)`. `into_any(out, column)` is the call that follows `div` with
-`rdi` loaded from memory in any dispatcher arm (the empty-page arm). Every value moves through
-out-pointers, so each step writes into a 4 KiB, 16-aligned scratch buffer; no struct size is
-assumed.
+The body is built from Phoenix's own GPUI functions, found from two anchors and a vote over
+Phoenix's own switch rows (addresses as of 2.0.101652). 2.0.101652 moved most settings pages onto
+hosted `Part` components (builders returning pointers, a toggle row taking an `Rc<dyn Any>`
+action) and dropped the Developer arm's "Developer Mode" row the earlier recipe decoded, but the
+leyline `Switch` row is still Phoenix's own (124 call sites), so the rows stay on it. Every
+value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned scratch buffer.
 
+- **The page.** Phoenix Dev's page builder (`0xa755d60`) holds the one `lea` of
+  `DESKTOP_PHOENIX_FOLDERS`. The last three calls before it (decoded from the first of 16
+  starting bytes that lands on the `lea`) are `div(out, &Location)` (`0x1515c0f0`; the
+  `Location` is the last RIP-relative `lea` before it) and the two column styles (`0x151a0ee0`,
+  `display: flex`, and `0x151a1200`, `flex_col`). After the anchor come the heading (below);
+  `into_any(out, div)` (`0x14f58730`), the target every call there agrees on that loads `rdi`
+  from memory and sets `rsi` in the two instructions before; and `Div::child<AnyElement>(out,
+  div, &element)` (`0x14b0cde0`), the one callee there whose first slot call is an `AnyElement`
+  move (`mov rax, rdi`, four `movups`/`movaps` of 32 bytes, `ret`).
+- **The switch.** `Switch::new(out, id, len, checked)` (`0x11394f42`) is the call after a
+  `lea rsi` of one of four switch ids Phoenix's pages use (`a11y-sync-forced-colors`,
+  `dp-persistent-codes`, `forum-post-everyone`, `access-rules-gate`) with `mov edx, <id length>`
+  before it. Each of its call sites (through every GOT slot holding it) is decoded to its first
+  24 calls, a call counting as hashed when the last write to `rcx` since the previous call is a
+  `mov rcx, imm64`. Per site the label setter is the first call that is neither `Switch::new`
+  nor the plain translate and is not hashed, the rich translate the next hashed one, and the
+  description setter the call right after that; each is then a vote over all sites (a unique
+  winner with at least two votes): `label(out, &switch, text)` `0x1334f810`, the rich translate
+  `0x140dea70`, `description(out, &switch, rich)` `0x137ed6d0`. The click slot is the vote of
+  `click_slot_in` over each site's callees after the label (0x240; `Switch::new` writes `None`
+  there). `row_element(out, &switch)` (`0x13c43420`), the switch's conversion to an
+  `AnyElement`, is the function holding the `lea` of the type name `leyline::hosted::Switch`
+  followed within four instructions by a store of its length, its start the highest function
+  pointer in read-only data within 0x200 bytes before the `lea` that decodes to it without a
+  `ret`; its first `mov edx, imm32` is the switch's size (0x258).
+- `label` and `description` write only the switch's first `field_size` bytes into `out` (the
+  last `mov edx, imm32` before their `ret`, 0x1e8, the shared field part), so each writes into a
+  spare scratch and vibecord copies those bytes back over the switch before the next step.
+  Resolving checks that both copy the same size, that it ends before the click slot, and that
+  the slot and its vtable word fit in the switch.
+- A row is `Switch::new`, the plain translate, `label`, the rich translate, `description`, the
+  handler written at the click slot and `row_element`; the element goes into the column with
+  `Div::child<AnyElement>` inside a `div` styled `p_3` rewritten to 0.5 rem above and below,
+  because the switch row brings no spacing of its own (seen live without it: rows touching).
+  Without the flex setters the element goes into the column bare.
 - Labels are the 24-byte `{tag 0x18, ptr, len}` string the plain translate returns.
   Descriptions must come from the rich translate `(out, key, len, hash, &default, args,
   count)` called with no arguments: `description` reads its argument as a slice of 0x38-byte
@@ -269,8 +308,9 @@ assumed.
   misses and the default text (`tag 1`, `&'static str`) is drawn. Ids and texts are leaked once
   per plugin, since every one of these takes `&'static str`.
 - The row's click handler is an `Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>` that
-  `on_click` stores at an offset read from its own code (the `mov [reg+D], rax` after the
-  `lea` of its vtable; `D - 8` is the slot, 0x240 in 2.0.101321). `Switch::new` leaves it
+  Phoenix's `on_click` setters store at an offset read from their own code (the `mov [reg+D],
+  rax` after the `lea` of a vtable; `D - 8` is the slot, 0x240 in 2.0.101321 and
+  2.0.101652). `Switch::new` leaves it
   `None`, so vibecord writes a leaked `RcBox { strong: 1 << 40, weak, plugin index }` and a
   static vtable (`drop` a no-op, size 8, align 8, `call_once`/`call_mut`/`call` all `toggle`)
   there without dropping anything. The counts never reach zero, so Phoenix never frees memory
@@ -287,7 +327,7 @@ assumed.
 - The page is laid out in sections drawn with the heading Phoenix Dev's page uses for
   "Folders": the plain translate, then `heading(out, &text)` and `append(out, column,
   heading)`, the two calls after the translate that follows the one `lea` of
-  `DESKTOP_PHOENIX_FOLDERS`. Phoenix's column styles are flex flags with no gap, and a heading
+  `DESKTOP_PHOENIX_FOLDERS` (`0xa5fa5c0` and `0x13efe180` in 2.0.101652). Phoenix's column styles are flex flags with no gap, and a heading
   has no top margin, so a heading with a single space stands before a section as its spacing.
   Heading texts are leaked once per distinct text under `VIBECORD_PAGE_HEADING_<hash>` keys.
   Without the heading the page falls back to one column, each plugin row followed by its
@@ -342,7 +382,7 @@ assumed.
   for them; one leaks per save. Seen live on Message Logger's view: typing `xy` into Edited
   prefix landed in `config.toml`, the row read `“xy”` and the field showed its placeholder again
   on the next redraw. Everything comes from code found by anchors (2.0.101321 addresses in
-  brackets):
+  brackets unless marked):
   - **Plain field**, Phoenix's `TextInput` (`leyline::hosted::text_input`, the one Friend
     Nickname and devtools fields use, no icon, 0x310 bytes): `TextInput::new(out, &handle)`
     (`0x12a74a00`) is the one function matching `53 48 89 fb 48 81 c7 <imm32> ff 15` whose
@@ -369,28 +409,43 @@ assumed.
     `mov r64, imm64` it is compared with (`RichTextState`'s `TypeId`), then `text(out, state)`
     giving a `SharedString` and `as_str`; the release is the `cmp byte [..], 0x19` (an `Arc`
     tag) and the slot call after the `lock dec` (`drop_slow`).
-  - **Creation**, the functions matching `CREATOR_PATTERN` (a whole `cx.new(|cx|
-    RichTextState::new(window, cx))` taking `(out, &mut App, &mut Window)`; about 150 functions match
-    in 2.0.101321) whose first `movups xmm, [rip+X]` loads that `TypeId`, grouped by their
-    callees until `ret`; the largest group wins (the plain creators; the others set things
-    after) and its lowest address is used (`0xabc58d3`, the search box's own).
-  - **Placeholder**, `with_placeholder(out, state, &message)` (`0x11efb9db`), the call that most
-    often follows `RichTextState::new` (the slot call after the `mov [rdx], rbx` storing the
-    context) within 1 MiB of the creator, other than the plain creator's own follower. It
-    edits the state in place and then copies it to `out`, so vibecord calls it on the live
-    state once after creating it, with a 4 KiB copy it never drops, and a message `{key, len,
-    default, len, hash}` (`VIBECORD_TEXT_SETTING_PLACEHOLDER`, "Type a new value"). Without it
-    the field says "Search".
+  - **Creation**, the functions matching `CREATOR_PATTERN` (`sub rsp, imm32; mov r12, rdx;
+    mov rbx, rsi; mov r14, rdi; inc qword [rsi+D]; lea r15, [rsi+0x28]`, the body of a whole
+    `cx.new(|cx| RichTextState::new(window, cx))` taking `(out, &mut App, &mut Window)`), walked
+    back over their pushes to the `push rbp` (`pushes_start`; 2.0.101652 added `push r13`), whose
+    first `movups xmm, [rip+X]` loads that `TypeId`. In 2.0.101652 a creator follows
+    `RichTextState::new` (the slot call after the `mov [rdx], rbx` storing the context) with
+    setters taking a static text, `(out, state, ptr, len)` with `lea rdx, [rip+text]` and
+    `mov ecx, len` before the call: `with_placeholder_text` (`0x113792a7`) and `with_text`
+    (`0x113796c1`, the initial value, which Phoenix Dev's text playground fills with `wumpus`,
+    `vacation.mp4` and the like). The setter more code calls is the placeholder's, and the
+    creator used is one whose follower is that setter, with the fewest calls (`0xae984f6`, a
+    plain "Enter your response..." field). The earlier rule, the largest group of creators with
+    identical callees, took a playground creator on 2.0.101652, whose field showed `wumpus` and
+    filtered the page by it, and its follower taken as the placeholder setter crashed Phoenix
+    with a garbage allocation size when the Plugins page opened (both seen live). When no
+    creator's follower takes a static text (2.0.101321) that rule still applies: grouped by
+    callees until `ret`, the largest group wins and its lowest address is used (`0xabc58d3`,
+    the search box's own).
+  - **Placeholder.** Each setter edits the state in place and then copies it to `out`, so
+    vibecord calls it on the live state once after creating it, with a 4 KiB copy it never
+    drops. In 2.0.101652 it is `with_placeholder_text` above, given "Type a new value" or
+    "Search plugins" as a static text (`PlaceholderSetter::Text`). In 2.0.101321 it is
+    `with_placeholder(out, state, &message)` (`0x11efb9db`, `PlaceholderSetter::Message`), the
+    call that most often follows `RichTextState::new` within 1 MiB of the creator, other than
+    the plain creator's own follower, given a message `{key, len, default, len, hash}`
+    (`VIBECORD_TEXT_SETTING_PLACEHOLDER`). Without it the field says "Search".
 - **Grid rows.** A grid row is a `div` with only the first column style, which is
   `display: flex` and leaves the default row direction. Each cell is a plugin's row element
   styled `overflow_hidden` (so its automatic minimum width is zero, since GPUI text reports its
   unwrapped width as its minimum), `w_full` (equal flex bases, so equal shares) and `p_3`
   (0.75 rem padding, the gutter; its outer side is then rewritten to zero, so the grid's edges
-  line up with the headings above it while the two columns keep a 1.5 rem gap), then turned into an element with `into_element` rather than
-  `keyed`, because `keyed` hands the div to an optional wrapper hook (search highlighting)
-  whose own element would be the flex item and ignore the cell's styles. An odd last row gets
-  an empty filler cell. `into_element` is the one callee the call inside `keyed` makes twice
-  (once per path). The style setters (`flex_style.rs`) come from the second column style,
+  line up with the headings above it while the two columns keep a 1.5 rem gap). The cell is a
+  `div` holding the switch element, turned into an element with the kit's `into_element`, which
+  is `into_any` since 2.0.101652 (2.0.101321's was the conversion inside the settings `keyed`
+  wrapper, which handed the div to a search-highlighting hook whose own element ignored the
+  cell's styles; no keyed wrapper is used now). An odd last row gets an empty filler cell. The
+  style setters (`flex_style.rs`) come from the second column style,
   `flex_col`: its code gives the setter shape (prologue with branch displacements wildcarded,
   `mov rax,[rbx+8]; mov rax,[rax+0x410]`, then `mov edx, 0x88` and the 0x88-byte copy of the
   `Div`); within 4 MiB of it, `size_full` is the setter storing two adjacent 8-byte lengths of
@@ -430,8 +485,10 @@ assumed.
   read where the sidebar reads it: `settings-search` hooks the function the sidebar calls
   directly after the `lea` of `user-settings-search` (two code sites reference the string; the
   one with the call is used). That function takes `(out, &UserSettings, cx)` and starts with
-  `add rsi, <offset>` (0x188), copies the query into `[rsp+A]` and reads it with `as_str`
-  (`call [slot]` right after `lea rdi, [rsp+A]`), returning `(ptr, len)` in `rax:rdx`. The
+  `add rsi, <offset>` (0x188 in 2.0.101321; 0x178 in 2.0.101652, `0xa6ec69b`), copies the
+  query into `[rsp+A]` (through a call given `lea rdi, [rsp+A]`, or in 2.0.101652 a `movaps`
+  store) and reads it with `as_str` (`0x151a4540`, the `call [slot]` right after
+  `lea rdi, [rsp+A]`), returning `(ptr, len)` in `rax:rdx`. The
   detour calls `as_str` on the live field, keeps a copy of the query, and calls the original.
   A plugin matches when its name, id or description contains the query (case-insensitive) and
   then shows all its settings; a plugin matching only by settings (of any kind, so a plugin
@@ -462,7 +519,19 @@ assumed.
   cached settings view. The window is the one `draw` was last called with (its `Window` lives in
   a box GPUI never moves), and the call is made on the main thread inside the click's dispatch.
 
-Seen live on a normal account: the row sits in Other between Developer and Log Out with the
+Seen live on 2.0.101652 (December 2026, the staff account, a private X display): Plugins
+showed `Plugins · 19 of 84 on`, the empty **Search plugins** bar and the two-column grid; a
+grid switch turned Auto DND While Playing on in `config.toml` and redrew; its **Settings** opened
+the view, where a choice option's switch set `status = "idle"`; Message Logger's view drew its
+bool, integer, choice and text rows, a step link wrote `log_size = 1500` and the row's switch
+restored 500, typing `xy` into Edited prefix saved it a second later and its switch restored
+`""`; **Back to all plugins** returned to the page; the bar narrowed it to `43 plugins match
+“message”`; the sidebar search kept the section with Plugins for "message", all three rows for
+"vibecord" and none for "billing"; Themes showed its stub and About the status heading, the
+in-client switch and its links. The view has no back arrow there, since the Silent Typing
+button's kit does not resolve on 2.0.101652, so its description keeps the link.
+
+Seen live on a normal account (2.0.101321): the row sits in Other between Developer and Log Out with the
 puzzle-piece icon; the overview shows the status heading, the in-client switch and the
 two-column grid; **Settings**, **Back to all plugins** and the switches redraw at once with the
 pointer still; switches and the in-client switch land in `config.toml`; and typing in the
