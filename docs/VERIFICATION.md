@@ -31,6 +31,15 @@ UI checks happen in the user's test server only (never in their DMs).
   message the user reacted to, once with the user's emoji and once with another. **Done when**
   the new reactor's avatar joins the user's after the shared pill within a redraw, the other
   pill shows only the new reactor, and removing a reaction takes its avatar away from that pill.
+- [S] **Reaction avatars on Phoenix 2.0.101652.** The three Who Reacted hooks install in the
+  offline check, but 2.0.101652 inlined the pill's id: `reaction-pill-ids` now redirects the
+  hasher's `write` of the key and reads the message id from the caller's frame at an offset the
+  code gives (`inject.md`), and the avatar builder is found by its own shape. None of it has run
+  in the live client; the avatars are not clickable there (the profile opener's `queue` no longer
+  matches) and sit at the row's top until the platform icons' kit gives `items_center`. **Done
+  when**, in the test server with Who Reacted on, a message the user reacted to draws the user's
+  16 px avatar right after the pill, 4 px from it and before the next pill, a super reaction
+  draws none, and Phoenix keeps running while the channel scrolls.
 
 - [S] **Fix Discord in the real client.** Under the gdb harness on 2.0.101321 `open-place`,
   `rail-dm-bubble` and `home-badge` install (`inject.md`) and the locators are unit-tested, but

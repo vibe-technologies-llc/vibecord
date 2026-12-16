@@ -17,7 +17,7 @@ use tracing::warn;
 use vibecord_control::{Client, ClientError};
 
 use super::{
-    asm::decode,
+    asm::{WORD, decode, decode_at, decode_up_to, last_before, saved_registers_start},
     main_thread::{self, Job},
     platform_badges::{avatar_builder, centre_setter},
     platform_icons::{function, read_usize},
@@ -38,7 +38,24 @@ const QUESTION: &str = "reactors";
 const ID_FORMAT: &[u8] = b"reaction-{}-{}reaction-skin-";
 const AVATAR_TYPE: &[u8] = b"mana_gpui::components::avatar::Avatar";
 const AVATAR_ANY_PROLOGUE: &str = "53 48 81 ec ? ? ? ? 48 89 fb";
-const FORMAT_AFTER: usize = 0x30;
+const HASH_BEFORE: usize = 0x200;
+const STR_TERMINATOR: u64 = 0xFF;
+const AVATAR_PROVIDER_CALL: &str = "ff 90 ? ? ? ? 48 83 c4 30 ba";
+const SUB_RSP_IMM32: &str = "48 81 ec";
+const AVATAR_ENTRY_REACH: usize = 0x100;
+const SAVED_REGISTER_BYTES: usize = 12;
+const PROVIDER_CALL_BYTES: usize = 6;
+const AVATAR_STACK_ARGUMENTS: usize = 6;
+const AVATAR_APP_ARGUMENT: usize = 5;
+const AVATAR_ANY_SETUP: usize = 0x40;
+const ARGUMENT_REGISTERS: [Register; 6] = [
+    Register::RDI,
+    Register::RSI,
+    Register::RDX,
+    Register::RCX,
+    Register::R8,
+    Register::R9,
+];
 const RENDER_AFTER: usize = 0x3000;
 const VTABLE_REACH: u64 = 0x80;
 const AVATAR_ANY_BEFORE: usize = 0x80;
@@ -70,9 +87,11 @@ const BUTTON_LABEL_TEXT: &str = "Open profile";
 const AVATAR_PIXELS: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IdCall {
+pub struct IdHash {
     pub site: usize,
-    pub format: usize,
+    pub slot: usize,
+    pub hasher: u64,
+    pub message: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +131,8 @@ pub struct PillBuilder {
 
 #[derive(Clone, Copy, Debug)]
 struct Kit {
-    ids: IdCall,
+    ids: IdHash,
+    id_original: usize,
     builder: PillBuilder,
     build: usize,
     avatar: usize,
@@ -230,7 +250,7 @@ impl Known {
     }
 }
 
-type IdFn = extern "C-unwind" fn(*mut u8, *const u8, usize, *const u64, *const [usize; 2]) -> usize;
+type WriteFn = extern "C-unwind" fn(*mut u8, *const u8, usize) -> usize;
 type BuildFn =
     extern "C-unwind" fn(usize, usize, usize, usize, usize, *const usize, usize) -> usize;
 type RenderFn = extern "C-unwind" fn(*mut u8, *const u8, *mut c_void, *mut c_void) -> *mut u8;
@@ -336,31 +356,98 @@ fn clickable(avatar: *mut u8, user: u64, message: u64, out: *mut u8) -> bool {
     )
 }
 
-fn loads_stack_address(instruction: &Instruction, register: Register) -> bool {
-    instruction.mnemonic() == Mnemonic::Lea
+fn stack_address(instruction: &Instruction, register: Register) -> Option<u64> {
+    let loads = instruction.mnemonic() == Mnemonic::Lea
         && instruction.op0_register() == register
         && instruction.memory_base() == Register::RSP
+        && instruction.memory_index() == Register::None;
+
+    loads.then(|| instruction.memory_displacement64())
 }
 
-pub fn id_call(format: &[Instruction]) -> Option<IdCall> {
-    let setup: Vec<&Instruction> = format
+fn stack_read(instruction: &Instruction, register: Register) -> Option<u64> {
+    let reads = instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register() == register
+        && instruction.op1_kind() == OpKind::Memory
+        && instruction.memory_base() == Register::RSP
+        && instruction.memory_index() == Register::None;
+
+    reads.then(|| instruction.memory_displacement64())
+}
+
+fn moves_rsp(instruction: &Instruction) -> bool {
+    matches!(instruction.mnemonic(), Mnemonic::Push | Mnemonic::Pop)
+        || (instruction.op_count() > 0
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register() == Register::RSP)
+}
+
+fn sets_immediate(instruction: &Instruction, register: Register, value: u64) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register() == register
+        && matches!(
+            instruction.op1_kind(),
+            OpKind::Immediate32 | OpKind::Immediate32to64
+        )
+        && instruction.immediate(1) == value
+}
+
+fn setup_start(calls: &[usize], nth: usize) -> usize {
+    nth.checked_sub(1).map_or(0, |previous| calls[previous] + 1)
+}
+
+fn setup_of<'a>(instructions: &'a [Instruction], calls: &[usize], nth: usize) -> &'a [Instruction] {
+    &instructions[setup_start(calls, nth)..calls[nth]]
+}
+
+pub fn id_hash(before: &[Instruction]) -> Option<IdHash> {
+    let calls: Vec<usize> = before
         .iter()
-        .skip(1)
-        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
+        .enumerate()
+        .filter(|(_, instruction)| instruction.mnemonic() == Mnemonic::Call)
+        .map(|(at, _)| at)
         .collect();
-    let call = format.get(setup.len() + 1)?;
+    let [.., hash, write, terminator] = calls[..] else {
+        return None;
+    };
+    let nth = calls.len() - 3;
 
-    let direct = call.op0_kind() == OpKind::NearBranch64;
-    let passes_both = setup
+    let slot = slot_call(&before[write])?;
+
+    slot_call(&before[hash])?;
+    slot_call(&before[terminator])?;
+
+    let write_setup = setup_of(before, &calls, nth + 1);
+    let hasher = write_setup
         .iter()
-        .any(|instruction| loads_stack_address(instruction, Register::RCX))
-        && setup
-            .iter()
-            .any(|instruction| loads_stack_address(instruction, Register::R8));
+        .find_map(|instruction| stack_address(instruction, Register::RDI))?;
+    let key = write_setup
+        .iter()
+        .find_map(|instruction| stack_read(instruction, Register::RSI))?;
+    let key_len = write_setup
+        .iter()
+        .find_map(|instruction| stack_read(instruction, Register::RDX))?;
 
-    (direct && passes_both).then(|| IdCall {
-        site: call.ip() as usize,
-        format: call.near_branch_target() as usize,
+    let message = setup_of(before, &calls, nth)
+        .iter()
+        .find_map(|instruction| stack_address(instruction, Register::RDI))?;
+
+    let hashes_a_str = setup_of(before, &calls, nth + 2)
+        .iter()
+        .any(|instruction| sets_immediate(instruction, Register::ESI, STR_TERMINATOR));
+    let frame_kept = !before[setup_start(&calls, nth)..write]
+        .iter()
+        .any(|instruction| instruction.mnemonic() != Mnemonic::Call && moves_rsp(instruction));
+
+    let shaped = key_len == key + WORD as u64 && message != hasher && hashes_a_str && frame_kept;
+
+    shaped.then_some(IdHash {
+        site: before[write].ip() as usize,
+        slot,
+        hasher,
+        message,
     })
 }
 
@@ -431,25 +518,139 @@ fn avatar_any(image: &MainImage) -> Option<usize> {
     only(&found)
 }
 
+pub fn copied_size(setup: &[Instruction]) -> Option<u32> {
+    setup
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
+        .find_map(|instruction| {
+            (instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register() == Register::EDX
+                && instruction.op1_kind() == OpKind::Immediate32)
+                .then(|| instruction.immediate32())
+        })
+}
+
+fn frame_size(instructions: &[Instruction]) -> Option<u64> {
+    let pushes = instructions
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() == Mnemonic::Push)
+        .count();
+    let reserve = instructions.get(pushes)?;
+
+    let reserves = reserve.mnemonic() == Mnemonic::Sub
+        && reserve.op0_kind() == OpKind::Register
+        && reserve.op0_register() == Register::RSP
+        && matches!(
+            reserve.op1_kind(),
+            OpKind::Immediate32to64 | OpKind::Immediate8to64
+        );
+
+    reserves.then(|| (pushes * WORD) as u64 + reserve.immediate(1))
+}
+
+fn copies_register(instruction: &Instruction, register: Register) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op1_register() == register
+}
+
+pub fn provides_avatars(instructions: &[Instruction]) -> bool {
+    let Some(frame) = frame_size(instructions) else {
+        return false;
+    };
+    let Some(first_call) = instructions
+        .iter()
+        .position(|instruction| instruction.mnemonic() == Mnemonic::Call)
+    else {
+        return false;
+    };
+    let Some((provider, before_provider)) = instructions.split_last() else {
+        return false;
+    };
+
+    let setup = &instructions[..first_call];
+    let app_argument = frame + WORD as u64 + (AVATAR_APP_ARGUMENT * WORD) as u64;
+
+    let keeps_arguments = ARGUMENT_REGISTERS.iter().all(|register| {
+        setup
+            .iter()
+            .any(|instruction| copies_register(instruction, *register))
+    });
+    let asks_the_app = slot_call(&instructions[first_call]).is_some()
+        && setup
+            .iter()
+            .any(|instruction| stack_read(instruction, Register::RDI) == Some(app_argument));
+    let calls_the_provider = provider.mnemonic() == Mnemonic::Call
+        && provider.op0_kind() == OpKind::Memory
+        && provider.memory_base() == Register::RAX;
+    let passes_the_stack_arguments = before_provider[first_call..]
+        .iter()
+        .filter(|instruction| instruction.mnemonic() == Mnemonic::Push)
+        .count()
+        == AVATAR_STACK_ARGUMENTS;
+
+    keeps_arguments && asks_the_app && calls_the_provider && passes_the_stack_arguments
+}
+
+fn avatar_entry(image: &MainImage, site: usize) -> Option<usize> {
+    let reserve: Pattern = SUB_RSP_IMM32.parse().ok()?;
+
+    let sub = last_before(image, site, AVATAR_ENTRY_REACH, &reserve)?;
+    let (from, pushes) = image.code_before(sub, SAVED_REGISTER_BYTES)?;
+
+    Some(from + saved_registers_start(pushes, pushes.len()))
+}
+
+fn own_avatar_builder(image: &MainImage, avatar_any: usize) -> Option<usize> {
+    let size = copied_size(&decode_at(image, avatar_any, AVATAR_ANY_SETUP))?;
+    let tail: String = size
+        .to_le_bytes()
+        .iter()
+        .map(|byte| format!(" {byte:02x}"))
+        .collect();
+    let pattern: Pattern = format!("{AVATAR_PROVIDER_CALL}{tail}").parse().ok()?;
+
+    let found: Vec<usize> = image
+        .find_all(&pattern)
+        .into_iter()
+        .filter_map(|site| {
+            let entry = avatar_entry(image, site)?;
+            let instructions: Vec<Instruction> =
+                decode_at(image, entry, site + PROVIDER_CALL_BYTES - entry)
+                    .into_iter()
+                    .take_while(|instruction| instruction.ip() as usize <= site)
+                    .collect();
+
+            (instructions.last()?.ip() as usize == site && provides_avatars(&instructions))
+                .then_some(entry)
+        })
+        .collect();
+
+    only(&found)
+}
+
 fn resolve(image: &MainImage) -> Option<Kit> {
     let view = settings_view::kit()?;
     let format = only(&image.lea_references(&image.find_data(ID_FORMAT)))?;
 
-    let ids = id_call(&decode(image.code(format, FORMAT_AFTER)?, format))?;
+    let ids = id_hash(&decode_up_to(image, format, HASH_BEFORE)?)?;
     let builder = pill_builder(&decode(image.code(format, RENDER_AFTER)?, format), |at| {
         vtable_at(image, at)
     })?;
 
     let build = read_usize(image, builder.slot).filter(|target| image.is_code(*target))?;
-
-    image.is_code(ids.format).then_some(())?;
+    let id_original = read_usize(image, ids.slot).filter(|target| image.is_code(*target))?;
+    let avatar_any = avatar_any(image)?;
 
     Some(Kit {
         ids,
+        id_original,
         builder,
         build,
-        avatar: avatar_builder(image)?,
-        avatar_any: avatar_any(image)?,
+        avatar: own_avatar_builder(image, avatar_any).or_else(|| avatar_builder(image))?,
+        avatar_any,
         view,
         popout: profile_popout::prepare(image),
         centre: centre_setter(image),
@@ -841,13 +1042,22 @@ fn assemble(kit: &Kit, pill: *mut u8, mut avatars: Vec<Box<Scratch>>, out: *mut 
     function::<RestyleFn>(kit.view.into_any)(out, current.at());
 }
 
-fn note_id(message: *const u64, key: *const [usize; 2]) {
-    let message = unsafe { message.read_unaligned() };
-    let [text, len] = unsafe { key.read_unaligned() };
+fn note_id(hasher: *const u8, text: *const u8, len: usize) {
+    let Some(kit) = kit() else {
+        return;
+    };
 
-    let readable = is_plausible_message(message) && text != 0 && len <= KEY_LEN_LIMIT;
+    let frame = hasher.wrapping_sub(kit.ids.hasher as usize);
+    let message = unsafe {
+        frame
+            .wrapping_add(kit.ids.message as usize)
+            .cast::<u64>()
+            .read_unaligned()
+    };
+
+    let readable = is_plausible_message(message) && !text.is_null() && len <= KEY_LEN_LIMIT;
     let phoenix_key = readable
-        .then(|| std::str::from_utf8(unsafe { std::slice::from_raw_parts(text as *const u8, len) }))
+        .then(|| std::str::from_utf8(unsafe { std::slice::from_raw_parts(text, len) }))
         .and_then(Result::ok);
 
     *PENDING.lock() = phoenix_key.and_then(normal_key).map(|key| Drawn {
@@ -856,18 +1066,12 @@ fn note_id(message: *const u64, key: *const [usize; 2]) {
     });
 }
 
-extern "C-unwind" fn id_detour(
-    out: *mut u8,
-    format: *const u8,
-    format_len: usize,
-    message: *const u64,
-    key: *const [usize; 2],
-) -> usize {
-    let original = function::<IdFn>(ID_ORIGINAL.load(Ordering::Acquire));
+extern "C-unwind" fn id_detour(hasher: *mut u8, text: *const u8, len: usize) -> usize {
+    let original = function::<WriteFn>(ID_ORIGINAL.load(Ordering::Acquire));
 
-    let _ = catch_unwind(AssertUnwindSafe(|| note_id(message, key)));
+    let _ = catch_unwind(AssertUnwindSafe(|| note_id(hasher, text, len)));
 
-    original(out, format, format_len, message, key)
+    original(hasher, text, len)
 }
 
 fn note_pill(closure: *const usize, app: usize) {
@@ -959,9 +1163,9 @@ impl Hook for ReactionIds {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        ID_ORIGINAL.store(kit.ids.format, Ordering::Release);
+        ID_ORIGINAL.store(kit.id_original, Ordering::Release);
 
-        let hook = unsafe { InlineHook::redirect_direct_call(target, id_detour as *const u8) }?;
+        let hook = unsafe { InlineHook::redirect_call(target, id_detour as *const u8) }?;
 
         IDS_SEEN.store(true, Ordering::Release);
 
@@ -1048,9 +1252,26 @@ mod tests {
             .collect()
     }
 
-    const FORMAT_AT: usize = 0x0cf1_dc17;
-    const FORMAT: &str = "48 8d 35 54 c3 b9 f4 6a 0e 5a 48 8d 8c 24 a0 05 00 00 4c 8d 84 24 d0 01 \
-         00 00 e8 29 64 ec ff";
+    const HASH_AT: usize = 0x0ce5_81f1;
+    const HASH: &str = "66 0f ef c0 66 0f 7f 84 24 e0 01 00 00 48 8d 05 7b dc 98 f4 48 89 84 24 f0 01 00 00 \
+         48 b8 89 6c 4e ec 98 fa 2e 08 48 89 84 24 f8 01 00 00 c6 84 24 00 02 00 00 00 48 c7 \
+         84 24 10 02 00 00 00 00 00 00 c7 84 24 18 02 00 00 00 00 00 00 48 8d bc 24 e8 05 00 \
+         00 48 89 de ff 15 e1 2f f5 0c 48 8b b4 24 08 01 00 00 48 8b 94 24 10 01 00 00 48 8d \
+         bc 24 e0 01 00 00 ff 15 43 4c f4 0c 48 8d bc 24 e0 01 00 00 be ff 00 00 00 ff 15 48 \
+         4c f4 0c 83 bc 24 18 02 00 00 01 75 17 48 8b 94 24 10 02 00 00 48 8b 5c 24 08 4c 8b \
+         b4 24 b8 05 00 00 eb 4a 80 bc 24 00 02 00 00 00 48 8b 5c 24 08 4c 8b b4 24 b8 05 00 \
+         00 74 2b 48 8b 8c 24 f8 01 00 00 48 33 8c 24 e0 01 00 00 48 8b 84 24 e8 01 00 00 48 \
+         8b 94 24 f0 01 00 00 48 33 02 48 f7 e1 48 31 c2 eb 08 48 8b 94 24 f8 01 00 00 c6 84 \
+         24 78 06 00 00 18";
+    const AVATAR_AT: usize = 0x12b8_f7b4;
+    const AVATAR: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec a8 01 00 00 4d 89 ce 4d 89 c5 49 89 cc 48 89 \
+         d5 48 89 f3 49 89 ff 48 8b bc 24 08 02 00 00 ff 15 93 4e 21 07 48 85 c0 74 70 8a 8c \
+         24 f0 01 00 00 8a 94 24 e8 01 00 00 44 0f b6 d1 44 0f b6 da 4c 89 3c 24 44 0f b6 bc \
+         24 e0 01 00 00 48 8d 7c 24 20 48 89 de 48 89 ea 4c 89 e1 4d 89 e8 4d 89 f1 ff b4 24 \
+         08 02 00 00 ff b4 24 08 02 00 00 ff b4 24 08 02 00 00 41 52 41 53 41 57 4c 8b 7c 24 \
+         30 ff 90 c8 02 00 00";
+    const AVATAR_ANY: &str =
+        "53 48 81 ec e0 04 00 00 48 89 fb 48 8d bc 24 30 03 00 00 ba 80 01 00 00";
     const BUILDER_AT: usize = 0x0cf1_e0db;
     const BUILDER: &str = "48 8b 44 24 30 48 89 84 24 00 07 00 00 48 8b 84 24 20 02 00 00 4c 8d \
          bc 24 08 07 00 00 49 89 47 10 0f 10 84 24 10 02 00 00 41 0f 11 07 4c 89 b4 24 10 02 00 00 \
@@ -1072,25 +1293,69 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_id_is_formatted_from_the_message_and_the_emoji_key() {
-        let format = decode(&bytes(FORMAT), FORMAT_AT);
+    fn the_pill_id_hashes_the_message_and_then_the_emoji_key() {
+        let before = decode(&bytes(HASH), HASH_AT);
 
         assert_eq!(
-            id_call(&format),
-            Some(IdCall {
-                site: 0x0cf1_dc31,
-                format: 0x0cde_405f,
+            id_hash(&before),
+            Some(IdHash {
+                site: 0x0ce5_8267,
+                slot: 0x19d9_ceb0,
+                hasher: 0x1e0,
+                message: 0x5e8,
             })
         );
     }
 
     #[test]
-    fn an_id_call_without_both_arguments_is_refused() {
-        let mut code = bytes(FORMAT);
+    fn a_hash_that_is_not_of_a_str_is_refused() {
+        let mut code = bytes(HASH);
 
-        code[18..26].copy_from_slice(&bytes("90 90 90 90 90 90 90 90"));
+        let terminator = code
+            .windows(5)
+            .position(|window| window == bytes("be ff 00 00 00"))
+            .unwrap();
 
-        assert_eq!(id_call(&decode(&code, FORMAT_AT)), None);
+        code[terminator + 1] = 0x01;
+
+        assert_eq!(id_hash(&decode(&code, HASH_AT)), None);
+    }
+
+    #[test]
+    fn a_key_read_without_its_length_is_refused() {
+        let mut code = bytes(HASH);
+
+        let length = code
+            .windows(8)
+            .position(|window| window == bytes("48 8b 94 24 10 01 00 00"))
+            .unwrap();
+
+        code[length + 4] = 0x18;
+
+        assert_eq!(id_hash(&decode(&code, HASH_AT)), None);
+    }
+
+    #[test]
+    fn the_avatar_builder_asks_the_app_for_a_provider_with_every_argument() {
+        let builder = decode(&bytes(AVATAR), AVATAR_AT);
+
+        assert!(provides_avatars(&builder));
+        assert!(!provides_avatars(&builder[..builder.len() - 1]));
+        assert_eq!(copied_size(&decode(&bytes(AVATAR_ANY), 0)), Some(0x180));
+    }
+
+    #[test]
+    fn a_builder_reading_another_stack_argument_is_not_the_avatar_s() {
+        let mut code = bytes(AVATAR);
+
+        let app = code
+            .windows(8)
+            .position(|window| window == bytes("48 8b bc 24 08 02 00 00"))
+            .unwrap();
+
+        code[app + 4] = 0x00;
+
+        assert!(!provides_avatars(&decode(&code, AVATAR_AT)));
     }
 
     #[test]
