@@ -1043,25 +1043,42 @@ check (and with it the back arrow and the GPUI platform icons); not yet seen liv
 
 The colours are the theme's (`hooks/theme_colours.rs`). Phoenix's theme is a struct of `u32`
 RGBA fields filled from its token file by a lookup `(theme, name, len) -> &mut u32` that matches
-each token name and returns `theme + field` (`add rbx, imm32` after the name's `lea`, its length
-and the compare); `field_offset` reads a token's field from that arm, checking the length so a
-longer name sharing the prefix is not taken: `interactive-text-default` is `0x6B0` (the colour the
-attach button's icon uses) and `icon-feedback-critical` `0x5EC` in 2.0.101321. The composer
-calls `theme(&App)` (`0x13314650`, through a GOT slot from about 5,000 sites), clones the tagged
-pointer at `theme+0x10` into its frame (`[rsp+0x128]` tag, `[rsp+0x130]` pointer) and keeps it
-until it returns; each icon colour read takes the pointer itself for tag 0, `+0x10` for tag 2
-and `+0x70` otherwise, then `mov edx, [rax+field]`. `frame_theme_in` reads those offsets from the
-reads before the `children` call (all must agree, one must read the icon field, and nothing
-between may move `rsp`). The call is redirected to a naked stub, `lea rcx, [rsp+8]; jmp
+each token name and returns `theme + field` from an arm `add rbx, imm; jmp <tail>`. 2.0.101321
+compared each name in a call given its `lea` and its length (`test al, al; je` past the arm).
+2.0.101652 dispatches on the length first and compares a name either with `bcmp(input, lea,
+len)` (`test eax, eax; je <arm>`) or inline with `mov r64, imm64` words and SSE compares;
+`interactive-text-default` is one of the inline ones and has no `lea` any more. The lookup is two
+39 KiB copies (`0x14cfd4da`, `0x14d06e0a`). Its fields follow a table of 752 `&str` token names in
+`.data.rel.ro` (`0x196af148`, the theme's serde field list), four bytes each from offset 0:
+`interactive-text-default` is entry 428, field `0x6B0` (the colour the attach button's icon
+uses), `icon-feedback-critical` entry 379, `0x5EC`, and the status tokens `0x620`, `0x618`,
+`0x614`. `field_offset` finds the table from the `{ptr, len}` word pair naming
+`interactive-text-default` and walks it back and forth over every adjacent pair whose text is a
+token (`[a-z0-9-]`, up to 64 bytes). It then calibrates the table with the lookup's own arms:
+every `lea` of a table name (a pointer only one entry holds) followed within six instructions by
+a call, a `test` of `eax` or `al` with itself and a `je` or `jne`, whose matched branch (`eax`
+zero, `al` true) is an `add r64, imm` and a `jmp`. Grouped by the `jmp`'s tail, every group of
+at least eight arms must give one origin (the field minus four times the entry's index; 1,112 arms
+in two groups give 0 in 2.0.101652), and a token's field is that origin plus four times its
+index. A name listed twice, one disagreeing arm, or two tables that both calibrate leave every
+colour at its fallback. The table is found and calibrated once per launch (about 7 ms in a debug
+shim). Whether 2.0.101321 had the table was never checked; its arms have a shape the calibration
+accepts too.
+
+The composer calls `theme(&App)` (`0x13314650` in 2.0.101321, through a GOT slot from about 5,000
+sites), clones the tagged pointer at `theme+0x10` into its frame and keeps it until it returns;
+each icon colour read takes the pointer itself for tag 0, `+0x10` for tag 2 and `+0x70`
+otherwise, then `mov edx, [rax+field]`. `frame_theme_in` reads those offsets from the reads
+before the `children` call (all must agree, one must read the icon field, and nothing between
+may move `rsp`): `[rsp+0x128]` tag and `[rsp+0x130]` pointer in 2.0.101321, `[rsp+0x130]` and
+`[rsp+0x138]` in 2.0.101652. The call is redirected to a naked stub, `lea rcx, [rsp+8]; jmp
 children_detour`, so the detour gets the composer's frame as a fourth argument and reads the
-colour there; a null pointer or an unknown tag falls back to the fixed colours. Seen live: the
-offsets resolve on 2.0.101321 as above; the colours themselves wait on the composer check
-(`docs/VERIFICATION.md`). On 2.0.101652 the frame reads still match (`[rsp+0x130]` tag,
-`[rsp+0x138]` pointer, `[rax+0x6B0]` for the attach icon), but `field_offset` finds nothing:
-`interactive-text-default` has no code `lea` any more, only a `{ptr, len}` entry in a table of
-token names, and `icon-feedback-critical` is compared through a slot call in two 39 KiB
-functions, so `theme_colours::resolve` answers `None` and the button draws in the fixed colours
-until `theme_colours.rs` reads the new lookup.
+colour there; a null pointer or an unknown tag falls back to the fixed colours. Seen live on
+2.0.101321: the offsets resolve and the keyboard drew grey and red in the dark theme, which the
+fixed colours would match too. On
+2.0.101652 `resolve` succeeds in the offline check (icon `0x6B0`, danger `0x5EC`, the frame
+above), and Platform Indicators get the status colours from the same table; neither is seen
+drawing yet (`docs/VERIFICATION.md`).
 
 ## Hiding the user's own typing (`hooks/own_typing.rs`)
 

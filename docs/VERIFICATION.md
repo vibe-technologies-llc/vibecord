@@ -93,14 +93,19 @@ UI checks happen in the user's test server only (never in their DMs).
   look at a card whose name fills its line. **Done when** the name still ends in an ellipsis and
   the icons stay visible after it, inside the card.
 
-- [S] **The Silent Typing button in the light theme.** Seen in the dark theme in the composer of
-  the test server (December 2026): the keyboard sits at the end of the row, after the send
-  button, centred and sized like the gift, GIF, sticker and emoji buttons, grey like them while
-  off and the red crossed keyboard while on; a click flips `silent-typing` in `config.toml` and
-  typing with it on is answered locally (`channels/*/typing` 204 in the proxy log). Not seen: the
-  light theme, which needs the user's appearance setting changed. **Done when** the user
-  switches to the light theme once and the keyboard matches the attach button's colour while
-  off and the theme's red while on.
+- [S] **Theme colours on Phoenix 2.0.101652, dark and light.** Seen in the dark theme on
+  2.0.101321 in the composer of the test server (December 2026): the keyboard sits at the end of
+  the row, after the send button, centred and sized like the gift, GIF, sticker and emoji
+  buttons, grey like them while off and the red crossed keyboard while on. On 2.0.101652 the
+  token lookup changed, and `theme_colours.rs` now reads each token's field from Phoenix's table
+  of token names, calibrated by the lookup's own arms (`inject.md`); it resolves in the offline
+  check (`interactive-text-default` `0x6B0`, `icon-feedback-critical` `0x5EC`, the status
+  tokens `0x620`, `0x618`, `0x614`, the composer's theme at `[rsp+0x130]`/`[rsp+0x138]`), but no
+  colour has been drawn from it. **Done when**, in the test server, in the dark theme and once
+  in the light theme (the user changes the appearance setting), the keyboard matches the attach
+  button's colour while off and the theme's red while on, and the platform icons in the member
+  list and on chat headers take the theme's online, idle and do-not-disturb colours, matching
+  the status dots on the avatars.
 - [S] **Own typing in the DM list.** `own-typing` was seen live only in the test server's member
   list (`inject.md`): with Silent Typing on, no typing dots on the user's avatar and no typing
   request. The DM list's typing status was not seen, since DMs are off limits for live checks.
@@ -134,10 +139,9 @@ UI checks happen in the user's test server only (never in their DMs).
   `LocalKey::with(&KEY)` called with its key, through a thunk of vibecord's, where it was a
   call without arguments; the button skips four setters the attach button now calls (a
   `{0 px 4, 0 px 4}` length pair, its `ta-attach` test id, a style byte and a length from the
-  frame), so its look may differ; and the theme's colours are not found (the token lookup
-  changed, `theme_colours.rs`), so it draws in the fixed grey and red. The Read All tile's state
-  is now `[&selected, window, model+0x4D0, &model]` and its click handler is pushed inline into
-  the interactivity's `Vec` at `+0x2E8`. **Done when**, in the test server, the keyboard draws
+  frame), so its look may differ; its colours are checked with the theme colours above. The
+  Read All tile's state is now `[&selected, window, model+0x4D0, &model]` and its click handler
+  is pushed inline into the interactivity's `Vec` at `+0x2E8`. **Done when**, in the test server, the keyboard draws
   among the composer's buttons, centred and sized like them, a click flips `silent-typing` in
   `config.toml` and swaps the icon; a plugin's settings view shows the back arrow beside its
   heading and a click returns to the grid; and with Read All on, the tile draws under Home after a
