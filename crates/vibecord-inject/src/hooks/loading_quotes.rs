@@ -7,8 +7,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+
 use super::{
-    asm::read_word,
+    asm::{decode, decode_following, last_before, read_word, saved_registers_start},
     plugin_switches,
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };
@@ -20,13 +22,21 @@ use crate::{
 };
 
 const FIRST_LINE_KEY: &[u8] = b"LOADING_LINE_1";
-const PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ? 48 89 fb 48 83 fe ? 0f 87";
-const LAST_INDEX_AT: usize = 23;
-const TRANSLATED_TAIL: &str = "4c 89 f7 ff 15 ? ? ? ? 49 8b 46 10 48 89 43 18 41 0f 10 06 0f 11 \
-     43 08 48 83 23 00";
-const SLOT_DISPLACEMENT_AT: usize = 5;
-const SLOT_CALL_END_AT: usize = 9;
+const INDEX_CHECK: &str = "48 83 fe ? 0f 87";
+const LAST_INDEX_AT: usize = 3;
+const OUT_COPY: [u8; 2] = [0x89, 0xf8];
+const OUT_COPY_LEN: usize = 3;
+const REX_W: u8 = 0x48;
+const REX_WB: u8 = 0x49;
+const FRAME_LARGE: [u8; 3] = [0x48, 0x81, 0xec];
+const FRAME_LARGE_LEN: usize = 7;
+const FRAME_SMALL: [u8; 3] = [0x48, 0x83, 0xec];
+const FRAME_SMALL_LEN: usize = 4;
+const PROLOGUE_TAIL: usize = 0x20;
 const FUNCTION_REACH: usize = 0x1800;
+const ARM_DECODE: usize = 8;
+const TAIL_DECODE: usize = 8;
+const TEXT_FIELDS: [u64; 2] = [0x08, 0x18];
 const TEXT_WORDS: usize = 3;
 const SCRATCH_WORDS: usize = 32;
 const PLAIN_TEXT: u64 = 0;
@@ -75,52 +85,94 @@ type LineFn = extern "C-unwind" fn(*mut u64, usize) -> *mut u64;
 type TranslateFn =
     extern "C-unwind" fn(*mut u8, *const u8, usize, u64, *const MessageDefault) -> *mut u8;
 
-fn translate_of(image: &MainImage, start: usize, tail: &Pattern) -> Option<usize> {
-    let (from, around) = image.code_around(start, FUNCTION_REACH)?;
-
-    let code = around.get(start - from..)?;
-
-    let [offset] = tail.find_all(code)[..] else {
+fn out_copy(code: &[u8]) -> Option<usize> {
+    let [.., rex, opcode, modrm] = *code else {
         return None;
     };
 
-    let call = start + offset;
-    let displacement = image.code(call + SLOT_DISPLACEMENT_AT, 4)?;
-    let displacement = i32::from_le_bytes(displacement.try_into().ok()?);
+    let copies_rdi = matches!(rex, REX_W | REX_WB)
+        && opcode == OUT_COPY[0]
+        && modrm & OUT_COPY[1] == OUT_COPY[1];
 
-    let slot = (call + SLOT_CALL_END_AT).wrapping_add_signed(displacement as isize);
+    copies_rdi.then_some(code.len() - OUT_COPY_LEN)
+}
 
-    read_word(image, slot)
+fn frame_setup(code: &[u8]) -> Option<usize> {
+    let large = code.len().checked_sub(FRAME_LARGE_LEN);
+    let small = code.len().checked_sub(FRAME_SMALL_LEN);
+
+    match (large, small) {
+        (Some(at), _) if code[at..].starts_with(&FRAME_LARGE) => Some(at),
+        (_, Some(at)) if code[at..].starts_with(&FRAME_SMALL) => Some(at),
+        _ => None,
+    }
+}
+
+pub fn line_start(code: &[u8]) -> Option<(usize, Register)> {
+    let copy = out_copy(code)?;
+    let frame = frame_setup(&code[..copy])?;
+    let start = saved_registers_start(code, frame);
+
+    let out = decode(&code[copy..], copy).first()?.op0_register();
+
+    (start < frame).then_some((start, out))
+}
+
+fn is_slot_call(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
+}
+
+fn stores_text(instructions: &[Instruction], out: Register) -> bool {
+    TEXT_FIELDS.iter().all(|&field| {
+        instructions.iter().any(|instruction| {
+            instruction.op0_kind() == OpKind::Memory
+                && instruction.memory_base() == out
+                && instruction.memory_index() == Register::None
+                && instruction.memory_displacement64() == field
+        })
+    })
+}
+
+fn translate_of(image: &MainImage, key_site: usize, out: Register) -> Option<usize> {
+    let call = decode_following(image, key_site, ARM_DECODE)
+        .into_iter()
+        .find(is_slot_call)?;
+
+    let tail = decode_following(image, call.next_ip() as usize, TAIL_DECODE);
+
+    stores_text(&tail, out).then_some(())?;
+
+    read_word(image, call.ip_rel_memory_address() as usize).filter(|&target| image.is_code(target))
 }
 
 pub fn resolve(image: &MainImage) -> Option<LoadingLine> {
-    let prologue = PROLOGUE.parse::<Pattern>().ok()?;
-    let tail = TRANSLATED_TAIL.parse::<Pattern>().ok()?;
+    let index_check = INDEX_CHECK.parse::<Pattern>().ok()?;
 
-    let mut starts: Vec<usize> = image
+    let mut found: Vec<LoadingLine> = image
         .lea_references(&image.find_data(FIRST_LINE_KEY))
         .into_iter()
         .filter_map(|site| {
-            let (from, window) = image.code_before(site, FUNCTION_REACH)?;
+            let check = last_before(image, site, FUNCTION_REACH, &index_check)?;
+            let (from, code) = image.code_before(check, PROLOGUE_TAIL)?;
+            let (start, out) = line_start(code)?;
+            let last_index = *image.code(check + LAST_INDEX_AT, 1)?.first()?;
 
-            prologue.find_all(window).last().map(|offset| from + offset)
+            Some(LoadingLine {
+                start: from + start,
+                translate: translate_of(image, site, out)?,
+                discord_lines: usize::from(last_index) + 1,
+            })
         })
         .collect();
 
-    starts.sort_unstable();
-    starts.dedup();
+    found.sort_unstable_by_key(|line| line.start);
+    found.dedup();
 
-    let [start] = starts[..] else {
+    let [line] = found[..] else {
         return None;
     };
 
-    let last_index = *image.code(start + LAST_INDEX_AT, 1)?.first()?;
-
-    Some(LoadingLine {
-        start,
-        translate: translate_of(image, start, &tail)?,
-        discord_lines: usize::from(last_index) + 1,
-    })
+    Some(line)
 }
 
 pub fn quotes(presets: bool, custom: &str) -> Vec<&str> {
@@ -265,14 +317,16 @@ mod tests {
     const TRANSLATE: usize = 0x5000;
     const PATH: &str = "/opt/phoenix/bin/discord-phoenix";
 
-    const LINE_PROLOGUE: [u8; 26] = [
-        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xd8, 0x00,
-        0x00, 0x00, 0x48, 0x89, 0xfb, 0x48, 0x83, 0xfe, 0x39, 0x0f, 0x87,
+    const LINE_PROLOGUE: [u8; 24] = [
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xe0, 0x00, 0x00,
+        0x00, 0x48, 0x89, 0xfb, 0x48, 0x83, 0xfe, 0x39, 0x0f,
     ];
-    const TAIL_START: [u8; 5] = [0x4c, 0x89, 0xf7, 0xff, 0x15];
-    const TAIL_END: [u8; 21] = [
+    const LINE_INDEX_JUMP: [u8; 1] = [0x87];
+    const ARM_AFTER_KEY: [u8; 7] = [0x4c, 0x8d, 0x74, 0x24, 0x08, 0xe9, 0x00];
+    const TAIL_START: [u8; 10] = [0xba, 0x0e, 0x00, 0x00, 0x00, 0x4c, 0x89, 0xf7, 0xff, 0x15];
+    const TAIL_END: [u8; 19] = [
         0x49, 0x8b, 0x46, 0x10, 0x48, 0x89, 0x43, 0x18, 0x41, 0x0f, 0x10, 0x06, 0x0f, 0x11, 0x43,
-        0x08, 0x48, 0x83, 0x23, 0x00, 0x48,
+        0x08, 0x4c, 0x89, 0x3b,
     ];
 
     fn put(buffer: &mut [u8], at: usize, bytes: &[u8]) {
@@ -289,24 +343,32 @@ mod tests {
         let key = data + KEY_AT;
         let slot = (data + SLOT_AT).next_multiple_of(WORD);
         let lea = code + LEA_AT;
-        let tail = code + TAIL_AT;
+        let jump = LEA_AT + 7 + ARM_AFTER_KEY.len() - 2;
+        let call_end = TAIL_AT + TAIL_START.len() + 4;
 
         put(memory, LINE_AT, &LINE_PROLOGUE);
+        put(memory, LINE_AT + LINE_PROLOGUE.len(), &LINE_INDEX_JUMP);
         put(memory, LEA_AT, &[0x48, 0x8d, 0x35]);
         put(memory, LEA_AT + 3, &relative(lea + 7, key));
+        put(memory, LEA_AT + 7, &ARM_AFTER_KEY);
+        put(memory, jump + 1, &relative(code + jump + 5, code + TAIL_AT));
+        put(memory, TAIL_AT, &TAIL_START);
+        put(
+            memory,
+            TAIL_AT + TAIL_START.len(),
+            &relative(code + call_end, slot),
+        );
 
         if with_tail {
-            put(memory, TAIL_AT, &TAIL_START);
-            put(
-                memory,
-                TAIL_AT + TAIL_START.len(),
-                &relative(tail + SLOT_CALL_END_AT, slot),
-            );
-            put(memory, TAIL_AT + SLOT_CALL_END_AT, &TAIL_END);
+            put(memory, call_end, &TAIL_END);
         }
 
         put(memory, CODE_LEN + KEY_AT, b"LOADING_LINE_1Discord was");
-        put(memory, slot - code, &TRANSLATE.to_le_bytes());
+        put(
+            memory,
+            slot - code,
+            &(code + TRANSLATE % CODE_LEN).to_le_bytes(),
+        );
 
         let maps = format!(
             "{code:x}-{data:x} r-xp 0 00:00 1  {PATH}\n{data:x}-{end:x} r--p 0 00:00 1  {PATH}\n",
@@ -327,7 +389,7 @@ mod tests {
             resolve(&image),
             Some(LoadingLine {
                 start: code + LINE_AT,
-                translate: TRANSLATE,
+                translate: code + TRANSLATE % CODE_LEN,
                 discord_lines: 0x3a,
             })
         );
@@ -340,6 +402,16 @@ mod tests {
         let image = image_over(&mut memory, false);
 
         assert_eq!(resolve(&image), None);
+    }
+
+    #[test]
+    fn the_line_starts_at_its_saved_registers() {
+        let code = &LINE_PROLOGUE[..19];
+        let with_rbp = [&[0x55], code].concat();
+
+        assert_eq!(line_start(code), Some((0, Register::RBX)));
+        assert_eq!(line_start(&with_rbp), Some((0, Register::RBX)));
+        assert_eq!(line_start(&code[..16]), None);
     }
 
     #[test]

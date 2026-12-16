@@ -4,24 +4,28 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::{asm::read_word, plugin_switches};
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+
+use super::{
+    asm::{decode, decode_at, decode_up_to, read_word},
+    plugin_switches,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     registry::Hook,
-    scan::Pattern,
 };
 
 const COUNT_VISIBLE: &[u8] = b"count-visible";
-const DECISION_CALL: &str = "89 c7 89 d6 4c 89 f2 ff 15 ? ? ? ? 89 c5 89 d3";
-const SLOT_DISPLACEMENT_AT: usize = 9;
-const CALL_END_AT: usize = 13;
 const CALL_SEARCH: usize = 0x800;
-const DECISION_SHAPE: &str = "55 41 57 41 56 53 48 83 ec ? 89 f3 89 fd 4c 8d 74 24 ? 4c 89 f7 48 \
-     89 d6 ff 15 ? ? ? ? 45 31 ff 41 80 7e ? 00 44 0f 45 fd 83 fd 01";
+const SUM_DECODE: usize = 0x100;
+const KIND_COPY_REACH: usize = 4;
+const DOT_TEST_REACH: usize = 24;
+const COUNT_KIND: u64 = 2;
+const DOT_KIND: u64 = 1;
 const NO_SYSTEM_BADGE: &str = "no-system-badge";
 
-static DECISION_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static SUM_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,69 +36,129 @@ struct Badge {
 
 const NO_BADGE: Badge = Badge { kind: 0, count: 0 };
 
-type DecisionFn = extern "C" fn(u32, u32, *const c_void) -> Badge;
+type SumFn = extern "C" fn(*mut c_void) -> Badge;
 
-fn called_through_slot(image: &MainImage, call: usize) -> Option<usize> {
-    let displacement = image.code(call + SLOT_DISPLACEMENT_AT, 4)?;
-    let displacement = i32::from_le_bytes(displacement.try_into().ok()?);
-    let slot = (call + CALL_END_AT).wrapping_add_signed(displacement as isize);
-
-    read_word(image, slot)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BadgeSum {
+    pub call: usize,
+    pub sum: usize,
 }
 
-fn has_shape(image: &MainImage, start: usize, shape: &Pattern) -> bool {
-    image
-        .code(start, shape.len())
-        .is_some_and(|code| shape.find_all(code) == [0])
+fn is_slot_call(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
 }
 
-pub fn badge_decision(image: &MainImage) -> Located {
-    let (Ok(call), Ok(shape)) = (
-        DECISION_CALL.parse::<Pattern>(),
-        DECISION_SHAPE.parse::<Pattern>(),
-    ) else {
-        return Located::NotFound;
-    };
+fn register_move(instruction: &Instruction) -> Option<(Register, Register)> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op1_kind() == OpKind::Register)
+        .then(|| (instruction.op0_register(), instruction.op1_register()))
+}
 
-    let sites = image.lea_references(&image.find_data(COUNT_VISIBLE));
+fn compares_with(instruction: &Instruction, register: Register, value: u64) -> bool {
+    instruction.mnemonic() == Mnemonic::Cmp
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register() == register
+        && matches!(
+            instruction.op1_kind(),
+            OpKind::Immediate8 | OpKind::Immediate8to32 | OpKind::Immediate32
+        )
+        && instruction.immediate(1) == value
+}
 
-    let mut found: Vec<usize> = sites
-        .into_iter()
-        .filter_map(|site| {
-            let (from, window) = image.code_before(site, CALL_SEARCH)?;
-            let [offset] = call.find_all(window)[..] else {
-                return None;
-            };
-
-            called_through_slot(image, from + offset)
-        })
-        .filter(|&target| has_shape(image, target, &shape))
+pub fn returns_a_badge(body: &[Instruction]) -> bool {
+    let body: Vec<&Instruction> = body
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
         .collect();
 
-    found.sort_unstable();
+    let picks_the_kind = body.windows(2).any(|pair| {
+        pair[0].mnemonic() == Mnemonic::Mov
+            && pair[0].op0_register() == Register::EAX
+            && pair[0].op1_kind() == OpKind::Immediate32
+            && u64::from(pair[0].immediate32()) == COUNT_KIND
+            && pair[1].mnemonic() == Mnemonic::Cmove
+            && pair[1].op0_register() == Register::EAX
+    });
+    let returns_the_count = body
+        .iter()
+        .rev()
+        .find_map(|instruction| register_move(instruction).filter(|(to, _)| *to == Register::EDX))
+        .is_some();
+
+    picks_the_kind && returns_the_count
+}
+
+pub fn tests_for_a_dot(after: &[Instruction]) -> bool {
+    let Some(kind) = after
+        .iter()
+        .take(KIND_COPY_REACH)
+        .find_map(|instruction| {
+            register_move(instruction).filter(|(_, from)| *from == Register::EAX)
+        })
+        .map(|(to, _)| to)
+    else {
+        return false;
+    };
+
+    after
+        .iter()
+        .take(DOT_TEST_REACH)
+        .any(|instruction| compares_with(instruction, kind, DOT_KIND))
+}
+
+fn sum_calls(image: &MainImage, site: usize) -> Vec<BadgeSum> {
+    let Some(before) = decode_up_to(image, site, CALL_SEARCH) else {
+        return Vec::new();
+    };
+
+    before
+        .iter()
+        .filter(|call| is_slot_call(call))
+        .filter_map(|call| {
+            let sum = read_word(image, call.ip_rel_memory_address() as usize)
+                .filter(|&sum| image.is_code(sum))?;
+            let next = call.next_ip() as usize;
+            let after = image.code(next, CALL_SEARCH.min(site - next))?;
+
+            (tests_for_a_dot(&decode(after, next))
+                && returns_a_badge(&decode_at(image, sum, SUM_DECODE)))
+            .then_some(BadgeSum {
+                call: call.ip() as usize,
+                sum,
+            })
+        })
+        .collect()
+}
+
+pub fn badge_sum(image: &MainImage) -> Option<BadgeSum> {
+    let mut found: Vec<BadgeSum> = image
+        .lea_references(&image.find_data(COUNT_VISIBLE))
+        .into_iter()
+        .flat_map(|site| sum_calls(image, site))
+        .collect();
+
+    found.sort_unstable_by_key(|found| found.call);
     found.dedup();
 
-    match found[..] {
-        [] => Located::NotFound,
-        [target] => Located::At(target),
-        _ => Located::Ambiguous,
-    }
+    let [only] = found[..] else {
+        return None;
+    };
+
+    Some(only)
 }
 
 fn hides_the_badge() -> bool {
     catch_unwind(|| plugin_switches::is_on(NO_SYSTEM_BADGE)).unwrap_or(false)
 }
 
-extern "C" fn decision_detour(kind: u32, count: u32, app: *const c_void) -> Badge {
-    if hides_the_badge() {
-        return NO_BADGE;
-    }
+extern "C" fn sum_detour(units: *mut c_void) -> Badge {
+    let original: SumFn =
+        unsafe { std::mem::transmute::<usize, SumFn>(SUM_ORIGINAL.load(Ordering::Acquire)) };
 
-    let original: DecisionFn = unsafe {
-        std::mem::transmute::<usize, DecisionFn>(DECISION_ORIGINAL.load(Ordering::Acquire))
-    };
+    let badge = original(units);
 
-    original(kind, count, app)
+    if hides_the_badge() { NO_BADGE } else { badge }
 }
 
 pub struct SystemBadge;
@@ -109,15 +173,23 @@ impl Hook for SystemBadge {
     }
 
     fn locate(&self, image: &MainImage) -> Located {
-        badge_decision(image)
+        match badge_sum(image) {
+            Some(found) => {
+                SUM_ORIGINAL.store(found.sum, Ordering::Release);
+
+                Located::At(found.call)
+            }
+
+            None => Located::NotFound,
+        }
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        let installed = unsafe {
-            InlineHook::install_with(target, decision_detour as *const u8, |trampoline| {
-                DECISION_ORIGINAL.store(trampoline as usize, Ordering::Release);
-            })
-        }?;
+        if SUM_ORIGINAL.load(Ordering::Acquire) == 0 {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        }
+
+        let installed = unsafe { InlineHook::redirect_call(target, sum_detour as *const u8) }?;
 
         plugin_switches::refresh_in_background();
 
@@ -127,82 +199,40 @@ impl Hook for SystemBadge {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use super::*;
 
-    use super::{super::asm::WORD, *};
+    const AT: usize = 0x1000;
 
-    const CODE_LEN: usize = 0x800;
-    const DECISION_AT: usize = 0x40;
-    const CALL_AT: usize = 0x200;
-    const LEA_AT: usize = 0x400;
-    const TEXT_AT: usize = 0x10;
-    const SLOT_AT: usize = 0x100;
-    const PATH: &str = "/opt/phoenix/bin/discord-phoenix";
-
-    const DECISION: [u8; 46] = [
-        0x55, 0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x83, 0xec, 0x48, 0x89, 0xf3, 0x89, 0xfd, 0x4c,
-        0x8d, 0x74, 0x24, 0x08, 0x4c, 0x89, 0xf7, 0x48, 0x89, 0xd6, 0xff, 0x15, 0x00, 0x00, 0x00,
-        0x00, 0x45, 0x31, 0xff, 0x41, 0x80, 0x7e, 0x32, 0x00, 0x44, 0x0f, 0x45, 0xfd, 0x83, 0xfd,
-        0x01,
+    const SUM_TAIL: [u8; 18] = [
+        0x85, 0xdb, 0xb8, 0x02, 0x00, 0x00, 0x00, 0x0f, 0x44, 0xc5, 0x89, 0xda, 0x48, 0x83, 0xc4,
+        0x18, 0x5b, 0xc3,
     ];
-    const CALL: [u8; 9] = [0x89, 0xc7, 0x89, 0xd6, 0x4c, 0x89, 0xf2, 0xff, 0x15];
+    const CALLER_AFTER: [u8; 22] = [
+        0x89, 0x54, 0x24, 0x0c, 0x89, 0xc5, 0x48, 0x8d, 0x7c, 0x24, 0x90, 0x45, 0x31, 0xed, 0x84,
+        0xdb, 0x44, 0x0f, 0x45, 0xed, 0x83, 0xfd,
+    ];
 
-    fn put(buffer: &mut [u8], at: usize, bytes: &[u8]) {
-        buffer[at..at + bytes.len()].copy_from_slice(bytes);
-    }
+    fn caller_after(dot: u8) -> Vec<u8> {
+        let mut code = CALLER_AFTER.to_vec();
 
-    fn relative(from_next: usize, to: usize) -> [u8; 4] {
-        (to.wrapping_sub(from_next) as i32).to_le_bytes()
-    }
+        code.push(dot);
 
-    fn image_over(memory: &mut [u8], decision: &[u8]) -> MainImage {
-        let code = memory.as_ptr() as usize;
-        let data = code + CODE_LEN;
-        let text = data + TEXT_AT;
-        let slot = (data + SLOT_AT).next_multiple_of(WORD);
-        let call = code + CALL_AT;
-        let lea = code + LEA_AT;
-
-        put(memory, DECISION_AT, decision);
-        put(memory, CALL_AT, &CALL);
-        put(
-            memory,
-            CALL_AT + CALL.len(),
-            &relative(call + CALL_END_AT, slot),
-        );
-        put(memory, CALL_AT + CALL_END_AT, &[0x89, 0xc5, 0x89, 0xd3]);
-        put(memory, LEA_AT, &[0x48, 0x8d, 0x0d]);
-        put(memory, LEA_AT + 3, &relative(lea + 7, text));
-        put(memory, CODE_LEN + TEXT_AT, COUNT_VISIBLE);
-        put(memory, slot - code, &(code + DECISION_AT).to_le_bytes());
-
-        let maps = format!(
-            "{code:x}-{data:x} r-xp 0 00:00 1  {PATH}\n{data:x}-{end:x} r--p 0 00:00 1  {PATH}\n",
-            end = data + CODE_LEN,
-        );
-
-        MainImage::from_maps(PathBuf::from(PATH), &maps).unwrap()
+        code
     }
 
     #[test]
-    fn finds_the_decision_the_launcher_entry_asks() {
-        let mut memory = vec![0x90_u8; CODE_LEN * 2];
+    fn the_sum_answers_a_count_kind_and_its_count() {
+        let mut other = SUM_TAIL;
 
-        let image = image_over(&mut memory, &DECISION);
-        let code = memory.as_ptr() as usize;
+        other[3] = 0x03;
 
-        assert_eq!(badge_decision(&image), Located::At(code + DECISION_AT));
+        assert!(returns_a_badge(&decode(&SUM_TAIL, AT)));
+        assert!(!returns_a_badge(&decode(&other, AT)));
     }
 
     #[test]
-    fn a_callee_of_another_shape_is_not_taken() {
-        let mut memory = vec![0x90_u8; CODE_LEN * 2];
-        let mut other = DECISION;
-
-        other[other.len() - 1] = 0x02;
-
-        let image = image_over(&mut memory, &other);
-
-        assert_eq!(badge_decision(&image), Located::NotFound);
+    fn the_caller_tests_the_kind_for_a_dot() {
+        assert!(tests_for_a_dot(&decode(&caller_after(0x01), AT)));
+        assert!(!tests_for_a_dot(&decode(&caller_after(0x02), AT)));
     }
 }

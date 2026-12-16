@@ -5,10 +5,14 @@ use std::{
     time::Duration,
 };
 
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use tracing::{info, warn};
 use vibecord_control::Client;
 
-use super::{message_menu, settings_view};
+use super::{
+    asm::{decode_at, last_before},
+    message_menu, settings_view,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -18,9 +22,10 @@ use crate::{
 
 const OPENER_ANCHOR: &[u8] = b"the OpenURI portal didn't open a link";
 const OPENER_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec 00 10 00 00 \
-     48 c7 04 24 00 00 00 00 48 83 ec ? 4c 89 84 24 ? ? 00 00 49 89 cc 48 89 d5 48 89 f3 \
-     48 89 f7 48 89 d6 e8";
+     48 c7 04 24 00 00 00 00 48";
 const OPENER_SEARCH_WINDOW: usize = 0x4000;
+const OPENER_ENTRY_BYTES: usize = 0x80;
+const SAVED_ARGUMENTS: [Register; 4] = [Register::RSI, Register::RDX, Register::RCX, Register::R8];
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 
 static OPEN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -40,19 +45,55 @@ pub fn opener(image: &MainImage) -> Located {
     let Ok(prologue) = OPENER_PROLOGUE.parse::<Pattern>() else {
         return Located::NotFound;
     };
-    let Some((from, window)) = image.code_before(first, OPENER_SEARCH_WINDOW) else {
+    let Some(start) = last_before(image, first, OPENER_SEARCH_WINDOW, &prologue) else {
         return Located::NotFound;
     };
 
-    let Some(start) = prologue.find_all(window).last().map(|offset| from + offset) else {
+    if !checks_the_scheme_first(&decode_at(image, start, OPENER_ENTRY_BYTES)) {
         return Located::NotFound;
-    };
+    }
 
     if sites.iter().all(|site| site - start < OPENER_SEARCH_WINDOW) {
         Located::At(start)
     } else {
         Located::Ambiguous
     }
+}
+
+fn register_copy(instruction: &Instruction) -> Option<(Register, Register)> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op1_kind() == OpKind::Register)
+        .then(|| (instruction.op0_register(), instruction.op1_register()))
+}
+
+fn saves(instruction: &Instruction, argument: Register) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op1_register() == argument
+        && !matches!(instruction.op0_register(), Register::RDI | Register::RSI)
+}
+
+fn checks_the_scheme_first(entry: &[Instruction]) -> bool {
+    let Some(call) = entry
+        .iter()
+        .position(|instruction| instruction.mnemonic() == Mnemonic::Call)
+    else {
+        return false;
+    };
+    let Some(before) = call.checked_sub(2) else {
+        return false;
+    };
+
+    let passes_the_url = register_copy(&entry[before]) == Some((Register::RDI, Register::RSI))
+        && register_copy(&entry[before + 1]) == Some((Register::RSI, Register::RDX));
+    let keeps_its_arguments = SAVED_ARGUMENTS.iter().all(|&argument| {
+        entry[..before]
+            .iter()
+            .any(|instruction| saves(instruction, argument))
+    });
+
+    passes_the_url && keeps_its_arguments
 }
 
 fn app_link(url: &str) -> Option<String> {
@@ -154,12 +195,13 @@ mod tests {
     const ANCHOR_AT: usize = 0x10;
     const PATH: &str = "/opt/phoenix/bin/discord-phoenix";
 
-    const PROLOGUE: [u8; 53] = [
+    const PROLOGUE: [u8; 60] = [
         0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x00, 0x10,
-        0x00, 0x00, 0x48, 0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x38, 0x4c,
-        0x89, 0x84, 0x24, 0x90, 0x01, 0x00, 0x00, 0x49, 0x89, 0xcc, 0x48, 0x89, 0xd5, 0x48, 0x89,
-        0xf3, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6, 0xe8,
+        0x00, 0x00, 0x48, 0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00, 0x48, 0x81, 0xec, 0xe8, 0x0e,
+        0x00, 0x00, 0x4c, 0x89, 0x84, 0x24, 0x90, 0x01, 0x00, 0x00, 0x49, 0x89, 0xcc, 0x49, 0x89,
+        0xd5, 0x48, 0x89, 0xf5, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6, 0xe8, 0x00, 0x01, 0x00, 0x00,
     ];
+    const SECOND_ARGUMENT_COPY: usize = 54;
 
     fn put(buffer: &mut [u8], at: usize, bytes: &[u8]) {
         buffer[at..at + bytes.len()].copy_from_slice(bytes);
@@ -213,7 +255,7 @@ mod tests {
 
         let image = image_over(&mut memory, true);
 
-        memory[OPENER_AT + 39] = 0xcd;
+        memory[OPENER_AT + SECOND_ARGUMENT_COPY] = 0xd7;
 
         assert_eq!(opener(&image), Located::NotFound);
     }
