@@ -21,6 +21,7 @@ use super::{
     },
     frames::remember_main_window,
     plugin_switches,
+    rail_focus::{self, RailFocus},
     settings_icon::{icon_index, icon_names},
     settings_page::settings_pages,
     settings_view::{self, MessageDefault, message_hash, static_default},
@@ -109,6 +110,7 @@ pub struct RailButton {
     pub items: RailItems,
     pub path: DownloadPath,
     pub icon: u16,
+    pub focus: Option<RailFocus>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -580,6 +582,7 @@ pub fn resolve(image: &MainImage) -> Option<RailButton> {
         items,
         path: download_path(image)?,
         icon,
+        focus: rail_focus::resolve(image),
     })
 }
 
@@ -669,6 +672,14 @@ fn read_all_tile(
         StateWord::ModelSlot => &model_slot as *const usize as usize,
     });
     let mut tile = Scratch::new();
+
+    if let Some(focus) = &button.focus
+        && !cx.is_null()
+    {
+        let app = unsafe { cx.cast::<*mut c_void>().read() };
+
+        rail_focus::ensure(focus, model, app, BUTTON_ID);
+    }
 
     function::<TileFn>(path.tile)(
         tile.at(),

@@ -31,30 +31,31 @@ UI checks happen in the user's test server only (never in their DMs).
   message the user reacted to, once with the user's emoji and once with another. **Done when**
   the new reactor's avatar joins the user's after the shared pill within a redraw, the other
   pill shows only the new reactor, and removing a reaction takes its avatar away from that pill.
-- [S] **Reaction avatars on Phoenix 2.0.101652.** The three Who Reacted hooks install in the
-  offline check, but 2.0.101652 inlined the pill's id: `reaction-pill-ids` now redirects the
-  hasher's `write` of the key and reads the message id from the caller's frame at an offset the
-  code gives (`inject.md`), and the avatar builder is found by its own shape. None of it has run
-  in the live client. The avatars sit at the row's top until the platform icons' kit gives
-  `items_center`. The profile opener resolves again in the offline check (`queue` found backwards
-  from the opener through the deferred task, `workspace_of` now returning a tagged `Option` whose
-  handle starts a word in), so each avatar is clickable once the Silent Typing button's kit, which
-  wraps it in a button, resolves too; the click itself, the handle passed from `workspace[1]` and
-  the popout's position have not run. **Done when**, in the test server with Who Reacted on, a
-  message the user reacted to draws the user's 16 px avatar right after the pill, 4 px from it
-  and before the next pill, a super reaction draws none, a click on the avatar opens that
-  reactor's server profile popout beside it, and Phoenix keeps running while the channel
-  scrolls.
+- [S] **Reaction avatars from real reactors on Phoenix 2.0.101652.** In the test server
+  (December 2026) the hooks read the message id and the `🔥-n` and `🐸-n` keys, matched the
+  pills' closure vtable and asked the plugin, and with a reactor put in by a temporary test
+  build each pill drew its 16 px avatar right after it, 4 px from it and before the next pill,
+  with Phoenix running on through scrolling. The real reactors never arrived: Discord answered
+  every REST request with `403` code 40333 that day, with and without vibecord (`surface.md`),
+  so Who Reacted had no message page to learn them from and its answer was empty. **Done when**,
+  on a day REST answers, a message the user reacted to draws the user's avatar after the pill
+  with no test build, a super reaction draws none, and a click on the avatar opens that
+  reactor's server profile popout beside it. The profile opener resolves again in the offline
+  check (`queue` found backwards from the opener through the deferred task, `workspace_of` now
+  returning a tagged `Option` whose handle starts a word in), but the click, the handle passed
+  from `workspace[1]` and the popout's position have not run.
 
-- [S] **Fix Discord in the real client.** Under the gdb harness on 2.0.101321 `open-place`,
-  `rail-dm-bubble` and `home-badge` install (`inject.md`) and the locators are unit-tested, but
-  no window has been opened with them, and that a DM place is tag 4 with the channel at +8 is
-  read from `open_place.rs`'s open-a-private-channel path, not seen. DMs are off limits for live
-  checks, so the user runs it after a relaunch through vibecord (it is on by default now).
-  **Done when** `vibecord hooks` shows the three hooks installed, the Home button carries no
-  count (it showed a stuck 29), a message from someone else in the DM or group DM the user has
-  open shows no bubble in the rail, a message in another DM still shows its bubble, and with
-  each setting off its old behaviour comes back after a relaunch.
+- [S] **Fix Discord in the real client.** On 2.0.101652 (December 2026) `open-place`,
+  `rail-dm-bubble` and `home-badge` install, and `home-badge`'s detour was seen called during a
+  launch; the Home button showed no count with `hide_pending_count` on, but none with it off
+  either, since nothing was pending that day, and the stuck count it was made for was not
+  there to hide. That a DM place is tag 4 with the channel at +8 is read from
+  `open_place.rs`'s open-a-private-channel path, not seen. DMs are off limits for live checks,
+  so the user runs it after a relaunch through vibecord (it is on by default). **Done when** the
+  Home button carries no count while a friend request or message request is pending and shows
+  it with `hide_pending_count` off, a message from someone else in the DM or group DM the user
+  has open shows no bubble in the rail, a message in another DM still shows its bubble, and
+  with `hide_open_dm_bubble` off the old bubble comes back after a relaunch.
 
 - [S] **Call Timer through a gateway reconnect.** Seen live (December 2026, test server): joining
   General drew `Voice Connected · 0:05` counting up with the pointer still, it held for seven
@@ -117,40 +118,30 @@ UI checks happen in the user's test server only (never in their DMs).
   **Done when** the user types in a DM with Silent Typing on and neither the DM list nor the
   conversation shows them as typing, and with it off Phoenix shows what it did before.
 - [S] **Better GIF Picker on Phoenix 2.0.101652.** `gif-picker-favourites`, `gif-picker-anchor`
-  and `gif-picker-keep-open` were found again from the new code and install in the offline
-  check, but 2.0.101652 inlined the tiles getter, so the favourites hook now reads the tile list
-  at the offsets `select_tile`'s own code gives (`inject.md`) instead of calling a function;
-  nothing of it has run in the live client. **Done when**, in the test server with Better GIF
-  Picker and `keep_open` on, the picker opens on Favorites (also right after a relaunch), **Back**
-  shows the tiles, a favourite GIF sent from it lands with the picker open again, and with the
-  plugin off the picker opens on the tiles.
+  and `gif-picker-keep-open` were found again from the new code and install in the live client,
+  but 2.0.101652 inlined the tiles getter, so the favourites hook now reads the tile list at the
+  offsets `select_tile`'s own code gives (`inject.md`) instead of calling a function. Tried in the
+  test server (December 2026): the picker opened empty, because Discord answered
+  `GET gifs/trending` with `403` code 40333 that day (`surface.md`), so there were no tiles to
+  choose from. **Done when**, in the test server with Better GIF Picker and `keep_open` on, the
+  picker opens on Favorites (also right after a relaunch), **Back** shows the tiles, a favourite
+  GIF sent from it lands with the picker open again, and with the plugin off the picker opens on
+  the tiles.
 
-- [S] **The hooks repaired for 2.0.101652 that changed what they call.** All install under the
-  shim-only offline check, but three now call Phoenix differently, read from the code alone:
-  `message-menu` pushes its section into the menu's inlined sections `Vec` itself (with Phoenix's
-  `grow_one`) from a redirected developer-section builder and allocates with
-  `__rust_alloc(size, align)`, the message and channel ids read at `state+0x88`/`+0x80`;
-  `pin-prompt` drops the dialog's `Rc` state by decrementing it and calling `drop_slow`;
-  `system-badge` redirects the badge sum's call instead of the inlined dot decision. **Done
-  when**, in the test server, a kept deletion's message menu shows **Edit History** and
-  **Remove From Log** between Delete Message and Copy Message ID and **Edit History** answers,
-  pin and unpin go out without the dialog with Bypass Pin Prompt on (and show it off), and the
-  launcher entry's `Update` carries `count 0` with No System Badge on and the count with it off.
-- [S] **The Silent Typing button and Read All on Phoenix 2.0.101652.** Both install again under
-  the shim-only offline check, but they now call Phoenix differently, read from the code alone
-  (`inject.md`): the composer's buttons `Vec` is pushed inline (Phoenix's `grow_one` for 32-byte
-  elements, then the element written at `len`) instead of through a push function; the button's
-  variant is read from the attach button's call (0 now, 4 was hard-coded); the rem scale is
-  `LocalKey::with(&KEY)` called with its key, through a thunk of vibecord's, where it was a
-  call without arguments; the button skips four setters the attach button now calls (a
-  `{0 px 4, 0 px 4}` length pair, its `ta-attach` test id, a style byte and a length from the
-  frame), so its look may differ; its colours are checked with the theme colours above. The
-  Read All tile's state is now `[&selected, window, model+0x4D0, &model]` and its click handler
-  is pushed inline into the interactivity's `Vec` at `+0x2E8`. **Done when**, in the test server, the keyboard draws
-  among the composer's buttons, centred and sized like them, a click flips `silent-typing` in
-  `config.toml` and swaps the icon; a plugin's settings view shows the back arrow beside its
-  heading and a click returns to the grid; and with Read All on, the tile draws under Home after a
-  relaunch and a press marks everything read.
+- [S] **The hooks repaired for 2.0.101652 that changed what they call.** All install in the
+  live client. `message-menu` was seen working on 2.0.101652 (`inject.md`). Two still call
+  Phoenix differently from what was seen, read from the code alone: `pin-prompt` drops the
+  dialog's `Rc` state by decrementing it and calling `drop_slow`; `system-badge` redirects the
+  badge sum's call instead of the inlined dot decision. With No System Badge off a relaunch
+  sent `count 0`, `count-visible false` (December 2026), since nothing was unread, so the hook's
+  effect could not show. **Done when**, in the test server, pin and unpin go out without the
+  dialog with Bypass Pin Prompt on (and show it off), and with unread mentions the launcher
+  entry's `Update` carries `count 0` with No System Badge on and the count with it off.
+- [S] **Pressing Read All on Phoenix 2.0.101652.** The tile draws under Home with its tooltip
+  and a focus handle of its own (December 2026, `inject.md`), but its click handler is now
+  pushed inline into the interactivity's `Vec` at `+0x2E8` and has not been pressed, since it
+  marks the whole account read. **Done when** the user presses it once and every server and
+  channel turns read.
 
 ## Network layer
 

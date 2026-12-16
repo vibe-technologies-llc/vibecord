@@ -530,8 +530,9 @@ restored 500, typing `xy` into Edited prefix saved it a second later and its swi
 “message”`; the sidebar search kept the section with Plugins for "message", all three rows for
 "vibecord" and none for "billing"; Themes showed its stub and About the status heading, the
 in-client switch and its links. The view had no back arrow then, since the Silent Typing
-button's kit did not resolve on 2.0.101652 yet; it resolves now and the arrow waits on a live
-check (`docs/VERIFICATION.md`).
+button's kit did not resolve on 2.0.101652 yet; once it did (December 2026), Always Trust's
+view drew `← Always Trust settings` with the arrow beside the heading, and a click on the arrow
+returned to the grid.
 
 Seen live on a normal account (2.0.101321): the row sits in Other between Developer and Log Out with the
 puzzle-piece icon; the overview shows the status heading, the in-client switch and the
@@ -911,8 +912,36 @@ zero-length stores), and a full `p_3` pushed the tile right of Home. The click
 spawns a thread that sends `act read-all read_all` over the control socket. Home is a cached
 view, so turning Read All on shows the button only after the rail is rebuilt (a relaunch).
 Seen live on 2.0.101321: the tile under Home, aligned with it, with the gap the rail leaves
-between its items. On 2.0.101652 it installs in the offline check; the new state and the inline
-push are not yet seen live (`docs/VERIFICATION.md`).
+between its items. Seen live on 2.0.101652 (December 2026): the tile under Home, its hover
+showing the **Read All** tooltip; the click is not pressed in checks, since it marks the whole
+account read (`docs/VERIFICATION.md`).
+
+**The tile's focus handle** (`hooks/rail_focus.rs`). The tile builder's focus wrapper looks its
+id up in the rail model's `HashMap<ElementId, FocusHandle>` (hashbrown, at `model+0x7F8` in
+2.0.101652) with `lookup(out, model, &key, &App)` (`0xc50e1af`), and when the id is missing makes
+a throwaway handle and logs `WARN discord_desktop_guild_rail::rail: rail item drawn without a
+focus handle`, which vibecord's tile did on every rail draw (about 37 a minute; none in a launch
+without vibecord). Phoenix's own tiles get theirs in the rail rebuild (`0xc50e588`): for each
+item, `contains(map, &key)` (a GOT slot loaded into `r15` and called through it), then
+`FocusHandle::new(out, &mut App, &Location)` (`0x150dd470`) with a `Location` of the rail's own
+file, then `insert(out, map, &key, &handle)` (the old value comes back in `out`, tag 2 at
+`+0x18` for none). `rail_focus::resolve` finds all of it from the warning's `lea`s: the first
+sits in the lookup, whose code after its six-push prologue gives the item count's offset (`cmp
+qword [rsi+D], 0`), the hasher's (`lea rdi, [rsi+H]`) and the map's (the first load through a
+copy of `rsi` after the hash call), checked `map < items < hasher`; the last is followed by the
+fallback, whose first slot call with a `lea rdx, [Location]` since the previous call is the
+handle maker. Among the maker's call sites whose `Location` names the same file (the `Location`'s
+first word, the file's `&str`, equal; its own site excluded), the rebuild is the one where,
+following which registers and stack slots hold `base + map` (a push, pop or `rsp` write resets
+what is followed), a call with the map in `rdi` precedes the maker and one with it in `rsi`
+follows; the first callee must open with `cmp qword [rdi+items], 0` and the second copy `rsi`
+to a callee-saved register and take `lea r, [rsi+hasher]` before its first call. Exactly one
+site must agree. Before each draw of the tile, `ensure` asks `contains` for the tile's id (an
+`ElementId::Name` of static text, `{2, 0x18, ptr, len, 0, 0}`) and, when it is missing, makes a
+handle with the rail's `Location` and inserts it, so a handle a rebuild dropped is made again
+at the next draw. Seen live on 2.0.101652 (December 2026): no warning in a session of
+several minutes with the rail hovered, against about 37 a minute before, and the tile's hover
+and tooltip as before. Without the parts the tile draws as it did, with the warnings.
 
 ## The open DM's rail bubble (`hooks/open_dm_bubble.rs`)
 
@@ -1038,9 +1067,11 @@ static vtable into the click slot, pushes the element (`asm::push_inline`), and 
 `silent-typing` with `set_enabled` and calls `Window::refresh` on the window it was given. Seen
 live on 2.0.101321 in a preview drawn in the rail (the composer needs an open channel): the
 keyboard draws, and clicks turn the plugin on and off in `config.toml` with the icon changing
-between the grey keyboard and the red crossed one. On 2.0.101652 the kit resolves in the offline
-check (and with it the back arrow and the GPUI platform icons); not yet seen live
-(`docs/VERIFICATION.md`).
+between the grey keyboard and the red crossed one. Seen live on 2.0.101652 (December 2026, test
+server, nothing sent): the crossed keyboard at the end of the row after the send button, sized
+like the other buttons, in the fixed red (the theme's colours did not resolve that day); a click
+set `enabled = false` and drew the grey keyboard, typing then sent `POST channels/<c>/typing`,
+and with it on again typing sent none.
 
 The colours are the theme's (`hooks/theme_colours.rs`). Phoenix's theme is a struct of `u32`
 RGBA fields filled from its token file by a lookup `(theme, name, len) -> &mut u32` that matches
@@ -1434,7 +1465,11 @@ arrive for one it runs `Job::RefreshMainWindow` on the main thread; the refresh 
 kept pill views too. Seen live (December 2026, test server, 2.0.101321, pointer still after
 opening the channel): the test message's 🔥 and 🐸 pills each drew empty at first and then with
 the one reactor's 16 px avatar right after the pill, 4 px from it and 4 px before the next pill,
-and a click on the avatar opened that reactor's server profile beside it.
+and a click on the avatar opened that reactor's server profile beside it. On 2.0.101652
+(December 2026, test server) `reaction-pill-ids` read the message id and the `🔥-n` and `🐸-n`
+keys, `reaction-pill-views` matched the closure's vtable, and with a reactor put in by a
+temporary test build each pill drew the avatar the same way, through scrolling; Who Reacted's
+real answer stayed empty because Discord refused every REST request that day (`surface.md`).
 
 **Clicking a reactor avatar** (`hooks/profile_popout.rs`). Every profile popout goes through
 one `open(host, &request, window, cx)` (`0xfda0eb0` in 2.0.101321, `0x103a3c3f` in
@@ -1564,9 +1599,10 @@ asks the plugins `menu_entries` over the control socket (150 ms timeout, kept pe
 one second since the menu redraws every frame), builds each entry as a Search with Google item
 whose URL carries the marker `vibecord-menu-<n>`, pushes them into `V` as one section the way
 the inline push does (calling `grow_one` when full), and then calls `build_section`, so they sit
-between **Delete Message** and **Copy Message ID**. The redirected builder, the allocator order
-and the id offsets on 2.0.101652 are read statically and not yet seen live
-(`docs/VERIFICATION.md`). Labels go
+between **Delete Message** and **Copy Message ID**. Seen live on 2.0.101652 (December 2026,
+test server): a kept deletion's menu showed **Edit History** with a pencil and **Remove From
+Log** with a bin in their own section between **Delete Message** and **Copy Message ID**, and
+**Edit History** answered in the channel. Labels go
 through translate with an FNV-hashed `VIBECORD_MENU_<PLUGIN>_<COMMAND>` key, which misses the
 catalog and draws the command's name. A click opens the marked URL; `open-link` hands it to
 `message_menu::follow`, which refuses the link and sends `run_message_command` from its own
@@ -1638,6 +1674,9 @@ it, so vibecord's handler data is a leaked `FileKey` with a static vtable of siz
   name and the other anonymised, once the plugin decided at the send (Phoenix uploads on attach).
 With `anonymise_by_default` off, both tiles showed the plain text icon, a click turned one into
 the lock, and that file arrived under a random name (`mBDe3YA.txt`) and the other under its own.
+On 2.0.101652 (December 2026, test server, a file pasted from the clipboard and removed unsent):
+the switch drew left of the bin as `TextLock` (a `#` with a lock, Discord's locked-channel
+glyph) and a click turned it into `Text` (a plain `#`).
 
 ## The text toolbar's code button (`hooks/code_block.rs`)
 
