@@ -25,6 +25,7 @@ const STATUS_KEYS: [&str; 10] = [
 const NESTED_STATUS_KEYS: [&str; 3] = ["user_status", "userStatus", "enrolled_quest_user_status"];
 const FALLBACK_NAME: &str = "A";
 const QUEST_SUFFIX: &str = "QUEST";
+const UNNAMED_QUEST: &str = "An unnamed quest";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -182,6 +183,14 @@ impl Quest<'_> {
 
     pub(super) fn publisher(&self) -> &str {
         self.text("/config/messages/game_publisher")
+    }
+
+    pub(super) fn display_name(&self) -> &str {
+        [self.name(), self.game()]
+            .into_iter()
+            .map(str::trim)
+            .find(|text| !text.is_empty())
+            .unwrap_or(UNNAMED_QUEST)
     }
 
     pub(super) fn short_name(&self) -> String {

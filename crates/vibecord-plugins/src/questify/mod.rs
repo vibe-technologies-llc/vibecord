@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use http::Method;
 use serde_json::{Map, Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Notice, Plugin, PluginMeta,
-    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, Snowflake,
-    SyntheticResponse, Timestamp,
+    ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext,
+    Notice, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest,
+    RestResponse, Snowflake, SyntheticResponse, Timestamp,
 };
 
 use self::{
@@ -310,7 +310,15 @@ impl Plugin for Questify {
         self.completion_on_fetches(context, fetched);
         self.advance_completion(context.now);
 
-        Vec::new()
+        self.completion.take_status_dispatches()
+    }
+
+    fn on_chat_command(
+        &mut self,
+        context: HookContext<'_>,
+        _invocation: &ChatInvocation<'_>,
+    ) -> CommandReply {
+        CommandReply::text(self.status_report(context.now))
     }
 
     fn on_timer(&mut self, context: HookContext<'_>) {

@@ -127,8 +127,21 @@ UI checks happen in the user's test server only (never in their DMs).
   proxy, the log shows the expected POSTs and timers, a 429 wait is respected, with
   `auto_enroll_quests` off only quests accepted by hand are completed, and turning
   `auto_complete_quests` off (or unticking the running quest's reward) mid-run stops it, an
-  achievement quest's grant still being removed. Never run it on an account the user would mind
-  losing quest access.
+  achievement quest's grant still being removed, with only Orbs ticked in
+  `auto_complete_rewards` an available collectible quest is neither enrolled nor completed, the
+  "Quest started" notice comes when an entry starts, `/quests` lists the running quest with its
+  progress, and the Quests page shows the quest accepted and its progress moving from the
+  pushed `QUESTS_USER_STATUS_UPDATE`s without reopening it (if Phoenix ignores or chokes on that
+  event, record the shape it wants in `surface.md`). Never run it on an account the user would
+  mind losing quest access.
+- [S] **Translate under the message in the real client.** The inline translation rides the
+  `MESSAGE_UPDATE` path Message Logger's tombstones use and the top-level menu entry the
+  `message-menu` hook draws, both seen live, but Translate's own use of them is tested in unit
+  tests only. In the test server, turn Translate on mid-run and post a German message from the
+  alt. **Done when** **Translate** shows in the message's menu without a relaunch, a click puts
+  the block-quoted English and `Translated from German` under the message with no bot reply left
+  behind, the menu then offers **Hide Translation**, which restores the message, and an edit by
+  the alt drops the translation.
 - [S] **Profile themes in the real client.** No Profile Themes and Fake Profile Themes rewrite
   `GET users/<id>/profile`, whose route and fields come from the binary's strings
   (`.claude/rules/surface.md`), tested on profiles shaped like the web client's only. Phoenix

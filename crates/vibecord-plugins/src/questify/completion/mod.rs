@@ -1,5 +1,6 @@
 mod achievement;
 mod play;
+mod report;
 mod saved;
 mod watch;
 
@@ -58,6 +59,14 @@ const REFRESH_DELAY_MILLIS: u64 = 10_000;
 const QUEST_LOCATION_HOME: u64 = 11;
 
 const QUEST_COMPLETED_TITLE: &str = "Quest Completed!";
+
+const QUEST_STARTED_TITLE: &str = "Quest started";
+
+const QUEST_ACCEPTED_TITLE: &str = "Quest accepted";
+
+const QUEST_STOPPED_TITLE: &str = "Quest not completed";
+
+const STATUS_UPDATE_EVENT: &str = "QUESTS_USER_STATUS_UPDATE";
 
 const QUEST_LISTING_ROUTE: &str = "/quests/@me";
 
@@ -137,6 +146,7 @@ pub(super) struct CompletionState {
     refresh_pending: bool,
     resume_checked_for: Option<Snowflake>,
     resume_stale: bool,
+    status_updates: Vec<Value>,
 }
 
 impl CompletionState {
@@ -202,8 +212,46 @@ impl CompletionState {
 
     fn absorb_body(&mut self, id: Snowflake, body: &Value, now: Timestamp) -> Option<String> {
         let status = status_from_body(body)?;
+        let completed = self.absorb_status(id, &status, now);
 
-        self.absorb_status(id, &status, now)
+        self.queue_status_update(id);
+
+        completed
+    }
+
+    fn queue_status_update(&mut self, id: Snowflake) {
+        let Some(mut status) = self
+            .quests
+            .get(&id)
+            .and_then(|quest| quest.get("user_status"))
+            .filter(|status| status.as_object().is_some_and(|status| !status.is_empty()))
+            .cloned()
+        else {
+            return;
+        };
+
+        if let Some(status) = status.as_object_mut() {
+            status
+                .entry("quest_id")
+                .or_insert_with(|| Value::String(id.to_string()));
+
+            if let Some(account) = self.account {
+                status
+                    .entry("user_id")
+                    .or_insert_with(|| Value::String(account.to_string()));
+            }
+        }
+
+        self.status_updates.push(status);
+    }
+
+    pub(super) fn take_status_dispatches(&mut self) -> Vec<Dispatch> {
+        self.status_updates
+            .drain(..)
+            .map(|status| {
+                Dispatch::new(STATUS_UPDATE_EVENT, None, json!({ "user_status": status }))
+            })
+            .collect()
     }
 
     fn enrollment_blocked_until(&mut self, now: Timestamp) -> Option<Timestamp> {
@@ -319,13 +367,13 @@ impl Questify {
         }
 
         let enrolled = self.completion.is_enrolled(id, &quest);
-        let enrol = !enrolled && self.completion.settings.enrol && quest.enrolment_compatible();
+        let completable = self.completable_task(&quest);
+        let wanted = !self.completion.settings.complete || completable.is_some();
 
-        let task = if enrolled || enrol {
-            self.completable_task(&quest)
-        } else {
-            None
-        };
+        let enrol =
+            !enrolled && self.completion.settings.enrol && quest.enrolment_compatible() && wanted;
+
+        let task = (enrolled || enrol).then_some(completable).flatten();
 
         Plan { enrol, task }
     }
@@ -581,7 +629,7 @@ impl Questify {
 
     pub(super) fn completion_wants_dispatch(&self, name: &str) -> bool {
         match name {
-            "QUESTS_USER_STATUS_UPDATE" | "QUESTS_USER_COMPLETION_UPDATE" => true,
+            STATUS_UPDATE_EVENT | "QUESTS_USER_COMPLETION_UPDATE" => true,
             "READY" => self.completion.settings.any(),
             FETCH_TRIGGER => self.completion.settings.any() && self.completion.refresh_pending,
             _ => false,
@@ -618,7 +666,7 @@ impl Questify {
                 }
             }
 
-            "QUESTS_USER_STATUS_UPDATE" | "QUESTS_USER_COMPLETION_UPDATE" => {
+            STATUS_UPDATE_EVENT | "QUESTS_USER_COMPLETION_UPDATE" => {
                 self.handle_quest_status_event(&event.data, now);
             }
 
@@ -728,10 +776,23 @@ impl Questify {
                 )));
             }
 
-            if let Some(quest) = self.completion.quests.get(&id).cloned()
-                && let Some((task, kind)) = self.plan(id, &quest, now).task
-            {
-                self.create_entry(&quest, id, task, kind, Source::Auto, now);
+            let quest = self.completion.quests.get(&id).cloned();
+            let task = quest
+                .as_ref()
+                .and_then(|quest| self.plan(id, quest, now).task);
+
+            match (quest, task) {
+                (Some(quest), Some((task, kind))) => {
+                    self.create_entry(&quest, id, task, kind, Source::Auto, now);
+                }
+
+                (Some(quest), None) => {
+                    let body = format!("Questify accepted {}.", Quest(&quest).display_name());
+
+                    self.notify_progress(QUEST_ACCEPTED_TITLE, body);
+                }
+
+                (None, _) => {}
             }
 
             if !self.completion.batch.is_empty() {
@@ -1011,6 +1072,8 @@ impl Questify {
             return true;
         };
 
+        let started = started_notice(&quest, entry, progress);
+
         if let Some(entry) = self.completion.entries.get_mut(&id) {
             entry.status = EntryStatus::Running;
             entry.phase = phase;
@@ -1018,6 +1081,7 @@ impl Questify {
             entry.waiting = false;
         }
 
+        self.notify_progress(QUEST_STARTED_TITLE, started);
         self.sync_resume(now);
         self.completion.dirty = true;
 
@@ -1191,10 +1255,31 @@ impl Questify {
         }
     }
 
-    fn finish_entry(&mut self, id: Snowflake, _success: bool, now: Timestamp) {
+    fn notify_progress(&mut self, title: &str, body: String) {
+        if self.completion.settings.notify_progress {
+            self.effects.push(Effect::Notify(Notice::new(title, body)));
+        }
+    }
+
+    fn finish_entry(&mut self, id: Snowflake, success: bool, now: Timestamp) {
         let removed = self.completion.entries.remove(&id);
 
         self.completion.queue.retain(|queued| *queued != id);
+
+        if removed
+            .as_ref()
+            .is_some_and(|entry| !success && !entry.stopping)
+        {
+            let name = self.completion.quests.get(&id).map_or_else(
+                || "A quest".to_owned(),
+                |quest| Quest(quest).display_name().to_owned(),
+            );
+
+            self.notify_progress(
+                QUEST_STOPPED_TITLE,
+                format!("Questify gave up on {name}: Discord did not accept its progress."),
+            );
+        }
 
         if removed.is_some() {
             self.completion.dirty = true;
@@ -1213,6 +1298,24 @@ impl Questify {
 
             self.sync_resume(now);
         }
+    }
+}
+
+fn started_notice(quest: &Value, entry: &Entry, progress: Option<f64>) -> String {
+    let quest = Quest(quest);
+    let name = quest.display_name();
+    let left = (entry.task.target - progress.unwrap_or(0.0)).max(0.0);
+
+    match entry.kind {
+        Kind::Watch => format!(
+            "Questify is watching the video of {name}, {} left.",
+            report::duration(left)
+        ),
+        Kind::Play => format!(
+            "Questify is playing for {name}, {} left.",
+            report::duration(left)
+        ),
+        Kind::Achievement => format!("Questify is reaching the achievement of {name}."),
     }
 }
 

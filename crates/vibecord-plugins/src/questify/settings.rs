@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use vibecord_plugin_api::{Condition, Options, PluginMeta, PluginSettings, SettingSpec};
+use vibecord_plugin_api::{
+    ChatCommand, Condition, Options, PluginMeta, PluginSettings, SettingSpec,
+};
 
 use super::model::{
     COLLECTIBLE, IN_GAME, NITRO, ORBS, Quest, REWARD_CODE, WATCH_VIDEO_ON_MOBILE, completable_tasks,
@@ -26,6 +28,9 @@ pub(super) const SIMULTANEOUS_COMPLETE: &str = "auto_complete_quests_simultaneou
 pub(super) const RESUME_INTERRUPTED: &str = "resume_interrupted_quests";
 pub(super) const HIDE_NON_AUTO_COMPLETABLE: &str = "hide_non_auto_completable_quests";
 pub(super) const NOTIFY_COMPLETE: &str = "notify_quest_complete";
+pub(super) const NOTIFY_PROGRESS: &str = "notify_quest_progress";
+
+pub(super) const STATUS_COMMAND: &str = "quests";
 
 pub(super) const REWARD_OPTIONS: Options = &[
     ("orbs", "Orbs"),
@@ -68,7 +73,7 @@ pub(super) const WITH_AUTO_COMPLETE: &[Condition] = &[Condition::On(AUTO_COMPLET
 pub(super) static META: PluginMeta = PluginMeta {
     id: "questify",
     name: "Questify",
-    description: "Hides sponsored quest promos and the quests you do not care about (by reward, task, status or name), tells you when new quests arrive, and can enrol in and auto-complete compatible quests. Auto-completing reports quest progress that did not happen, which Discord's platform manipulation policy forbids and can restrict quests or the account. Hide Quests, when on, hides every quest first.",
+    description: "Hides sponsored quest promos and the quests you do not care about (by reward, task, status or name), tells you when new quests arrive, and can enrol in and auto-complete compatible quests (/quests shows what it is doing). Auto-completing reports quest progress that did not happen, which Discord's platform manipulation policy forbids and can restrict quests or the account. Hide Quests, when on, hides every quest first.",
     authors: &["vibecord", "Equicord"],
     enabled_by_default: false,
     required: false,
@@ -121,7 +126,7 @@ pub(super) static META: PluginMeta = PluginMeta {
         ),
         SettingSpec::bool(
             AUTO_ENROLL,
-            "Accept eligible quests by yourself. Without it, auto-completion only works on quests you accepted.",
+            "Accept eligible quests by yourself; while auto-completion is on, only the quests it would complete. Without it, auto-completion only works on quests you accepted.",
             false,
         ),
         SettingSpec::bool(
@@ -186,9 +191,18 @@ pub(super) static META: PluginMeta = PluginMeta {
             "Show a desktop notification when a quest completes.",
             true,
         ),
+        SettingSpec::bool(
+            NOTIFY_PROGRESS,
+            "Show a desktop notification when Questify accepts a quest, starts auto-completing one, or has to give one up. /quests lists what it is doing.",
+            true,
+        ),
     ],
     message_commands: &[],
-    chat_commands: &[],
+    chat_commands: &[ChatCommand {
+        name: STATUS_COMMAND,
+        description: "Show which quests Questify is accepting and auto-completing, and how far each is",
+        options: &[],
+    }],
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +218,7 @@ pub(super) struct Automation {
     pub(super) resume_interrupted: bool,
     pub(super) hide_non_auto_completable: bool,
     pub(super) notify_complete: bool,
+    pub(super) notify_progress: bool,
 }
 
 impl Default for Automation {
@@ -239,6 +254,7 @@ impl Automation {
             resume_interrupted: settings.bool(RESUME_INTERRUPTED),
             hide_non_auto_completable: settings.bool(HIDE_NON_AUTO_COMPLETABLE),
             notify_complete: settings.bool(NOTIFY_COMPLETE),
+            notify_progress: settings.bool(NOTIFY_PROGRESS),
         }
     }
 

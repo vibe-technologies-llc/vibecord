@@ -1,6 +1,6 @@
-use vibecord_plugin_api::{Fetch, FetchResponse, FetchTarget, Session};
+use vibecord_plugin_api::{ChatInvocation, Fetch, FetchResponse, FetchTarget, Session};
 
-use super::{model::*, *};
+use super::{model::*, settings::STATUS_COMMAND, *};
 use crate::testing::{NOW, configured, context, fetches, head, reconfigure};
 
 const ACCOUNT: u64 = 42;
@@ -1453,4 +1453,140 @@ fn auto_complete_defaults_to_every_supported_pair() {
 
     assert_eq!(sent.len(), 1);
     assert_eq!(discord_route(&sent[0]), "/quests/1/enroll");
+}
+
+#[test]
+fn auto_enrolment_takes_only_what_auto_completion_would_complete() {
+    let collectible = configured_quest(1, COLLECTIBLE, "WATCH_VIDEO", 30);
+    let orbs = configured_quest(2, ORBS, "WATCH_VIDEO", 30);
+    let mut picky = configured(
+        Questify::default(),
+        json!({
+            "auto_enroll_quests": true,
+            "auto_complete_quests": true,
+            "auto_complete_rewards": ["orbs"],
+        }),
+    );
+    let mut every = configured(Questify::default(), json!({ "auto_enroll_quests": true }));
+
+    respond(&mut picky, listing(vec![collectible.clone(), orbs.clone()]));
+    respond(&mut every, listing(vec![collectible, orbs]));
+
+    assert_eq!(routes(&fetches(&mut picky)), ["/quests/2/enroll"]);
+    assert_eq!(routes(&fetches(&mut every)), ["/quests/1/enroll"]);
+}
+
+fn status_command(plugin: &mut Questify) -> String {
+    let session = session();
+    let invocation = ChatInvocation {
+        command: STATUS_COMMAND,
+        channel_id: Snowflake(5),
+        guild_id: None,
+        options: &[],
+    };
+
+    plugin
+        .on_chat_command(context(&session), &invocation)
+        .content
+}
+
+#[test]
+fn a_started_completion_is_told_shown_on_the_quests_page_and_listed() {
+    let session = session();
+    let mut plugin = configured(
+        Questify::default(),
+        json!({
+            "auto_enroll_quests": true,
+            "auto_complete_quests": true,
+            "auto_complete_tasks": ["watch-video"],
+            "stagger_sequential_auto_completes": false,
+        }),
+    );
+
+    plugin.take_effects();
+
+    assert!(status_command(&mut plugin).contains("has not seen your quests"));
+
+    let mut quest = configured_quest(1, ORBS, "WATCH_VIDEO", 900);
+
+    quest["config"]["messages"]["quest_name"] = json!("Marvel Rivals Quest");
+
+    respond(&mut plugin, listing(vec![quest]));
+
+    let enroll = fetches(&mut plugin).remove(0);
+
+    assert_eq!(
+        status_command(&mut plugin),
+        "**About to accept**\n- Marvel Rivals Quest"
+    );
+
+    let pushed = plugin.on_background_fetched(
+        context(&session),
+        &[fetched(
+            enroll,
+            200,
+            json!({ "enrolled_at": "2025-12-10T20:43:20Z" }),
+        )],
+    );
+
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0].name, "QUESTS_USER_STATUS_UPDATE");
+    assert_eq!(
+        pushed[0].data["user_status"],
+        json!({ "enrolled_at": "2025-12-10T20:43:20Z", "quest_id": "1", "user_id": "42" })
+    );
+    assert_eq!(
+        notices(&mut plugin),
+        vec![Notice::new(
+            "Quest started",
+            "Questify is watching the video of Marvel Rivals Quest, 15 min left."
+        )]
+    );
+    assert_eq!(
+        status_command(&mut plugin),
+        "**Auto-completing now**\n- Marvel Rivals Quest: watching the video, 0 s of 15 min (0%)"
+    );
+}
+
+#[test]
+fn an_accepted_quest_left_for_the_user_is_told_unless_asked_not_to() {
+    for (notify, expected) in [
+        (
+            true,
+            vec![Notice::new(
+                "Quest accepted",
+                "Questify accepted Test Quest.",
+            )],
+        ),
+        (false, Vec::new()),
+    ] {
+        let mut plugin = configured(
+            Questify::default(),
+            json!({ "auto_enroll_quests": true, "notify_quest_progress": notify }),
+        );
+
+        respond(
+            &mut plugin,
+            listing(vec![configured_quest(1, ORBS, "WATCH_VIDEO", 30)]),
+        );
+
+        let enroll = fetches(&mut plugin).remove(0);
+
+        deliver(
+            &mut plugin,
+            enroll,
+            200,
+            json!({ "enrolled_at": "2025-12-10T20:43:20Z" }),
+        );
+
+        assert_eq!(notices(&mut plugin), expected);
+    }
+}
+
+#[test]
+fn the_status_command_says_when_automation_is_off() {
+    assert!(
+        status_command(&mut Questify::default())
+            .starts_with("Auto-enrol and auto-complete are both off")
+    );
 }

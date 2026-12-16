@@ -49,6 +49,10 @@ impl<K: Clone + Eq + Hash, T> Bounded<K, T> {
         self.entries.get_mut(id)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub fn contains(&self, id: &K) -> bool {
         self.entries.contains_key(id)
     }
