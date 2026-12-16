@@ -7,8 +7,10 @@ use std::{
     },
 };
 
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+
 use super::{
-    asm::{code_i32, read_word},
+    asm::{decode_at, read_word},
     plugin_switches,
 };
 use crate::{
@@ -20,18 +22,14 @@ use crate::{
 
 const GIF_TAB: usize = 3;
 
-const OPEN: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ? 4c 89 c3 49 89 ce f3 0f 11 4c \
-                    24 ? f3 0f 11 44 24 ? 49 89 d7 49 89 f4 49 89 fd 49 8b 30 48 8d 6c 24 ? 48 89 \
-                    ef ff 15";
-const OPEN_LOOKUP_CALL_AT: usize = 55;
+const WEAK_UPGRADE: &str = "48 8b 7f 08 ff 15";
+const CLOSURE_REACH: usize = 0x30;
+const PROLOGUE_REACH: usize = 0x60;
 
 const SEND: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ? 4c 89 4c 24 08 44 89 c5 49 89 \
                     cc 49 89 d6 48 89 f3 49 89 fd 4c 8b bc 24 ? ? ? ? 49 8b 37 48 8d bc 24 ? ? ? \
                     ? ff 15";
-const SEND_LOOKUP_CALL_AT: usize = 56;
 
-const SLOT_CALL_LEN: usize = 6;
-const DISP_AT: usize = 2;
 const BETTER_GIF_PICKER: &str = "better-gif-picker";
 const KEEP_OPEN: &str = "keep_open";
 
@@ -66,17 +64,95 @@ static SEND_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static ANCHOR: AtomicU64 = AtomicU64::new(0);
 static ANCHORED: AtomicBool = AtomicBool::new(false);
 
-fn gif_button_closure() -> String {
-    format!(
-        "41 57 41 56 53 48 89 cb 49 89 d6 49 89 f7 48 8b 7f 08 ff 15 ? ? ? ? 6a {GIF_TAB:02x} 5e \
-         4c 89 ff 4c 89 f1 49 89 d8 5b 41 5e 41 5f ff 25"
+fn slot_call(instruction: &Instruction) -> Option<usize> {
+    (instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand())
+        .then(|| usize::try_from(instruction.ip_rel_memory_address()).ok())
+        .flatten()
+}
+
+fn branches(instruction: &Instruction) -> bool {
+    matches!(
+        instruction.mnemonic(),
+        Mnemonic::Call | Mnemonic::Ret | Mnemonic::Jmp
+    ) || matches!(
+        instruction.op0_kind(),
+        OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64
     )
 }
 
-fn slot_of(image: &MainImage, call: usize) -> Option<usize> {
-    let disp = code_i32(image, call + DISP_AT)?;
+fn writes_tab(instruction: &Instruction) -> bool {
+    instruction.op0_kind() == OpKind::Register
+        && matches!(instruction.op0_register(), Register::ESI | Register::RSI)
+}
 
-    Some((call + SLOT_CALL_LEN).wrapping_add_signed(disp as isize))
+fn tab_and_slot(instructions: &[Instruction]) -> Option<(u64, usize)> {
+    let [_, upgrade, rest @ ..] = instructions else {
+        return None;
+    };
+
+    slot_call(upgrade)?;
+
+    let mut tab = None;
+    let mut pushed = None;
+
+    for instruction in rest {
+        match instruction.mnemonic() {
+            Mnemonic::Jmp if instruction.is_ip_rel_memory_operand() => {
+                return Some((
+                    tab?,
+                    usize::try_from(instruction.ip_rel_memory_address()).ok()?,
+                ));
+            }
+
+            _ if branches(instruction) => return None,
+            Mnemonic::Push => pushed = instruction.try_immediate(0).ok(),
+            Mnemonic::Pop if writes_tab(instruction) => tab = pushed,
+            Mnemonic::Mov if writes_tab(instruction) => tab = instruction.try_immediate(1).ok(),
+            _ => {}
+        }
+    }
+
+    None
+}
+
+fn opened_by_the_button(image: &MainImage) -> Option<usize> {
+    let upgrade: Pattern = WEAK_UPGRADE.parse().ok()?;
+
+    let mut slots: Vec<usize> = image
+        .find_all(&upgrade)
+        .into_iter()
+        .filter_map(|site| tab_and_slot(&decode_at(image, site, CLOSURE_REACH)))
+        .filter(|&(tab, _)| tab == GIF_TAB as u64)
+        .map(|(_, slot)| slot)
+        .collect();
+
+    slots.sort_unstable();
+    slots.dedup();
+
+    match slots[..] {
+        [slot] => read_word(image, slot),
+        _ => None,
+    }
+}
+
+fn saves_the_point(instructions: &[Instruction]) -> bool {
+    let saved = |register: Register| {
+        instructions.iter().any(|instruction| {
+            instruction.mnemonic() == Mnemonic::Movss
+                && instruction.op0_kind() == OpKind::Memory
+                && instruction.op1_kind() == OpKind::Register
+                && instruction.op1_register() == register
+        })
+    };
+
+    saved(Register::XMM0) && saved(Register::XMM1)
+}
+
+fn first_slot_call(instructions: &[Instruction]) -> Option<usize> {
+    instructions
+        .iter()
+        .find(|instruction| instruction.mnemonic() == Mnemonic::Call)
+        .and_then(slot_call)
 }
 
 fn located(image: &MainImage, text: &str) -> Option<usize> {
@@ -89,18 +165,21 @@ fn located(image: &MainImage, text: &str) -> Option<usize> {
 }
 
 pub fn resolve(image: &MainImage) -> Option<KeepOpenKit> {
-    let closure_pattern = gif_button_closure();
-    let closure_len = closure_pattern.split_whitespace().count();
-
-    let open = located(image, OPEN)?;
+    let open = opened_by_the_button(image)?;
     let send = located(image, SEND)?;
-    let closure = located(image, &closure_pattern)?;
 
-    let opened_by_the_button = read_word(image, slot_of(image, closure + closure_len - 2)?)?;
-    let open_lookup = slot_of(image, open + OPEN_LOOKUP_CALL_AT)?;
-    let send_lookup = slot_of(image, send + SEND_LOOKUP_CALL_AT)?;
+    let opening = decode_at(image, open, PROLOGUE_REACH);
+    let sending = decode_at(image, send, PROLOGUE_REACH);
 
-    (opened_by_the_button == open && open_lookup == send_lookup)
+    let before_lookup: Vec<Instruction> = opening
+        .iter()
+        .copied()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
+        .collect();
+    let open_lookup = first_slot_call(&opening)?;
+    let send_lookup = first_slot_call(&sending)?;
+
+    (saves_the_point(&before_lookup) && open_lookup == send_lookup)
         .then_some(KeepOpenKit { open, send })
 }
 
@@ -241,11 +320,19 @@ mod tests {
     const LOOKUP_SLOT_AT: usize = 0x20;
     const OTHER_SLOT_AT: usize = 0x28;
 
-    const CLOSURE: [u8; 47] = [
+    const SLOT_CALL_LEN: usize = 6;
+    const DISP_AT: usize = 2;
+    const UPGRADE_CALL_AT: usize = 18;
+    const OPEN_LOOKUP_CALL_AT: usize = 55;
+    const SEND_LOOKUP_CALL_AT: usize = 56;
+
+    const UPGRADE: [u8; 24] = [
         0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x89, 0xcb, 0x49, 0x89, 0xd6, 0x49, 0x89, 0xf7, 0x48,
-        0x8b, 0x7f, 0x08, 0xff, 0x15, 0xc3, 0xbf, 0xa9, 0x0b, 0x6a, 0x03, 0x5e, 0x4c, 0x89, 0xff,
-        0x4c, 0x89, 0xf1, 0x49, 0x89, 0xd8, 0x5b, 0x41, 0x5e, 0x41, 0x5f, 0xff, 0x25, 0x00, 0x00,
-        0x00, 0x00,
+        0x8b, 0x7f, 0x08, 0xff, 0x15, 0x00, 0x00, 0x00, 0x00,
+    ];
+    const TAIL: [u8; 23] = [
+        0x4c, 0x89, 0xff, 0x4c, 0x89, 0xf1, 0x49, 0x89, 0xd8, 0x5b, 0x41, 0x5e, 0x41, 0x5f, 0xff,
+        0x25, 0x00, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90,
     ];
     const OPEN_CODE: [u8; 61] = [
         0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xe8, 0x00,
@@ -262,12 +349,20 @@ mod tests {
         0x00, 0x00,
     ];
 
+    #[derive(Clone, Copy)]
+    enum TabSet {
+        Mov(u8),
+        PushPop(u8),
+    }
+
     struct Layout {
+        tab: TabSet,
         button_opens: usize,
         send_lookup: usize,
     }
 
     const WHOLE: Layout = Layout {
+        tab: TabSet::Mov(3),
         button_opens: OPEN_AT,
         send_lookup: LOOKUP_SLOT_AT,
     };
@@ -288,20 +383,33 @@ mod tests {
         );
     }
 
+    fn closure(tab: TabSet) -> Vec<u8> {
+        let set = match tab {
+            TabSet::Mov(tab) => vec![0xbe, tab, 0x00, 0x00, 0x00],
+            TabSet::PushPop(tab) => vec![0x6a, tab, 0x5e],
+        };
+
+        [&UPGRADE[..], &set, &TAIL].concat()
+    }
+
     fn image_over(memory: &mut [u8], layout: &Layout) -> MainImage {
         let code = memory.as_ptr() as usize;
         let data = code + CODE_LEN;
 
-        put(memory, CLOSURE_AT, &CLOSURE);
+        let closure = closure(layout.tab);
+        let jump_at = CLOSURE_AT + closure.len() - 3 - SLOT_CALL_LEN;
+
+        put(memory, CLOSURE_AT, &closure);
         put(memory, OPEN_AT, &OPEN_CODE);
         put(memory, SEND_AT, &SEND_CODE);
 
         point_slot(
             memory,
             code,
-            CLOSURE_AT + CLOSURE.len() - SLOT_CALL_LEN,
-            data + BUTTON_SLOT_AT,
+            CLOSURE_AT + UPGRADE_CALL_AT,
+            data + OTHER_SLOT_AT,
         );
+        point_slot(memory, code, jump_at, data + BUTTON_SLOT_AT);
         point_slot(
             memory,
             code,
@@ -328,15 +436,21 @@ mod tests {
         MainImage::from_maps(PathBuf::from(PATH), &maps).unwrap()
     }
 
-    #[test]
-    fn the_gif_button_opens_through_the_function_the_send_shares_a_lookup_with() {
+    fn resolved(layout: &Layout) -> (usize, Option<KeepOpenKit>) {
         let mut memory = vec![0x90_u8; CODE_LEN * 2];
 
-        let image = image_over(&mut memory, &WHOLE);
+        let image = image_over(&mut memory, layout);
         let code = memory.as_ptr() as usize;
 
+        (code, resolve(&image))
+    }
+
+    #[test]
+    fn the_gif_button_opens_through_the_function_the_send_shares_a_lookup_with() {
+        let (code, kit) = resolved(&WHOLE);
+
         assert_eq!(
-            resolve(&image),
+            kit,
             Some(KeepOpenKit {
                 open: code + OPEN_AT,
                 send: code + SEND_AT,
@@ -345,33 +459,43 @@ mod tests {
     }
 
     #[test]
+    fn the_tab_may_be_pushed_and_popped() {
+        let (code, kit) = resolved(&Layout {
+            tab: TabSet::PushPop(3),
+            ..WHOLE
+        });
+
+        assert_eq!(kit.map(|kit| kit.open), Some(code + OPEN_AT));
+    }
+
+    #[test]
+    fn a_button_opening_another_tab_is_not_taken() {
+        let (_, kit) = resolved(&Layout {
+            tab: TabSet::Mov(2),
+            ..WHOLE
+        });
+
+        assert_eq!(kit, None);
+    }
+
+    #[test]
     fn a_button_opening_elsewhere_is_not_taken() {
-        let mut memory = vec![0x90_u8; CODE_LEN * 2];
+        let (_, kit) = resolved(&Layout {
+            button_opens: SEND_AT,
+            ..WHOLE
+        });
 
-        let image = image_over(
-            &mut memory,
-            &Layout {
-                button_opens: SEND_AT,
-                ..WHOLE
-            },
-        );
-
-        assert_eq!(resolve(&image), None);
+        assert_eq!(kit, None);
     }
 
     #[test]
     fn a_send_asking_another_lookup_is_not_taken() {
-        let mut memory = vec![0x90_u8; CODE_LEN * 2];
+        let (_, kit) = resolved(&Layout {
+            send_lookup: OTHER_SLOT_AT,
+            ..WHOLE
+        });
 
-        let image = image_over(
-            &mut memory,
-            &Layout {
-                send_lookup: OTHER_SLOT_AT,
-                ..WHOLE
-            },
-        );
-
-        assert_eq!(resolve(&image), None);
+        assert_eq!(kit, None);
     }
 
     #[test]

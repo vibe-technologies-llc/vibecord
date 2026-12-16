@@ -62,7 +62,7 @@ byte pattern, `code_before` returns the
 code leading up to a site so a known prologue can be found backwards, and `readable` reads data
 or GOT slots. A hook that can reach its target from a stable string (a translation key such as
 `DESKTOP_PHOENIX_DEV`) does that first, and keeps byte patterns for code with no anchor. Hooks share
-their disassembly helpers (`decode`, `decode_at`, `read_word`, `code_i32`, `matches_at`,
+their disassembly helpers (`decode`, `decode_at`, `read_word`, `matches_at`,
 `last_before` for the last prologue before a site) in `hooks/asm.rs`; a hook never keeps a copy. A short,
 generic prologue is never enough on its own: the settings title prologue matches 79 functions.
 `vibecord-inject`, `iced-x86` and `memchr` are built at `opt-level = 3` even in dev, because these
@@ -666,23 +666,43 @@ loads the favourites and notifies. The picker renders with `render(out, picker, 
 `gif-picker-favourites` hooks the render and, while Better GIF Picker is on, calls
 `select_tile` on the Favorites tile before Phoenix draws a picker nobody has moved yet
 (`view` 0 and `result` `0xff`) once its tiles have loaded, so it opens straight on the
-favourites; **Back** then shows the tiles as usual, since `result` no longer reads `0xff`. Every
-part is found from the code: the tile kind offset from the title function (the `lea` of
-`GIF_PICKER_RESULT_TYPE_TRENDING_GIFS` after `movzx eax, byte [rsi+K]; test eax, eax; je; cmp
-eax, 1; jne`, whose `je` arm holds the `lea` of `CATEGORY_FAVORITE`, `0xcefe568`);
-`select_tile` from its prologue (`41 57 … 49 89 fe e8 ? ? ? ? 49 6b cc`, unique), which gives
-the tiles getter (the direct call, checked by `mov rax, [rdi+D]; cmp eax, 1`) and the tile size
-(the `imul` immediate), then its kind switch (`movzx eax, byte [rsp+X]; test eax, eax; je`)
-whose `je` arm starts with `mov byte [r14+view], 4` and holds `mov byte [r14+result], 1`; the
-render as the last prologue (`push rbp … sub rsp, 0x1000; mov qword [rsp], 0; sub rsp, imm32;
-mov r14, rcx; mov r15, rsi`) before the one `lea` of `gif-front-list`, taken only when its first
-0x100 bytes test `cmp byte [r15+view], 0`. The plugin switch is read with
-`plugin_switches::is_on_without_waiting`, since the render runs every frame. Seen live (December 2026,
-test server): right after a relaunch and again with the front page cached, the picker opened on
-Favorites; **Back** showed the tiles and stayed, Trending and **Back** worked, and with the plugin
-off it opened on the tiles. That build drew the classic picker, not the refreshed one. When the render's
-`[picker+0x480]` is set it draws the refreshed picker (`0xceb2b8b`, `gif-refresh-front` strips)
-instead; the hook runs before that choice either way.
+favourites; **Back** then shows the tiles as usual, since `result` no longer reads `0xff`. The
+plugin switch is read with `plugin_switches::is_on_without_waiting`, since the render runs every
+frame. Every part is found by decoding with `iced-x86` from string anchors and the picker's own
+stores, since 2.0.101652 changed every byte pattern the first version used (a near `jne` in the
+title, the tiles getter inlined, the `push 3; pop rsi` of the button closure below):
+
+- **Tile kind**: the title function holds the `lea` of `GIF_PICKER_RESULT_TYPE_TRENDING_GIFS`;
+  within 0x40 bytes before it (decoded from every starting byte) sits the kind switch
+  `movzx r, byte [base+K]; test r, r; je; cmp r, 1`, whose `je` arm holds the `lea` of
+  `CATEGORY_FAVORITE` within 0x40 bytes. `K` is the kind (0x31 in both builds).
+- **Render and `view`**: the last stack-probing prologue (`push rbp … sub rsp, 0x1000; mov
+  qword [rsp], 0; sub rsp`) within 0x4000 bytes before the one `lea` of `gif-front-list`
+  (`0xcdd539a` in 2.0.101652, 0x1e20 bytes before it); `view` is the first `cmp byte
+  [picker+D], 0` in its first 0x100 bytes, `picker` being `rsi` or a register it was copied to.
+  In 2.0.101652 the render first tests `[picker+0x480]` and tail-calls the refreshed picker when
+  it is set; the hook runs before that choice either way.
+- **`select_tile`** (`0xcdbab33`): the one `mov byte [r+view], 4` in the binary (a scan for
+  `c6 ? <view> 04`, a REX byte before it allowed) whose function, the last `push r15; push r14;
+  push r13; push r12; push rbx; sub rsp` within 0x400 bytes before (a `push rbp` before it
+  included), pushes as many registers as it pops before its first `ret`, and decodes in step up
+  to the store, where a kind switch on a stack byte (`[rsp+0x41]`, the cloned tile) has the
+  store as its `je` arm. `result` is the first `mov byte [picker+D], 1` within 0x80 bytes after
+  the store.
+- **Tiles**: 2.0.101652 inlined `tiles(picker)` into `select_tile` (`mov rax, [rdi+0xB0]; mov
+  rcx, [rdi+0xC8]; …; cmp rax, 1; jne; mov rdx, [picker+0xC0]; imul rsi, index, 0x38; add rsi,
+  rdx; cmp rcx, index`), so the detour reads the list itself at the offsets that code gives: the
+  field compared with an immediate is the tag and the immediate the "loaded" value, the field
+  added to the `imul` product the pointer, the field compared with the index the length, and the
+  `imul` immediate the tile size. Fewer than 256 tiles and a non-null pointer are required.
+
+Seen live on 2.0.101321 (December 2026, test server): right after a relaunch and again with the
+front page cached, the picker opened on Favorites; **Back** showed the tiles and stayed,
+Trending and **Back** worked, and with the plugin off it opened on the tiles. On 2.0.101652 the
+hook installs (offline check) but its direct read of the tile list is not yet seen live
+(`docs/VERIFICATION.md`). In 2.0.101652 the trending and category arms store `view` and
+`result` together as one word (`mov word [picker+view], 3` and `0x202`); `GifPicker::new` stores
+`0xff00` (`0xcd52822`).
 
 ## Keeping the GIF picker open (`hooks/gif_keep_open.rs`)
 
@@ -704,12 +724,16 @@ in `xmm0`/`xmm1`, tab 3 the GIFs; the emoji and sticker buttons have closures of
 with other tabs). `open` passes everything to handler entry `+0` (`0xf926784` →
 `0xf925598`), which opens the picker on that tab.
 
-`gif-picker-anchor` hooks `open`, found by its prologue (unique), and keeps the point of the last
-open on the GIF tab. `gif-picker-keep-open` hooks `send`, found by its prologue (unique), and
-after the original returns, while Better GIF Picker's `keep_open` is on and a point was kept,
-calls `open` with the GIF tab, the window it got and its `Context`. Both are taken only when the
-GIF button's closure (`… 6a 03 5e … ff 25`, unique) jumps through a slot holding `open`, and
-`open` and `send` call the handler lookup through the same GOT slot. The keep-open hook refuses
+`gif-picker-anchor` hooks `open` and keeps the point of the last open on the GIF tab.
+`gif-picker-keep-open` hooks `send`, found by its prologue (unique), and after the original
+returns, while Better GIF Picker's `keep_open` is on and a point was kept, calls `open` with the
+GIF tab, the window it got and its `Context`. `open` is where the GIF button's closure jumps:
+every `mov rdi, [rdi+8]; call [slot]` (the weak upgrade, about 280 sites in 2.0.101652) is
+decoded on to its tail `jmp [slot]`, with no other branch between, and the closures that set
+`esi` to 3 there (`mov esi, 3` in 2.0.101652 at `0xcd615f4`, `push 3; pop rsi` in 2.0.101321)
+must all jump through one slot, which holds `open` (`0xf8cc6bb`; the sticker closure right after
+it sets 2). `open` must save `xmm0` and `xmm1` before its first call, and that call and the first
+call in `send` (`0xf8cc48b`) must go through the same GOT slot, the handler lookup. The keep-open hook refuses
 to install unless the anchor did. A reopened picker starts fresh, on Favorites with the plugin on
 (`gif-picker-favourites`), so a search or category is not kept. Seen live (December 2026, test
 server): a favourite GIF sent from the picker landed and the picker was open again on Favorites;

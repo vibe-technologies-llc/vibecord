@@ -137,7 +137,11 @@ name constraints.
   `/gifs/suggest`, `/gifs/trending`, `/gifs/trending-gifs` and `/gifs/select` with
   `media_format` (the binary also names `tinywebp`, which Linux clients ask for on the web), and
   its strings call the picker's provider Klipy (`static.klipy.com`); not yet seen on the wire.
-  GIF Provider Switcher answers them (the `gifs` doctor probe).
+  GIF Provider Switcher answers them (the `gifs` doctor probe). In 2.0.101652 the routes are the
+  same, but `/gifs/search`, `/gifs/suggest` and `/gifs/trending` are no longer strings: the code
+  writes them with `movabs` immediates into the path buffer (`/gifs/se` then `arch` at offset 8;
+  `/suggest` at 5 then `/gifs/su`; `trending` at 6 then `/gifs/tr`), while `/gifs/select` and
+  `/gifs/trending-gifs` stay in the route table's string run with `media_format`.
 - Profile banners load from the CDN as `banners/<user>/<hash>.png?size=` (the strings sit
   beside `avatars/` and `.png?size=`), as on the web; not yet seen on the wire. USRBG answers
   them (the `banners` doctor probe).

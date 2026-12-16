@@ -3,7 +3,6 @@ use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
 use crate::{image::MainImage, scan::Pattern};
 
 pub const WORD: usize = size_of::<usize>();
-const REL32: usize = 4;
 const LONGEST_INSTRUCTION: usize = 15;
 const MOST_JUMPS_FOLLOWED: usize = 4;
 
@@ -59,12 +58,6 @@ pub fn read_word(image: &MainImage, address: usize) -> Option<usize> {
     let bytes = image.readable(address, WORD)?;
 
     Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
-
-pub fn code_i32(image: &MainImage, address: usize) -> Option<i32> {
-    let bytes = image.code(address, REL32)?;
-
-    Some(i32::from_le_bytes(bytes.try_into().ok()?))
 }
 
 pub fn matches_at(image: &MainImage, address: usize, pattern: &Pattern) -> bool {

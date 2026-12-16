@@ -36,7 +36,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `greet` | It mentions `/greet` and `sticker_ids`, the route and field of the wave at new members that Greet Sticker Picker rewrites; warns otherwise |
 | `screen-share` | It mentions `/streams/` and `stream_preview_image`, the route a screen share's thumbnail is uploaded to, which No Screenshare Preview answers; warns otherwise |
 | `age-gate` | It mentions `nsfw_allowed` and `age_verification_status`, the user fields that gate age-restricted channels and NSFW Gate Bypass sets; warns otherwise |
-| `gifs` | It mentions `/gifs/search`, `/gifs/suggest`, `trending-gifs`, `/gifs/select` and `media_format`, the GIF picker's routes GIF Provider Switcher answers; warns otherwise |
+| `gifs` | It mentions `/gifs/search`, `/gifs/suggest`, `trending-gifs`, `/gifs/select` and `media_format`, the GIF picker's routes GIF Provider Switcher answers; warns otherwise. A route of 12 to 16 bytes also counts when the client builds it in code from immediates (`immediate_pieces`: its first 8 bytes, then `08` and its last 4 for 12 bytes, or its last 8 for 13 to 16), as 2.0.101652 does for `/gifs/search` and `/gifs/suggest` |
 | `replies` | It mentions `REPLY_QUOTE_MESSAGE_NOT_LOADED` and `referenced_message`, the reply state Valid Reply fills in; warns otherwise |
 | `mentions` | It mentions `UNKNOWN_USER_MENTION_PLACEHOLDER`, the `unknown-user` mention Valid User fills in; warns otherwise |
 | `banners` | It mentions `/banners` and `.png?size=`, the CDN route of profile banners USRBG answers; warns otherwise |

@@ -109,13 +109,10 @@ const SPAMMER_NEEDLE: &[u8] = b"JUMP_REJECTED_SPAM_TITLE";
 const SILENT_NEEDLE: &[u8] = b"SUPPRESS_NOTIFICATIONS";
 const SPOILER_NEEDLES: &[&[u8]] = &[b"SPOILER_", b"IS_SPOILER"];
 const GREET_NEEDLES: &[&[u8]] = &[b"/greet", b"sticker_ids"];
-const GIF_NEEDLES: &[&[u8]] = &[
-    b"/gifs/search",
-    b"/gifs/suggest",
-    b"trending-gifs",
-    b"/gifs/select",
-    b"media_format",
-];
+const GIF_ROUTES: &[&[u8]] = &[b"/gifs/search", b"/gifs/suggest"];
+const GIF_NEEDLES: &[&[u8]] = &[b"trending-gifs", b"/gifs/select", b"media_format"];
+const IMMEDIATE: usize = 8;
+const HALF_IMMEDIATE: usize = 4;
 const REPLY_NEEDLES: &[&[u8]] = &[b"REPLY_QUOTE_MESSAGE_NOT_LOADED", b"referenced_message"];
 const MENTION_NEEDLE: &[u8] = b"UNKNOWN_USER_MENTION_PLACEHOLDER";
 const BANNER_NEEDLES: &[&[u8]] = &[b"/banners", b".png?size="];
@@ -143,6 +140,24 @@ const QUEST_NEEDLES: &[&[u8]] = &[
     b"traffic_metadata_sealed",
     b"stack_trace",
 ];
+
+fn immediate_pieces(text: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let head = text.get(..IMMEDIATE)?.to_vec();
+
+    let tail = match text.len() {
+        len if len == IMMEDIATE + HALF_IMMEDIATE => {
+            [&[IMMEDIATE as u8][..], &text[IMMEDIATE..]].concat()
+        }
+
+        len if len > IMMEDIATE + HALF_IMMEDIATE && len <= 2 * IMMEDIATE => {
+            text[len - IMMEDIATE..].to_vec()
+        }
+
+        _ => return None,
+    };
+
+    Some(vec![head, tail])
+}
 
 fn probe_binary(
     binary: &Path,
@@ -181,6 +196,12 @@ fn probe_binary(
 
     let compression_names: Vec<&[u8]> = surface.compressions.keys().map(String::as_bytes).collect();
 
+    let gif_route_pieces: Vec<Vec<u8>> = GIF_ROUTES
+        .iter()
+        .filter_map(|route| immediate_pieces(route))
+        .flatten()
+        .collect();
+
     let mut needles: Vec<&[u8]> = vec![
         b"getaddrinfo",
         b"\0connect\0",
@@ -201,6 +222,8 @@ fn probe_binary(
     needles.extend(GREET_NEEDLES);
     needles.extend(STREAM_PREVIEW_NEEDLES);
     needles.extend(AGE_GATE_NEEDLES);
+    needles.extend(GIF_ROUTES);
+    needles.extend(gif_route_pieces.iter().map(Vec::as_slice));
     needles.extend(GIF_NEEDLES);
     needles.extend(REPLY_NEEDLES);
     needles.push(MENTION_NEEDLE);
@@ -441,11 +464,16 @@ fn probe_binary(
         )
     });
 
-    findings.push(if GIF_NEEDLES.iter().all(|needle| has(needle)) {
+    let builds_route = |route: &[u8]| {
+        has(route)
+            || immediate_pieces(route).is_some_and(|pieces| pieces.iter().all(|piece| has(piece)))
+    };
+
+    findings.push(if GIF_ROUTES.iter().all(|route| builds_route(route)) && GIF_NEEDLES.iter().all(|needle| has(needle)) {
         Finding::new(
             "gifs",
             Verdict::Pass,
-            "client fills its GIF picker from /gifs/search, /gifs/suggest, /gifs/trending and trending-gifs, which GIF Provider Switcher answers",
+            "client fills its GIF picker from /gifs/search, /gifs/suggest, /gifs/trending-gifs and /gifs/select, which GIF Provider Switcher answers",
         )
     } else {
         Finding::new(
@@ -905,6 +933,59 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    fn gifs_verdict(name: &str, pieces: &[&[u8]]) -> Verdict {
+        let path = std::env::temp_dir().join(format!("vibecord-{name}-{}", std::process::id()));
+
+        let contents: Vec<u8> = pieces.join(&b' ');
+
+        std::fs::write(&path, &contents).unwrap();
+
+        let mut findings = Vec::new();
+
+        probe_binary(&path, &Surface::default(), &[], &mut findings);
+        std::fs::remove_file(&path).unwrap();
+
+        findings
+            .into_iter()
+            .find(|finding| finding.probe == "gifs")
+            .unwrap()
+            .verdict
+    }
+
+    #[test]
+    fn short_routes_split_into_the_stores_that_build_them() {
+        assert_eq!(
+            immediate_pieces(b"/gifs/search"),
+            Some(vec![b"/gifs/se".to_vec(), b"\x08arch".to_vec()])
+        );
+        assert_eq!(
+            immediate_pieces(b"/gifs/suggest"),
+            Some(vec![b"/gifs/su".to_vec(), b"/suggest".to_vec()])
+        );
+        assert_eq!(immediate_pieces(b"/gifs/s"), None);
+        assert_eq!(
+            immediate_pieces(b"/gifs/trending/x"),
+            Some(vec![b"/gifs/tr".to_vec(), b"ending/x".to_vec()])
+        );
+        assert_eq!(immediate_pieces(b"/gifs/trending-gifs"), None);
+    }
+
+    #[test]
+    fn gif_routes_built_from_immediates_still_pass() {
+        let inline: [&[u8]; 7] = [
+            b"/gifs/se",
+            b"\x08arch",
+            b"/gifs/su",
+            b"/suggest",
+            b"trending-gifs",
+            b"/gifs/select",
+            b"media_format",
+        ];
+
+        assert_eq!(gifs_verdict("gifs-inline", &inline), Verdict::Pass);
+        assert_eq!(gifs_verdict("gifs-missing", &inline[2..]), Verdict::Warn);
+    }
+
     #[test]
     fn a_client_with_every_needle_passes_every_binary_probe() {
         let path = std::env::temp_dir().join(format!("vibecord-needles-{}", std::process::id()));
@@ -924,6 +1005,7 @@ mod tests {
             GREET_NEEDLES,
             STREAM_PREVIEW_NEEDLES,
             AGE_GATE_NEEDLES,
+            GIF_ROUTES,
             GIF_NEEDLES,
             REPLY_NEEDLES,
             BANNER_NEEDLES,

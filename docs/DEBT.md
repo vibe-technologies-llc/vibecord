@@ -35,7 +35,7 @@ Phoenix with the same `inject-status.json`, and a live launch in the test server
 settings page, platform icons and reaction avatars.
 
 - [S] **The rest of the shared disassembly helpers.** `hooks/asm.rs` now holds `decode`,
-  `decode_at`, `read_word`, `code_i32`, `matches_at` and `last_before`, which fifteen hooks used
+  `decode_at`, `decode_following`, `read_word`, `matches_at` and `last_before`, which fifteen hooks used
   to copy. Still per hook: the `call_target` readers (`link_trust`, `open_dm_bubble`,
   `no_call_disconnect`, `text_field`), the `only()` variants (`reaction_avatars`,
   `file_name_toggle`, `gif_favourites`, `open_dm_bubble`, `pin_prompt`), `rip_target`, the
