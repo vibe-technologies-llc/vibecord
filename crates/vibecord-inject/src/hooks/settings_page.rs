@@ -8,10 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+use iced_x86::{Decoder, DecoderOptions, Instruction, MemorySize, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 
 use super::{
+    asm::decode_following,
     page_model::Role,
     settings_view::{self, ViewKit},
 };
@@ -34,9 +35,10 @@ const PROVIDER_DECODE_LIMIT: usize = 3;
 const MAX_PAGES: usize = 256;
 
 const DISPATCH_ANCHOR: &[u8] = b"phoenix-switch-loading";
-const DISPATCH_JUMP: &str = "41 0f b6 ? ? ? 00 00 48 8d 0d ? ? ? ? 48 63 04 81 48 01 c8";
-const DISPATCH_TABLE_DISPLACEMENT: usize = 11;
-const DISPATCH_TABLE_NEXT_IP: usize = 15;
+const DISPATCH_JUMP: &str = "48 8d 0d ? ? ? ? 48 63 04 81 48 01 c8";
+const DISPATCH_TABLE_DISPLACEMENT: usize = 3;
+const DISPATCH_TABLE_NEXT_IP: usize = 7;
+const PAGE_LOAD_LENGTHS: std::ops::RangeInclusive<usize> = 5..=10;
 const DISPATCH_SEARCH_WINDOW: usize = 0x3000;
 const DISPATCH_ARM_SPREAD: usize = 0x8000;
 
@@ -673,14 +675,30 @@ fn dispatch_table(image: &MainImage) -> Option<usize> {
     let jump: Pattern = DISPATCH_JUMP.parse().ok()?;
     let (from, window) = image.code_before(site, DISPATCH_SEARCH_WINDOW)?;
 
-    let [offset] = jump.find_all(window)[..] else {
+    let jumps: Vec<usize> = jump
+        .find_all(window)
+        .into_iter()
+        .map(|offset| from + offset)
+        .filter(|&at| loads_page_byte_before(image, at))
+        .collect();
+    let [at] = jumps[..] else {
         return None;
     };
 
-    let at = from + offset;
     let displacement = read_i32(image, at + DISPATCH_TABLE_DISPLACEMENT)?;
 
     Some((at + DISPATCH_TABLE_NEXT_IP).wrapping_add_signed(displacement as isize))
+}
+
+fn loads_page_byte_before(image: &MainImage, at: usize) -> bool {
+    PAGE_LOAD_LENGTHS.into_iter().any(|length| {
+        decode(image, at - length, 1).first().is_some_and(|load| {
+            load.mnemonic() == Mnemonic::Movzx
+                && load.op1_kind() == OpKind::Memory
+                && load.memory_size() == MemorySize::UInt8
+                && load.next_ip() as usize == at
+        })
+    })
 }
 
 fn provider_call(image: &MainImage, table: usize, page: u8) -> Option<ProviderCall> {
@@ -728,7 +746,7 @@ fn translate_call(image: &MainImage, site: usize) -> Option<usize> {
         after.ip() as usize
     };
 
-    decode(image, tail, TAIL_DECODE_LIMIT)
+    decode_following(image, tail, TAIL_DECODE_LIMIT)
         .iter()
         .find(|instruction| {
             instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
