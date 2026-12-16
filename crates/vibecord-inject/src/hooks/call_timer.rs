@@ -10,12 +10,17 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
 use vibecord_control::Client;
 
-use super::frames::{self, FrameCallback, called_through_slot};
+use super::{
+    asm::{decode, last_before},
+    frames::{self, FrameCallback, called_through_slot},
+    platform_icons::gpr,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -37,13 +42,28 @@ const FRESH_FOR: Duration = Duration::from_secs(1);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 const REFRESH_THREAD: &str = "vibecord-call-timer";
 const SEPARATOR: &str = " · ";
-const STATUS_ROW: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec 00 10 00 00 48 c7 04 24 00 00 00 00 \
-     48 81 ec a8 02 00 00 44 89 4c 24 0c 44 89 44 24 08 48 89 4c 24 10 49 89 d6 48 89 f5 49 89 fd \
-     48 8b 9c 24 e0 12 00 00 48 89 d7 ff 15 ? ? ? ? 48 89 44 24 18 4c 8b a4 24 f0 12 00 00 \
-     4c 8b bc 24 e8 12 00 00 8a 43 20 88 44 24 06 3c 02 75";
-const ROW_WINDOW_ARGS_AT: usize = 0xdb;
-const ROW_WINDOW_ARGS: &str = "48 8b b4 24 f8 12 00 00 4c 89 fa 4c 89 e1 4c 8b a4 24 00 13 00 00 \
-     4d 89 e0 ff 15";
+const PING_CHIP: &[u8] = b"rtc-ping-chip";
+const ROW_PROLOGUE: &str =
+    "55 41 57 41 56 41 55 41 54 53 48 81 ec 00 10 00 00 48 c7 04 24 00 00 00 00";
+const ROW_REACH: usize = 0x2000;
+const ROW_DECODE: usize = 0x200;
+const STATUS_ARG: usize = 0;
+const WINDOW_ARG: usize = 3;
+const APP_ARG: usize = 4;
+const STATUS_TAG_AT: u64 = 0x20;
+const TAG_COMPARED_WITHIN: usize = 3;
+const VOLATILE: [Register; 9] = [
+    Register::RAX,
+    Register::RCX,
+    Register::RDX,
+    Register::RSI,
+    Register::RDI,
+    Register::R8,
+    Register::R9,
+    Register::R10,
+    Register::R11,
+];
+const APP_REGISTERS: [Register; 4] = [Register::RDX, Register::RCX, Register::R8, Register::R9];
 const RECOMPUTE_STATUS: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,6 +448,158 @@ extern "C-unwind" fn redraw_tick(tick: *const Tick, window: *mut c_void, _app: *
     });
 }
 
+fn stack_depth(prologue: &[Instruction]) -> Option<(usize, u64)> {
+    let mut depth = 0;
+
+    for (at, instruction) in prologue.iter().enumerate() {
+        match instruction.mnemonic() {
+            Mnemonic::Push if instruction.op0_kind() == OpKind::Register => depth += WORD as u64,
+
+            Mnemonic::Sub
+                if instruction.op0_register() == Register::RSP
+                    && instruction.op1_kind() == OpKind::Immediate32to64 =>
+            {
+                depth += instruction.immediate(1);
+            }
+
+            Mnemonic::Mov
+                if instruction.op0_kind() == OpKind::Memory
+                    && instruction.memory_base() == Register::RSP => {}
+            _ => return (depth > 0).then_some((at, depth)),
+        }
+    }
+
+    None
+}
+
+fn stack_argument(instruction: &Instruction, depth: u64) -> Option<usize> {
+    let loads = instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register().is_gpr64()
+        && instruction.op1_kind() == OpKind::Memory
+        && instruction.memory_base() == Register::RSP
+        && instruction.memory_index() == Register::None;
+    let past_return = instruction
+        .memory_displacement64()
+        .checked_sub(depth + WORD as u64)?;
+
+    (loads && past_return % WORD as u64 == 0).then_some((past_return / WORD as u64) as usize)
+}
+
+fn written(instruction: &Instruction) -> Vec<Option<usize>> {
+    let mut registers = match instruction.mnemonic() {
+        Mnemonic::Call => VOLATILE.map(gpr).to_vec(),
+
+        Mnemonic::Movsb | Mnemonic::Movsq | Mnemonic::Stosb | Mnemonic::Stosq => {
+            [Register::RCX, Register::RSI, Register::RDI]
+                .map(gpr)
+                .to_vec()
+        }
+
+        _ => Vec::new(),
+    };
+
+    let writes_first = instruction.op_count() > 0
+        && instruction.op0_kind() == OpKind::Register
+        && !matches!(
+            instruction.mnemonic(),
+            Mnemonic::Push | Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Bt
+        );
+
+    if writes_first {
+        registers.push(gpr(instruction.op0_register()));
+    }
+
+    registers
+}
+
+fn moves_stack(instruction: &Instruction) -> bool {
+    matches!(
+        instruction.mnemonic(),
+        Mnemonic::Push | Mnemonic::Pop | Mnemonic::Ret
+    ) || instruction.op0_register() == Register::RSP
+}
+
+fn reads_status_tag(
+    instruction: &Instruction,
+    held: &[(Option<usize>, usize)],
+) -> Option<Register> {
+    let loads = instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register().is_gpr8()
+        && instruction.op1_kind() == OpKind::Memory
+        && instruction.memory_displacement64() == STATUS_TAG_AT
+        && held.contains(&(gpr(instruction.memory_base()), STATUS_ARG));
+
+    loads.then(|| instruction.op0_register())
+}
+
+fn compares_with_recompute(instructions: &[Instruction], tag: Register) -> bool {
+    instructions
+        .iter()
+        .take(TAG_COMPARED_WITHIN)
+        .any(|instruction| {
+            instruction.mnemonic() == Mnemonic::Cmp
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register() == tag
+                && instruction.op1_kind() == OpKind::Immediate8
+                && instruction.immediate(1) == u64::from(RECOMPUTE_STATUS)
+        })
+}
+
+fn passes_window_and_app(held: &[(Option<usize>, usize)]) -> bool {
+    held.contains(&(gpr(Register::RSI), WINDOW_ARG))
+        && APP_REGISTERS
+            .iter()
+            .any(|&register| held.contains(&(gpr(register), APP_ARG)))
+}
+
+pub fn is_status_row(instructions: &[Instruction]) -> bool {
+    let Some((body, depth)) = stack_depth(instructions) else {
+        return false;
+    };
+    let mut held: Vec<(Option<usize>, usize)> = Vec::new();
+    let mut status_checked = false;
+
+    for (at, instruction) in instructions.iter().enumerate().skip(body) {
+        if moves_stack(instruction) {
+            return false;
+        }
+
+        if instruction.mnemonic() == Mnemonic::Call
+            && status_checked
+            && passes_window_and_app(&held)
+        {
+            return true;
+        }
+
+        if let Some(tag) = reads_status_tag(instruction, &held) {
+            status_checked |= compares_with_recompute(&instructions[at + 1..], tag);
+        }
+
+        let copied = (instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op1_kind() == OpKind::Register)
+            .then(|| {
+                held.iter()
+                    .find(|(register, _)| *register == gpr(instruction.op1_register()))
+                    .map(|&(_, argument)| argument)
+            })
+            .flatten();
+        let loaded = stack_argument(instruction, depth).or(copied);
+
+        for register in written(instruction) {
+            held.retain(|&(holder, _)| holder != register);
+        }
+
+        if let Some(argument) = loaded {
+            held.push((gpr(instruction.op0_register()), argument));
+        }
+    }
+
+    false
+}
+
 pub struct Redraw;
 
 impl Hook for Redraw {
@@ -444,26 +616,29 @@ impl Hook for Redraw {
             return Located::NotFound;
         }
 
-        let Ok(row) = STATUS_ROW.parse::<Pattern>() else {
-            return Located::NotFound;
-        };
-        let start = match image.locate(&row) {
-            Located::At(start) => start,
-            other => return other,
-        };
-
-        let Ok(args) = ROW_WINDOW_ARGS.parse::<Pattern>() else {
+        let Ok(prologue) = ROW_PROLOGUE.parse::<Pattern>() else {
             return Located::NotFound;
         };
 
-        if !image
-            .code(start + ROW_WINDOW_ARGS_AT, args.len())
-            .is_some_and(|code| args.find_all(code) == [0])
-        {
-            return Located::NotFound;
+        let sites = image.lea_references(&image.find_data(PING_CHIP));
+        let mut rows: Vec<usize> = sites
+            .into_iter()
+            .filter_map(|site| last_before(image, site, ROW_REACH, &prologue))
+            .filter(|&start| {
+                image
+                    .code(start, ROW_DECODE)
+                    .is_some_and(|code| is_status_row(&decode(code, start)))
+            })
+            .collect();
+
+        rows.sort_unstable();
+        rows.dedup();
+
+        match rows[..] {
+            [row] => Located::At(row),
+            [] => Located::NotFound,
+            _ => Located::Ambiguous,
         }
-
-        Located::At(start)
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
@@ -491,6 +666,18 @@ mod tests {
     const SLOT_AT: usize = 0x180;
     const LOOKUP: usize = 0x7000;
     const PATH: &str = "/opt/phoenix/bin/discord-phoenix";
+    const ROW_AT: usize = 0xe73_edcf;
+    const ROW: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec 00 10 00 00 48 c7 04 24 00 00 00 00 48 81 ec \
+         98 02 00 00 44 89 4c 24 0c 44 89 44 24 04 48 89 4c 24 10 49 89 d6 48 89 f5 49 89 fc \
+         4c 8b bc 24 d0 12 00 00 48 89 d7 ff 15 a0 e2 65 0b 48 89 44 24 18 4c 8b ac 24 e0 12 \
+         00 00 48 8b 9c 24 d8 12 00 00 41 8a 47 20 88 44 24 08 3c 02 75 32 4c 8b 7c 24 18 4c \
+         89 ff 48 8b 74 24 10 ff 15 ec 8b 75 0b 88 44 24 08 0f b6 c8 0f b6 54 24 0c 48 8d bc \
+         24 70 0b 00 00 4c 89 fe ff 15 d7 8b 75 0b eb 19 41 0f 10 07 41 0f 10 4f 10 0f 29 8c \
+         24 80 0b 00 00 0f 29 84 24 70 0b 00 00 48 8d 94 24 70 0b 00 00 48 8b 42 10 48 89 44 \
+         24 30 66 0f 6f 02 66 0f 7f 44 24 20 8a 42 18 88 44 24 02 8a 42 19 88 44 24 03 48 8d \
+         84 24 f0 08 00 00 c6 00 01 c6 42 08 18 48 89 5a 10 4c 89 6a 18 c6 02 02 4c 8d 84 24 \
+         70 05 00 00 49 89 00 4c 8d 0d 67 59 f0 0a 48 8d bc 24 f0 01 00 00 4c 8b ac 24 e8 12 \
+         00 00 4c 89 ee 48 8b 9c 24 f0 12 00 00 48 89 d9 ff 15 e3 a8 74 0b";
 
     const SHAPE_AFTER_LEA: [u8; 51] = [
         0x4c, 0x8b, 0x3c, 0xc1, 0x48, 0x89, 0xd7, 0xff, 0x15, 0, 0, 0, 0, 0x49, 0x89, 0xc4, 0x48,
@@ -654,5 +841,31 @@ mod tests {
 
         assert!(!is_connected_key(other.as_ptr(), VOICE_CONNECTED.len()));
         assert!(!is_connected_key(std::ptr::null(), 0));
+    }
+
+    fn row(hex: &str) -> Vec<Instruction> {
+        let bytes: Vec<u8> = hex
+            .split_whitespace()
+            .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+            .collect();
+
+        decode(&bytes, ROW_AT)
+    }
+
+    #[test]
+    fn the_status_row_reads_its_status_and_passes_window_and_app_on() {
+        let other_tag = ROW.replace(
+            "41 8a 47 20 88 44 24 08 3c 02",
+            "41 8a 47 20 88 44 24 08 3c 03",
+        );
+        let other_window = ROW.replace("4c 8b ac 24 e8 12 00 00", "4c 8b ac 24 e0 12 00 00");
+        let deeper_frame = ROW.replace("48 81 ec 98 02 00 00", "48 81 ec 90 02 00 00");
+        let app_dropped = ROW.replace("48 89 d9 ff 15", "48 89 c1 ff 15");
+
+        assert!(is_status_row(&row(ROW)));
+        assert!(!is_status_row(&row(&other_tag)));
+        assert!(!is_status_row(&row(&other_window)));
+        assert!(!is_status_row(&row(&deeper_frame)));
+        assert!(!is_status_row(&row(&app_dropped)));
     }
 }

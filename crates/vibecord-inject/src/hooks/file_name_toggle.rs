@@ -35,14 +35,17 @@ const FILE_CONTROL: &str = "file";
 const MARKS_QUESTION: &str = "marks";
 const FILENAME_KEY: &[u8] = b"filename";
 const FILE_SIZE_KEY: &[u8] = b"file_size";
-const IS_CLIP_KEY: &[u8] = b"is_clip";
 const TILE_MEDIA: &[u8] = b"tile-media";
 const TILE_REMOVE: &[u8] = b"tile-remove";
 const TILE_MODIFY: &[u8] = b"tile-modify";
-const SERIALIZER_BACK: usize = 0x80;
+const SERIALIZER_BACK: usize = 0x100;
 const SERIALIZER_AHEAD: usize = 0x80;
 const SIZE_READ_WITHIN: usize = 8;
-const CLONE_DECODE: usize = 0x30;
+const KEY_LENGTH_WITHIN: usize = 8;
+const KEY_WORD: usize = 8;
+const IMMEDIATE_OPERAND_AT: usize = 2;
+const READER_DECODE: usize = 0x80;
+const COPY_ARGUMENTS_WITHIN: usize = 3;
 const TILE_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? 00 00";
 const TILE_REACH: usize = 0x1000;
 const FUNCTION_DECODE: usize = 0x2000;
@@ -56,15 +59,10 @@ const HASH_BEFORE_CALL: usize = 2;
 const ICON_BEFORE_CALL: usize = 2;
 const STACK_ARGUMENTS: u64 = 2;
 const WORD: u64 = 8;
-const MAKE_SHAPE: &str = "48 89 f8 48 8b 7a 10 48 89 78 38 0f 10 02 0f 11 40 28 0f 10 06 0f 10 4e \
-     10 0f 11 00 0f 11 48 10 48 8b 56 20 48 89 50 20 66 89 48 50 66 83 60 52 00 48 83 60 40 00 c3";
-const ON_CLICK_SHAPE: &str = "41 57 41 56 53 48 89 f3 49 89 fe 48 89 d7 48 89 ce ff 15 ? ? ? ? 49 \
-     89 c7 48 8d 7b 40 e8 ? ? ? ? 4c 89 7b 40 48 8d 05 ? ? ? ? 48 89 43 48 6a 58 59 4c 89 f7 48 89 \
-     de f3 a4";
-const CHILD_SHAPE: &str = "41 57 41 56 41 54 53 50 49 89 d7 48 89 f3 49 89 fe 4c 8b a6 ? ? ? ? 4c \
-     3b a6 ? ? ? ? 75 ? 48 8d bb ? ? ? ? ff 15 ? ? ? ? 49 6b fc 58 48 03 bb ? ? ? ? 6a 58 59 4c 89 \
-     fe f3 a4 49 ff c4 4c 89 a3 ? ? ? ? b9 ? ? 00 00 4c 89 f7 48 89 de f3 a4";
-const CHILD_BAR_SIZE_AT: usize = 76;
+const SHAPE_DECODE: usize = 0x100;
+const COUNT_SET_WITHIN: usize = 4;
+const BOX_ARGUMENTS_WITHIN: usize = 2;
+const LEAST_CHILD_COPIES: usize = 2;
 const ID_BYTES: usize = 0x28;
 const LABEL_WORDS: usize = 3;
 const SCRATCH_BYTES: usize = 0x1000;
@@ -92,7 +90,7 @@ pub struct UploadLayout {
 pub struct SerializerFields {
     pub name: usize,
     pub size: usize,
-    pub clone_call: usize,
+    pub reader_call: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,26 +266,136 @@ fn writes_register(instruction: &Instruction, register: Register) -> bool {
         )
 }
 
-pub fn string_fields(clone: &[Instruction]) -> Option<(usize, usize)> {
-    let loads: Vec<(usize, &Instruction)> = clone
+fn moved_from(instruction: &Instruction, into: Register) -> Option<Register> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register() == into
+        && instruction.op1_kind() == OpKind::Register)
+        .then(|| instruction.op1_register())
+}
+
+pub fn string_fields(reader: &[Instruction]) -> Option<(usize, usize)> {
+    let source_kept = reader
         .iter()
-        .enumerate()
-        .filter(|(_, instruction)| reads_field(instruction, Register::RSI).is_some())
-        .take(2)
+        .position(|instruction| writes_register(instruction, Register::RSI))
+        .unwrap_or(reader.len());
+    let loads: Vec<(Register, usize)> = reader[..source_kept]
+        .iter()
+        .filter(|instruction| is_callee_saved(instruction.op0_register()))
+        .filter_map(|instruction| {
+            Some((
+                instruction.op0_register(),
+                reads_field(instruction, Register::RSI)?,
+            ))
+        })
         .collect();
-    let [(first_at, first), (_, second)] = loads[..] else {
-        return None;
+    let field_in = |register: Register| {
+        loads
+            .iter()
+            .find(|(loaded, _)| *loaded == register)
+            .map(|&(_, field)| field)
     };
 
-    let tested = clone.get(first_at + 1).is_some_and(|test| {
-        test.mnemonic() == Mnemonic::Test
-            && test.op0_register() == first.op0_register()
-            && test.op1_register() == first.op0_register()
-    });
-    let first_field = reads_field(first, Register::RSI)?;
-    let second_field = reads_field(second, Register::RSI)?;
+    reader
+        .iter()
+        .enumerate()
+        .filter(|(_, instruction)| is_slot_call(instruction))
+        .find_map(|(at, _)| {
+            let arguments = &reader[at.saturating_sub(COPY_ARGUMENTS_WITHIN)..at];
+            let pointer = arguments
+                .iter()
+                .find_map(|instruction| moved_from(instruction, Register::RSI))?;
+            let length = arguments
+                .iter()
+                .find_map(|instruction| moved_from(instruction, Register::RDX))?;
 
-    tested.then_some((second_field, first_field))
+            let fields = (field_in(pointer)?, field_in(length)?);
+
+            (fields.0 != fields.1).then_some(fields)
+        })
+}
+
+fn immediate_word(instruction: &Instruction) -> Option<u64> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op1_kind() == OpKind::Immediate64)
+        .then(|| instruction.immediate64())
+}
+
+fn stores_length(instruction: &Instruction, length: usize) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Memory
+        && matches!(
+            instruction.op1_kind(),
+            OpKind::Immediate32to64 | OpKind::Immediate32
+        )
+        && instruction.immediate(1) == length as u64
+}
+
+fn key_at(
+    code: &[Instruction],
+    at: usize,
+    key: &[u8],
+    names: &impl Fn(usize, &[u8]) -> bool,
+) -> bool {
+    let Some(instruction) = code.get(at) else {
+        return false;
+    };
+
+    if let Some(target) = rip_lea_target(instruction) {
+        return names(target, key);
+    }
+
+    let built_inline = immediate_word(instruction)
+        .is_some_and(|word| key.len() >= KEY_WORD && key.starts_with(&word.to_le_bytes()));
+
+    built_inline
+        && code[at + 1..]
+            .iter()
+            .take(KEY_LENGTH_WITHIN)
+            .any(|following| stores_length(following, key.len()))
+}
+
+fn item_field(instruction: &Instruction) -> Option<(Register, usize)> {
+    let field = match instruction.mnemonic() {
+        Mnemonic::Mov
+            if instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register().is_gpr64()
+                && instruction.op1_kind() == OpKind::Memory
+                && instruction.memory_index() == Register::None =>
+        {
+            (
+                instruction.memory_base(),
+                instruction.memory_displacement64() as usize,
+            )
+        }
+
+        Mnemonic::Add
+            if instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register().is_gpr64()
+                && matches!(
+                    instruction.op1_kind(),
+                    OpKind::Immediate32to64 | OpKind::Immediate8to64
+                ) =>
+        {
+            (
+                instruction.op0_register(),
+                instruction.immediate(1) as usize,
+            )
+        }
+
+        _ => return None,
+    };
+
+    is_callee_saved(field.0).then_some(field)
+}
+
+fn is_name_lea(instruction: &Instruction, base: Register) -> bool {
+    instruction.mnemonic() == Mnemonic::Lea
+        && instruction.op0_register() == Register::RSI
+        && !instruction.is_ip_rel_memory_operand()
+        && instruction.memory_base() == base
+        && instruction.memory_index() == Register::None
 }
 
 pub fn upload_fields(
@@ -295,44 +403,32 @@ pub fn upload_fields(
     after: &[Instruction],
     names: impl Fn(usize, &[u8]) -> bool,
 ) -> Option<SerializerFields> {
-    let clone_at = before.iter().rposition(is_slot_call)?;
-    let name_lea_at = before[..clone_at].iter().rposition(|instruction| {
-        instruction.mnemonic() == Mnemonic::Lea
-            && instruction.op0_register() == Register::RSI
-            && !instruction.is_ip_rel_memory_operand()
-            && instruction.memory_base() != Register::RSP
-            && instruction.memory_index() == Register::None
-    })?;
-    let name_lea = before[name_lea_at];
-    let base = name_lea.memory_base();
-
-    let named = before[..name_lea_at]
-        .iter()
-        .filter_map(rip_lea_target)
-        .any(|target| names(target, FILENAME_KEY));
-    let anchored = after
-        .first()
-        .and_then(rip_lea_target)
-        .is_some_and(|target| names(target, FILE_SIZE_KEY));
-
-    if !named || !anchored || !is_callee_saved(base) {
+    if !key_at(after, 0, FILE_SIZE_KEY, &names) {
         return None;
     }
 
-    let size = after
+    let (base, size) = after
         .iter()
         .skip(1)
         .take(SIZE_READ_WITHIN)
-        .find_map(|instruction| reads_field(instruction, base))?;
-    let clipped = after
-        .iter()
-        .filter_map(rip_lea_target)
-        .any(|target| names(target, IS_CLIP_KEY));
+        .find_map(item_field)?;
 
-    clipped.then_some(SerializerFields {
-        name: name_lea.memory_displacement64() as usize,
+    let named_at = (0..before.len())
+        .rev()
+        .find(|&at| key_at(before, at, FILENAME_KEY, &names))?;
+    let following = &before[named_at + 1..];
+    let name_lea_at = following
+        .iter()
+        .position(|instruction| is_name_lea(instruction, base))?;
+
+    let reader = following[name_lea_at + 1..]
+        .iter()
+        .find(|instruction| is_slot_call(instruction))?;
+
+    Some(SerializerFields {
+        name: following[name_lea_at].memory_displacement64() as usize,
         size,
-        clone_call: before[clone_at].ip() as usize,
+        reader_call: reader.ip() as usize,
     })
 }
 
@@ -555,10 +651,135 @@ fn slot_target(image: &MainImage, slot: usize) -> Option<usize> {
     read_usize(image, slot).filter(|&target| image.is_code(target))
 }
 
-fn has_shape(image: &MainImage, start: usize, shape: &Pattern) -> bool {
-    image
-        .code(start, shape.len())
-        .is_some_and(|code| shape.find_from(code, 0) == Some(0))
+fn immediate_into(instruction: &Instruction, register: Register) -> Option<usize> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && gpr(instruction.op0_register()) == gpr(register)
+        && matches!(
+            instruction.op1_kind(),
+            OpKind::Immediate32 | OpKind::Immediate32to64
+        ))
+    .then(|| instruction.immediate(1) as usize)
+}
+
+fn pushed_count(body: &[Instruction], at: usize) -> Option<usize> {
+    let pop = body.get(at)?;
+    let push = body.get(at.checked_sub(1)?)?;
+
+    (push.mnemonic() == Mnemonic::Push
+        && matches!(
+            push.op0_kind(),
+            OpKind::Immediate8to64 | OpKind::Immediate32to64
+        )
+        && pop.mnemonic() == Mnemonic::Pop
+        && pop.op0_register() == Register::RCX)
+        .then(|| push.immediate(0) as usize)
+}
+
+fn repeated_count(body: &[Instruction], at: usize) -> Option<usize> {
+    (at.saturating_sub(COUNT_SET_WITHIN)..at)
+        .rev()
+        .find_map(|set| {
+            immediate_into(&body[set], Register::RCX).or_else(|| pushed_count(body, set))
+        })
+}
+
+fn copied_bytes(body: &[Instruction], at: usize) -> Option<usize> {
+    let instruction = &body[at];
+
+    if instruction.has_rep_prefix() {
+        let unit = match instruction.mnemonic() {
+            Mnemonic::Movsb => 1,
+            Mnemonic::Movsq => WORD as usize,
+            _ => return None,
+        };
+
+        return Some(repeated_count(body, at)? * unit);
+    }
+
+    if is_slot_call(instruction) {
+        return body[at.saturating_sub(COPY_ARGUMENTS_WITHIN)..at]
+            .iter()
+            .find_map(|argument| immediate_into(argument, Register::RDX));
+    }
+
+    None
+}
+
+fn copies(body: &[Instruction]) -> Vec<usize> {
+    (0..body.len())
+        .filter_map(|at| copied_bytes(body, at))
+        .collect()
+}
+
+fn fits_scratch(sizes: &[usize]) -> bool {
+    !sizes.is_empty() && sizes.iter().all(|&size| size <= SCRATCH_BYTES)
+}
+
+fn read_extent(body: &[Instruction], base: Register) -> usize {
+    body.iter()
+        .filter(|instruction| {
+            instruction.op_count() == 2
+                && instruction.op1_kind() == OpKind::Memory
+                && instruction.memory_base() == base
+                && instruction.memory_index() == Register::None
+        })
+        .map(|instruction| {
+            instruction.memory_displacement64() as usize + instruction.memory_size().size()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+pub fn is_make(body: &[Instruction]) -> bool {
+    let leaf = body
+        .last()
+        .is_some_and(|last| last.mnemonic() == Mnemonic::Ret)
+        && !body
+            .iter()
+            .any(|instruction| instruction.mnemonic() == Mnemonic::Call);
+    let stores_icon = body.iter().any(|instruction| {
+        instruction.op0_kind() == OpKind::Memory
+            && instruction.op_count() == 2
+            && instruction.op1_kind() == OpKind::Register
+            && instruction.op1_register() == Register::CX
+    });
+
+    leaf && stores_icon
+        && read_extent(body, Register::RSI) == ID_BYTES
+        && read_extent(body, Register::RDX) == LABEL_WORDS * WORD as usize
+}
+
+pub fn is_on_click(body: &[Instruction]) -> bool {
+    let Some(boxing) = body.iter().position(is_slot_call) else {
+        return false;
+    };
+    let arguments = &body[boxing.saturating_sub(BOX_ARGUMENTS_WITHIN)..boxing];
+
+    let passes_box = arguments
+        .iter()
+        .any(|instruction| moved_from(instruction, Register::RDI) == Some(Register::RDX))
+        && arguments
+            .iter()
+            .any(|instruction| moved_from(instruction, Register::RSI) == Some(Register::RCX));
+
+    passes_box && fits_scratch(&copies(body))
+}
+
+pub fn is_child(body: &[Instruction]) -> bool {
+    let element = body.iter().find_map(|instruction| {
+        (instruction.mnemonic() == Mnemonic::Imul && instruction.op_count() == 3)
+            .then(|| instruction.immediate(2) as usize)
+    });
+    let copied = copies(body);
+
+    element.is_some_and(|size| size <= SCRATCH_BYTES)
+        && copied.len() >= LEAST_CHILD_COPIES
+        && fits_scratch(&copied)
+}
+
+fn has_shape(image: &MainImage, start: usize, shape: fn(&[Instruction]) -> bool) -> bool {
+    shape(&function_body(image, start, SHAPE_DECODE))
 }
 
 fn function_body(image: &MainImage, start: usize, reach: usize) -> Vec<Instruction> {
@@ -568,29 +789,55 @@ fn function_body(image: &MainImage, start: usize, reach: usize) -> Vec<Instructi
         .unwrap_or_default()
 }
 
+fn key_sites(image: &MainImage, key: &[u8]) -> Vec<usize> {
+    let mut sites = image.lea_references(&image.find_data(key));
+
+    let word = key.get(..KEY_WORD).map(|word| {
+        word.iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+
+    if let Some(Ok(pattern)) = word.map(|word| word.parse::<Pattern>()) {
+        sites.extend(
+            image
+                .find_all(&pattern)
+                .into_iter()
+                .filter_map(|operand| operand.checked_sub(IMMEDIATE_OPERAND_AT)),
+        );
+    }
+
+    sites
+}
+
 fn upload_layout(image: &MainImage) -> Option<UploadLayout> {
-    let sites = image.lea_references(&image.find_data(FILE_SIZE_KEY));
+    agreed(
+        key_sites(image, FILE_SIZE_KEY)
+            .into_iter()
+            .filter_map(|site| {
+                let before = synced_before(image, site, SERIALIZER_BACK)?;
+                let after = decode(image.code(site, SERIALIZER_AHEAD)?, site);
 
-    agreed(sites.into_iter().filter_map(|site| {
-        let before = synced_before(image, site, SERIALIZER_BACK)?;
-        let after = decode(image.code(site, SERIALIZER_AHEAD)?, site);
+                let fields =
+                    upload_fields(&before, &after, |address, name| named(image, address, name))?;
 
-        let fields = upload_fields(&before, &after, |address, name| named(image, address, name))?;
+                let reader_slot = before
+                    .iter()
+                    .find(|instruction| instruction.ip() as usize == fields.reader_call)
+                    .and_then(slot_of)?;
+                let reader = slot_target(image, reader_slot)?;
+                let (name_ptr, name_len) =
+                    string_fields(&decode(image.code(reader, READER_DECODE)?, reader))?;
 
-        let clone_slot = before
-            .iter()
-            .find(|instruction| instruction.ip() as usize == fields.clone_call)
-            .and_then(slot_of)?;
-        let clone = slot_target(image, clone_slot)?;
-        let (name_ptr, name_len) = string_fields(&decode(image.code(clone, CLONE_DECODE)?, clone))?;
-
-        Some(UploadLayout {
-            name: fields.name,
-            name_ptr,
-            name_len,
-            size: fields.size,
-        })
-    }))
+                Some(UploadLayout {
+                    name: fields.name,
+                    name_ptr,
+                    name_len,
+                    size: fields.size,
+                })
+            }),
+    )
 }
 
 fn only<T: Copy>(found: Vec<T>) -> Option<T> {
@@ -696,7 +943,6 @@ fn actions_chain(image: &MainImage, tile_body: &[Instruction]) -> Option<Chain> 
 }
 
 fn make_function(image: &MainImage, on_click: usize) -> Option<usize> {
-    let shape = MAKE_SHAPE.parse::<Pattern>().ok()?;
     let sites = image.lea_references(&image.find_data(TILE_MODIFY));
 
     agreed(sites.into_iter().filter_map(|site| {
@@ -704,21 +950,10 @@ fn make_function(image: &MainImage, on_click: usize) -> Option<usize> {
 
         make_call(&after, |slot| slot_target(image, slot), on_click)
     }))
-    .filter(|&make| has_shape(image, make, &shape))
-}
-
-fn bar_fits(image: &MainImage, child: usize) -> bool {
-    image
-        .code(child + CHILD_BAR_SIZE_AT, 4)
-        .and_then(|bytes| bytes.try_into().ok())
-        .map(u32::from_le_bytes)
-        .is_some_and(|size| (size as usize) <= SCRATCH_BYTES)
+    .filter(|&make| has_shape(image, make, is_make))
 }
 
 fn resolve(image: &MainImage) -> Option<Kit> {
-    let on_click_shape = ON_CLICK_SHAPE.parse::<Pattern>().ok()?;
-    let child_shape = CHILD_SHAPE.parse::<Pattern>().ok()?;
-
     let layout = upload_layout(image)?;
     let (tile, body) = tile_function(image, &layout)?;
     let chain = actions_chain(image, &body)?;
@@ -736,8 +971,8 @@ fn resolve(image: &MainImage) -> Option<Kit> {
     let calls = remove_calls(
         &around[lea_at..],
         |slot| slot_target(image, slot),
-        |called| has_shape(image, called, &on_click_shape),
-        |called| has_shape(image, called, &child_shape) && bar_fits(image, called),
+        |called| has_shape(image, called, is_on_click),
+        |called| has_shape(image, called, is_child),
     )?;
 
     if chain.remove_site >= calls.child_site || calls.child_site - chain.actions >= ACTIONS_REACH {
@@ -1095,9 +1330,40 @@ impl Hook for FileNameToggle {
 mod tests {
     use super::*;
 
-    const CLONE_AT: usize = 0x17f07480;
+    const CLONE_AT: usize = 0x193c1cb0;
     const CLONE: &str = "55 48 89 e5 41 57 41 56 41 54 53 49 89 fe 48 8b 5e 10 48 85 db 74 31 4c 8b 66 08 ff \
-         15 af 60 9e 00";
+         15 ff a2 9d 00 be 01 00 00 00 48 89 df ff 15 59 a1 9d 00 48 85 c0 74 31 49 89 c7 48 \
+         89 c7 4c 89 e6 48 89 da ff 15 32 a8 9d 00";
+    const VALUE_AT: usize = 0x190aba90;
+    const VALUE: &str = "41 57 41 56 41 55 41 54 53 48 83 ec 20 48 89 fb 4c 8b 7e 08 4c 8b 76 10 48 8d 7c 24 \
+         08 b9 01 00 00 00 41 b8 01 00 00 00 4c 89 f6 31 d2 ff 15 4d 1b cf 00 4c 8b 64 24 10 \
+         83 7c 24 08 01 74 43 4c 8b 6c 24 18 4d 85 f6 74 0f 4c 89 ef 4c 89 fe 4c 89 f2 ff 15 \
+         40 0a cf 00";
+    const INLINE_KEYS_AT: usize = 0x179c10e8;
+    const INLINE_KEYS: &str = "48 8d 7c 24 20 be 08 00 00 00 b9 01 00 00 00 41 b8 01 00 00 00 31 d2 ff 15 0b c5 3d \
+         02 48 8b 7c 24 28 83 7c 24 20 01 0f 84 9b 01 00 00 48 8d 44 24 20 48 8b 48 10 48 ba \
+         66 69 6c 65 6e 61 6d 65 48 89 11 48 89 7c 24 08 48 89 4c 24 10 48 c7 44 24 18 08 00 \
+         00 00 49 8d b6 e8 01 00 00 48 89 c7 ff 15 ea 45 58 02 48 83 7c 24 20 ff 0f 84 83 01 \
+         00 00 48 8d 84 24 10 01 00 00 48 8d 74 24 20 b9 09 00 00 00 48 89 c7 f3 48 a5 48 8d \
+         7c 24 20 48 8d b4 24 80 00 00 00 48 8d 54 24 08 48 89 c1 ff 15 03 79 3e 02 48 8d 74 \
+         24 28 48 8d 84 24 c8 00 00 00 b9 09 00 00 00 48 89 c7 f3 48 a5 48 83 38 ff 74 0d 48 \
+         8d bc 24 c8 00 00 00 e8 06 33 fc ff 48 8d 7c 24 20 be 09 00 00 00 b9 01 00 00 00 41 \
+         b8 01 00 00 00 31 d2 ff 15 3b c4 3d 02 48 8b 7c 24 28 83 7c 24 20 01 0f 84 cb 00 00 \
+         00 48 8d 44 24 20 48 8b 48 10 48 ba 66 69 6c 65 5f 73 69 7a 48 89 11 c6 41 08 65 48 \
+         89 7c 24 08 48 89 4c 24 10 48 c7 44 24 18 09 00 00 00 49 81 c6 88 03 00 00 48 89 c7 \
+         4c 89 f6 ff 15 7b 54 69 02";
+    const INLINE_FILE_SIZE_AT: usize = 0x179c11ee;
+    const NEW_MAKE: &str = "48 89 f8 48 8b 7a 10 48 89 78 38 0f 10 02 0f 11 40 28 0f 10 06 0f 10 4e 10 0f 11 00 \
+         0f 11 48 10 48 8b 56 20 48 89 50 20 66 89 48 50 66 c7 40 52 00 00 48 c7 40 40 00 00 \
+         00 00 c3";
+    const NEW_ON_CLICK: &str = "41 57 41 56 53 48 89 f3 49 89 fe 48 89 d7 48 89 ce ff 15 80 18 a6 0a 49 89 c7 48 8b \
+         43 40 48 85 c0 74 0f 48 ff 08 75 0a 48 8d 7b 40 ff 15 c5 c5 93 0a 4c 89 7b 40 48 8d \
+         05 c2 ec 29 0a 48 89 43 48 b9 0b 00 00 00 4c 89 f7 48 89 de f3 48 a5 4c 89 f0 5b 41 \
+         5e 41 5f c3";
+    const NEW_CHILD: &str = "41 57 41 56 41 54 53 50 49 89 d7 48 89 f3 49 89 fe 4c 8b a6 90 02 00 00 4c 3b a6 80 \
+         02 00 00 75 0d 48 8d bb 80 02 00 00 ff 15 8f f9 4d 08 49 6b fc 58 48 03 bb 88 02 00 \
+         00 b9 0b 00 00 00 4c 89 fe f3 48 a5 49 ff c4 4c 89 a3 90 02 00 00 ba c8 02 00 00 4c \
+         89 f7 48 89 de ff 15 76 fd 3c 08 4c 89 f0 48 83 c4 08 5b 41 5c 41 5e 41 5f c3";
     const SERIALIZER_AT: usize = 0x1667bef6;
     const SERIALIZER: &str = "48 8d 35 b3 fc 27 eb 48 8d 7c 24 08 6a 08 5a e8 10 87 45 f4 49 8d b6 e8 01 00 00 48 \
          8d 7c 24 20 ff 15 e4 24 27 02 49 bf 03 00 00 00 00 00 00 80 48 8d 7c 24 20 48 8b 47 \
@@ -1189,11 +1455,7 @@ mod tests {
     }
 
     fn known_names(address: usize, name: &[u8]) -> bool {
-        let known: &[(usize, &[u8])] = &[
-            (0x18f_bbb0, FILENAME_KEY),
-            (0x662_9efe, FILE_SIZE_KEY),
-            (0x5d8_a559, IS_CLIP_KEY),
-        ];
+        let known: &[(usize, &[u8])] = &[(0x18f_bbb0, FILENAME_KEY), (0x662_9efe, FILE_SIZE_KEY)];
 
         known.contains(&(address, name))
     }
@@ -1224,9 +1486,10 @@ mod tests {
     }
 
     #[test]
-    fn the_string_clone_reads_the_length_before_the_pointer() {
+    fn string_readers_give_the_pointer_and_length_they_copy() {
         assert_eq!(string_fields(&code(CLONE_AT, CLONE)), Some((8, 0x10)));
-        assert_eq!(string_fields(&code(CLONE_AT, &CLONE[..30])), None);
+        assert_eq!(string_fields(&code(VALUE_AT, VALUE)), Some((8, 0x10)));
+        assert_eq!(string_fields(&code(CLONE_AT, &CLONE[..80])), None);
     }
 
     #[test]
@@ -1234,9 +1497,6 @@ mod tests {
         let (before, after) = split_at_ip(code(SERIALIZER_AT, SERIALIZER), FILE_SIZE_LEA_AT);
 
         let fields = upload_fields(&before, &after, known_names);
-        let without_clip = upload_fields(&before, &after, |address, name| {
-            name != IS_CLIP_KEY && known_names(address, name)
-        });
         let unnamed = upload_fields(&before, &after, |address, name| {
             name != FILENAME_KEY && known_names(address, name)
         });
@@ -1246,11 +1506,40 @@ mod tests {
             Some(SerializerFields {
                 name: 0x1e8,
                 size: 0x388,
-                clone_call: 0x1667_bf16,
+                reader_call: 0x1667_bf16,
             })
         );
-        assert_eq!(without_clip, None);
         assert_eq!(unnamed, None);
+    }
+
+    #[test]
+    fn keys_built_from_immediates_name_the_fields_too() {
+        let (before, after) = split_at_ip(code(INLINE_KEYS_AT, INLINE_KEYS), INLINE_FILE_SIZE_AT);
+
+        let renamed = INLINE_KEYS.replace("66 69 6c 65 6e 61 6d 65", "66 69 6c 65 6e 61 6d 66");
+        let (renamed_before, renamed_after) =
+            split_at_ip(code(INLINE_KEYS_AT, &renamed), INLINE_FILE_SIZE_AT);
+        let longer =
+            INLINE_KEYS.replace("48 c7 44 24 18 09 00 00 00", "48 c7 44 24 18 0a 00 00 00");
+        let (longer_before, longer_after) =
+            split_at_ip(code(INLINE_KEYS_AT, &longer), INLINE_FILE_SIZE_AT);
+
+        assert_eq!(
+            upload_fields(&before, &after, |_, _| false),
+            Some(SerializerFields {
+                name: 0x1e8,
+                size: 0x388,
+                reader_call: 0x179c_1148,
+            })
+        );
+        assert_eq!(
+            upload_fields(&renamed_before, &renamed_after, |_, _| false),
+            None
+        );
+        assert_eq!(
+            upload_fields(&longer_before, &longer_after, |_, _| false),
+            None
+        );
     }
 
     #[test]
@@ -1337,25 +1626,24 @@ mod tests {
 
     #[test]
     fn the_button_functions_have_the_shapes_their_layout_comes_from() {
-        let shaped = |shape: &str, hex: &str| {
-            shape.parse::<Pattern>().unwrap().find_from(&bytes(hex), 0) == Some(0)
-        };
-        let child = bytes(CHILD);
+        let body = |hex: &str| until_return(code(0x1000, hex));
 
-        assert!(shaped(MAKE_SHAPE, MAKE));
-        assert!(shaped(ON_CLICK_SHAPE, ON_CLICK));
-        assert!(shaped(CHILD_SHAPE, CHILD));
-        assert!(!shaped(MAKE_SHAPE, ON_CLICK));
-        assert!(!shaped(CHILD_SHAPE, ON_CLICK));
-        assert_eq!(
-            u32::from_le_bytes(
-                child[CHILD_BAR_SIZE_AT..CHILD_BAR_SIZE_AT + 4]
-                    .try_into()
-                    .unwrap()
-            ),
-            0x2c8
-        );
-        assert!(child.len() >= CHILD_SHAPE.parse::<Pattern>().unwrap().len());
+        for (make, on_click, child) in
+            [(MAKE, ON_CLICK, CHILD), (NEW_MAKE, NEW_ON_CLICK, NEW_CHILD)]
+        {
+            assert!(is_make(&body(make)));
+            assert!(is_on_click(&body(on_click)));
+            assert!(is_child(&body(child)));
+            assert!(!is_make(&body(on_click)));
+            assert!(!is_on_click(&body(make)));
+            assert!(!is_child(&body(on_click)));
+        }
+
+        assert_eq!(copies(&body(NEW_CHILD)), [0x58, 0x2c8]);
+        assert_eq!(copies(&body(CHILD)), [0x58, 0x2c8]);
+        assert!(!is_child(&body(
+            &NEW_CHILD.replace("ba c8 02 00 00", "ba c8 12 00 00")
+        )));
     }
 
     #[test]
