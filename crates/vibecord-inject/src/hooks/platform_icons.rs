@@ -27,7 +27,7 @@ use crate::{
 const ROW_ID: &[u8] = b"member-row-";
 const MESSAGE_TIME: &[u8] = b"message-time-text";
 const NAME_PROBE: &[u8] = b"name-probe-";
-const HEADER_REACH: usize = 0x500;
+const HEADER_REACH: usize = 0x800;
 const NAME_BUILDER_DECODE: usize = 0x400;
 const NAME_PROBE_WITHIN: usize = 0x40;
 const SPILL_REACH: usize = 0x100;
@@ -35,6 +35,10 @@ const CONTAINER_REACH: usize = 0x800;
 const CONTAINER_DECODE: usize = 0x100;
 const MESSAGE_SITES: usize = 2;
 const ITEMS_READ: usize = 4;
+const CONTAINER_ARGUMENTS: usize = 4;
+const ITEM_WORDS_STORED: [usize; 3] = [0, 1, 2];
+const ARGUMENT_REGISTERS: [Register; CONTAINER_ARGUMENTS] =
+    [Register::RDI, Register::RSI, Register::RDX, Register::RCX];
 const GPRS: usize = 16;
 const CALL_CLOBBERED: [usize; 9] = [0, 1, 2, 6, 7, 8, 9, 10, 11];
 const STRING_CLOBBERED: [usize; 3] = [1, 6, 7];
@@ -43,11 +47,11 @@ const INLINE_ANCHOR: &[u8] = b"display:inline;margin-inline-end:0.25rem";
 const LINE_CALLS: usize = 16;
 const ROW_SETTERS: usize = 2;
 const STORE_DECODE: usize = 0x40;
-const GAP_WINDOW: usize = 5;
+const SETTER_AFTER_SPACING: usize = 2;
 const CSS_SETTER_REACH: usize = 0x20;
 const ID_READ_REACH: usize = 0x40;
 const SYNC_TRIES: usize = 16;
-const CROWN_REACH: usize = 0x1000;
+const CROWN_REACH: usize = 0x2000;
 const WRAPPER_DECODE: usize = 0x40;
 const BUILDER_DECODE: usize = 0x400;
 const CALL_LEN: usize = 6;
@@ -73,13 +77,22 @@ pub struct SpecLayout {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiScale {
+    read: usize,
+    key: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CrownCalls {
     pub new: usize,
     pub style: usize,
     pub set: usize,
     pub set_value: u64,
     pub scale: usize,
+    pub scale_in_slot: bool,
+    pub scale_key: usize,
     pub factor_at: usize,
+    pub theme_at: usize,
     pub icon: usize,
     pub append: usize,
     pub spec: SpecLayout,
@@ -89,7 +102,7 @@ pub struct CrownCalls {
 pub struct Site {
     pub call: usize,
     pub id_slot: usize,
-    pub wrapper: usize,
+    pub builder: usize,
     pub crown: CrownCalls,
     pub factor: f32,
     pub line: [Option<usize>; LINE_CALLS],
@@ -109,6 +122,7 @@ pub struct MessageSite {
     pub container: usize,
     pub item_wrap: usize,
     pub message_slot: usize,
+    pub items_arg: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -123,16 +137,16 @@ struct Kit {
 #[repr(C, align(16))]
 struct Spec([u8; SPEC_BYTES]);
 
-type WrapperFn = extern "C-unwind" fn(u64, *const u8, *const u8) -> u64;
+type BuilderFn = extern "C-unwind" fn(u64, *const u8) -> u64;
 type NewFn = extern "C-unwind" fn() -> u64;
 type NodeFn = extern "C-unwind" fn(u64) -> u64;
 type SetFn = extern "C-unwind" fn(u64, u64) -> u64;
-type ScaleFn = extern "C-unwind" fn() -> f32;
+type ScaleFn = extern "C-unwind" fn(usize) -> f32;
 type IconFn = extern "C-unwind" fn(u64, *const u8) -> u64;
 type AppendFn = extern "C-unwind" fn(u64, u64) -> u64;
 type SpacingFn = extern "C-unwind" fn(u64) -> f32;
 type GapFn = extern "C-unwind" fn(u64, f32) -> u64;
-type ContainerFn = extern "C-unwind" fn(u64, u64, *const u8) -> u64;
+type ContainerFn = extern "C-unwind" fn(u64, u64, u64, u64) -> u64;
 
 static KIT: OnceLock<Option<Kit>> = OnceLock::new();
 
@@ -355,45 +369,98 @@ pub fn crown_calls(instructions: &[Instruction], crown: u16) -> Option<CrownCall
             && instruction.op0_register() == Register::XMM0
             && instruction.is_ip_rel_memory_operand()
     })?;
-    let scale = instructions.get(scaled.checked_sub(1)?)?;
-
-    if scale.mnemonic() != Mnemonic::Call || scale.op0_kind() != OpKind::NearBranch64 {
-        return None;
-    }
+    let scale_call = scaled.checked_sub(1)?;
+    let (scale, scale_in_slot) = called_by(&instructions[scale_call])?;
+    let base = instructions[store].memory_base();
 
     Some(CrownCalls {
         new,
         style,
         set,
         set_value: immediate_into_rsi(&instructions[style_at..set_at])?,
-        scale: scale.near_branch_target() as usize,
+        scale,
+        scale_in_slot,
+        scale_key: scale_call
+            .checked_sub(1)
+            .and_then(|at| lea_into_rdi(&instructions[at]))
+            .unwrap_or(0),
         factor_at: instructions[scaled].ip_rel_memory_address() as usize,
+        theme_at: theme_argument_at(&instructions[..icon_at], base)?,
         icon,
         append,
         spec: spec_layout(
             &instructions[scaled + 1..icon_at],
-            instructions[store].memory_base(),
+            base,
             instructions[store].ip(),
         )?,
     })
 }
 
-fn wrapped_builder(image: &MainImage, wrapper: usize) -> Option<usize> {
-    let instructions = until_return(decode(image.code(wrapper, WRAPPER_DECODE)?, wrapper));
+fn called_by(instruction: &Instruction) -> Option<(usize, bool)> {
+    if let Some(slot) = slot_call(instruction) {
+        return Some((slot, true));
+    }
 
-    let [slot] = instructions
-        .iter()
-        .filter_map(slot_call)
-        .collect::<Vec<_>>()[..]
-    else {
-        return None;
-    };
-
-    read_usize(image, slot).filter(|builder| image.is_code(*builder))
+    (instruction.mnemonic() == Mnemonic::Call && instruction.op0_kind() == OpKind::NearBranch64)
+        .then(|| (instruction.near_branch_target() as usize, false))
 }
 
-fn crown_of(image: &MainImage, wrapper: usize, crown: u16) -> Option<CrownCalls> {
-    let builder = wrapped_builder(image, wrapper)?;
+fn lea_into_rdi(instruction: &Instruction) -> Option<usize> {
+    (instruction.mnemonic() == Mnemonic::Lea
+        && instruction.op0_register() == Register::RDI
+        && instruction.is_ip_rel_memory_operand())
+    .then(|| instruction.ip_rel_memory_address() as usize)
+}
+
+fn writes(instruction: &Instruction, register: Register) -> bool {
+    clobbered(instruction).contains(&gpr(register).unwrap_or(GPRS))
+}
+
+fn last_write(instructions: &[Instruction], register: Register) -> Option<&Instruction> {
+    instructions
+        .iter()
+        .rev()
+        .find(|instruction| writes(instruction, register))
+}
+
+pub fn theme_argument_at(before_icon: &[Instruction], spec_base: Register) -> Option<usize> {
+    let colour_store = before_icon.iter().rposition(|instruction| {
+        instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_base() == spec_base
+            && instruction.op1_kind() == OpKind::Register
+            && instruction.op1_register().is_gpr32()
+    })?;
+    let colour = before_icon[colour_store].op1_register();
+
+    let field_load = before_icon[..colour_store]
+        .iter()
+        .rposition(|instruction| writes(instruction, colour))?;
+    let load = &before_icon[field_load];
+
+    if load.mnemonic() != Mnemonic::Mov
+        || load.op1_kind() != OpKind::Memory
+        || load.memory_index() != Register::None
+    {
+        return None;
+    }
+
+    let theme = load.memory_base();
+    let theme_load = before_icon[..field_load]
+        .iter()
+        .rposition(|instruction| writes(instruction, theme))?;
+    let loaded = &before_icon[theme_load];
+
+    let from_argument = loaded.mnemonic() == Mnemonic::Mov
+        && loaded.op1_kind() == OpKind::Memory
+        && loaded.memory_base() == Register::RSI
+        && loaded.memory_index() == Register::None
+        && last_write(&before_icon[..theme_load], Register::RSI).is_none();
+
+    from_argument.then(|| loaded.memory_displacement64() as usize)
+}
+
+fn crown_of(image: &MainImage, builder: usize, crown: u16) -> Option<CrownCalls> {
     let instructions = until_return(decode(image.code(builder, BUILDER_DECODE)?, builder));
 
     let calls = crown_calls(&instructions, crown)?;
@@ -406,11 +473,18 @@ fn crown_of(image: &MainImage, wrapper: usize, crown: u16) -> Option<CrownCalls>
     let [new, style, set, icon, append] = targets?[..] else {
         return None;
     };
+    let scale = if calls.scale_in_slot {
+        read_usize(image, calls.scale).filter(|target| image.is_code(*target))?
+    } else {
+        calls.scale
+    };
 
     Some(CrownCalls {
         new,
         style,
         set,
+        scale,
+        scale_in_slot: false,
         icon,
         append,
         ..calls
@@ -427,24 +501,25 @@ fn row_sites(image: &MainImage, crown: u16) -> Vec<Site> {
     let texts = image.find_data(ROW_ID);
     let anchors: Vec<usize> = texts.iter().flat_map(|&text| [text, text - 1]).collect();
 
-    let wrapper_of = |slot: usize| {
-        let wrapper = read_usize(image, slot).filter(|wrapper| image.is_code(*wrapper))?;
+    let builder_of = |slot: usize| {
+        let builder = read_usize(image, slot).filter(|builder| image.is_code(*builder))?;
 
-        Some((wrapper, crown_of(image, wrapper, crown)?))
+        Some((builder, crown_of(image, builder, crown)?))
     };
 
     let mut sites: Vec<Site> = image
         .lea_references(&anchors)
         .into_iter()
         .filter_map(|lea| {
-            let id_slot = row_id_slot(image, lea)?;
+            let id_slot = row_id_slot(image, lea);
+            let id_slot = id_slot?;
             let after = decode(image.code(lea, CROWN_REACH)?, lea);
 
-            let call = crown_call(&after, id_slot, |slot| wrapper_of(slot).is_some())?;
+            let call = crown_call(&after, id_slot, |slot| builder_of(slot).is_some())?;
             let called = after
                 .iter()
                 .find(|instruction| instruction.ip() as usize == call)?;
-            let (wrapper, crown) = wrapper_of(slot_call(called)?)?;
+            let (builder, crown) = builder_of(slot_call(called)?)?;
             let factor = image.readable(crown.factor_at, 4)?.try_into().ok()?;
 
             let before_call = &after[..after
@@ -463,7 +538,7 @@ fn row_sites(image: &MainImage, crown: u16) -> Vec<Site> {
             Some(Site {
                 call,
                 id_slot,
-                wrapper,
+                builder,
                 crown,
                 factor: f32::from_le_bytes(factor),
                 line: filled(
@@ -790,6 +865,7 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
             .filter(|item_wrap| is_item_wrap(*item_wrap))?;
 
         let kept = decode(image.code(spill, call - spill)?, spill);
+        let items_arg = items_argument(&kept)?;
 
         (kept.last()?.next_ip() as usize == call && slot_kept(&kept[1..], message_slot)).then_some(
             MessageSite {
@@ -797,6 +873,7 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
                 container,
                 item_wrap,
                 message_slot,
+                items_arg,
             },
         )
     };
@@ -813,23 +890,53 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
     sites
 }
 
+pub fn items_argument(before_call: &[Instruction]) -> Option<usize> {
+    let held: Vec<usize> = ARGUMENT_REGISTERS
+        .iter()
+        .enumerate()
+        .filter(|(_, register)| {
+            let Some(set) = before_call
+                .iter()
+                .rposition(|instruction| writes(instruction, **register))
+            else {
+                return false;
+            };
+            let lea = &before_call[set];
+
+            lea.mnemonic() == Mnemonic::Lea
+                && lea.memory_base() == Register::RSP
+                && lea.memory_index() == Register::None
+                && ITEM_WORDS_STORED.iter().all(|&word| {
+                    before_call[set + 1..].iter().any(|instruction| {
+                        instruction.mnemonic() == Mnemonic::Mov
+                            && instruction.op0_kind() == OpKind::Memory
+                            && instruction.memory_base() == **register
+                            && instruction.memory_index() == Register::None
+                            && instruction.memory_displacement64() == (word * WORD) as u64
+                            && instruction.op1_kind() == OpKind::Register
+                            && instruction.op1_register().is_gpr64()
+                    })
+                })
+        })
+        .map(|(at, _)| at)
+        .collect();
+
+    match held[..] {
+        [items] => Some(items),
+        _ => None,
+    }
+}
+
 pub fn line_gap(line: &[Instruction], slot_target: impl Fn(usize) -> Option<usize>) -> Option<Gap> {
-    line.windows(GAP_WINDOW).find_map(|window| {
-        let [push, pop, spacing, rest @ ..] = window else {
-            return None;
-        };
-
-        let units = (push.mnemonic() == Mnemonic::Push
-            && matches!(
-                push.op0_kind(),
-                OpKind::Immediate8to64 | OpKind::Immediate32to64
-            )
-            && pop.mnemonic() == Mnemonic::Pop
-            && pop.op0_register() == Register::RDI)
-            .then(|| push.immediate(0))?;
-
+    line.iter().enumerate().find_map(|(at, spacing)| {
         let spacing = slot_target(slot_call(spacing)?)?;
-        let setter = rest.iter().find_map(slot_call).and_then(&slot_target)?;
+        let units = spacing_units(&line[..at])?;
+        let setter = line
+            .get(at + 1..)?
+            .iter()
+            .take(SETTER_AFTER_SPACING)
+            .find_map(slot_call)
+            .and_then(&slot_target)?;
 
         Some(Gap {
             spacing,
@@ -837,6 +944,35 @@ pub fn line_gap(line: &[Instruction], slot_target: impl Fn(usize) -> Option<usiz
             setter,
         })
     })
+}
+
+fn spacing_units(before: &[Instruction]) -> Option<u64> {
+    match before {
+        [.., push, pop]
+            if push.mnemonic() == Mnemonic::Push
+                && matches!(
+                    push.op0_kind(),
+                    OpKind::Immediate8to64 | OpKind::Immediate32to64
+                )
+                && pop.mnemonic() == Mnemonic::Pop
+                && pop.op0_register() == Register::RDI =>
+        {
+            Some(push.immediate(0))
+        }
+
+        [.., moved]
+            if moved.mnemonic() == Mnemonic::Mov
+                && matches!(moved.op0_register(), Register::EDI | Register::RDI)
+                && matches!(
+                    moved.op1_kind(),
+                    OpKind::Immediate32 | OpKind::Immediate32to64
+                ) =>
+        {
+            Some(moved.immediate(1))
+        }
+
+        _ => None,
+    }
 }
 
 pub fn byte_store(instructions: &[Instruction]) -> Option<(u64, u64)> {
@@ -919,6 +1055,30 @@ fn resolved(image: &MainImage) -> Option<Kit> {
     *KIT.get_or_init(|| resolve(image))
 }
 
+impl UiScale {
+    pub fn read(self) -> f32 {
+        function::<ScaleFn>(self.read)(self.key)
+    }
+}
+
+impl CrownCalls {
+    fn ui_scale(&self) -> UiScale {
+        UiScale {
+            read: self.scale,
+            key: self.scale_key,
+        }
+    }
+}
+
+pub fn ui_scale(image: &MainImage) -> Option<UiScale> {
+    resolved(image)?
+        .sites
+        .iter()
+        .flatten()
+        .next()
+        .map(|site| site.crown.ui_scale())
+}
+
 fn theme_colours_of(kit: &Kit, theme: *const u8) -> [Option<u32>; STATUS_COUNT] {
     kit.colours.map(|field| {
         let field = field.filter(|_| !theme.is_null())?;
@@ -929,7 +1089,7 @@ fn theme_colours_of(kit: &Kit, theme: *const u8) -> [Option<u32>; STATUS_COUNT] 
 
 fn append_icons(kit: &Kit, site: &Site, node: u64, platforms: u8) -> u64 {
     let calls = &site.crown;
-    let size = function::<ScaleFn>(calls.scale)() * site.factor;
+    let size = calls.ui_scale().read() * site.factor;
 
     statuses(platforms).fold(node, |parent, (platform, status)| {
         let Some(icon) = kit.icons[platform] else {
@@ -1017,8 +1177,8 @@ fn icon_item(kit: &Kit, site: &MessageSite, first: u64, frame: *const u8) -> Opt
 #[unsafe(naked)]
 extern "C" fn crown_entry() {
     std::arch::naked_asm!(
-        "mov rcx, [rsp]",
-        "lea r8, [rsp + 8]",
+        "mov rdx, [rsp]",
+        "lea rcx, [rsp + 8]",
         "jmp {detour}",
         detour = sym crown_detour,
     )
@@ -1027,7 +1187,6 @@ extern "C" fn crown_entry() {
 extern "C-unwind" fn crown_detour(
     node: u64,
     crown: *const u8,
-    theme: *const u8,
     returned_to: usize,
     frame: *const u8,
 ) -> u64 {
@@ -1038,7 +1197,13 @@ extern "C-unwind" fn crown_detour(
         return node;
     };
 
-    let node = function::<WrapperFn>(site.wrapper)(node, crown, theme);
+    let theme = unsafe {
+        crown
+            .add(site.crown.theme_at)
+            .cast::<*const u8>()
+            .read_unaligned()
+    };
+    let node = function::<BuilderFn>(site.builder)(node, crown);
 
     catch_unwind(AssertUnwindSafe(|| decorate(kit, site, node, theme, frame))).unwrap_or(node)
 }
@@ -1046,22 +1211,25 @@ extern "C-unwind" fn crown_detour(
 #[unsafe(naked)]
 extern "C" fn container_entry() {
     std::arch::naked_asm!(
-        "mov rcx, [rsp]",
-        "lea r8, [rsp + 8]",
+        "mov r8, [rsp]",
+        "lea r9, [rsp + 8]",
         "jmp {detour}",
         detour = sym container_detour,
     )
 }
 
 extern "C-unwind" fn container_detour(
-    time: u64,
-    name: u64,
-    items: *const u8,
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
     returned_to: usize,
     frame: *const u8,
 ) -> u64 {
+    let mut arguments = [first, second, third, fourth];
+
     let Some(Some(kit)) = KIT.get() else {
-        return name;
+        return third;
     };
     let Some(site) = kit
         .messages
@@ -1069,26 +1237,25 @@ extern "C-unwind" fn container_detour(
         .flatten()
         .find(|site| site.call + CALL_LEN == returned_to)
     else {
-        return name;
+        return third;
     };
+    let container = function::<ContainerFn>(site.container);
 
+    let items = arguments[site.items_arg] as *const u64;
     let mut replaced = [0_u64; ITEMS_READ];
 
-    unsafe {
-        std::ptr::copy_nonoverlapping(items.cast::<u64>(), replaced.as_mut_ptr(), ITEMS_READ)
-    };
+    unsafe { std::ptr::copy_nonoverlapping(items, replaced.as_mut_ptr(), ITEMS_READ) };
 
-    match catch_unwind(AssertUnwindSafe(|| {
+    if let Ok(Some(first)) = catch_unwind(AssertUnwindSafe(|| {
         icon_item(kit, site, replaced[0], frame)
     })) {
-        Ok(Some(first)) => {
-            replaced[0] = first;
-
-            function::<ContainerFn>(site.container)(time, name, replaced.as_ptr().cast())
-        }
-
-        _ => function::<ContainerFn>(site.container)(time, name, items),
+        replaced[0] = first;
+        arguments[site.items_arg] = replaced.as_ptr() as u64;
     }
+
+    let [first, second, third, fourth] = arguments;
+
+    container(first, second, third, fourth)
 }
 
 pub struct PlatformIcons<const INDEX: usize>;
@@ -1225,6 +1392,58 @@ mod tests {
     }
 
     #[test]
+    fn the_crown_builder_of_2_0_101652_reads_its_scale_through_a_thread_local() {
+        const AT: usize = 0x0d62_d466;
+
+        let code = bytes(concat!(
+            "55415741564154534881ec800000004889fb803eff0f84ad0100004c8b661848895c24380f10060f",
+            "11442440488b4610488944245048895c2458ff15ba92820c4889c7ff158193820c4889c7be1c0000",
+            "00ff15bb93820c4989c74c8d742440488944243041803e190f846d010000498b4610488944241041",
+            "0f10060f290424488b442410488d742460488946100f2804240f29064c89ffff157d93820c4989c7",
+            "4889442428807c2440190f843c010000498b46104889442410410f10060f290424488b442410488d",
+            "742460488946100f2804240f29064c89ffff155b95820c4989c74889442430807c2440190f840b01",
+            "0000498b46104889442410410f10060f290424488b442410488d742460488946100f2804240f2906",
+            "4c89ffff15b994820c4989c74889442428488d3da238db0bff15fcf0760cf30f59052c3a1af44889",
+            "e6c746140000000048c7460c00000000418b8424fc050000c70606000000f30f114604894608c746",
+            "189c0000014c89ffff158c92820c4889df4889c6ff15e091820c4889c3488944246040b501ff1567",
+            "91820c4889c7ff154694820c498b4e104889e648894e10410f10060f290631ed4889c7ff15519282",
+            "0c4889df4889c6ff159d91820c4889c34889d84881c4800000005b415c415e415f5dc3",
+        ));
+
+        let calls = crown_calls(&until_return(decode(&code, AT)), CROWN).unwrap();
+
+        assert_eq!(
+            (calls.new, calls.style, calls.set, calls.set_value),
+            (0x19e5_6760, 0x19e5_6830, 0x19e5_6878, 0x1c)
+        );
+        assert_eq!(
+            (calls.scale, calls.scale_in_slot, calls.scale_key),
+            (0x19d9_c698, true, 0x193e_0e38)
+        );
+        assert_eq!(calls.factor_at, 0x017d_0fd0);
+        assert_eq!(calls.theme_at, 0x18);
+        assert_eq!((calls.icon, calls.append), (0x19e5_6868, 0x19e5_67c8));
+        assert_eq!(
+            (
+                calls.spec.len,
+                calls.spec.size_at,
+                calls.spec.colour_at,
+                calls.spec.icon_at
+            ),
+            (0x1c, 4, 8, 0x18)
+        );
+    }
+
+    #[test]
+    fn the_theme_is_the_word_of_the_argument_the_colour_is_read_through() {
+        let calls = crown_calls(&builder(), CROWN).unwrap();
+
+        assert_eq!(calls.theme_at, 0x18);
+        assert!(!calls.scale_in_slot);
+        assert_eq!(calls.scale_key, 0);
+    }
+
+    #[test]
     fn another_icon_is_not_the_crown() {
         assert_eq!(crown_calls(&builder(), CROWN + 1), None);
     }
@@ -1292,6 +1511,47 @@ mod tests {
                 setter: 0x1049_62ae,
             })
         );
+    }
+
+    #[test]
+    fn the_name_line_gap_may_set_its_units_with_a_move() {
+        const AT: usize = 0x0d62_2320;
+        const SPACING_SLOT: usize = 0x19d9_dca8;
+        const GAP_SLOT: usize = 0x19e5_6910;
+
+        let code = bytes("bf04000000ff157db9770c488bbc24a0000000ff15d745830c");
+
+        let gap = line_gap(&decode(&code, AT), |slot| match slot {
+            SPACING_SLOT => Some(0x14cf_c38f),
+            GAP_SLOT => Some(0x10ec_d768),
+            _ => None,
+        });
+
+        assert_eq!(
+            gap,
+            Some(Gap {
+                spacing: 0x14cf_c38f,
+                units: 4,
+                setter: 0x10ec_d768,
+            })
+        );
+    }
+
+    #[test]
+    fn the_items_are_the_argument_pointing_at_three_stored_words() {
+        let first = bytes(concat!(
+            "488b542440488d8c24d0000000488911488b5424704889510848894110488b742428488b54241848",
+            "8d7c2464",
+        ));
+        let second = bytes(concat!(
+            "488b742470488d8c2470030000488931488bb424900000004889710848894110488951188b442454",
+            "488dbc24b0000000894708488b44244c488907488bb42488000000488b542468",
+        ));
+        let none = bytes("488d8c24d0000000488911");
+
+        assert_eq!(items_argument(&decode(&first, 0x0f60_507a)), Some(3));
+        assert_eq!(items_argument(&decode(&second, 0x0f60_671e)), Some(3));
+        assert_eq!(items_argument(&decode(&none, 0x1000)), None);
     }
 
     #[test]

@@ -13,8 +13,8 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use super::{
     asm::decode,
     platform_icons::{
-        PLATFORM_ICONS, crown_call, function, gpr, id_slot, is_stack_read, read_usize, stored_by,
-        synced_before, until_return,
+        PLATFORM_ICONS, UiScale, crown_call, function, gpr, is_stack_read, read_usize, stored_by,
+        synced_before, ui_scale, until_return,
     },
     platforms::{
         PLATFORM_COUNT, Place, platforms_of, refresh_in_background, shows, status_colour, statuses,
@@ -34,15 +34,15 @@ use crate::{
 const ANCHORS: [Anchor; CHILD_SITES] = [
     Anchor {
         text: b"dm-name-box",
-        key: KeyAt::Avatar {
-            shared_with: b"friend-row-name",
-        },
+        shared_with: b"friend-row-name",
+        avatar_before: 0x4000,
         parent: Parent::Div,
         place: Place::DmList,
     },
     Anchor {
         text: b"friend-row-name",
-        key: KeyAt::Before,
+        shared_with: b"dm-name-box",
+        avatar_before: 0xa000,
         parent: Parent::Other,
         place: Place::FriendsPage,
     },
@@ -53,10 +53,8 @@ const CARD_NAME_ID: &[u8] = b"active-now-name";
 const CARD_NAME_REACH: usize = 0x100;
 const CONSTRUCTOR_DECODE: usize = 0x80;
 const ANCHOR_REACH: usize = 0x1000;
-const KEY_BEFORE_REACH: usize = 0x40;
-const AVATAR_BEFORE: usize = 0x4000;
-const SHARED_BEFORE: usize = 0x8000;
-const ARGUMENT_SETUP: usize = 8;
+const SHARED_BEFORE: usize = 0x10000;
+const ARGUMENT_SETUP: usize = 16;
 const UNCHECKED_SLOT: usize = usize::MAX >> 1;
 const WORD: usize = size_of::<usize>();
 const CENTRE_SETTER: &str = "41 56 53 50 48 89 f3 49 89 fe 48 89 f7 ff 15 ? ? ? ?";
@@ -67,14 +65,9 @@ const CALL_BEFORE_REACH: usize = 0x20;
 const SYNC_TRIES: usize = 16;
 const ID_KEY_AT: usize = 8;
 const ICON_PIXELS: f32 = 16.0;
+const UNSCALED: f32 = 1.0;
 const ICON_GAP_REMS: f32 = 0.25;
 const SCRATCH_BYTES: usize = 0x1000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum KeyAt {
-    Before,
-    Avatar { shared_with: &'static [u8] },
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Parent {
@@ -85,7 +78,8 @@ enum Parent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Anchor {
     text: &'static [u8],
-    key: KeyAt,
+    shared_with: &'static [u8],
+    avatar_before: usize,
     parent: Parent,
     place: Place,
 }
@@ -95,7 +89,7 @@ pub struct ChildSite {
     pub call: usize,
     pub original: usize,
     pub key_slot: usize,
-    pub avatar_slot: Option<usize>,
+    pub avatar_slot: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,10 +106,18 @@ pub struct CardNameSite {
 }
 
 #[derive(Clone, Copy, Debug)]
+struct Places {
+    sites: [Option<ChildSite>; CHILD_SITES],
+    profile: Option<ProfileSite>,
+    card_name: Option<CardNameSite>,
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Kit {
     view: ViewKit,
     button: ButtonKit,
     svg_into_any: usize,
+    scale: Option<UiScale>,
     centre: Option<usize>,
     icons: [Option<u16>; PLATFORM_COUNT],
     sites: [Option<ChildSite>; CHILD_SITES],
@@ -140,10 +142,10 @@ type IconPathFn = extern "C-unwind" fn(u32) -> IconPath;
 type PathFn = extern "C-unwind" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 type SizeFn = extern "C-unwind" fn(*mut u8, *mut u8, f32) -> *mut u8;
 type ColourFn = extern "C-unwind" fn(*mut u8, *mut u8, u32) -> *mut u8;
-type ScaleFn = extern "C-unwind" fn() -> f32;
 type ProfileFn = extern "C-unwind" fn(*mut u8, *mut u8, usize, usize, usize, usize) -> *mut u8;
 type ElementFn = extern "C-unwind" fn(*mut u8, *mut u8, usize, usize) -> *mut u8;
 
+static PLACES: OnceLock<Option<Places>> = OnceLock::new();
 static KIT: OnceLock<Option<Kit>> = OnceLock::new();
 static PROFILE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static CARD_NAME_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -202,12 +204,21 @@ pub fn avatar_call(
         let slot = slot_call(instruction).filter(|slot| is_shared(*slot))?;
         let setup = &leading[at.saturating_sub(ARGUMENT_SETUP)..at];
 
-        if !setup.iter().any(is_xor_edx) {
+        let last_write_of = |register: Register| {
+            setup
+                .iter()
+                .rposition(|instruction| writes(instruction, register))
+        };
+
+        if !setup
+            .get(last_write_of(Register::RDX)?)
+            .is_some_and(is_xor_edx)
+        {
             return None;
         }
 
-        let load = setup.iter().rposition(|instruction| {
-            is_stack_read(instruction) && instruction.op0_register() == Register::RSI
+        let load = last_write_of(Register::RSI).filter(|&load| {
+            is_stack_read(&setup[load]) && setup[load].op0_register() == Register::RSI
         })?;
 
         Some((slot, at.saturating_sub(ARGUMENT_SETUP) + load))
@@ -235,12 +246,6 @@ fn slots_near(image: &MainImage, text: &[u8]) -> HashSet<usize> {
         .collect()
 }
 
-fn key_before(image: &MainImage, lea: usize) -> Option<usize> {
-    let (from, code) = image.code_before(lea, KEY_BEFORE_REACH)?;
-
-    (0..SYNC_TRIES).find_map(|skip| id_slot(&decode(code.get(skip..)?, from + skip), lea))
-}
-
 fn child_site(
     image: &MainImage,
     anchor: &Anchor,
@@ -263,12 +268,7 @@ fn child_site(
             let after = decode(image.code(lea, ANCHOR_REACH)?, lea);
             let after = after.get(1..)?;
 
-            let key_slot = match anchor.key {
-                KeyAt::Before => key_before(image, lea)?,
-                KeyAt::Avatar { .. } => UNCHECKED_SLOT,
-            };
-
-            let call = crown_call(after, key_slot, |slot| {
+            let call = crown_call(after, UNCHECKED_SLOT, |slot| {
                 target_of(slot).is_some_and(is_child)
             })?;
             let at = after
@@ -276,25 +276,20 @@ fn child_site(
                 .position(|instruction| instruction.ip() as usize == call)?;
             let original = target_of(slot_call(&after[at])?)?;
 
-            let (key_slot, avatar_slot) = match anchor.key {
-                KeyAt::Before => (key_slot, None),
+            let shared = slots_near(image, anchor.shared_with);
+            let mut leading = synced_before(image, lea, anchor.avatar_before)?;
 
-                KeyAt::Avatar { shared_with } => {
-                    let shared = slots_near(image, shared_with);
-                    let mut leading = synced_before(image, lea, AVATAR_BEFORE)?;
+            leading.extend_from_slice(&after[..at]);
 
-                    leading.extend_from_slice(&after[..at]);
+            let (avatar_slot, key_slot) = avatar_call(&leading, |slot| shared.contains(&slot))?;
 
-                    let (avatar_slot, key_slot) =
-                        avatar_call(&leading, |slot| shared.contains(&slot))?;
+            let still = crown_call(after, key_slot, |slot| {
+                target_of(slot).is_some_and(is_child)
+            });
 
-                    let still = crown_call(after, key_slot, |slot| {
-                        target_of(slot).is_some_and(is_child)
-                    });
-
-                    (still == Some(call)).then_some((key_slot, Some(avatar_slot)))?
-                }
-            };
+            if still != Some(call) {
+                return None;
+            }
 
             Some(ChildSite {
                 call,
@@ -518,25 +513,37 @@ fn items_centre(image: &MainImage, button: &ButtonKit, view: &ViewKit) -> Option
         .copied()
 }
 
-fn resolve(image: &MainImage) -> Option<Kit> {
+fn resolve_places(image: &MainImage) -> Option<Places> {
     let view = settings_view::kit()?;
-    let button = button_kit()?;
-    let names = icon_names(image)?;
-
     let convert = first_slot_target(image, view.picks.child)?;
-    let svg_into_any = first_slot_target(image, button.child)?;
 
-    let sites = ANCHORS.map(|anchor| child_site(image, &anchor, &view, convert));
+    Some(Places {
+        sites: ANCHORS.map(|anchor| child_site(image, &anchor, &view, convert)),
+        profile: profile_site(image),
+        card_name: card_name_site(image),
+    })
+}
+
+fn places(image: &MainImage) -> Option<Places> {
+    *PLACES.get_or_init(|| resolve_places(image))
+}
+
+fn resolve(image: &MainImage) -> Option<Kit> {
+    let places = places(image)?;
+    let view = settings_view::kit()?;
+    let names = icon_names(image)?;
+    let button = button_kit()?;
 
     Some(Kit {
         view,
         button,
-        svg_into_any,
+        svg_into_any: first_slot_target(image, button.child)?,
+        scale: ui_scale(image),
         centre: items_centre(image, &button, &view),
         icons: PLATFORM_ICONS.map(|name| icon_index(names, name)),
-        sites,
-        profile: profile_site(image),
-        card_name: card_name_site(image),
+        sites: places.sites,
+        profile: places.profile,
+        card_name: places.card_name,
     })
 }
 
@@ -545,11 +552,12 @@ fn resolved(image: &MainImage) -> Option<Kit> {
 }
 
 pub fn avatar_builder(image: &MainImage) -> Option<usize> {
-    let slot = resolved(image)?
+    let slot = places(image)?
         .sites
         .iter()
         .flatten()
-        .find_map(|site| site.avatar_slot)?;
+        .map(|site| site.avatar_slot)
+        .next()?;
 
     read_usize(image, slot).filter(|target| image.is_code(*target))
 }
@@ -568,7 +576,7 @@ fn icon_element(kit: &Kit, icon: u16, colour: u32, out: *mut u8) {
     let mut svg = Scratch::new();
     let mut spare = Scratch::new();
 
-    let scale = function::<ScaleFn>(button.scale)();
+    let scale = kit.scale.map_or(UNSCALED, UiScale::read);
     let path = function::<IconPathFn>(button.icon_path)(u32::from(icon));
 
     function::<MakeFn>(button.svg)(svg.at(), button.svg_location as *const c_void);
@@ -996,5 +1004,30 @@ mod tests {
             Some((AVATAR_SLOT, 0x80))
         );
         assert_eq!(avatar_call(&leading, |_| false), None);
+    }
+
+    #[test]
+    fn the_dm_avatar_may_take_its_stack_arguments_by_push() {
+        const AT: usize = 0x0b63_499f;
+        const AVATAR_SLOT: usize = 0x19db_de70;
+
+        let code = bytes(
+            "48 8d bc 24 90 06 00 00 48 8b b4 24 80 00 00 00 31 d2 49 89 d8 49 89 e9 ff 74 24 28 \
+             41 52 50 6a 00 41 54 6a 03 b0 01 89 44 24 78 ff 15 a0 94 78 0e 48 83 c4 30",
+        );
+
+        assert_eq!(
+            avatar_call(&decode(&code, AT), |slot| slot == AVATAR_SLOT),
+            Some((AVATAR_SLOT, 0x80))
+        );
+    }
+
+    #[test]
+    fn a_call_whose_rdx_is_set_after_the_xor_is_not_the_avatar() {
+        let code = bytes(
+            "48 8b b4 24 80 00 00 00 31 d2 ba 80 01 00 00 48 8d bc 24 90 06 00 00 ff 15 00 01 00 00",
+        );
+
+        assert_eq!(avatar_call(&decode(&code, 0x1000), |_| true), None);
     }
 }
