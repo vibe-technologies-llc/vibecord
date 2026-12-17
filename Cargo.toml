@@ -63,7 +63,7 @@ tokio = {
 tokio-rustls = { version = "0.26.6", default-features = false }
 tokio-tungstenite = { version = "0.30.0", default-features = false }
 toml = "1.2.3"
-toml_edit = "0.25.21"
+toml_edit = "0.25.22"
 tracing = "0.1.45"
 tracing-subscriber = {
     version = "0.3.24",
@@ -71,7 +71,7 @@ tracing-subscriber = {
     features = ["ansi", "env-filter", "fmt"]
 }
 webpki-roots = "1.0.12"
-zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
+zbus = { version = "6.7.0", default-features = false, features = ["tokio"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
