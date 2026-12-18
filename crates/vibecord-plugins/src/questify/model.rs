@@ -46,12 +46,29 @@ impl TaskGroup {
     pub(super) const ALL: [Self; 4] = [Self::Video, Self::Play, Self::Stream, Self::Achievement];
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Console {
+    PlayStation,
+    Xbox,
+}
+
+impl Console {
+    pub(super) fn from_connection(kind: &str) -> Option<Self> {
+        match kind {
+            "playstation" => Some(Self::PlayStation),
+            "xbox" => Some(Self::Xbox),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct TaskType {
     pub(super) name: &'static str,
     pub(super) group: TaskGroup,
     pub(super) completes_as: Option<Kind>,
     pub(super) enrols: bool,
+    pub(super) console: Option<Console>,
 }
 
 impl TaskType {
@@ -66,6 +83,17 @@ impl TaskType {
             group,
             completes_as,
             enrols,
+            console: None,
+        }
+    }
+
+    const fn console(name: &'static str, console: Console) -> Self {
+        Self {
+            name,
+            group: TaskGroup::Play,
+            completes_as: Some(Kind::Play),
+            enrols: true,
+            console: Some(console),
         }
     }
 }
@@ -86,13 +114,8 @@ pub(super) const TASK_TYPES: [TaskType; 10] = [
     ),
     TaskType::new("PLAY_ACTIVITY", TaskGroup::Play, Some(Kind::Play), true),
     TaskType::new("PLAY_ON_DESKTOP", TaskGroup::Play, Some(Kind::Play), true),
-    TaskType::new(
-        "PLAY_ON_PLAYSTATION",
-        TaskGroup::Play,
-        Some(Kind::Play),
-        true,
-    ),
-    TaskType::new("PLAY_ON_XBOX", TaskGroup::Play, Some(Kind::Play), true),
+    TaskType::console("PLAY_ON_PLAYSTATION", Console::PlayStation),
+    TaskType::console("PLAY_ON_XBOX", Console::Xbox),
     TaskType::new("ACHIEVEMENT_IN_GAME", TaskGroup::Achievement, None, true),
     TaskType::new("PLAY_ON_DESKTOP_V2", TaskGroup::Play, None, false),
     TaskType::new("STREAM_ON_DESKTOP", TaskGroup::Stream, None, false),
@@ -257,9 +280,16 @@ impl Quest<'_> {
             == Some("and")
     }
 
-    pub(super) fn enrolment_compatible(&self) -> bool {
+    pub(super) fn needs_console(&self) -> bool {
+        self.task_types()
+            .into_iter()
+            .filter_map(task_type)
+            .any(|task| task.console.is_some())
+    }
+
+    pub(super) fn enrolment_compatible(&self, runs: impl Fn(&str) -> bool) -> bool {
         let tasks = self.task_types();
-        let enrols = |task: &&str| task_type(task).is_some_and(|known| known.enrols);
+        let enrols = |task: &&str| task_type(task).is_some_and(|known| known.enrols) && runs(task);
 
         match (tasks.is_empty(), self.needs_every_task()) {
             (true, _) => false,
@@ -380,7 +410,8 @@ mod tests {
         let quest = Quest(&quest);
 
         assert_eq!(quest.task_types(), ["PLAY_ON_DESKTOP"]);
-        assert!(quest.enrolment_compatible());
+        assert!(quest.enrolment_compatible(|_| true));
+        assert!(!quest.enrolment_compatible(|_| false));
         assert_eq!(
             quest.task_info("PLAY_ON_DESKTOP").map(|task| task.target),
             Some(900.0)
@@ -401,7 +432,7 @@ mod tests {
             }
         });
 
-        assert!(!Quest(&quest).enrolment_compatible());
+        assert!(!Quest(&quest).enrolment_compatible(|_| true));
     }
 
     #[test]

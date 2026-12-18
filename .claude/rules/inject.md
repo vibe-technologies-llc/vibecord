@@ -866,8 +866,10 @@ the instruction sequence in GPUI's animation-frame queue builder (`hooks/frames.
 with the chat refresh above; a callback is a `FrameCallback<T>` vtable with the value it is
 called with, and queueing again while one with the same vtable waits only replaces its value). The callback gets the live
 window from GPUI, compares the current call and displayed unit to the row's last draw, and uses
-`Window::refresh` when they change. It waits for a pending call query and stops when there is no
-timer or when a refresh no longer renders the row. In 2.0.101652 `status_text` is `0x14d9c920`.
+`Window::refresh` when they change. While the plugin is on and the call is not known yet (the
+row drew before the plugin's answer) it refreshes once a second (`Tick::Awaiting`), so the timer
+appears by itself; it stops when the plugin is off or when a refresh no longer renders the row.
+So a timer missing from a drawn row means the plugin holds no call. In 2.0.101652 `status_text` is `0x14d9c920`.
 
 ## The Read All button (`hooks/read_all_button.rs`)
 
@@ -1616,11 +1618,12 @@ none, and **Edit History** answered in the channel.
 An entry whose command declares a `MenuIcon` gets Phoenix's own icon: the item icon setter
 `set_icon(out, item, icon: u32)` is the slot call after `set_id` with a `mov edx, imm32` among
 the three instructions before it (`0xfd30b6b` in 2.0.101321, which Search with Google calls with
-`MagnifyingGlass`, 388; `0x1031c7cc` and 395 in 2.0.101652), and the ids are the positions of `Pencil` (485) and `Trash` (641) in
-Phoenix's icon name list (`settings_icon::icon_names`). The detour then sets the id into a
+`MagnifyingGlass`, 388; `0x1031c7cc` and 395 in 2.0.101652), and the ids are the positions of `Pencil` (485), `Trash` (641), `Language`
+(376, for `translate`) and `EyeSlash` (290, for `hide`) in Phoenix's icon name list (`settings_icon::icon_names`). The detour then sets the id into a
 scratch item and the icon into the section's slot; without the setter or the name the entry is
 drawn as before, without an icon. Seen live (December 2026, test server): **Edit History** with
-a pencil and **Remove From Log** with a bin, like **Edit Message** and **Delete Message**.
+a pencil and **Remove From Log** with a bin, like **Edit Message** and **Delete Message**, and on
+2.0.101652 **Translate** with the language icon and **Hide Translation** with the crossed eye.
 
 ## A file's name switch in the message box (`hooks/file_name_toggle.rs`)
 

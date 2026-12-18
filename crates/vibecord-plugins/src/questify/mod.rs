@@ -1,4 +1,5 @@
 mod completion;
+mod consoles;
 mod filters;
 mod model;
 mod settings;
@@ -28,6 +29,8 @@ const SAVED_VERSION: u64 = 2;
 const QUESTS_ROUTE: &str = "quests";
 
 const MINE: [&str; 2] = [QUESTS_ROUTE, "@me"];
+
+const CONNECTIONS: [&str; 3] = ["users", "@me", "connections"];
 
 const DECISIONS: [&str; 2] = [QUESTS_ROUTE, "get-decisions"];
 
@@ -230,13 +233,13 @@ impl Plugin for Questify {
     }
 
     fn wants_response(&self, head: &RequestHead) -> bool {
-        head.matches(&Method::GET, &MINE)
+        head.matches(&Method::GET, &MINE) || head.matches(&Method::GET, &CONNECTIONS)
     }
 
     fn on_response(
         &mut self,
         context: HookContext<'_>,
-        _head: &RequestHead,
+        head: &RequestHead,
         response: &mut RestResponse,
     ) {
         if !(200..300).contains(&response.status) {
@@ -246,6 +249,13 @@ impl Plugin for Questify {
         let Some(listing) = response.body.as_mut() else {
             return;
         };
+
+        if head.matches(&Method::GET, &CONNECTIONS) {
+            self.learn_consoles(listing, context.now);
+            self.advance_completion(context.now);
+
+            return;
+        }
 
         self.last_fetch = Some(context.now);
 

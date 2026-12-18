@@ -13,6 +13,8 @@ pub struct MessageCommand {
 pub enum MenuIcon {
     Edit,
     Delete,
+    Translate,
+    Hide,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +109,7 @@ impl Invocation<'_> {
 pub struct CommandReply {
     pub content: String,
     pub dispatches: Vec<Dispatch>,
+    pub redraws: Vec<Dispatch>,
     pub fetches: Vec<Fetch>,
     pub quiet: bool,
 }
@@ -133,8 +136,21 @@ impl CommandReply {
         }
     }
 
+    pub fn fetching_quietly(fetches: Vec<Fetch>) -> Self {
+        Self {
+            fetches,
+            ..Self::quiet()
+        }
+    }
+
     pub fn with_dispatch(mut self, dispatch: Dispatch) -> Self {
         self.dispatches.push(dispatch);
+        self
+    }
+
+    pub fn redrawing(mut self, original: Value) -> Self {
+        self.redraws
+            .push(Dispatch::new("MESSAGE_UPDATE", None, original));
         self
     }
 

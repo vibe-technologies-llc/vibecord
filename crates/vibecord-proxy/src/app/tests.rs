@@ -419,11 +419,18 @@ static HUSH: PluginMeta = PluginMeta {
     enabled_by_default: true,
     required: false,
     settings: &[],
-    message_commands: &[MessageCommand {
-        name: "Hush It",
-        description: "Hides the message.",
-        icon: None,
-    }],
+    message_commands: &[
+        MessageCommand {
+            name: "Hush It",
+            description: "Hides the message.",
+            icon: None,
+        },
+        MessageCommand {
+            name: "Hush Later",
+            description: "Hides the message after a request.",
+            icon: None,
+        },
+    ],
     chat_commands: &[ChatCommand {
         name: "hush",
         description: "Hides after a request.",
@@ -443,6 +450,13 @@ impl Plugin for Hush {
         _context: HookContext<'_>,
         invocation: &MessageInvocation<'_>,
     ) -> CommandReply {
+        if invocation.command == "Hush Later" {
+            return CommandReply::fetching_quietly(vec![Fetch::web(
+                http::Method::GET,
+                "https://example.com/",
+            )]);
+        }
+
         CommandReply::quiet().with_dispatch(Dispatch::new(
             "MESSAGE_DELETE",
             None,
@@ -462,9 +476,12 @@ impl Plugin for Hush {
         &mut self,
         _context: HookContext<'_>,
         _invocation: Invocation<'_>,
-        _fetched: &[Fetched],
+        fetched: &[Fetched],
     ) -> CommandReply {
-        CommandReply::quiet()
+        match fetched[0].response().and_then(FetchResponse::text) {
+            Some("fail") => CommandReply::text("It failed."),
+            _ => CommandReply::quiet(),
+        }
     }
 }
 
@@ -479,12 +496,16 @@ fn hush_fixture() -> (App, PluginHost) {
 }
 
 fn hush_it(nonce: Option<&str>) -> Interaction {
+    hush("Hush It", nonce)
+}
+
+fn hush(command: &str, nonce: Option<&str>) -> Interaction {
     Interaction::MessageCommand {
         origin: Origin {
             nonce: nonce.map(str::to_owned),
             ..origin()
         },
-        name: "Hush It".into(),
+        name: command.into(),
         target: Snowflake(99),
     }
 }
@@ -537,6 +558,41 @@ fn a_quiet_answer_after_fetches_removes_the_loading_message() {
     assert_eq!(names(&done.events), vec!["MESSAGE_DELETE"]);
     assert_eq!(done.events[0].data["id"], loading);
     assert_eq!(done.events[0].data["channel_id"], json!("5"));
+}
+
+#[test]
+fn a_quiet_fetch_shows_no_loading_message_and_still_reports_a_failure() {
+    let (app, host) = hush_fixture();
+
+    let run = |nonce, body| {
+        let answer = app.respond(&hush("Hush Later", nonce), None, &host, NOW);
+
+        let mut pending = answer.pending.unwrap();
+
+        let fetch = pending.take_fetches().remove(0);
+        let done = app.resume(pending, vec![answered(fetch, body)], &host);
+
+        (answer.events, done.events)
+    };
+
+    let (from_menu, quiet) = run(None, "ok");
+    let (from_apps, failed) = run(Some("n"), "fail");
+
+    assert!(from_menu.is_empty());
+    assert!(quiet.is_empty());
+    assert_eq!(
+        names(&from_apps),
+        vec![
+            "INTERACTION_CREATE",
+            "INTERACTION_SUCCESS",
+            "MESSAGE_CREATE",
+            "MESSAGE_DELETE"
+        ]
+    );
+    assert_eq!(names(&failed), vec!["MESSAGE_CREATE"]);
+    assert_eq!(failed[0].data["content"], json!("It failed."));
+    assert_eq!(failed[0].data.get("nonce"), None);
+    assert_ne!(failed[0].data["id"], from_apps[2].data["id"]);
 }
 
 fn lookup_fixture() -> (App, PluginHost) {

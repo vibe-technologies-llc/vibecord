@@ -139,6 +139,9 @@ const QUEST_NEEDLES: &[&[u8]] = &[
     b"discordsays.com",
     b"traffic_metadata_sealed",
     b"stack_trace",
+    b"/users/@me/connections",
+    b"connected_accounts",
+    b"USER_CONNECTIONS_UPDATE",
 ];
 
 fn immediate_pieces(text: &[u8]) -> Option<Vec<Vec<u8>>> {

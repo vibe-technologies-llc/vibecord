@@ -50,7 +50,8 @@ byte for byte, and plugins' request hooks do not see interactions.
 | Apps ▸ command (type 2, command type 3) | the same with message type 23, then any `CommandReply::dispatches` |
 | A plugin's slash command (type 2, command type 1) | the same as `/vibecord`, then any `CommandReply::dispatches` |
 | A command whose reply has `fetches` | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_CREATE` with `flags` 192 (ephemeral and loading, empty content); later a `MESSAGE_UPDATE` of that message with `flags` 64 and the answer |
-| A command whose reply is `CommandReply::quiet()` | from **Apps ▸** or a slash command: `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, an empty `MESSAGE_CREATE` carrying the nonce and a `MESSAGE_DELETE` of it, then the dispatches; from the top-level menu (no nonce) only the dispatches; after fetches, a `MESSAGE_DELETE` of the loading message |
+| A command whose reply is `CommandReply::quiet()` | from **Apps ▸** or a slash command: `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, an empty `MESSAGE_CREATE` carrying the nonce and a `MESSAGE_DELETE` of it, then the dispatches; from the top-level menu (no nonce) only the dispatches |
+| A command whose reply is `CommandReply::fetching_quietly(..)` | no loading message: from **Apps ▸** or a slash command the placeholder is retired at once as for a quiet reply, from the top-level menu nothing; then the dispatches, and for a text answer (a failure) a fresh ephemeral `MESSAGE_CREATE` without a nonce |
 | Button or select (type 3) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_UPDATE` of the panel |
 | **Edit values** button | `INTERACTION_CREATE`, `INTERACTION_MODAL_CREATE` |
 | Modal submit (type 5) | `INTERACTION_CREATE`, `INTERACTION_SUCCESS`, `MESSAGE_UPDATE` of the panel named in the modal's `custom_id` |
@@ -68,7 +69,9 @@ A quiet reply is for a command whose effect already shows in the client (a messa
 changed or posted as the user), so no bot message confirms it; refusals and failures still
 answer in text. The empty message exists only to retire the placeholder below. Seen live
 (December 2026, test server): **Remove From Log** from the top-level menu and from **Apps ▸**
-took the deletion out of view with no reply and no placeholder left.
+took the deletion out of view with no reply and no placeholder left. A command that needs the
+network first and then shows its effect itself (Translate) is `fetching_quietly`, so the app is
+never shown thinking beside a message about to change.
 
 Every injected message carries the interaction's `nonce`. Phoenix draws a local "<app> is
 thinking..." placeholder for a pending command and retires it only when a `MESSAGE_CREATE`
@@ -95,7 +98,7 @@ warning.
 A command hook that needs something from the network returns `CommandReply::fetching(..)`. The
 answer is then deferred the way a bot's is: `App::respond` returns an `Answer` whose `Pending`
 holds the owned invocation and the fetches; the exchange's reply task publishes the loading
-message, runs every fetch of the round concurrently through `Fetcher`, and hands the `Fetched`
+message (none for a quiet fetch, `Placeholder::Retired`), runs every fetch of the round concurrently through `Fetcher`, and hands the `Fetched`
 results (each tagged as the plugin asked) to `App::resume`, which calls `on_fetched`. A reply
 with more fetches starts another round, up to `MAX_FETCH_ROUNDS` (4); the last reply edits the
 loading message. A plugin turned off meanwhile answers that it stopped.

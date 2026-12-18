@@ -1590,3 +1590,169 @@ fn the_status_command_says_when_automation_is_off() {
             .starts_with("Auto-enrol and auto-complete are both off")
     );
 }
+
+const CONNECTIONS: &str = "/users/@me/connections";
+
+fn automatic() -> Questify {
+    configured(
+        Questify::default(),
+        json!({
+            "auto_enroll_quests": true,
+            "auto_complete_quests": true,
+            "auto_complete_quests_simultaneously": true,
+        }),
+    )
+}
+
+fn ready(plugin: &mut Questify, accounts: Value) {
+    dispatch(plugin, "READY", json!({ "connected_accounts": accounts }));
+}
+
+fn dispatch(plugin: &mut Questify, name: &str, data: Value) {
+    let session = session();
+    let mut event = Dispatch::new(name, None, data);
+
+    assert!(plugin.wants_dispatch(name));
+
+    plugin.on_dispatch(context(&session), &mut event);
+}
+
+fn console_quest(id: u64, task: &str) -> Value {
+    configured_quest(id, ORBS, task, 900)
+}
+
+#[test]
+fn console_quests_start_only_with_that_console_linked() {
+    let playstation = console_quest(1, "PLAY_ON_PLAYSTATION");
+    let xbox = enrolled(console_quest(2, "PLAY_ON_XBOX"));
+
+    let both = listing(vec![playstation, xbox]);
+
+    for (accounts, started) in [
+        (json!([]), vec![]),
+        (json!([{ "type": "steam" }]), vec![]),
+        (json!([{ "type": "playstation" }]), vec!["/quests/1/enroll"]),
+        (json!([{ "type": "xbox" }]), vec!["/quests/2/heartbeat"]),
+    ] {
+        let mut plugin = automatic();
+
+        ready(&mut plugin, accounts.clone());
+        fetches(&mut plugin);
+        respond(&mut plugin, both.clone());
+
+        assert_eq!(routes(&fetches(&mut plugin)), started, "{accounts}");
+    }
+}
+
+#[test]
+fn enrolling_alone_leaves_console_quests_without_an_account() {
+    let mut plugin = configured(Questify::default(), json!({ "auto_enroll_quests": true }));
+
+    ready(&mut plugin, json!([]));
+    fetches(&mut plugin);
+    respond(
+        &mut plugin,
+        listing(vec![
+            console_quest(1, "PLAY_ON_XBOX"),
+            console_quest(2, "PLAY_ON_DESKTOP"),
+        ]),
+    );
+
+    assert_eq!(routes(&fetches(&mut plugin)), ["/quests/2/enroll"]);
+    assert!(status_command(&mut plugin).contains("no account linked for that console"));
+}
+
+#[test]
+fn a_console_quest_that_can_be_played_on_desktop_is_played_there() {
+    let mut either = enrolled_play_quest(1, ORBS);
+    let mut plugin = automatic();
+
+    either["config"]["task_config_v2"]["tasks"]["PLAY_ON_XBOX"] =
+        json!({ "type": "PLAY_ON_XBOX", "target": 120 });
+
+    ready(&mut plugin, json!([]));
+    fetches(&mut plugin);
+    respond(&mut plugin, listing(vec![either]));
+
+    assert_eq!(routes(&fetches(&mut plugin)), ["/quests/1/heartbeat"]);
+}
+
+#[test]
+fn unknown_accounts_are_asked_for_before_a_console_quest_starts() {
+    let quests = listing(vec![enrolled(console_quest(1, "PLAY_ON_XBOX"))]);
+    let mut plugin = automatic();
+
+    respond(&mut plugin, quests.clone());
+
+    let asked = fetches(&mut plugin);
+
+    assert_eq!(routes(&asked), [CONNECTIONS]);
+
+    deliver(&mut plugin, asked[0].clone(), 500, Value::Null);
+
+    assert!(fetches(&mut plugin).is_empty());
+
+    respond(&mut plugin, quests);
+
+    let asked = fetches(&mut plugin);
+
+    assert_eq!(routes(&asked), [CONNECTIONS]);
+
+    deliver(
+        &mut plugin,
+        asked[0].clone(),
+        200,
+        json!([{ "type": "xbox" }]),
+    );
+
+    assert_eq!(routes(&fetches(&mut plugin)), ["/quests/1/heartbeat"]);
+}
+
+#[test]
+fn unlinking_a_console_stops_its_quest() {
+    let mut plugin = automatic();
+
+    ready(&mut plugin, json!([{ "type": "xbox" }]));
+    fetches(&mut plugin);
+    respond(
+        &mut plugin,
+        listing(vec![enrolled(console_quest(1, "PLAY_ON_XBOX"))]),
+    );
+
+    assert_eq!(routes(&fetches(&mut plugin)), ["/quests/1/heartbeat"]);
+
+    dispatch(&mut plugin, "USER_CONNECTIONS_UPDATE", json!({}));
+
+    let asked = fetches(&mut plugin);
+
+    assert_eq!(routes(&asked), [CONNECTIONS]);
+    assert!(status_command(&mut plugin).contains("Auto-completing now"));
+
+    deliver(&mut plugin, asked[0].clone(), 200, json!([]));
+
+    assert!(!status_command(&mut plugin).contains("Auto-completing now"));
+}
+
+#[test]
+fn the_clients_own_connections_answer_is_read() {
+    let session = session();
+    let connections = head(Method::GET, "/api/v9/users/@me/connections");
+    let mut answer = RestResponse {
+        status: 200,
+        body: Some(json!([{ "type": "xbox" }])),
+    };
+    let mut plugin = automatic();
+
+    respond(
+        &mut plugin,
+        listing(vec![enrolled(console_quest(1, "PLAY_ON_XBOX"))]),
+    );
+    fetches(&mut plugin);
+
+    assert!(plugin.wants_response(&connections));
+
+    plugin.on_response(context(&session), &connections, &mut answer);
+
+    assert_eq!(routes(&fetches(&mut plugin)), ["/quests/1/heartbeat"]);
+    assert_eq!(answer.body, Some(json!([{ "type": "xbox" }])));
+}

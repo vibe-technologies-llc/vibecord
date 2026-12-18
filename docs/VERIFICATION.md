@@ -57,17 +57,17 @@ UI checks happen in the user's test server only (never in their DMs).
   has open shows no bubble in the rail, a message in another DM still shows its bubble, and
   with `hide_open_dm_bubble` off the old bubble comes back after a relaunch.
 
-- [S] **Call Timer through a gateway reconnect.** Seen live (December 2026, test server): joining
-  General drew `Voice Connected · 0:05` counting up with the pointer still, it held for seven
-  minutes with hovers, clicks and channel switches (hovering rolls the line to Phoenix's own
-  **Voice Details**, which is Phoenix's), and leaving cleared it. The user reported the timer
-  vanishing at random mid-call; the likely cause was READY clearing the call when Phoenix
-  re-identifies after a dropped gateway while voice stays up, which READY no longer does.
-  **Done when** a call kept through a gateway reconnect (suspend and wake, or a network drop
-  of under a minute) still shows the timer from the original start, and a long call (an hour
-  or more) never loses it. If it still vanishes, the other suspects are a status line drawn
-  outside `call-timer-redraw`'s row (`ROW_TIME` unset) and an op 4 with a `null` channel for
-  another guild ending the call. Check minute-only mode too.
+- [S] **Call Timer over long calls.** Seen live (December 2026, test server): the timer counts
+  with the pointer still, held for seven minutes of hovers, clicks and channel switches, kept its
+  start through a gateway stalled for 100 seconds and resumed mid-call, and went away on
+  leaving. The user reported it vanishing at random; the causes fixed are READY clearing the
+  call and the previous server's `null` voice state ending it after a move between servers,
+  neither caught in the act. **Done when** a move from a voice channel in one server to one in
+  another keeps the timer, a suspend and wake mid-call keeps it, and a call of an hour or more
+  never loses it. If it still vanishes, ask the control socket (`query` `call-timer` `call`)
+  while it is gone: an answer with a start means a status line drawn outside
+  `call-timer-redraw`'s row (`0x10d07330` in 2.0.101652 also lays out `rtc-status-*`), `null`
+  means the plugin lost the call. Check minute-only mode too.
 
 - [S] **Platform icons beside the name in chat, the friends lists and profiles.** Seen live
   (December 2026): in the member list after names; on the Friends page, in the DM list and on
@@ -183,15 +183,14 @@ UI checks happen in the user's test server only (never in their DMs).
   progress, and the Quests page shows the quest accepted and its progress moving from the
   pushed `QUESTS_USER_STATUS_UPDATE`s without reopening it (if Phoenix ignores or chokes on that
   event, record the shape it wants in `surface.md`). Never run it on an account the user would
-  mind losing quest access.
-- [S] **Translate under the message in the real client.** The inline translation rides the
-  `MESSAGE_UPDATE` path Message Logger's tombstones use and the top-level menu entry the
-  `message-menu` hook draws, both seen live, but Translate's own use of them is tested in unit
-  tests only. In the test server, turn Translate on mid-run and post a German message from the
-  alt. **Done when** **Translate** shows in the message's menu without a relaunch, a click puts
-  the block-quoted English and `Translated from German` under the message with no bot reply left
-  behind, the menu then offers **Hide Translation**, which restores the message, and an edit by
-  the alt drops the translation.
+  mind losing quest access. With no console linked, a PlayStation or Xbox quest must stay
+  unaccepted and be named by `/quests` as left alone; linking one starts it without a relaunch.
+- [S] **Translate after an edit and from Apps.** Seen live on 2.0.101652 (December 2026, test
+  server): the entry with its icon, someone else's message translated under it with no bot
+  message, no thinking line and no false edit in Message Logger, an own message's translation in
+  an embed, and **Hide Translation** restoring it. **Done when** an edit by the alt drops the
+  translation, and **Apps ▸ Translate** on their message does the same as the top-level entry with
+  no "thinking" line left behind.
 - [S] **Profile themes in the real client.** No Profile Themes and Fake Profile Themes rewrite
   `GET users/<id>/profile`, whose route and fields come from the binary's strings
   (`.claude/rules/surface.md`), tested on profiles shaped like the web client's only. Phoenix

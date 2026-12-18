@@ -8,6 +8,8 @@ pub const CALL_QUESTION: &str = "call";
 
 const VOICE_STATE_UPDATE: &str = "VOICE_STATE_UPDATE";
 const READY: &str = "READY";
+const RESUMED: &str = "RESUMED";
+const RECONNECT_GRACE_MILLIS: i64 = 60_000;
 
 static META: PluginMeta = PluginMeta {
     id: "call-timer",
@@ -28,45 +30,91 @@ static META: PluginMeta = PluginMeta {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Call {
+    guild: Option<Snowflake>,
     channel: Snowflake,
     started: Timestamp,
 }
 
 pub struct CallTimer {
     seconds: bool,
-    session_id: Option<String>,
     call: Option<Call>,
+    interrupted: Option<Call>,
+    reconnected: Option<Timestamp>,
 }
 
 impl Default for CallTimer {
     fn default() -> Self {
         Self {
             seconds: true,
-            session_id: None,
             call: None,
+            interrupted: None,
+            reconnected: None,
         }
     }
 }
 
 impl CallTimer {
-    fn joined(&mut self, channel: Option<Snowflake>, now: Timestamp) {
-        self.call = match (channel, self.call) {
-            (None, _) => None,
-            (Some(channel), Some(call)) if call.channel == channel => Some(call),
-            (Some(channel), _) => Some(Call {
-                channel,
-                started: now,
-            }),
-        };
+    fn joined(&mut self, guild: Option<Snowflake>, channel: Snowflake, now: Timestamp) {
+        let resumable = self
+            .interrupted
+            .take()
+            .filter(|_| self.is_reconnecting(now));
+
+        let same = self
+            .call
+            .or(resumable)
+            .filter(|call| call.channel == channel);
+
+        self.call = Some(Call {
+            guild: guild.or(same.and_then(|call| call.guild)),
+            channel,
+            started: same.map_or(now, |call| call.started),
+        });
     }
 
-    fn is_this_session(&self, state: &Value) -> bool {
+    fn left(&mut self, now: Timestamp) {
+        let ended = self.call.take();
+
+        if self.is_reconnecting(now) {
+            self.interrupted = ended.or(self.interrupted);
+        }
+    }
+
+    fn is_reconnecting(&self, now: Timestamp) -> bool {
+        self.reconnected
+            .is_some_and(|at| now.unix_millis - at.unix_millis < RECONNECT_GRACE_MILLIS)
+    }
+
+    fn is_in(&self, guild: Option<Snowflake>) -> bool {
+        self.call.is_some_and(|call| call.guild == guild)
+    }
+
+    fn voice_state(&mut self, context: HookContext<'_>, state: &Value) {
+        let guild = Snowflake::field(state, "guild_id");
+        let own_session = context.session.gateway_session.as_deref();
+        let session = state.get("session_id").and_then(Value::as_str);
+
+        if own_session.is_some() && session.is_some() && own_session != session {
+            return;
+        }
+
+        match Snowflake::field(state, "channel_id") {
+            Some(channel) => self.joined(guild, channel, context.now),
+            None if self.is_in(guild) => self.left(context.now),
+            None => {}
+        }
+    }
+
+    fn voice_request(&mut self, now: Timestamp, request: &Value) {
+        let guild = Snowflake::field(request, "guild_id");
+
         match (
-            self.session_id.as_deref(),
-            state.get("session_id").and_then(Value::as_str),
+            request.get("channel_id"),
+            Snowflake::field(request, "channel_id"),
         ) {
-            (Some(own), Some(theirs)) => own == theirs,
-            _ => true,
+            (_, Some(channel)) => self.joined(guild, channel, now),
+            (Some(Value::Null), None) if guild.is_none() || self.is_in(guild) => self.left(now),
+            _ => {}
         }
     }
 }
@@ -81,26 +129,21 @@ impl Plugin for CallTimer {
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
-        name == VOICE_STATE_UPDATE || name == READY
+        [VOICE_STATE_UPDATE, READY, RESUMED].contains(&name)
     }
 
     fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
-        if event.is(READY) {
-            self.session_id = event
-                .data
-                .get("session_id")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
+        if !event.is(VOICE_STATE_UPDATE) {
+            self.reconnected = Some(context.now);
 
             return DispatchFlow::Forward;
         }
 
-        let state = &event.data;
+        let is_own = Snowflake::field(&event.data, "user_id")
+            .is_some_and(|user| context.session.is_self(user));
 
-        let user = Snowflake::field(state, "user_id");
-
-        if user.is_some_and(|user| context.session.is_self(user)) && self.is_this_session(state) {
-            self.joined(Snowflake::field(state, "channel_id"), context.now);
+        if is_own {
+            self.voice_state(context, &event.data);
         }
 
         DispatchFlow::Forward
@@ -111,9 +154,7 @@ impl Plugin for CallTimer {
     }
 
     fn on_command(&mut self, context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
-        if command.data.get("channel_id").is_some() {
-            self.joined(Snowflake::field(&command.data, "channel_id"), context.now);
-        }
+        self.voice_request(context.now, &command.data);
 
         SendFlow::Forward
     }
@@ -142,17 +183,29 @@ mod tests {
     const OWN: &str = "100";
     const CHANNEL: &str = "200";
     const OTHER_CHANNEL: &str = "300";
+    const GUILD: &str = "400";
+    const OTHER_GUILD: &str = "500";
 
     fn session() -> Session {
+        session_named(None)
+    }
+
+    fn session_named(id: Option<&str>) -> Session {
         let mut session = Session::default();
 
         session.observe(&Dispatch::new(
-            "READY",
+            READY,
             None,
-            json!({ "user": { "id": OWN } }),
+            json!({ "session_id": id, "user": { "id": OWN } }),
         ));
 
         session
+    }
+
+    fn reconnect(plugin: &mut CallTimer, context: HookContext<'_>, how: &str) {
+        let mut event = Dispatch::new(how, None, json!({}));
+
+        plugin.on_dispatch(context, &mut event);
     }
 
     fn at(session: &Session, unix_millis: i64) -> HookContext<'_> {
@@ -236,43 +289,105 @@ mod tests {
 
     #[test]
     fn a_new_gateway_session_keeps_the_call_going() {
+        let before = session_named(Some("before"));
+        let after = session_named(Some("after"));
+        let mut plugin = CallTimer::default();
+
+        command(
+            &mut plugin,
+            at(&before, 1_000),
+            json!({ "channel_id": CHANNEL }),
+        );
+        reconnect(&mut plugin, at(&after, 60_000), READY);
+
+        assert_eq!(started(&mut plugin, &after), Some(1_000));
+
+        voice_state(
+            &mut plugin,
+            at(&after, 61_000),
+            json!({ "user_id": OWN, "session_id": "before", "channel_id": null }),
+        );
+        voice_state(
+            &mut plugin,
+            at(&after, 62_000),
+            json!({ "user_id": OWN, "session_id": "after", "channel_id": CHANNEL }),
+        );
+
+        assert_eq!(started(&mut plugin, &after), Some(1_000));
+    }
+
+    #[test]
+    fn a_call_dropped_and_rejoined_by_a_reconnect_keeps_its_start() {
+        for how in [READY, RESUMED] {
+            let session = session();
+            let mut plugin = CallTimer::default();
+            let join = json!({ "guild_id": GUILD, "channel_id": CHANNEL });
+            let leave = json!({ "guild_id": null, "channel_id": null });
+
+            command(&mut plugin, at(&session, 1_000), join.clone());
+            reconnect(&mut plugin, at(&session, 600_000), how);
+            command(&mut plugin, at(&session, 600_100), leave.clone());
+            command(&mut plugin, at(&session, 600_200), leave.clone());
+
+            assert_eq!(started(&mut plugin, &session), None);
+
+            command(&mut plugin, at(&session, 601_000), join.clone());
+
+            assert_eq!(started(&mut plugin, &session), Some(1_000));
+
+            command(&mut plugin, at(&session, 900_000), leave);
+            command(&mut plugin, at(&session, 901_000), join);
+
+            assert_eq!(started(&mut plugin, &session), Some(901_000));
+        }
+    }
+
+    #[test]
+    fn leaving_the_previous_server_does_not_end_the_call_in_the_next() {
         let session = session();
         let mut plugin = CallTimer::default();
 
         command(
             &mut plugin,
             at(&session, 1_000),
-            json!({ "channel_id": CHANNEL }),
+            json!({ "guild_id": GUILD, "channel_id": CHANNEL }),
         );
-
-        let mut ready = Dispatch::new(READY, None, json!({ "session_id": "after-reconnect" }));
-
-        plugin.on_dispatch(at(&session, 60_000), &mut ready);
-
-        assert_eq!(started(&mut plugin, &session), Some(1_000));
-
         command(
             &mut plugin,
-            at(&session, 61_000),
-            json!({ "channel_id": CHANNEL, "self_mute": true }),
+            at(&session, 5_000),
+            json!({ "guild_id": OTHER_GUILD, "channel_id": OTHER_CHANNEL }),
+        );
+        command(
+            &mut plugin,
+            at(&session, 5_100),
+            json!({ "guild_id": GUILD, "channel_id": null }),
         );
         voice_state(
             &mut plugin,
-            at(&session, 62_000),
-            json!({ "user_id": OWN, "session_id": "after-reconnect", "channel_id": CHANNEL }),
+            at(&session, 5_200),
+            json!({ "user_id": OWN, "guild_id": GUILD, "channel_id": null }),
+        );
+        voice_state(
+            &mut plugin,
+            at(&session, 5_300),
+            json!({ "user_id": OWN, "guild_id": null, "channel_id": null }),
         );
 
-        assert_eq!(started(&mut plugin, &session), Some(1_000));
+        assert_eq!(started(&mut plugin, &session), Some(5_000));
+
+        voice_state(
+            &mut plugin,
+            at(&session, 9_000),
+            json!({ "user_id": OWN, "guild_id": OTHER_GUILD, "channel_id": null }),
+        );
+
+        assert_eq!(started(&mut plugin, &session), None);
     }
 
     #[test]
     fn other_users_and_other_sessions_leave_it_alone() {
-        let session = session();
+        let session = session_named(Some("mine"));
         let mut plugin = CallTimer::default();
-
-        let mut ready = Dispatch::new(READY, None, json!({ "session_id": "mine" }));
-
-        plugin.on_dispatch(at(&session, 0), &mut ready);
 
         command(
             &mut plugin,
@@ -284,11 +399,14 @@ mod tests {
             at(&session, 2_000),
             json!({ "user_id": "999", "channel_id": null }),
         );
-        voice_state(
-            &mut plugin,
-            at(&session, 3_000),
-            json!({ "user_id": OWN, "session_id": "phone", "channel_id": OTHER_CHANNEL }),
-        );
+
+        for channel in [Value::Null, json!(OTHER_CHANNEL)] {
+            voice_state(
+                &mut plugin,
+                at(&session, 3_000),
+                json!({ "user_id": OWN, "session_id": "phone", "channel_id": channel }),
+            );
+        }
 
         assert_eq!(started(&mut plugin, &session), Some(1_000));
         assert_eq!(plugin.on_query(at(&session, 0), "other"), None);

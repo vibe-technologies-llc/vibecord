@@ -453,6 +453,8 @@ fn menu_icon(icon: vibecord_plugin_api::MenuIcon) -> MenuIcon {
     match icon {
         vibecord_plugin_api::MenuIcon::Edit => MenuIcon::Edit,
         vibecord_plugin_api::MenuIcon::Delete => MenuIcon::Delete,
+        vibecord_plugin_api::MenuIcon::Translate => MenuIcon::Translate,
+        vibecord_plugin_api::MenuIcon::Hide => MenuIcon::Hide,
     }
 }
 

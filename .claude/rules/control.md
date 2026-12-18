@@ -49,7 +49,7 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   with the plugin's `on_control` (`PluginHost::control`), a plugin-addressed request for any
   in-client control of a plugin's own (Anonymise File Names' `file` switch beside each file in
   the message box, `Client::control`); a plugin that is off or faulted is refused, not `null`.
-- `entries { entries }` answers `menu_entries` with the `MenuEntry { plugin, command, icon }`s (`icon` is `edit` or `delete`, left out when none, so a peer without it still parses) the
+- `entries { entries }` answers `menu_entries` with the `MenuEntry { plugin, command, icon }`s (`icon` is `edit`, `delete`, `translate` or `hide`, left out when none, so a peer without it still parses) the
   running plugins offer for that message at the top level of its menu
   (`PluginHost::menu_entries`), in plugin order.
 - `started` answers `run_message_command` once the command is checked and its run spawned.

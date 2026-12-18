@@ -1,10 +1,10 @@
 mod languages;
 
 use http::Method;
-use serde_json::Value;
+use serde_json::{Value, json};
 use vibecord_plugin_api::{
     CommandReply, Dispatch, DispatchFlow, Fetch, FetchResponse, Fetched, HookContext, Invocation,
-    MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, RequestHead,
+    MenuIcon, MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, RequestHead,
     RestResponse, SettingSpec, Snowflake,
 };
 
@@ -19,6 +19,8 @@ const TRANSLATION_TAG: &str = "translation";
 const FORM_TYPE: &str = "application/x-www-form-urlencoded";
 const TOO_MANY_REQUESTS: u16 = 429;
 const MAX_SHOWN: usize = 500;
+const SUPPRESS_EMBEDS: u64 = 1 << 2;
+const TRANSLATING: &str = "Translating…";
 const UNAVAILABLE: &str =
     "Discord no longer has this message (it was deleted, or fetching it failed).";
 
@@ -45,12 +47,12 @@ static META: PluginMeta = PluginMeta {
         MessageCommand {
             name: TRANSLATE,
             description: "Shows the message's translation under it.",
-            icon: None,
+            icon: Some(MenuIcon::Translate),
         },
         MessageCommand {
             name: HIDE,
             description: "Takes the translation away from under the message.",
-            icon: None,
+            icon: Some(MenuIcon::Hide),
         },
     ],
     chat_commands: &[],
@@ -62,35 +64,102 @@ struct Translation {
     source: Option<String>,
 }
 
-impl Translation {
-    fn note(&self) -> String {
-        match &self.source {
-            Some(source) => format!("Translated from {}", languages::name(source)),
-            None => "Translated".to_owned(),
+#[derive(Clone, Debug, PartialEq)]
+enum Note {
+    Translated(Translation),
+    Remark(String),
+}
+
+impl Note {
+    fn translation(&self) -> Option<&str> {
+        match self {
+            Self::Translated(translation) => Some(&translation.text),
+            Self::Remark(_) => None,
+        }
+    }
+
+    fn caption(&self) -> String {
+        match self {
+            Self::Translated(Translation {
+                source: Some(source),
+                ..
+            }) => format!("Translated from {}", languages::name(source)),
+            Self::Translated(_) => "Translated".to_owned(),
+            Self::Remark(remark) => remark.clone(),
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Content,
+    Embed,
+}
+
 struct Shown {
     original: String,
-    translation: Translation,
+    edited_at: Option<String>,
+    note: Note,
+    place: Place,
 }
 
 impl Shown {
-    fn render(&self) -> String {
-        let quoted = self
-            .translation
-            .text
-            .lines()
-            .map(|line| format!("> {line}"))
-            .collect::<Vec<_>>()
-            .join("\n");
+    fn is_of(&self, message: &Value) -> bool {
+        self.edited_at.as_deref() == edited_at(message) || self.original == content(message)
+    }
 
-        format!(
-            "{}\n{quoted}\n{}",
-            self.original,
-            markdown::subtext(&self.translation.note())
-        )
+    fn draw_on(&self, message: &mut Value) {
+        match self.place {
+            Place::Content => {
+                message["content"] = Value::String(self.under(content(message)));
+            }
+
+            Place::Embed => self.embed_in(message),
+        }
+    }
+
+    fn under(&self, original: &str) -> String {
+        let original = Some(original.to_owned()).filter(|text| !text.is_empty());
+        let quoted = self.note.translation().map(|text| {
+            text.lines()
+                .map(|line| format!("> {line}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        let caption = markdown::subtext(&self.note.caption());
+
+        [original, quoted, Some(caption)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn embed(&self) -> Value {
+        let caption = self.note.caption();
+
+        match self.note.translation() {
+            Some(text) => json!({
+                "type": "rich",
+                "description": text,
+                "footer": { "text": caption },
+            }),
+            None => json!({ "type": "rich", "description": markdown::subtext(&caption) }),
+        }
+    }
+
+    fn embed_in(&self, message: &mut Value) {
+        let embed = self.embed();
+
+        match message.get_mut("embeds").and_then(Value::as_array_mut) {
+            Some(embeds) if embeds.contains(&embed) => {}
+            Some(embeds) => embeds.push(embed),
+            None => message["embeds"] = json!([embed]),
+        }
+
+        if let Some(flags) = message.get("flags").and_then(Value::as_u64) {
+            message["flags"] = json!(flags & !SUPPRESS_EMBEDS);
+        }
     }
 }
 
@@ -155,6 +224,10 @@ fn content(message: &Value) -> &str {
         .unwrap_or_default()
 }
 
+fn edited_at(message: &Value) -> Option<&str> {
+    message.get("edited_timestamp").and_then(Value::as_str)
+}
+
 fn located(message: &Value, invocation: &MessageInvocation<'_>) -> Value {
     let mut message = message.clone();
 
@@ -183,13 +256,14 @@ impl Translate {
         let Some(id) = Snowflake::field(message, "id") else {
             return;
         };
-        let Some(text) = message.get("content").and_then(Value::as_str) else {
+
+        if message.get("content").is_none() {
             return;
-        };
+        }
 
         match self.shown.get(&id) {
-            Some(shown) if shown.original == text => {
-                message["content"] = Value::String(shown.render());
+            Some(shown) if shown.is_of(message) => {
+                shown.draw_on(message);
             }
 
             Some(_) => self.shown.remove(&id),
@@ -205,56 +279,63 @@ impl Translate {
             return CommandReply::text(UNAVAILABLE);
         };
 
-        CommandReply::quiet().with_dispatch(Dispatch::new(
-            "MESSAGE_UPDATE",
-            None,
-            located(message, invocation),
-        ))
+        CommandReply::quiet().redrawing(located(message, invocation))
     }
 
-    fn answer(
+    fn place(context: HookContext<'_>, message: &Value) -> Place {
+        let own = context.session.user_id.is_some()
+            && Snowflake::field(&message["author"], "id") == context.session.user_id;
+
+        if own { Place::Embed } else { Place::Content }
+    }
+
+    fn annotate(
         &mut self,
         context: HookContext<'_>,
         invocation: &MessageInvocation<'_>,
-        translation: Translation,
-    ) -> CommandReply {
-        let Some(message) = invocation.message else {
-            return CommandReply::text(UNAVAILABLE);
+        message: &Value,
+        note: Note,
+    ) {
+        let shown = Shown {
+            original: content(message).to_owned(),
+            edited_at: edited_at(message).map(str::to_owned),
+            note,
+            place: Self::place(context, message),
         };
 
+        self.shown.insert(invocation.message_id, shown);
+    }
+
+    fn note_for(&self, translation: Translation) -> Note {
         let same_language = translation
             .source
             .as_deref()
             .is_some_and(|source| languages::base(source) == languages::base(&self.target));
 
         if same_language {
-            return CommandReply::text(format!(
-                "This message is already in {}.",
-                languages::name(&self.target)
-            ));
+            Note::Remark(format!("Already in {}", languages::name(&self.target)))
+        } else {
+            Note::Translated(translation)
         }
+    }
 
-        let own = context.session.user_id.is_some()
-            && Snowflake::field(&message["author"], "id") == context.session.user_id;
+    fn outcome(&self, fetched: &[Fetched]) -> Note {
+        let remark = |text: &str| Note::Remark(text.to_owned());
 
-        if own {
-            return CommandReply::text(format!(
-                "{}\n{}",
-                translation.text,
-                markdown::subtext(&translation.note())
-            ));
-        }
-
-        let shown = Shown {
-            original: content(message).to_owned(),
-            translation,
+        let Some(result) = Fetched::tagged(fetched, TRANSLATION_TAG) else {
+            return remark("The translation was never requested.");
         };
-        let mut update = located(message, invocation);
 
-        update["content"] = Value::String(shown.render());
-        self.shown.insert(invocation.message_id, shown);
+        let response = match &result.result {
+            Ok(response) if response.is_success() => response,
+            Ok(response) => return Note::Remark(refusal(response)),
+            Err(error) => return Note::Remark(format!("Translating failed: {error}.")),
+        };
 
-        CommandReply::quiet().with_dispatch(Dispatch::new("MESSAGE_UPDATE", None, update))
+        match response.json().as_ref().and_then(parse_translation) {
+            Some(translation) => self.note_for(translation),
+            None => remark("Google Translate answered with nothing to show."),
+        }
     }
 }
 
@@ -269,10 +350,10 @@ impl Plugin for Translate {
     }
 
     fn menu_commands(&self, message: Snowflake) -> Vec<&'static str> {
-        if self.shown.contains(&message) {
-            vec![HIDE]
-        } else {
-            vec![TRANSLATE]
+        match self.shown.get(&message).map(|shown| &shown.note) {
+            Some(Note::Translated(_)) => vec![HIDE],
+            Some(Note::Remark(_)) => vec![TRANSLATE, HIDE],
+            None => vec![TRANSLATE],
         }
     }
 
@@ -305,7 +386,7 @@ impl Plugin for Translate {
 
     fn on_message_command(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         invocation: &MessageInvocation<'_>,
     ) -> CommandReply {
         if invocation.command == HIDE {
@@ -318,18 +399,33 @@ impl Plugin for Translate {
 
         let text = content(message);
 
-        if text.trim().is_empty() {
-            return CommandReply::text("This message has no text to translate.");
-        }
-
-        if !is_language_code(&self.target) {
-            return CommandReply::text(format!(
-                "`{}` is not a language code; set **Target language** in Translate's settings.",
+        let remark = if text.trim().is_empty() {
+            Some("This message has no text to translate.".to_owned())
+        } else if !is_language_code(&self.target) {
+            Some(format!(
+                "`{}` is not a language code; set Target language in Translate's settings.",
                 self.target
-            ));
+            ))
+        } else {
+            None
+        };
+
+        if let Some(remark) = remark {
+            self.annotate(context, invocation, message, Note::Remark(remark));
+
+            return CommandReply::quiet().redrawing(located(message, invocation));
         }
 
-        CommandReply::fetching(vec![request(&self.service, &self.target, text)])
+        let fetch = request(&self.service, &self.target, text);
+
+        self.annotate(
+            context,
+            invocation,
+            message,
+            Note::Remark(TRANSLATING.to_owned()),
+        );
+
+        CommandReply::fetching_quietly(vec![fetch]).redrawing(located(message, invocation))
     }
 
     fn on_fetched(
@@ -341,20 +437,24 @@ impl Plugin for Translate {
         let Invocation::Message(invocation) = invocation else {
             return CommandReply::text("Translate only answers its message menu entries.");
         };
-        let Some(result) = Fetched::tagged(fetched, TRANSLATION_TAG) else {
-            return CommandReply::text("The translation was never requested.");
+        let Some(message) = invocation.message else {
+            return CommandReply::text(UNAVAILABLE);
         };
 
-        let response = match &result.result {
-            Ok(response) if response.is_success() => response,
-            Ok(response) => return CommandReply::text(refusal(response)),
-            Err(error) => return CommandReply::text(format!("Translating failed: {error}.")),
-        };
+        let hidden_or_edited = self
+            .shown
+            .get(&invocation.message_id)
+            .is_none_or(|shown| !shown.is_of(message));
 
-        match response.json().as_ref().and_then(parse_translation) {
-            Some(translation) => self.answer(context, &invocation, translation),
-            None => CommandReply::text("Google Translate answered with nothing to show."),
+        if hidden_or_edited {
+            return CommandReply::quiet();
         }
+
+        let note = self.outcome(fetched);
+
+        self.annotate(context, &invocation, message, note);
+
+        CommandReply::quiet().redrawing(located(message, &invocation))
     }
 }
 

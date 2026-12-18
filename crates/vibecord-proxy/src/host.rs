@@ -559,7 +559,21 @@ impl PluginHost {
         reply.map(|mut reply| {
             reply.dispatches = self.pass_on(producer, std::mem::take(&mut reply.dispatches));
             reply
+                .dispatches
+                .extend(self.redrawn(std::mem::take(&mut reply.redraws)));
+            reply
         })
+    }
+
+    fn redrawn(&self, originals: Vec<Dispatch>) -> Vec<Dispatch> {
+        if originals.is_empty() {
+            return originals;
+        }
+
+        let session = self.session();
+        let active = self.slots.iter().filter(|slot| slot.is_active());
+
+        Self::chain(active, originals, HookContext::new(&session))
     }
 
     pub fn inbound(&self, text: &str) -> Inbound {
@@ -1307,11 +1321,13 @@ mod tests {
             _context: HookContext<'_>,
             _invocation: &ChatInvocation<'_>,
         ) -> CommandReply {
-            CommandReply::text("pushed").with_dispatch(Dispatch::new(
-                "MESSAGE_UPDATE",
-                None,
-                json!({ "stamps": [] }),
-            ))
+            CommandReply::text("pushed")
+                .with_dispatch(Dispatch::new(
+                    "MESSAGE_UPDATE",
+                    None,
+                    json!({ "stamps": [] }),
+                ))
+                .redrawing(json!({ "stamps": [] }))
         }
 
         fn on_background_fetched(
@@ -1333,7 +1349,7 @@ mod tests {
     };
 
     #[test]
-    fn replies_pass_every_other_plugin_and_background_dispatches_the_later_ones() {
+    fn replies_pass_every_other_plugin_redraws_all_and_background_dispatches_the_later_ones() {
         let host = host(vec![
             Box::new(Stamping(&EARLIER)),
             Box::new(Stamping(&PRODUCING)),
@@ -1353,6 +1369,11 @@ mod tests {
             reply.dispatches[0].data["stamps"],
             json!(["earlier", "stamping"])
         );
+        assert_eq!(
+            reply.dispatches[1].data["stamps"],
+            json!(["earlier", "producing", "stamping"])
+        );
+        assert!(reply.redraws.is_empty());
         assert_eq!(pushed[0].data["stamps"], json!(["stamping"]));
 
         host.set_enabled("stamping", false).unwrap();

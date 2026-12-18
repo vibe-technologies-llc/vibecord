@@ -20,6 +20,7 @@ use super::{
     asm::{decode, last_before},
     frames::{self, FrameCallback, called_through_slot},
     platform_icons::gpr,
+    plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -38,6 +39,7 @@ const MOST_STATUSES: usize = 16;
 const WORD: usize = size_of::<usize>();
 const CALL_TIMER: &str = "call-timer";
 const CALL_QUESTION: &str = "call";
+const MILLIS_PER_SECOND: i64 = 1000;
 const FRESH_FOR: Duration = Duration::from_secs(1);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 const REFRESH_THREAD: &str = "vibecord-call-timer";
@@ -360,24 +362,28 @@ impl Hook for CallTimer {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Tick {
-    shown: Option<(Call, u64)>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tick {
+    Timed(Call, u64),
+    Awaiting { second: i64 },
+    Off,
 }
 
 impl Tick {
-    fn new(call: Option<Call>, now: i64) -> Self {
-        Self {
-            shown: call.map(|call| (call, call.display_tick(now))),
+    fn new(call: Option<Call>, plugin_on: bool, now: i64) -> Self {
+        match call {
+            Some(call) => Self::Timed(call, call.display_tick(now)),
+
+            None if plugin_on => Self::Awaiting {
+                second: now / MILLIS_PER_SECOND,
+            },
+
+            None => Self::Off,
         }
     }
 
-    fn changed(self, next: Self) -> bool {
-        self.shown != next.shown
-    }
-
     fn pending(self, fetching: bool) -> bool {
-        self.shown.is_some() || fetching
+        self != Self::Off || fetching
     }
 }
 
@@ -407,7 +413,11 @@ extern "C-unwind" fn row_detour(
     let (call, fetching) = call_snapshot();
     let now = now_millis();
 
-    let tick = Tick::new(call, now);
+    let tick = Tick::new(
+        call,
+        plugin_switches::is_on_without_waiting(CALL_TIMER),
+        now,
+    );
 
     let status = if call.is_some() {
         &FRESH_STATUS
@@ -435,12 +445,14 @@ extern "C-unwind" fn redraw_tick(tick: *const Tick, window: *mut c_void, _app: *
     let _ = catch_unwind(|| {
         let tick = unsafe { tick.read() };
         let (call, fetching) = call_snapshot();
-        let next = Tick::new(call, now_millis());
+        let plugin_on = plugin_switches::is_on_without_waiting(CALL_TIMER);
+
+        let next = Tick::new(call, plugin_on, now_millis());
         let Some(frames) = frames::resolved() else {
             return;
         };
 
-        if tick.changed(next) {
+        if tick != next {
             (frames.refresh)(window);
         } else if next.pending(fetching) {
             unsafe { frames.enqueue(window, &CALLBACK, next) };
@@ -780,21 +792,30 @@ mod tests {
             started_at: 10_250,
             seconds: true,
         };
-        let shown = Tick::new(Some(call), 10_250);
         let minutes = Call {
             seconds: false,
             ..call
         };
-        let minute_shown = Tick::new(Some(minutes), 10_250);
+        let timed = |call, now| Tick::new(Some(call), true, now);
 
-        assert!(!shown.changed(Tick::new(Some(call), 11_249)));
-        assert!(shown.changed(Tick::new(Some(call), 11_250)));
-        assert!(shown.changed(Tick::new(Some(minutes), 10_250)));
-        assert!(!minute_shown.changed(Tick::new(Some(minutes), 70_249)));
-        assert!(minute_shown.changed(Tick::new(Some(minutes), 70_250)));
-        assert!(shown.changed(Tick::new(None, 11_250)));
-        assert!(!Tick::new(None, 11_250).pending(false));
-        assert!(Tick::new(None, 11_250).pending(true));
+        assert_eq!(timed(call, 10_250), timed(call, 11_249));
+        assert_ne!(timed(call, 10_250), timed(call, 11_250));
+        assert_ne!(timed(call, 10_250), timed(minutes, 10_250));
+        assert_eq!(timed(minutes, 10_250), timed(minutes, 70_249));
+        assert_ne!(timed(minutes, 10_250), timed(minutes, 70_250));
+        assert_ne!(timed(call, 10_250), Tick::new(None, true, 10_250));
+    }
+
+    #[test]
+    fn the_row_keeps_looking_for_its_call_while_the_plugin_is_on() {
+        let awaiting = |now| Tick::new(None, true, now);
+        let off = Tick::new(None, false, 10_250);
+
+        assert!(awaiting(10_250).pending(false));
+        assert_eq!(awaiting(10_250), awaiting(10_999));
+        assert_ne!(awaiting(10_250), awaiting(11_000));
+        assert!(!off.pending(false));
+        assert!(off.pending(true));
     }
 
     #[test]

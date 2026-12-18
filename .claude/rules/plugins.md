@@ -46,7 +46,7 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
 - **Headers vs bodies:** `on_request_headers` edits the `HeaderMap` of every request it wants (including WebSocket
   upgrades) without buffering anything; prefer it over `on_request` whenever the body is irrelevant.
 - **Panics are contained:** the host catches them, disables that plugin for the session and keeps traffic flowing.
-- **Session:** `HookContext::session` is a read-only `Session` that the host updates from `READY`, guild, channel,
+- **Session:** `HookContext::session` is a read-only `Session` (the account, its `gateway_session` id, guild ownership of channels and emoji) that the host updates from `READY`, guild, channel,
   emoji, sticker, relationship and user events before plugins run, so it reflects the real account even when a plugin
   rewrites those events for the client (Fake Nitro's premium spoof relies on this).
 - **Hosts come from the surface.** `builtin(&Surface)` hands each plugin the `Surface` at
@@ -64,8 +64,14 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   dispatches to push to the client (Message Logger's **Remove From Log** sends `MESSAGE_DELETE`).
   A command whose effect shows by itself (removing, hiding or posting something) answers
   success with `CommandReply::quiet()` (plus its dispatches), so no bot message confirms it;
-  failures and refusals stay `CommandReply::text`.
-  A command's `icon` (`MenuIcon::Edit`, `Delete`, or `None`) is what the in-client menu draws
+  failures and refusals stay `CommandReply::text`. One that fetches first uses
+  `CommandReply::fetching_quietly(..)`, which shows no loading message.
+  To redraw a message whose look the plugin's own `on_dispatch` adds (a translation under it),
+  reply with `redrawing(message)`, Discord's own copy: the host sends it as a `MESSAGE_UPDATE`
+  through every plugin, the replying one included, so each adds its part as it would to an
+  event from Discord. Pushing the finished message as a dispatch instead shows the added text
+  to the plugins before this one, and Message Logger recorded it as an edit.
+  A command's `icon` (`MenuIcon::Edit`, `Delete`, `Translate`, `Hide`, or `None`) is what the in-client menu draws
   beside it. `Plugin::menu_commands(message)` names the declared commands that also belong at the top
   level of that message's menu (Message Logger: only for a message it has an edit or deletion
   of); the host drops any name the plugin does not declare, and the in-client `message-menu`

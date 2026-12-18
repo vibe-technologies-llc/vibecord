@@ -113,7 +113,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Message Tags**: saves messages under a name and sends them with `/tag`, with placeholders.
 - **More Kaomoji**: `/smug`, `/happy` and friends, like `/shrug`.
 - **Fake Nitro**: sends emojis and stickers you cannot use as links.
-- **Translate**: translates a message in place, through Google Translate.
+- **Translate**: shows a translation under a message, from its context menu, through Google Translate.
 - **Unit Converter**: converts lengths, weights, temperatures and volumes in a message.
 - **Valid Reply**: loads the message a reply points to when Discord left it out.
 - **Valid User**: loads mentioned users the client has never seen.

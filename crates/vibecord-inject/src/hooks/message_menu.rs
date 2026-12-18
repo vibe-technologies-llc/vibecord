@@ -121,6 +121,8 @@ impl Alloc {
 pub struct MenuIcons {
     pub edit: Option<u32>,
     pub delete: Option<u32>,
+    pub translate: Option<u32>,
+    pub hide: Option<u32>,
 }
 
 impl MenuIcons {
@@ -130,6 +132,8 @@ impl MenuIcons {
         Self {
             edit: id(MenuIcon::Edit),
             delete: id(MenuIcon::Delete),
+            translate: id(MenuIcon::Translate),
+            hide: id(MenuIcon::Hide),
         }
     }
 
@@ -137,6 +141,8 @@ impl MenuIcons {
         match icon {
             MenuIcon::Edit => self.edit,
             MenuIcon::Delete => self.delete,
+            MenuIcon::Translate => self.translate,
+            MenuIcon::Hide => self.hide,
         }
     }
 }
@@ -145,6 +151,8 @@ pub fn phoenix_icon(icon: MenuIcon) -> &'static str {
     match icon {
         MenuIcon::Edit => "Pencil",
         MenuIcon::Delete => "Trash",
+        MenuIcon::Translate => "Language",
+        MenuIcon::Hide => "EyeSlash",
     }
 }
 
@@ -818,7 +826,7 @@ impl Hook for MessageMenu {
 
     fn summary(&self) -> &'static str {
         "adds plugins' message entries to the message menu itself, above Copy Message ID \
-         (Message Logger)"
+         (Message Logger, Translate)"
     }
 
     fn locate(&self, image: &MainImage) -> Located {
@@ -942,10 +950,12 @@ mod tests {
 
     #[test]
     fn menu_icons_are_found_by_their_place_in_the_name_list() {
-        let icons = MenuIcons::from_names(b"A Accessibility Pencil PencilSparkle Trash \0rest");
+        let icons = MenuIcons::from_names(b"A EyeSlash Language Pencil PencilSparkle Trash \0rest");
 
-        assert_eq!(icons.id(MenuIcon::Edit), Some(2));
-        assert_eq!(icons.id(MenuIcon::Delete), Some(4));
+        assert_eq!(icons.id(MenuIcon::Hide), Some(1));
+        assert_eq!(icons.id(MenuIcon::Translate), Some(2));
+        assert_eq!(icons.id(MenuIcon::Edit), Some(3));
+        assert_eq!(icons.id(MenuIcon::Delete), Some(5));
         assert_eq!(MenuIcons::from_names(b"A B ").id(MenuIcon::Edit), None);
     }
 

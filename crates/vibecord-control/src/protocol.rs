@@ -79,6 +79,8 @@ pub struct MenuEntry {
 pub enum MenuIcon {
     Edit,
     Delete,
+    Translate,
+    Hide,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

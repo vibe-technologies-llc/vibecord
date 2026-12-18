@@ -74,6 +74,12 @@ name constraints.
   last_message_id}` of channels changed since its version) and `partial_updates`. With the four
   cache versions emptied (Read All) every guild comes `full` with its channels, `read_state` is
   `partial: false`, and Phoenix boots on it normally.
+- READY lists the account's linked accounts in `connected_accounts`, each with its `type`
+  (`github`, `spotify`, `playstation`, `xbox`), seen live on 2.0.101652 (December 2026). Questify's
+  console check reads it.
+- The voice state survives a resume: with the gateway stalled for 100 seconds mid-call (the proxy
+  paused), Phoenix reconnected, got RESUMED on the same session and at once sent an op 4 with the
+  channel it was in, while voice went on (2.0.101652, December 2026).
 - Read states: the binary has `/read-states/ack-bulk` (`libdiscord/crates/http/src/routes/read_states.rs`)
   and handles `MESSAGE_ACK` and `CHANNEL_UNREAD_UPDATE`, but also keeps read states in its local
   store (`read_state_version`, `read_state_resync_version`), so READY's `read_state` may be

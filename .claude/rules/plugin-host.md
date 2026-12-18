@@ -26,7 +26,9 @@ active slots are asked `wants_*` or run hooks.
   `open_link` take a clone the same way (a background result may be a large parse, such as
   USRBG's banner list); traffic hooks and `query`, which must be cheap, read under the lock. The dispatches a reply carries go through `pass_on`: every other
   active plugin's `on_dispatch`, in order, as if they had come from Discord (the session
-  observes nothing), since a reply builds them from Discord's own copy of the message. Those
+  observes nothing), since a reply builds them from Discord's own copy of the message. Its
+  `redraws` go through every active plugin, the replying one too, because they are Discord's copy
+  unchanged and the plugin's `on_dispatch` is what draws on it. Those
   `background_fetched` returns go through `pass_after`, only the plugins after the producer:
   such a plugin builds its update from the event as it reached it, which the earlier plugins
   had already rewritten, and running them again would double their work (Message Logger would

@@ -34,6 +34,7 @@ const BLOCKED_RELATIONSHIP: u64 = 2;
 
 #[derive(Clone, Debug, Default)]
 pub struct Session {
+    pub gateway_session: Option<String>,
     pub user_id: Option<Snowflake>,
     pub user: Option<Value>,
     pub premium: PremiumType,
@@ -113,7 +114,13 @@ impl Session {
     }
 
     fn observe_ready(&mut self, data: &Value) {
-        *self = Self::default();
+        *self = Self {
+            gateway_session: data
+                .get("session_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            ..Self::default()
+        };
 
         if let Some(user) = data.get("user") {
             self.observe_user(user);

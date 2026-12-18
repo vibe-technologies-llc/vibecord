@@ -126,7 +126,7 @@ pub(super) static META: PluginMeta = PluginMeta {
         ),
         SettingSpec::bool(
             AUTO_ENROLL,
-            "Accept eligible quests by yourself; while auto-completion is on, only the quests it would complete. Without it, auto-completion only works on quests you accepted.",
+            "Accept eligible quests by yourself, console quests only with that console's account linked; while auto-completion is on, only the quests it would complete. Without it, auto-completion only works on quests you accepted.",
             false,
         ),
         SettingSpec::bool(
@@ -143,7 +143,7 @@ pub(super) static META: PluginMeta = PluginMeta {
         .requires(WITH_AUTO_COMPLETE),
         SettingSpec::list(
             AUTO_COMPLETE_TASKS,
-            "Auto-complete quests done with one of these tasks.",
+            "Auto-complete quests done with one of these tasks. PlayStation and Xbox tasks are started only while that account is linked to Discord.",
             EVERY_AUTO_TASK,
             AUTO_TASK_OPTIONS,
         )

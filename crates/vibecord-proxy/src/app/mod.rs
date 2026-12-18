@@ -334,7 +334,11 @@ impl App {
         match call.run(host, plugin.id) {
             Some(result) if result.is_deferred() => {
                 let message_id = self.mint(now);
-                let mut events = reply.loading(message_id, &shape);
+                let (mut events, placeholder) = if result.quiet {
+                    (reply.retired(self.mint(now), &shape), Placeholder::Retired)
+                } else {
+                    (reply.loading(message_id, &shape), Placeholder::Loading)
+                };
 
                 events.extend(result.dispatches);
 
@@ -347,6 +351,7 @@ impl App {
                             reply,
                             message_id,
                             shape,
+                            placeholder,
                         },
                         round: 1,
                         fetches: result.fetches,
@@ -689,18 +694,30 @@ struct Followup {
     reply: Reply,
     message_id: Snowflake,
     shape: Shape,
+    placeholder: Placeholder,
+}
+
+#[derive(Clone, Copy)]
+enum Placeholder {
+    Loading,
+    Retired,
 }
 
 impl Followup {
     fn finish(self, content: String, dispatches: Vec<Dispatch>) -> Answer {
-        let mut events = vec![self.reply.edited(
-            self.message_id,
-            &self.shape,
-            Panel {
-                content: panel::clip(&content, MAX_CONTENT),
-                components: Vec::new(),
-            },
-        )];
+        let panel = Panel {
+            content: panel::clip(&content, MAX_CONTENT),
+            components: Vec::new(),
+        };
+        let mut events = match self.placeholder {
+            Placeholder::Loading => {
+                vec![self.reply.edited(self.message_id, &self.shape, panel)]
+            }
+
+            Placeholder::Retired => {
+                vec![self.reply.posted(self.message_id, &self.shape, panel)]
+            }
+        };
 
         events.extend(dispatches);
 
@@ -708,7 +725,10 @@ impl Followup {
     }
 
     fn withdraw(self, dispatches: Vec<Dispatch>) -> Answer {
-        let mut events = vec![self.reply.deleted(self.message_id)];
+        let mut events = match self.placeholder {
+            Placeholder::Loading => vec![self.reply.deleted(self.message_id)],
+            Placeholder::Retired => Vec::new(),
+        };
 
         events.extend(dispatches);
 
@@ -808,6 +828,24 @@ impl Reply {
 
         message["timestamp"] = Value::String(rfc3339(message_id.created_at()));
         Dispatch::new("MESSAGE_UPDATE", None, message)
+    }
+
+    fn posted(&self, message_id: Snowflake, shape: &Shape, panel: Panel) -> Dispatch {
+        let mut message = self.message(
+            message_id,
+            shape.message_type,
+            &shape.command,
+            shape.command_type,
+            panel,
+        );
+
+        message["timestamp"] = Value::String(rfc3339(message_id.created_at()));
+
+        if let Some(fields) = message.as_object_mut() {
+            fields.remove("nonce");
+        }
+
+        Dispatch::new("MESSAGE_CREATE", None, message)
     }
 
     fn retired(&self, message_id: Snowflake, shape: &Shape) -> Vec<Dispatch> {

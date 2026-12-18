@@ -147,10 +147,33 @@ impl Questify {
         }
 
         if sections.is_empty() {
-            return self.idle_report();
+            sections.push(self.idle_report());
         }
 
+        sections.extend(self.console_report(now));
+
         sections.join("\n\n")
+    }
+
+    fn console_report(&self, now: Timestamp) -> Option<String> {
+        let held_back: Vec<Snowflake> = self
+            .completion
+            .quests
+            .iter()
+            .filter(|(id, quest)| self.lacks_console(**id, quest, now))
+            .map(|(id, _)| *id)
+            .collect();
+
+        if held_back.is_empty() {
+            return None;
+        }
+
+        let lines = self.listed(held_back.iter(), |id| format!("- {}", self.quest_name(id)));
+
+        Some(format!(
+            "**Left alone: no account linked for that console**\n{}",
+            lines.join("\n")
+        ))
     }
 
     fn idle_report(&self) -> String {

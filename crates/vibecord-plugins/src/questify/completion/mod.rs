@@ -20,6 +20,7 @@ use self::{
 };
 use super::{
     FETCH_TAG, FETCH_TRIGGER, Questify,
+    consoles::LinkedConsoles,
     model::{
         Kind, Quest, TaskInfo, WATCH_VIDEO, WATCH_VIDEO_ON_MOBILE, completable_tasks,
         status_completed, status_from_body, status_like,
@@ -70,10 +71,22 @@ const STATUS_UPDATE_EVENT: &str = "QUESTS_USER_STATUS_UPDATE";
 
 const QUEST_LISTING_ROUTE: &str = "/quests/@me";
 
+const CONNECTIONS_UPDATE_EVENT: &str = "USER_CONNECTIONS_UPDATE";
+
+const CONNECTIONS_ROUTE: &str = "/users/@me/connections";
+
+const CONNECTIONS_TAG: &str = "connections";
+
 #[derive(Debug, Default)]
 struct Plan {
     enrol: bool,
     task: Option<(TaskInfo, Kind)>,
+}
+
+impl Plan {
+    fn is_empty(&self) -> bool {
+        !self.enrol && self.task.is_none()
+    }
 }
 
 fn clamp_float(value: f64) -> f64 {
@@ -127,6 +140,7 @@ enum Phase {
 #[derive(Default)]
 pub(super) struct CompletionState {
     settings: Automation,
+    consoles: LinkedConsoles,
     account: Option<Snowflake>,
     quests: BTreeMap<Snowflake, Value>,
     entries: BTreeMap<Snowflake, Entry>,
@@ -346,20 +360,45 @@ impl Questify {
             && !self.filters.keeps_from_automation(quest)
     }
 
-    fn completable_task(&self, quest: &Quest<'_>) -> Option<(TaskInfo, Kind)> {
+    fn completable_task(
+        &self,
+        quest: &Quest<'_>,
+        runs: impl Fn(&str) -> bool,
+    ) -> Option<(TaskInfo, Kind)> {
         if quest.needs_every_task() && quest.task_types().len() > 1 {
             return None;
         }
 
         completable_tasks()
             .filter(|task| {
-                !self.filters.hides_task(task.name)
+                runs(task.name)
+                    && !self.filters.hides_task(task.name)
                     && self.completion.settings.completes(quest, task.name)
             })
             .find_map(|task| Some((quest.task_info(task.name)?, task.completes_as?)))
     }
 
     fn plan(&self, id: Snowflake, quest: &Value, now: Timestamp) -> Plan {
+        self.plan_running(id, quest, now, |task| {
+            self.completion.consoles.can_run(task)
+        })
+    }
+
+    fn lacks_console(&self, id: Snowflake, quest: &Value, now: Timestamp) -> bool {
+        let with_linked = self.plan_running(id, quest, now, |task| {
+            self.completion.consoles.may_run(task)
+        });
+
+        with_linked.is_empty() && !self.plan_running(id, quest, now, |_| true).is_empty()
+    }
+
+    fn plan_running(
+        &self,
+        id: Snowflake,
+        quest: &Value,
+        now: Timestamp,
+        runs: impl Fn(&str) -> bool,
+    ) -> Plan {
         let quest = Quest(quest);
 
         if !self.completion.settings.any() || !self.may_automate(&quest, now) {
@@ -367,11 +406,13 @@ impl Questify {
         }
 
         let enrolled = self.completion.is_enrolled(id, &quest);
-        let completable = self.completable_task(&quest);
+        let completable = self.completable_task(&quest, &runs);
         let wanted = !self.completion.settings.complete || completable.is_some();
 
-        let enrol =
-            !enrolled && self.completion.settings.enrol && quest.enrolment_compatible() && wanted;
+        let enrol = !enrolled
+            && self.completion.settings.enrol
+            && quest.enrolment_compatible(runs)
+            && wanted;
 
         let task = (enrolled || enrol).then_some(completable).flatten();
 
@@ -381,7 +422,10 @@ impl Questify {
     fn auto_completable(&self, id: Option<Snowflake>, quest: &Quest<'_>) -> bool {
         let enrolled = id.is_some_and(|id| self.completion.is_enrolled(id, quest));
 
-        (enrolled || quest.enrolment_compatible()) && self.completable_task(quest).is_some()
+        let may_run = |task: &str| self.completion.consoles.may_run(task);
+
+        (enrolled || quest.enrolment_compatible(may_run))
+            && self.completable_task(quest, may_run).is_some()
     }
 
     fn still_wanted(&self, id: Snowflake, entry: &Entry) -> bool {
@@ -394,6 +438,7 @@ impl Questify {
         entry.stopping
             || (!self.filters.keeps_from_automation(&quest)
                 && !self.filters.hides_task(task)
+                && self.completion.consoles.may_run(task)
                 && self.completion.settings.completes(&quest, task))
     }
 
@@ -437,6 +482,29 @@ impl Questify {
         self.completion.entries.remove(&id);
         self.completion.dirty = true;
         self.completion.resume_stale = true;
+    }
+
+    pub(super) fn learn_consoles(&mut self, accounts: &Value, now: Timestamp) {
+        self.completion.consoles.learn(accounts);
+        self.cancel_unwanted_entries();
+        self.enqueue_batch(now);
+    }
+
+    fn ask_for_consoles(&mut self, now: Timestamp) {
+        let needed = self.completion.settings.any()
+            && self
+                .completion
+                .quests
+                .values()
+                .map(Quest)
+                .any(|quest| quest.needs_console() && self.may_automate(&quest, now));
+
+        if needed && self.completion.consoles.start_asking() {
+            background::queue(
+                &mut self.effects,
+                vec![Fetch::discord(Method::GET, CONNECTIONS_ROUTE).tagged(CONNECTIONS_TAG)],
+            );
+        }
     }
 
     pub(super) fn listing_hides(&self, quest: &Value, now: Timestamp) -> bool {
@@ -540,6 +608,7 @@ impl Questify {
         self.completion.refresh_pending = false;
         self.cancel_unwanted_entries();
         self.enqueue_batch(now);
+        self.ask_for_consoles(now);
     }
 
     fn batch_action(&self, id: Snowflake, quest: &Value, now: Timestamp) -> (bool, bool) {
@@ -629,8 +698,10 @@ impl Questify {
 
     pub(super) fn completion_wants_dispatch(&self, name: &str) -> bool {
         match name {
-            STATUS_UPDATE_EVENT | "QUESTS_USER_COMPLETION_UPDATE" => true,
-            "READY" => self.completion.settings.any(),
+            STATUS_UPDATE_EVENT
+            | "QUESTS_USER_COMPLETION_UPDATE"
+            | "READY"
+            | CONNECTIONS_UPDATE_EVENT => true,
             FETCH_TRIGGER => self.completion.settings.any() && self.completion.refresh_pending,
             _ => false,
         }
@@ -645,6 +716,8 @@ impl Questify {
 
         match event.name.as_str() {
             "READY" => {
+                self.completion.consoles = LinkedConsoles::from_ready(&event.data);
+
                 if context.session.user_id.is_some() && self.completion.settings.any() {
                     self.completion.refresh_pending = false;
                     self.last_fetch = Some(now);
@@ -653,6 +726,11 @@ impl Questify {
                         vec![Fetch::discord(Method::GET, QUEST_LISTING_ROUTE).tagged(FETCH_TAG)],
                     );
                 }
+            }
+
+            CONNECTIONS_UPDATE_EVENT => {
+                self.completion.consoles = LinkedConsoles::default();
+                self.ask_for_consoles(now);
             }
 
             FETCH_TRIGGER => {
@@ -734,6 +812,11 @@ impl Questify {
                 continue;
             }
 
+            if tag == CONNECTIONS_TAG {
+                self.consoles_on_fetch(item, context.now);
+                continue;
+            }
+
             if let Some(id) = tag_quest(&tag, "enroll:") {
                 self.enroll_on_fetch(id, item, context.now);
                 continue;
@@ -755,6 +838,13 @@ impl Questify {
             {
                 self.achievement_on_fetch(id, item, context.now);
             }
+        }
+    }
+
+    fn consoles_on_fetch(&mut self, fetched: &Fetched, now: Timestamp) {
+        match fetched.success().and_then(|response| response.json()) {
+            Some(accounts) if accounts.is_array() => self.learn_consoles(&accounts, now),
+            _ => self.completion.consoles.asking_failed(),
         }
     }
 

@@ -6,7 +6,10 @@ use vibecord_plugin_api::{
 };
 
 use super::*;
-use crate::testing::{configured, context, head};
+use crate::{
+    message_logger::MessageLogger,
+    testing::{configured, context, head},
+};
 
 const ME: u64 = 7;
 const SOMEONE: u64 = 8;
@@ -72,6 +75,18 @@ fn translate(
     )
 }
 
+fn drawn(plugin: &mut dyn Plugin, context: HookContext<'_>, original: &CommandReply) -> Value {
+    let mut update = original.redraws[0].clone();
+
+    assert_eq!(update.name, "MESSAGE_UPDATE");
+    assert_eq!(
+        plugin.on_dispatch(context, &mut update),
+        DispatchFlow::Forward
+    );
+
+    update.data
+}
+
 #[test]
 fn the_text_is_posted_as_a_form_so_long_messages_fit() {
     let session = session();
@@ -110,21 +125,23 @@ fn the_translation_shows_under_the_message_until_hidden() {
 
     let reply = translate(&mut plugin, context(&session), &original, &german());
 
+    let update = drawn(&mut plugin, context(&session), &reply);
+
     assert!(reply.content.is_empty());
-    assert_eq!(reply.dispatches[0].name, "MESSAGE_UPDATE");
+    assert_eq!(reply.redraws[0].data["content"], "Hallo Welt. Wie geht's?");
     assert_eq!(
-        reply.dispatches[0].data["content"],
+        update["content"],
         "Hallo Welt. Wie geht's?\n> Hello world. How are you?\n-# Translated from German"
     );
-    assert_eq!(reply.dispatches[0].data["channel_id"], "2");
-    assert_eq!(reply.dispatches[0].data["guild_id"], "3");
+    assert_eq!(update["channel_id"], "2");
+    assert_eq!(update["guild_id"], "3");
     assert_eq!(plugin.menu_commands(Snowflake(1)), [HIDE]);
 
     let mut later = Dispatch::new("MESSAGE_UPDATE", None, original.clone());
 
     plugin.on_dispatch(context(&session), &mut later);
 
-    assert_eq!(later.data["content"], reply.dispatches[0].data["content"]);
+    assert_eq!(later.data["content"], update["content"]);
 
     let mut page = RestResponse {
         status: 200,
@@ -141,7 +158,7 @@ fn the_translation_shows_under_the_message_until_hidden() {
     let hidden = plugin.on_message_command(context(&session), &invocation(HIDE, Some(&original)));
 
     assert_eq!(
-        hidden.dispatches[0].data["content"],
+        drawn(&mut plugin, context(&session), &hidden)["content"],
         "Hallo Welt. Wie geht's?"
     );
     assert_eq!(plugin.menu_commands(Snowflake(1)), [TRANSLATE]);
@@ -160,7 +177,11 @@ fn an_edit_drops_the_translation() {
         &german(),
     );
 
-    let mut edit = Dispatch::new("MESSAGE_UPDATE", None, message(SOMEONE, "Tschüss"));
+    let mut edited = message(SOMEONE, "Tschüss");
+
+    edited["edited_timestamp"] = json!("2026-12-18T14:00:00.000000+00:00");
+
+    let mut edit = Dispatch::new("MESSAGE_UPDATE", None, edited);
 
     plugin.on_dispatch(context(&session), &mut edit);
 
@@ -169,95 +190,234 @@ fn an_edit_drops_the_translation() {
 }
 
 #[test]
-fn own_messages_and_messages_already_in_the_language_are_answered_apart() {
+fn own_messages_keep_their_content_and_carry_the_translation_as_an_embed() {
+    let session = session();
+    let mut own = message(ME, "Hallo Welt");
+
+    own["embeds"] = json!([]);
+    own["flags"] = json!(SUPPRESS_EMBEDS);
+
+    let mut plugin = configured(Translate::default(), json!({}));
+
+    let reply = translate(&mut plugin, context(&session), &own, &german());
+    let update = drawn(&mut plugin, context(&session), &reply);
+
+    assert!(reply.content.is_empty());
+    assert!(reply.quiet);
+    assert_eq!(update["content"], "Hallo Welt");
+    assert_eq!(update["flags"], 0);
+    assert_eq!(
+        update["embeds"],
+        json!([{
+            "type": "rich",
+            "description": "Hello world. How are you?",
+            "footer": { "text": "Translated from German" },
+        }])
+    );
+
+    let mut later = Dispatch::new("MESSAGE_UPDATE", None, own.clone());
+
+    plugin.on_dispatch(context(&session), &mut later);
+    plugin.on_dispatch(context(&session), &mut later);
+
+    assert_eq!(later.data["embeds"], update["embeds"]);
+
+    let hidden = plugin.on_message_command(context(&session), &invocation(HIDE, Some(&own)));
+
+    assert_eq!(
+        drawn(&mut plugin, context(&session), &hidden)["embeds"],
+        json!([])
+    );
+}
+
+#[test]
+fn a_message_says_under_itself_that_it_is_being_translated() {
+    let session = session();
+    let original = message(SOMEONE, "Hallo");
+    let mut plugin = configured(Translate::default(), json!({}));
+
+    let reply =
+        plugin.on_message_command(context(&session), &invocation(TRANSLATE, Some(&original)));
+
+    assert!(reply.quiet);
+    assert_eq!(
+        drawn(&mut plugin, context(&session), &reply)["content"],
+        "Hallo\n-# Translating…"
+    );
+}
+
+#[test]
+fn a_translation_hidden_before_it_arrives_stays_hidden() {
+    let session = session();
+    let original = message(SOMEONE, "Hallo");
+    let mut plugin = configured(Translate::default(), json!({}));
+
+    let fetch = plugin
+        .on_message_command(context(&session), &invocation(TRANSLATE, Some(&original)))
+        .fetches
+        .remove(0);
+
+    plugin.on_message_command(context(&session), &invocation(HIDE, Some(&original)));
+
+    let late = plugin.on_fetched(
+        context(&session),
+        Invocation::Message(invocation(TRANSLATE, Some(&original))),
+        &[answered(fetch, 200, &german())],
+    );
+
+    assert_eq!(late, CommandReply::quiet());
+    assert_eq!(plugin.menu_commands(Snowflake(1)), [TRANSLATE]);
+}
+
+#[test]
+fn a_message_already_in_the_language_says_so_under_itself() {
     let session = session();
     let mut plugin = configured(Translate::default(), json!({}));
 
-    let own = translate(
-        &mut plugin,
-        context(&session),
-        &message(ME, "Hallo Welt"),
-        &german(),
-    );
-    let english = translate(
+    let reply = translate(
         &mut plugin,
         context(&session),
         &message(SOMEONE, "hello"),
         &json!([[["hello", "hello", null]], null, "en"]),
     );
 
+    assert!(reply.content.is_empty());
     assert_eq!(
-        own.content,
-        "Hello world. How are you?\n-# Translated from German"
+        drawn(&mut plugin, context(&session), &reply)["content"],
+        "hello\n-# Already in English"
     );
-    assert!(own.dispatches.is_empty());
-    assert_eq!(english.content, "This message is already in English.");
-    assert!(english.dispatches.is_empty());
-    assert_eq!(plugin.menu_commands(Snowflake(1)), [TRANSLATE]);
+    assert_eq!(plugin.menu_commands(Snowflake(1)), [TRANSLATE, HIDE]);
 }
 
 #[test]
-fn failures_and_empty_messages_are_explained() {
+fn failures_show_under_the_message() {
     let session = session();
+    let original = message(SOMEONE, "hola");
+    let mut plugin = configured(Translate::default(), json!({}));
+
+    let mut failed = |result: Result<FetchResponse, FetchError>| {
+        let fetch = plugin
+            .on_message_command(context(&session), &invocation(TRANSLATE, Some(&original)))
+            .fetches
+            .remove(0);
+        let reply = plugin.on_fetched(
+            context(&session),
+            Invocation::Message(invocation(TRANSLATE, Some(&original))),
+            &[Fetched { fetch, result }],
+        );
+
+        assert!(reply.content.is_empty());
+
+        drawn(&mut plugin, context(&session), &reply)["content"].clone()
+    };
+    let status = |status| {
+        Ok(FetchResponse {
+            status,
+            content_type: None,
+            body: b"{}".to_vec(),
+        })
+    };
+
+    let limited = failed(status(429));
+    let refused = failed(status(400));
+    let unreachable = failed(Err(FetchError::TimedOut {
+        host: "translate.googleapis.com".into(),
+    }));
+
+    assert_eq!(
+        limited,
+        "hola\n-# Google Translate is turning requests from this machine away for now; try again in a few minutes."
+    );
+    assert_eq!(
+        refused,
+        "hola\n-# Google Translate refused the request (HTTP 400)."
+    );
+    assert_eq!(
+        unreachable,
+        "hola\n-# Translating failed: translate.googleapis.com did not answer in time."
+    );
+}
+
+#[test]
+fn what_cannot_be_translated_is_explained() {
+    let session = session();
+    let original = message(SOMEONE, "hola");
     let mut plugin = configured(Translate::default(), json!({}));
     let mut bad_target = configured(Translate::default(), json!({ "target_language": "e n" }));
-    let original = message(SOMEONE, "hola");
-    let fetch = request(DEFAULT_SERVICE, "en", "hola");
-    let at = Invocation::Message(invocation(TRANSLATE, Some(&original)));
 
-    let limited = plugin.on_fetched(
+    let gone = plugin.on_message_command(context(&session), &invocation(TRANSLATE, None));
+    let empty = plugin.on_message_command(
         context(&session),
-        at,
-        &[answered(fetch.clone(), 429, &json!({}))],
+        &invocation(TRANSLATE, Some(&message(SOMEONE, ""))),
     );
-    let refused = plugin.on_fetched(
-        context(&session),
-        at,
-        &[answered(fetch.clone(), 400, &json!({}))],
-    );
-    let unreachable = plugin.on_fetched(
-        context(&session),
-        at,
-        &[Fetched {
-            fetch,
-            result: Err(FetchError::TimedOut {
-                host: "translate.googleapis.com".into(),
-            }),
-        }],
-    );
+    let refused =
+        bad_target.on_message_command(context(&session), &invocation(TRANSLATE, Some(&original)));
 
-    assert!(
-        limited
-            .content
-            .starts_with("Google Translate is turning requests")
-    );
+    assert_eq!(gone.content, UNAVAILABLE);
     assert_eq!(
-        refused.content,
-        "Google Translate refused the request (HTTP 400)."
+        drawn(&mut plugin, context(&session), &empty)["content"],
+        "-# This message has no text to translate."
     );
+    assert!(refused.fetches.is_empty());
     assert_eq!(
-        unreachable.content,
-        "Translating failed: translate.googleapis.com did not answer in time."
+        drawn(&mut bad_target, context(&session), &refused)["content"],
+        "hola\n-# `e n` is not a language code; set Target language in Translate's settings."
     );
+}
+
+#[test]
+fn message_logger_never_takes_a_translation_for_an_edit() {
+    let session = session();
+    let mut original = message(SOMEONE, "Hallo");
+
+    original["channel_id"] = json!("2");
+
+    let mut logger = configured(MessageLogger::default(), json!({}));
+    let mut plugin = configured(Translate::default(), json!({}));
+    let mut arrival = Dispatch::new("MESSAGE_CREATE", None, original.clone());
+
+    logger.on_dispatch(context(&session), &mut arrival);
+
+    let translated = translate(&mut plugin, context(&session), &original, &german());
+    let mut update = translated.redraws[0].clone();
+
+    logger.on_dispatch(context(&session), &mut update);
+    plugin.on_dispatch(context(&session), &mut update);
+
     assert_eq!(
-        plugin
-            .on_message_command(context(&session), &invocation(TRANSLATE, None))
-            .content,
-        UNAVAILABLE
+        update.data["content"],
+        "Hallo\n> Hello world. How are you?\n-# Translated from German"
     );
+    assert!(logger.menu_commands(Snowflake(1)).is_empty());
+}
+
+#[test]
+fn a_translation_stays_under_a_message_whose_earlier_versions_are_shown() {
+    let session = session();
+    let mut edited = message(SOMEONE, "Hallo Welt");
+
+    edited["edited_timestamp"] = json!("2026-12-18T14:00:00.000000+00:00");
+
+    let mut logger = configured(MessageLogger::default(), json!({}));
+    let mut plugin = configured(Translate::default(), json!({}));
+    let mut arrival = Dispatch::new("MESSAGE_CREATE", None, message(SOMEONE, "Hallo"));
+    let mut edit = Dispatch::new("MESSAGE_UPDATE", None, edited.clone());
+
+    logger.on_dispatch(context(&session), &mut arrival);
+    logger.on_dispatch(context(&session), &mut edit);
+
+    let translated = translate(&mut plugin, context(&session), &edited, &german());
+    let mut update = translated.redraws[0].clone();
+
+    logger.on_dispatch(context(&session), &mut update);
+
+    let with_history = update.data["content"].as_str().unwrap().to_owned();
+
+    plugin.on_dispatch(context(&session), &mut update);
+
+    assert_ne!(with_history, "Hallo Welt");
     assert_eq!(
-        plugin
-            .on_message_command(
-                context(&session),
-                &invocation(TRANSLATE, Some(&message(SOMEONE, " ")))
-            )
-            .content,
-        "This message has no text to translate."
-    );
-    assert!(
-        bad_target
-            .on_message_command(context(&session), &invocation(TRANSLATE, Some(&original)))
-            .content
-            .starts_with("`e n` is not a language code")
+        update.data["content"],
+        format!("{with_history}\n> Hello world. How are you?\n-# Translated from German")
     );
 }
