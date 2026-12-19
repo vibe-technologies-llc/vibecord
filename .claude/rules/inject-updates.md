@@ -29,6 +29,11 @@ A hook that a shape alone identifies must also prove what the function does. The
 link crashed Phoenix 2.0.101989 because a prologue-only shape matched an unrelated function: a
 prologue is never evidence.
 
+An object vibecord builds for Phoenix to read takes its layout from the code that reads it, never
+from a `#[repr(C)]` struct written for one build. A hook can install perfectly and still hand over
+an object laid out for the last build, which no check on the hook's address sees (`task_layout.rs`,
+`inject.md`).
+
 ## The pieces
 
 - `functions.rs` reads `.eh_frame_hdr`, the unwinder's sorted table of every function, so

@@ -35,6 +35,7 @@ mod settings_view;
 mod silent_typing_button;
 mod svg_assets;
 mod system_badge;
+mod task_layout;
 mod text_field;
 mod theme_colours;
 

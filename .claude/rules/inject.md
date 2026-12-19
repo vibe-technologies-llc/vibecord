@@ -122,10 +122,13 @@ dispatcher and calls `dispatch_on_main_thread(dispatcher, runnable, priority)` t
 (`0x121af0b0`; priority 2 is what tasks use) and pings the eventfd. The main loop
 (`0x12239b10`) pops `{1, runnable, …}`, hands `[runnable+0x20]` (a `&'static Location`) and the
 two words after it to a tracer that only stores them, and calls `Runnable::run`
-(`mov rax, [rdi+0x18]; jmp [rax+0x28]`). So a runnable is async-task's header: the awaiter
-(two words), `state` at +0x10 (Runnable's drop stops at once when `COMPLETED | CLOSED` are
-set, and reads the awaiter only with `AWAITER`), the task vtable at +0x18 (`run` its sixth
-entry), then GPUI's metadata. All of this was read from a live dispatch under gdb.
+(`mov rax, [rdi+0x18]; jmp [rax+0x28]`). So a runnable is async-task's header (the awaiter, two
+words; `state`; the task vtable) followed by GPUI's metadata. The header's order is not stable:
+
+| Build | `state` | vtable | `Location` | `run` in the vtable |
+| --- | --- | --- | --- | --- |
+| 2.0.101321, 2.0.101652 | `+0x10` | `+0x18` | `+0x20` | `+0x28` |
+| 2.0.101966, 2.0.101989, 2.0.102020 | `+0x8` | `+0x0` | `+0x28` | `+0x20` |
 
 `main-thread` hooks `dispatch_on_main_thread` (its 47 bytes are unique) to remember the
 dispatcher from Phoenix's own calls (the watchdog's every few seconds), and
@@ -134,6 +137,15 @@ original: `state` `COMPLETED | CLOSED`, a vtable whose `run` takes the queued jo
 and whose other entries do nothing, and a `Location` of its own in Phoenix's layout. Only one
 dispatch is in flight; a job queued meanwhile rides with it. Jobs run inside `catch_unwind`.
 
+`hooks/task_layout.rs` reads where each of those goes from the client itself: the main loop's
+runner (`TAKE_A_TASK`, unique in all five builds) gives the `Location`, the one word it loads
+besides the `Instant`; the two-instruction function it calls with the task gives the vtable and
+`run`; the `Runnable` drop on its unwind path gives `state`, the word tested against
+`COMPLETED | CLOSED`, and must load the vtable from the same place. Anything that does not
+read that way leaves the hook out. A layout written down for 2.0.101321 crashed 2.0.101989 on its
+first job (chat's icons changing), at address `0x20` under the runner: the dispatch pattern still
+matched, so `hooks --check` was clean. Seen fixed (December 2026): the same forced job crashed the
+old build at once, and ran 122 times in four and a half minutes with the layout read.
 
 
 Phoenix's user settings pages are a `u8` enum (31 values in 2.0.101321 and 2.0.101652). The sidebar reads a static

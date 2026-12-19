@@ -1,9 +1,15 @@
 use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+    },
 };
 
+use tracing::debug;
+
+use super::task_layout::{CLOSED, COMPLETED, TASK_WORDS, TaskLayout, VTABLE_WORDS};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -14,11 +20,9 @@ use crate::{
 const DISPATCH: &str = "53 48 89 f0 48 89 fb 48 8b 7f ? 48 83 c7 10 89 d6 48 89 c2 ff 15 ? ? ? ? \
      48 85 c0 74 02 5b c3 48 83 c3 ? 48 89 df 5b ff 25";
 const MEDIUM_PRIORITY: u32 = 2;
-const COMPLETED: usize = 1 << 2;
-const CLOSED: usize = 1 << 3;
 const LOCATION_FILE: &str = "vibecord-inject/src/hooks/main_thread.rs";
 
-type DispatchFn = extern "C-unwind" fn(*mut c_void, *const FakeTask, u32) -> usize;
+type DispatchFn = extern "C-unwind" fn(*mut c_void, *const Task, u32) -> usize;
 
 #[repr(C)]
 struct PhoenixLocation {
@@ -31,36 +35,10 @@ struct PhoenixLocation {
 unsafe impl Sync for PhoenixLocation {}
 
 #[repr(C)]
-struct RawWaker {
-    data: usize,
-    vtable: usize,
-}
+struct Nothing([usize; 2]);
 
 #[repr(C)]
-struct TaskVtable {
-    schedule: extern "C" fn(*const FakeTask, usize),
-    drop_future: extern "C" fn(*const FakeTask),
-    get_output: extern "C" fn(*const FakeTask) -> *const c_void,
-    drop_ref: extern "C" fn(*const FakeTask),
-    destroy: extern "C" fn(*const FakeTask),
-    run: extern "C-unwind" fn(*const FakeTask) -> bool,
-    clone_waker: extern "C" fn(*const FakeTask) -> RawWaker,
-    layout: *const TaskLayout,
-}
-
-unsafe impl Sync for TaskVtable {}
-
-#[repr(C)]
-struct TaskLayout([usize; 8]);
-
-#[repr(C)]
-struct FakeTask {
-    awaiter: [usize; 2],
-    state: AtomicUsize,
-    vtable: &'static TaskVtable,
-    location: &'static PhoenixLocation,
-    traced: [usize; 2],
-}
+struct Task([AtomicUsize; TASK_WORDS]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -74,39 +52,28 @@ static LOCATION: PhoenixLocation = PhoenixLocation {
     line: 1,
     column: 1,
 };
-static LAYOUT: TaskLayout = TaskLayout([0; 8]);
-static VTABLE: TaskVtable = TaskVtable {
-    schedule: ignore_schedule,
-    drop_future: ignore,
-    get_output: no_output,
-    drop_ref: ignore,
-    destroy: ignore,
-    run: run_jobs,
-    clone_waker: no_waker,
-    layout: &raw const LAYOUT,
-};
-static TASK: FakeTask = FakeTask {
-    awaiter: [0; 2],
-    state: AtomicUsize::new(COMPLETED | CLOSED),
-    vtable: &VTABLE,
-    location: &LOCATION,
-    traced: [0; 2],
-};
+static TASK: OnceLock<Task> = OnceLock::new();
 static DISPATCHER: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static QUEUED: AtomicBool = AtomicBool::new(false);
 static JOBS: AtomicU32 = AtomicU32::new(0);
 
-extern "C" fn ignore_schedule(_: *const FakeTask, _: usize) {}
-
-extern "C" fn ignore(_: *const FakeTask) {}
-
-extern "C" fn no_output(_: *const FakeTask) -> *const c_void {
-    std::ptr::null()
+extern "C" fn ignore(_: *const Task) -> Nothing {
+    Nothing([0; 2])
 }
 
-extern "C" fn no_waker(_: *const FakeTask) -> RawWaker {
-    RawWaker { data: 0, vtable: 0 }
+impl Task {
+    fn laid_out(layout: TaskLayout) -> Self {
+        let mut vtable = [ignore as *const () as usize; VTABLE_WORDS];
+        let mut words = [0; TASK_WORDS];
+
+        vtable[layout.run] = run_jobs as *const () as usize;
+        words[layout.state] = COMPLETED | CLOSED;
+        words[layout.vtable] = Box::leak(Box::new(vtable)).as_ptr() as usize;
+        words[layout.location] = &raw const LOCATION as usize;
+
+        Self(words.map(AtomicUsize::new))
+    }
 }
 
 pub fn take_jobs(jobs: &AtomicU32) -> Vec<Job> {
@@ -118,7 +85,7 @@ pub fn take_jobs(jobs: &AtomicU32) -> Vec<Job> {
         .collect()
 }
 
-extern "C-unwind" fn run_jobs(_: *const FakeTask) -> bool {
+extern "C-unwind" fn run_jobs(_: *const Task) -> bool {
     QUEUED.store(false, Ordering::Release);
 
     for job in take_jobs(&JOBS) {
@@ -138,6 +105,10 @@ pub fn run_on_main_thread(job: Job) -> bool {
     let dispatcher = DISPATCHER.load(Ordering::Acquire);
     let original = ORIGINAL.load(Ordering::Acquire);
 
+    let Some(task) = TASK.get() else {
+        return false;
+    };
+
     if dispatcher == 0 || original == 0 {
         return false;
     }
@@ -150,14 +121,14 @@ pub fn run_on_main_thread(job: Job) -> bool {
 
     let dispatch = unsafe { std::mem::transmute::<usize, DispatchFn>(original) };
 
-    dispatch(dispatcher as *mut c_void, &TASK, MEDIUM_PRIORITY);
+    dispatch(dispatcher as *mut c_void, task, MEDIUM_PRIORITY);
 
     true
 }
 
 extern "C-unwind" fn dispatch_detour(
     dispatcher: *mut c_void,
-    runnable: *const FakeTask,
+    runnable: *const Task,
     priority: u32,
 ) -> usize {
     let original =
@@ -180,6 +151,13 @@ impl Hook for MainThread {
     }
 
     fn locate(&self, image: &MainImage) -> Located {
+        let Some(layout) = TaskLayout::resolve(image) else {
+            return Located::NotFound;
+        };
+
+        debug!(?layout, "the client's tasks are laid out");
+        TASK.get_or_init(|| Task::laid_out(layout));
+
         match DISPATCH.parse::<Pattern>() {
             Ok(pattern) => image.locate(&pattern),
             Err(_) => Located::NotFound,
@@ -197,17 +175,26 @@ impl Hook for MainThread {
 
 #[cfg(test)]
 mod tests {
-    use std::mem::offset_of;
-
     use super::*;
 
+    const LAYOUT: TaskLayout = TaskLayout {
+        state: 1,
+        vtable: 0,
+        location: 5,
+        run: 4,
+    };
+
     #[test]
-    fn the_task_matches_the_header_phoenix_reads() {
-        assert_eq!(offset_of!(FakeTask, state), 0x10);
-        assert_eq!(offset_of!(FakeTask, vtable), 0x18);
-        assert_eq!(offset_of!(FakeTask, location), 0x20);
-        assert_eq!(offset_of!(FakeTask, traced), 0x28);
-        assert_eq!(offset_of!(TaskVtable, run), 0x28);
+    fn a_task_is_written_where_the_client_reads_it() {
+        let Task(words) = Task::laid_out(LAYOUT);
+
+        let word = |at: usize| words[at].load(Ordering::Relaxed);
+        let vtable = unsafe { *(word(LAYOUT.vtable) as *const [usize; VTABLE_WORDS]) };
+
+        assert_eq!(word(LAYOUT.state), COMPLETED | CLOSED);
+        assert_eq!(word(LAYOUT.location), &raw const LOCATION as usize);
+        assert_eq!(vtable[LAYOUT.run], run_jobs as *const () as usize);
+        assert!(vtable.iter().all(|entry| *entry != 0));
     }
 
     #[test]
