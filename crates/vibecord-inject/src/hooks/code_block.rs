@@ -13,6 +13,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -267,8 +268,8 @@ fn resolve(image: &MainImage) -> Option<Markup> {
     };
 
     let markers_site = start + TOGGLE_MARKERS_AT;
-    let markers = lea_target(image, markers_site)?;
-    let lengths = lea_target(image, start + TOGGLE_LENGTHS_AT)?;
+    let markers = lea_target(image, markers_site).part("markers")?;
+    let lengths = lea_target(image, start + TOGGLE_LENGTHS_AT).part("lengths")?;
 
     if !tables_hold_markers(image, markers, lengths) {
         return None;

@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
 use super::asm::{WORD, decode_at, general_register, read_word};
-use crate::{image::MainImage, scan::Pattern};
+use crate::{image::MainImage, parts::Part, scan::Pattern};
 
 pub const ICON_TOKEN: &[u8] = b"interactive-text-default";
 pub const DANGER_TOKEN: &[u8] = b"icon-feedback-critical";
@@ -355,11 +355,11 @@ pub fn frame_theme_in(window: &[u8], base: usize, call: usize, icon: usize) -> O
 }
 
 pub fn resolve(image: &MainImage, call: usize) -> Option<ThemeFields> {
-    let icon = field_offset(image, ICON_TOKEN)?;
-    let danger = field_offset(image, DANGER_TOKEN)?;
-    let (base, window) = image.code_before(call, FRAME_REACH)?;
+    let icon = field_offset(image, ICON_TOKEN).part("icon")?;
+    let danger = field_offset(image, DANGER_TOKEN).part("danger")?;
+    let (base, window) = image.code_before(call, FRAME_REACH).part("base, window")?;
 
-    let frame = frame_theme_in(window, base, call, icon)?;
+    let frame = frame_theme_in(window, base, call, icon).part("frame")?;
 
     Some(ThemeFields {
         frame,

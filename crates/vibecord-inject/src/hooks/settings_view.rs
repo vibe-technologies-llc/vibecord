@@ -32,6 +32,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::MainImage,
+    parts::Part,
 };
 
 const SWITCH_TYPE_NAME: &[u8] = b"leyline::hosted::Switch";
@@ -554,6 +555,21 @@ fn tail_copy(image: &MainImage, function: usize) -> Option<usize> {
         .map(|copy| copy.immediate32() as usize)
 }
 
+fn is_plain_field_setter(image: &MainImage, setter: usize, field_size: usize) -> bool {
+    let code = decode_function(image, setter, TAIL_DECODE_BYTES);
+
+    tail_copy(image, setter) == Some(field_size)
+        && !attaches_a_handler(&code, |address| looks_like_vtable(image, address))
+}
+
+pub fn attaches_a_handler(code: &[Instruction], is_vtable: impl Fn(usize) -> bool) -> bool {
+    code.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && instruction.is_ip_rel_memory_operand()
+            && is_vtable(instruction.ip_rel_memory_address() as usize)
+    })
+}
+
 fn decode_before(image: &MainImage, site: usize, bytes: usize) -> Vec<Instruction> {
     let Some((from, window)) = image.code_before(site, bytes) else {
         return Vec::new();
@@ -593,7 +609,7 @@ fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
         .iter()
         .filter_map(|instruction| step_of(image, instruction))
         .collect();
-    let picks = pick_page(&before)?;
+    let picks = pick_page(&before).part("picks")?;
 
     let after = decode(image, site, PAGE_AFTER_BYTES);
     let after_steps: Vec<Step> = after
@@ -601,7 +617,8 @@ fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
         .filter_map(|instruction| step_of(image, instruction))
         .collect();
 
-    let into_any = vote_unanimous(element_calls(&after, |call| call_target(image, call)))?;
+    let into_any =
+        vote_unanimous(element_calls(&after, |call| call_target(image, call))).part("into any")?;
 
     let mut children: Vec<usize> = after
         .iter()
@@ -763,7 +780,7 @@ fn resolve_switch(
     translate: usize,
     element: &SwitchElement,
 ) -> Option<SwitchPicks> {
-    let switch = seeded_switch(image)?;
+    let switch = seeded_switch(image).part("switch")?;
 
     let slots = image.words_within(switch..switch + 1);
     let sites: Vec<Vec<SiteCall>> = image
@@ -777,30 +794,32 @@ fn resolve_switch(
         .map(|calls| site_roles(calls, switch, translate))
         .collect();
 
-    let label = vote(roles.iter().filter_map(|roles| roles.label), MIN_VOTES)?;
+    let label = vote(roles.iter().filter_map(|roles| roles.label), MIN_VOTES).part("label")?;
     let rich_translate = vote(
         roles.iter().filter_map(|roles| roles.rich_translate),
         MIN_VOTES,
-    )?;
+    )
+    .part("rich translate")?;
+    let field_size = tail_copy(image, label).part("field size")?;
+
     let description = vote(
         roles
             .iter()
             .filter(|roles| roles.rich_translate == Some(rich_translate))
-            .filter_map(|roles| roles.description),
-        MIN_VOTES,
-    )?;
+            .filter_map(|roles| roles.description)
+            .filter(|setter| is_plain_field_setter(image, *setter, field_size)),
+        1,
+    )
+    .part("description")?;
     let click_slot = vote(
         sites
             .iter()
             .filter_map(|calls| site_click_slot(image, calls, label)),
         MIN_VOTES,
-    )?;
+    )
+    .part("click slot")?;
 
-    let field_size = tail_copy(image, label)?;
-
-    let fits = tail_copy(image, description) == Some(field_size)
-        && field_size <= click_slot
-        && click_slot + 2 * size_of::<usize>() <= element.size;
+    let fits = field_size <= click_slot && click_slot + 2 * size_of::<usize>() <= element.size;
 
     fits.then_some(SwitchPicks {
         switch,
@@ -813,9 +832,9 @@ fn resolve_switch(
 }
 
 pub fn resolve(image: &MainImage, translate: usize) -> Option<ViewKit> {
-    let page = resolve_page(image, translate)?;
-    let element = resolve_switch_element(image)?;
-    let switch = resolve_switch(image, translate, &element)?;
+    let page = resolve_page(image, translate).part("page")?;
+    let element = resolve_switch_element(image).part("element")?;
+    let switch = resolve_switch(image, translate, &element).part("switch")?;
 
     let picks = ArmPicks {
         div: page.picks.div,
@@ -835,11 +854,11 @@ pub fn resolve(image: &MainImage, translate: usize) -> Option<ViewKit> {
         translate,
         into_any: page.into_any,
         click_slot: switch.click_slot,
-        heading: page.heading,
-        search: resolve_search(image),
-        flex: flex_style::resolve(image, picks.column[1]),
+        heading: page.heading.part("heading"),
+        search: resolve_search(image).part("search"),
+        flex: flex_style::resolve(image, picks.column[1]).part("flex setters"),
         into_element: Some(page.into_any),
-        text_field: text_field::resolve(image),
+        text_field: text_field::resolve(image).part("text field"),
     })
 }
 
@@ -2586,6 +2605,18 @@ mod tests {
             Some(0x240)
         );
         assert_eq!(click_slot_in(&instructions, |_| false), None);
+    }
+
+    #[test]
+    fn a_setter_storing_a_vtable_brings_its_own_link_handler() {
+        let code = decoded(&[
+            0x48, 0x8d, 0x05, 0x10, 0x00, 0x00, 0x00, 0x48, 0x89, 0x43, 0x50, 0xc3,
+        ]);
+        let vtable = code[0].ip_rel_memory_address() as usize;
+
+        assert!(attaches_a_handler(&code, |address| address == vtable));
+        assert!(!attaches_a_handler(&code, |_| false));
+        assert!(!attaches_a_handler(&code[1..], |_| true));
     }
 
     #[test]

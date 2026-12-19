@@ -31,7 +31,7 @@ UI checks happen in the user's test server only (never in their DMs).
   message the user reacted to, once with the user's emoji and once with another. **Done when**
   the new reactor's avatar joins the user's after the shared pill within a redraw, the other
   pill shows only the new reactor, and removing a reaction takes its avatar away from that pill.
-- [S] **Reaction avatars from real reactors on Phoenix 2.0.101652.** In the test server
+- [S] **Reaction avatars from real reactors.** In the test server
   (December 2026) the hooks read the message id and the `🔥-n` and `🐸-n` keys, matched the
   pills' closure vtable and asked the plugin, and with a reactor put in by a temporary test
   build each pill drew its 16 px avatar right after it, 4 px from it and before the next pill,
@@ -83,8 +83,10 @@ UI checks happen in the user's test server only (never in their DMs).
   rows call the crown builder with `(node, &{text, theme})` (the theme read from `+0x18`), the
   icon size reads the UI scale through a thread-local key, the message container takes four
   arguments with the items in `rcx`, and the Friends row is keyed by its avatar's user
-  (`inject.md`). The GPUI places and the message icon row's styling also wait on the Silent
-  Typing button's kit. With Platform Indicators on, in the test server, the
+  (`inject.md`). The GPUI places and the message icon row's styling also wait on the Silent Typing button's
+  kit. On 2.0.101989 the icons drew after the name in the member list and on a profile popout,
+  centred on its line; messages drew none, because Discord refused the channel's page over REST and
+  so the plugin never learned their authors, and no friend was active for an Active Now card. With Platform Indicators on, in the test server, the
   user looks at someone online from a phone and a desktop. **Done when** the icons follow that
   person's name on the same line, vertically centred and spaced from the name and the time, on
   their messages (a live one and one loaded by scrolling up) within a second of the channel
@@ -107,7 +109,9 @@ UI checks happen in the user's test server only (never in their DMs).
   of token names, calibrated by the lookup's own arms (`inject.md`); it resolves in the offline
   check (`interactive-text-default` `0x6B0`, `icon-feedback-critical` `0x5EC`, the status
   tokens `0x620`, `0x618`, `0x614`, the composer's theme at `[rsp+0x130]`/`[rsp+0x138]`), but no
-  colour has been drawn from it. **Done when**, in the test server, in the dark theme and once
+  colour has been drawn from it on that build. On 2.0.101989 (December 2026, dark theme) the crossed
+  keyboard drew red, the plain one grey like its neighbours, and the member list's and a
+  profile's platform icons took the do-not-disturb red of the status dot. **Done when**, in the test server, in the dark theme and once
   in the light theme (the user changes the appearance setting), the keyboard matches the attach
   button's colour while off and the theme's red while on, and the platform icons in the member
   list and on chat headers take the theme's online, idle and do-not-disturb colours, matching
@@ -117,13 +121,13 @@ UI checks happen in the user's test server only (never in their DMs).
   request. The DM list's typing status was not seen, since DMs are off limits for live checks.
   **Done when** the user types in a DM with Silent Typing on and neither the DM list nor the
   conversation shows them as typing, and with it off Phoenix shows what it did before.
-- [S] **Better GIF Picker on Phoenix 2.0.101652.** `gif-picker-favourites`, `gif-picker-anchor`
+- [S] **Better GIF Picker on Phoenix 2.0.101652 or later.** `gif-picker-favourites`, `gif-picker-anchor`
   and `gif-picker-keep-open` were found again from the new code and install in the live client,
   but 2.0.101652 inlined the tiles getter, so the favourites hook now reads the tile list at the
   offsets `select_tile`'s own code gives (`inject.md`) instead of calling a function. Tried in the
   test server (December 2026): the picker opened empty, because Discord answered
   `GET gifs/trending` with `403` code 40333 that day (`surface.md`), so there were no tiles to
-  choose from. **Done when**, in the test server with Better GIF Picker and `keep_open` on, the
+  choose from; 2.0.101989 was the same. **Done when**, in the test server with Better GIF Picker and `keep_open` on, the
   picker opens on Favorites (also right after a relaunch), **Back** shows the tiles, a favourite
   GIF sent from it lands with the picker open again, and with the plugin off the picker opens on
   the tiles.
@@ -137,11 +141,16 @@ UI checks happen in the user's test server only (never in their DMs).
   effect could not show. **Done when**, in the test server, pin and unpin go out without the
   dialog with Bypass Pin Prompt on (and show it off), and with unread mentions the launcher
   entry's `Update` carries `count 0` with No System Badge on and the count with it off.
-- [S] **Pressing Read All on Phoenix 2.0.101652.** The tile draws under Home with its tooltip
+- [S] **Pressing Read All on Phoenix 2.0.101652 or later.** The tile draws under Home with its tooltip
   and a focus handle of its own (December 2026, `inject.md`), but its click handler is now
   pushed inline into the interactivity's `Vec` at `+0x2E8` and has not been pressed, since it
   marks the whole account read. **Done when** the user presses it once and every server and
   channel turns read.
+
+- [S] **The crash notice on a desktop.** The crash guard was seen restarting a stand-in client
+  without hooks and holding them back, with no session bus to show its notice on. **Done when** the
+  next real early crash, or a `kill -SEGV` of the client within a minute of starting, shows one
+  notification saying the in-client features are off.
 
 ## Network layer
 

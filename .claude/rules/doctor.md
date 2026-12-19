@@ -47,7 +47,8 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `ansi` | It carries the `ansi-red` theme colour that draws Message Logger's red deletions; warns with the `deleted_style = "subtext"` fix otherwise |
 | `menu-entry` | The `discord.desktop` that `vibecord install` writes: passes when absent or when it points at an installed copy that exists, fails when that copy is gone, warns when a file vibecord did not write holds the name |
 | `autostart` | Phoenix's start-at-login entry (`launch.md`): passes when absent, when it starts the installed vibecord, or when vibecord is not installed; warns when it starts Discord without an installed vibecord (until the next launch), when it points at a vibecord copy that is gone, or when another `.desktop` in the autostart directory starts a `discord` program |
-| `inject`, `hook` | With `[inject]` on: the last launch's status report, and one warning per hook that did not install |
+| `self-restart` | It mentions `--phoenix-linux-relaunch`, the helper it restarts into its own updates with, which vibecord follows (`launch.md`); warns otherwise |
+| `inject`, `hook` | With `[inject]` on: the last launch's status report when it is about the installed client, otherwise every hook tried on the client file (`vibecord_inject::check`); one warning per hook that did not install and per part one is missing, and a warning while the crash guard holds the hooks back |
 
 Binary probes stream the file in chunks and look for byte needles, carrying the overlap so a needle
 split across a chunk boundary is still found (`scan_finds_needles_across_chunk_boundaries`). A needle

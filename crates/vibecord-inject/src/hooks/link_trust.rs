@@ -5,18 +5,20 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::plugin_switches;
+use iced_x86::{Instruction, Register};
+
+use super::{
+    asm::{direct_call_target, first_call_of},
+    plugin_switches,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     registry::Hook,
-    scan::Pattern,
 };
 
 const TRUSTED_KEY: &[u8] = b"libdiscord.masked_link.trusted";
-const TRUST_CHECK: &str = "41 56 53 48 83 ec ? 48 89 d3 49 89 f6 48 89 fe 48 8d 7c 24 ? e8";
-const CALL_LEN: usize = 5;
-const SEARCH_RADIUS: usize = 0x10000;
+const SEARCH_RADIUS: usize = 0x20000;
 const GETTER_LEA_WITHIN: usize = 0x20;
 const ALWAYS_TRUST: &str = "always-trust";
 const DOMAIN_SETTING: &str = "domain";
@@ -25,52 +27,54 @@ static TRUST_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type TrustFn = extern "C" fn(*const c_void, *const u8, usize) -> bool;
 
-fn call_target(image: &MainImage, call: usize) -> Option<usize> {
-    let displacement = image.code(call + 1, 4)?;
-    let displacement = i32::from_le_bytes(displacement.try_into().ok()?);
-
-    Some((call + CALL_LEN).wrapping_add_signed(displacement as isize))
-}
-
 pub fn trust_check(image: &MainImage) -> Located {
-    let Ok(pattern) = TRUST_CHECK.parse::<Pattern>() else {
-        return Located::NotFound;
-    };
-
     let descriptors: Vec<usize> = image
         .find_data(TRUSTED_KEY)
         .into_iter()
         .flat_map(|key| image.words_within(key..key + 1))
         .collect();
-    let getter_leas = image.lea_references(&descriptors);
 
-    let reads_the_list = |callee: usize| {
-        getter_leas
-            .iter()
-            .any(|lea| (callee..callee + GETTER_LEA_WITHIN).contains(lea))
-    };
+    let getters: Vec<usize> = image
+        .lea_references(&descriptors)
+        .into_iter()
+        .filter_map(|lea| {
+            let getter = image.function_at(lea)?.start;
 
-    let mut found = BTreeSet::new();
+            (lea - getter < GETTER_LEA_WITHIN).then_some(getter)
+        })
+        .collect();
 
-    for &lea in &getter_leas {
-        let Some((from, window)) = image.code_around(lea, SEARCH_RADIUS) else {
-            continue;
-        };
-
-        for start in pattern.find_all(window).into_iter().map(|at| from + at) {
-            let call = start + pattern.len() - 1;
-
-            if call_target(image, call).is_some_and(reads_the_list) {
-                found.insert(start);
-            }
-        }
-    }
+    let found: BTreeSet<usize> = getters
+        .iter()
+        .flat_map(|getter| {
+            image.functions_between(getter.saturating_sub(SEARCH_RADIUS)..getter + SEARCH_RADIUS)
+        })
+        .map(|function| function.start)
+        .filter(|&function| {
+            image
+                .function_code(function)
+                .is_some_and(|code| looks_the_host_up(&code, &getters))
+        })
+        .collect();
 
     match found.into_iter().collect::<Vec<_>>()[..] {
         [] => Located::NotFound,
         [start] => Located::At(start),
         _ => Located::Ambiguous,
     }
+}
+
+fn looks_the_host_up(code: &[Instruction], getters: &[usize]) -> bool {
+    let Some(call) = first_call_of(code) else {
+        return false;
+    };
+
+    direct_call_target(&code[call.at]).is_some_and(|target| getters.contains(&target))
+        && call.keeps(&[Register::RSI, Register::RDX])
+        && !call.keeps(&[Register::RCX])
+        && [Register::RDI, Register::RSI]
+            .iter()
+            .any(|&argument| call.passes(argument) == Some(Register::RDI))
 }
 
 pub fn trusts_everything() -> bool {
@@ -122,6 +126,7 @@ mod tests {
 
     use super::*;
 
+    const CALL_LEN: usize = 5;
     const CODE_LEN: usize = 0x400;
     const GETTER_AT: usize = 0x40;
     const CHECK_AT: usize = 0x200;
@@ -177,7 +182,13 @@ mod tests {
             end = data + CODE_LEN,
         );
 
-        MainImage::from_maps(PathBuf::from(PATH), &maps).unwrap()
+        let functions = [GETTER_AT, CHECK_AT]
+            .map(|start| code + start..code + start + 0x100)
+            .to_vec();
+
+        MainImage::from_maps(PathBuf::from(PATH), &maps)
+            .unwrap()
+            .with_functions(functions)
     }
 
     #[test]

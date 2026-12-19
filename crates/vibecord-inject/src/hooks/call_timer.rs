@@ -17,7 +17,7 @@ use tracing::warn;
 use vibecord_control::Client;
 
 use super::{
-    asm::{decode, last_before},
+    asm::decode,
     frames::{self, FrameCallback, called_through_slot},
     platform_icons::gpr,
     plugin_switches,
@@ -25,6 +25,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -44,10 +45,7 @@ const FRESH_FOR: Duration = Duration::from_secs(1);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 const REFRESH_THREAD: &str = "vibecord-call-timer";
 const SEPARATOR: &str = " · ";
-const PING_CHIP: &[u8] = b"rtc-ping-chip";
-const ROW_PROLOGUE: &str =
-    "55 41 57 41 56 41 55 41 54 53 48 81 ec 00 10 00 00 48 c7 04 24 00 00 00 00";
-const ROW_REACH: usize = 0x2000;
+const ROW_PARTS: [&[u8]; 2] = [b"rtc-ping-chip", b"rtc-popout-anchor"];
 const ROW_DECODE: usize = 0x200;
 const STATUS_ARG: usize = 0;
 const WINDOW_ARG: usize = 3;
@@ -624,27 +622,24 @@ impl Hook for Redraw {
     }
 
     fn locate(&self, image: &MainImage) -> Located {
-        if frames::resolve(image).is_none() {
+        if frames::resolve(image).part("frame queue").is_none() {
             return Located::NotFound;
         }
 
-        let Ok(prologue) = ROW_PROLOGUE.parse::<Pattern>() else {
-            return Located::NotFound;
-        };
-
-        let sites = image.lea_references(&image.find_data(PING_CHIP));
-        let mut rows: Vec<usize> = sites
+        let sites: Vec<usize> = ROW_PARTS
+            .iter()
+            .flat_map(|part| image.lea_references(&image.find_data(part)))
+            .collect();
+        let rows: Vec<usize> = image
+            .functions_holding(&sites)
             .into_iter()
-            .filter_map(|site| last_before(image, site, ROW_REACH, &prologue))
+            .map(|function| function.start)
             .filter(|&start| {
                 image
                     .code(start, ROW_DECODE)
                     .is_some_and(|code| is_status_row(&decode(code, start)))
             })
             .collect();
-
-        rows.sort_unstable();
-        rows.dedup();
 
         match rows[..] {
             [row] => Located::At(row),

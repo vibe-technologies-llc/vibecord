@@ -24,6 +24,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -532,22 +533,27 @@ pub fn composer_at(image: &MainImage, site: usize) -> Option<(usize, InlinePush)
 }
 
 pub fn resolve(image: &MainImage) -> Option<ComposerButton> {
-    let (children, push) = agreed(image, ATTACH_KEY, |site| composer_at(image, site))?;
-    let children_call = decode_at(image, children, 6).into_iter().next()?;
-    let children_original = slot_target(image, &children_call)?;
+    let (children, push) =
+        agreed(image, ATTACH_KEY, |site| composer_at(image, site)).part("children, push")?;
+    let children_call = decode_at(image, children, 6)
+        .into_iter()
+        .next()
+        .part("children call")?;
+    let children_original = slot_target(image, &children_call).part("children original")?;
 
-    let mut kit = agreed(image, ATTACH_KEY, |site| attach_run(image, site))?;
+    let mut kit = agreed(image, ATTACH_KEY, |site| attach_run(image, site)).part("kit")?;
 
-    let button_bytes = copy_size(image, kit.size)?;
+    let button_bytes = copy_size(image, kit.size).part("button bytes")?;
     let (into_any, into_any_location) = agreed(image, STICKER_KEY, |site| {
         sticker_into_any(image, site, button_bytes)
-    })?;
+    })
+    .part("into any, into any location")?;
 
     kit.into_any = into_any;
     kit.into_any_location = into_any_location;
 
-    let names = icon_names(image)?;
-    let icon = icon_index(names, ICON)?;
+    let names = icon_names(image).part("names")?;
+    let icon = icon_index(names, ICON).part("icon")?;
 
     Some(ComposerButton {
         children,

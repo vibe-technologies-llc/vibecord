@@ -2,7 +2,7 @@
 
 - Errors are enums derived with `thiserror`, one per module that can fail: `PathsError`,
   `ConfigError`, `LocateError`, `TrustError`, `LaunchError`, `InstallError`, `AutostartError` in the CLI; `AuthorityError` and
-  `ProxyError` in the proxy; `HookError`, `PatternError`, `ImageError` in the hook engine;
+  `ProxyError` in the proxy; `HookError`, `PatternError`, `ImageError`, `StoredImageError` in the hook engine;
   `SurfaceError`, `HostPatternError`, `SettingsError` in the data crates; `RulesError` in Clear
   URLs' rule parser; `SyncError` in the
   CLI's `sync.rs`; `CryptoError`, `HttpError`, `RandomError` in `vibecord-sync`; `ServerError`,

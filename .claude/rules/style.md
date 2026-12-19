@@ -18,7 +18,7 @@
   keeps the std hasher. Never introduce a hash map just to use it.
 - **`unsafe` stays where it is needed**: the shim's FFI in `interpose.rs`, the `.init_array`
   entry in the shim's `boot.rs`, the hook engine in `vibecord-inject` (`patch.rs`, `hook.rs`,
-  `image.rs`, `registry.rs`, `hooks/`), and the `SIGTERM` forward in `launch.rs`. Decisions are
+  `image.rs`, `stored.rs`, `registry.rs`, `hooks/`), and the `SIGTERM` forward in `launch.rs`. Decisions are
   made in safe, unit-tested code and the `unsafe` side only converts. `unsafe_op_in_unsafe_fn`
   is denied workspace-wide.
 - **Lints:** `[workspace.lints]` sets `clippy::all` to warn; every crate opts in with

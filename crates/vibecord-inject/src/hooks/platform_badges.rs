@@ -27,6 +27,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -60,7 +61,7 @@ const WORD: usize = size_of::<usize>();
 const CENTRE_SETTER: &str = "41 56 53 50 48 89 f3 49 89 fe 48 89 f7 ff 15 ? ? ? ?";
 const CENTRE_SETTER_AT: usize = 1;
 const CALLEE_DECODE: usize = 0x60;
-const PROFILE_KEY_DECODE: usize = 0x80;
+const PROFILE_KEY_DECODE: usize = 0x100;
 const CALL_BEFORE_REACH: usize = 0x20;
 const SYNC_TRIES: usize = 16;
 const ID_KEY_AT: usize = 8;
@@ -309,19 +310,42 @@ pub fn profile_id_at(instructions: &[Instruction]) -> Option<usize> {
         instruction.mnemonic() == Mnemonic::Call && instruction.op0_kind() == OpKind::NearBranch64
     })?;
 
-    instructions[..first_call]
+    let entry = &instructions[..first_call];
+    let name = entry
         .iter()
-        .rev()
         .find_map(|instruction| {
-            (instruction.mnemonic() == Mnemonic::Add
-                && instruction.op0_kind() == OpKind::Register
-                && instruction.op0_register() == Register::RSI
-                && matches!(
+            (instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op1_kind() == OpKind::Register
+                && instruction.op1_register() == Register::RSI
+                && instruction.op0_kind() == OpKind::Register)
+                .then(|| instruction.op0_register())
+        })
+        .unwrap_or(Register::RSI);
+
+    entry.iter().rev().find_map(|instruction| {
+        (instruction.op0_kind() == OpKind::Register && instruction.op0_register() == Register::RSI)
+            .then_some(())?;
+
+        match instruction.mnemonic() {
+            Mnemonic::Add
+                if matches!(
                     instruction.op1_kind(),
                     OpKind::Immediate32to64 | OpKind::Immediate8to64
-                ))
-            .then(|| instruction.immediate(1) as usize)
-        })
+                ) =>
+            {
+                Some(instruction.immediate(1) as usize)
+            }
+
+            Mnemonic::Lea
+                if instruction.memory_base() == name
+                    && instruction.memory_index() == Register::None =>
+            {
+                Some(instruction.memory_displacement64() as usize)
+            }
+
+            _ => None,
+        }
+    })
 }
 
 fn profile_site(image: &MainImage) -> Option<ProfileSite> {
@@ -432,6 +456,53 @@ pub fn card_name_call(
         .flatten()
 }
 
+fn stores_word(instruction: &Instruction, value: Option<Register>) -> Option<(Register, usize)> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Memory
+        && instruction.memory_index() == Register::None
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op1_register().is_gpr64()
+        && value.is_none_or(|value| value == instruction.op1_register()))
+    .then(|| usize::try_from(instruction.memory_displacement64()).ok())
+    .flatten()
+    .map(|at| (instruction.memory_base(), at))
+}
+
+pub fn inlined_card_name_call(from_name: &[Instruction]) -> Option<(usize, usize, usize)> {
+    let name = from_name.first()?.op0_register();
+    let call_at = from_name
+        .iter()
+        .position(|instruction| instruction.mnemonic() == Mnemonic::Call)?;
+    let setup = &from_name[1..call_at];
+
+    let (component, name_at) = setup
+        .iter()
+        .find_map(|instruction| stores_word(instruction, Some(name)))?;
+    let passed = component == Register::RSI
+        || last_source(setup, Register::RSI).is_some_and(|source| source == component);
+
+    if !passed
+        || setup
+            .iter()
+            .any(|instruction| writes(instruction, component))
+    {
+        return None;
+    }
+
+    let key_at = setup
+        .iter()
+        .filter_map(|instruction| stores_word(instruction, None))
+        .filter(|(base, at)| *base == component && *at > name_at)
+        .map(|(_, at)| at)
+        .next_back()?;
+
+    Some((
+        from_name[call_at].ip() as usize,
+        slot_call(&from_name[call_at])?,
+        key_at,
+    ))
+}
+
 fn card_name_site(image: &MainImage) -> Option<CardNameSite> {
     let target_of = |slot: usize| read_usize(image, slot).filter(|target| image.is_code(*target));
     let key_at_of = |slot: usize| {
@@ -448,7 +519,8 @@ fn card_name_site(image: &MainImage) -> Option<CardNameSite> {
         .into_iter()
         .filter_map(|lea| {
             let after = decode(image.code(lea, CARD_NAME_REACH)?, lea);
-            let (call, slot, key_at) = card_name_call(after.get(1..)?, key_at_of)?;
+            let (call, slot, key_at) = inlined_card_name_call(&after)
+                .or_else(|| card_name_call(after.get(1..)?, key_at_of))?;
 
             Some(CardNameSite {
                 call,
@@ -514,8 +586,8 @@ fn items_centre(image: &MainImage, button: &ButtonKit, view: &ViewKit) -> Option
 }
 
 fn resolve_places(image: &MainImage) -> Option<Places> {
-    let view = settings_view::kit()?;
-    let convert = first_slot_target(image, view.picks.child)?;
+    let view = settings_view::kit().part("view")?;
+    let convert = first_slot_target(image, view.picks.child).part("convert")?;
 
     Some(Places {
         sites: ANCHORS.map(|anchor| child_site(image, &anchor, &view, convert)),
@@ -529,10 +601,10 @@ fn places(image: &MainImage) -> Option<Places> {
 }
 
 fn resolve(image: &MainImage) -> Option<Kit> {
-    let places = places(image)?;
-    let view = settings_view::kit()?;
-    let names = icon_names(image)?;
-    let button = button_kit()?;
+    let places = places(image).part("places")?;
+    let view = settings_view::kit().part("view")?;
+    let names = icon_names(image).part("names")?;
+    let button = button_kit().part("button")?;
 
     Some(Kit {
         view,
@@ -919,6 +991,16 @@ mod tests {
         assert_eq!(profile_id_at(&decode(&code, AT)), Some(0x180));
     }
 
+    #[test]
+    fn a_profile_names_id_may_be_addressed_through_its_kept_copy() {
+        let code = bytes(
+            "48 83 ec 78 49 89 f5 48 8d 96 b4 01 00 00 48 8d b4 24 90 00 00 00 48 89 56 f8 49 8d \
+             b5 80 01 00 00 48 89 74 24 78 e8 7d a3 19 00",
+        );
+
+        assert_eq!(profile_id_at(&decode(&code, 0x0bbb_82b8)), Some(0x180));
+    }
+
     const CARD_NAME_SITE: &str = "48 8d 35 c8 46 00 f5 6a 0f 5a 4c 89 e1 e8 a5 b9 f3 ff 48 8b 84 24 a0 01 00 \
          00 48 89 84 24 50 15 00 00 0f 28 84 24 90 01 00 00 0f 29 84 24 40 15 00 00 4c 89 ef 48 89 de \
          48 89 ea 4c 89 e1 6a 14 41 58 6a 01 41 59 ff 15 ff 5d ef 0b 48 8d bc 24 40 02 00 00 4c 89 ee \
@@ -949,6 +1031,26 @@ mod tests {
             Some((CARD_NAME_CALL, ELEMENT_SLOT, 0xa8))
         );
         assert_eq!(card_name_call(&after[1..], |_| None), None);
+    }
+
+    #[test]
+    fn an_active_now_name_may_be_filled_in_place() {
+        const AT: usize = 0x0ce4_65dd;
+
+        let code = bytes(
+            "48 8d 05 b5 70 c4 f4 48 89 86 80 00 00 00 48 c7 86 88 00 00 00 0f 00 00 00 48 8b 44 \
+             24 40 48 89 86 a8 00 00 00 48 c7 06 00 00 00 00 66 c7 86 b0 00 00 00 14 00 48 8d bc \
+             24 c8 00 00 00 48 8d 54 24 28 4c 89 e9 ff 15 9a d3 77 0e",
+        );
+        let called_first = bytes("48 8d 05 b5 70 c4 f4 ff 15 9a d3 77 0e");
+
+        let call = AT + code.len() - 6;
+
+        assert_eq!(
+            inlined_card_name_call(&decode(&code, AT)),
+            Some((call, call + 6 + 0x0e77_d39a, 0xa8))
+        );
+        assert_eq!(inlined_card_name_call(&decode(&called_first, AT)), None);
     }
 
     #[test]

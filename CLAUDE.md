@@ -14,7 +14,7 @@ native switch row in a two-column grid, each opening a view of its own settings 
 functions, changes sent over the control socket), theming later. Plugin settings and the context-menu entries
 still ride the network layer as a virtual Discord application the proxy answers itself (`/vibecord`, **Apps ▸** on
 messages). Neither layer depends on any address, offset or symbol
-inside the stripped binary; hooks find their targets by string anchors and byte patterns at startup. Linux only
+inside the stripped binary; hooks find their targets at startup by the strings they use and by what they do. Linux only
 for now; Windows is planned and macOS was ruled out by the user (re-signing Discord breaks its updater).
 
 ## How a launch works
@@ -59,6 +59,9 @@ for now; Windows is planned and macOS was ruled out by the user (re-signing Disc
   hosts or query parameter names.
 - **Fail open.** Unknown gateway encodings or compressions, non-JSON bodies, unparseable payloads and non-gateway
   WebSockets are relayed untouched. A panicking plugin is disabled for the session and traffic continues.
+- **An update is expected, not exceptional.** vibecord follows Phoenix into a version it installs while running, and a
+  client that crashes right after starting with hooks is started again without them
+  (`.claude/rules/inject-updates.md`).
 - **Every compatibility assumption has a `vibecord doctor` probe.** A new assumption about Phoenix gets a new probe.
 - **Plugins only see typed events** (`Dispatch`, `GatewayCommand`, `RestRequest`, `RestResponse`, `Session`,
   `MessageInvocation`), so transport changes are absorbed in the proxy.
@@ -81,6 +84,8 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord doctor     # checks the installed Phoenix against every assumption
 ./target/debug/vibecord plugins    # lists plugins, state and settings
 ./target/debug/vibecord hooks      # in-client hooks and whether each installed at the last launch
+./target/debug/vibecord hooks --check <client>   # try every hook on a client file without starting it
+./target/debug/vibecord hooks --retry            # use hooks again after crashes held them back
 ./target/debug/vibecord-xref --binary <client> string-refs <text>   # find the code behind a string
 ./target/debug/vibecord run -- <phoenix args>
 ./target/debug/vibecord install    # copy to ~/.local/share/vibecord/bin and take over Discord's menu entry
@@ -113,6 +118,7 @@ cargo xtask install                # release build of vibecord and the shim, the
 | `.claude/rules/plugins.md` | Writing a plugin: hooks, gating, settings, session, tests |
 | `.claude/rules/builtin-plugins.md` | What each built-in plugin does and the conventions they share |
 | `.claude/rules/inject.md` | The in-client hook engine, its loading gate and what real hooks attach to |
+| `.claude/rules/inject-updates.md` | How hooks are found and kept safe across Phoenix updates, the crash guard, the newest build's facts |
 | `.claude/rules/sync.md` | Settings sync: privacy and security model, login, envelope, merge, when it runs |
 
 | Skill | Use |

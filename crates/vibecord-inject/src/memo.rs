@@ -19,6 +19,7 @@ pub enum Query {
     Calls { slots: Vec<usize> },
     Code { pattern: String },
     Unique { pattern: String },
+    Shape { pattern: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

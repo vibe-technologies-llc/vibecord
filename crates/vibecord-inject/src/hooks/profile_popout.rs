@@ -8,12 +8,19 @@ use super::{
     platform_icons::{function, gpr, read_usize, synced_before, until_return},
     text_field::slot_call,
 };
-use crate::{image::MainImage, scan::Pattern};
+use crate::{image::MainImage, parts::Part, scan::Pattern};
 
 const WINDOW_WORKSPACES: &[u8] = b"workspace/src/window_workspaces.rs";
 const VOICE_SOURCE: &[u8] = b"voice user";
-const CONTAINS: &str = "8b 16 8b 0f 89 d0 c1 f8 1f d1 e8 31 d0 89 ca c1 fa 1f d1 ea 31 ca 39 d0 7c ? \
-     66 0f 6e c1 f3 0f 58 47 08";
+const WIDTH_ADDED: [&str; 4] = [
+    "f3 0f 58 47 08",
+    "f3 0f 58 4f 08",
+    "f3 0f 58 57 08",
+    "f3 0f 58 5f 08",
+];
+const CONTAINS_LONGEST: usize = 0x200;
+const BOUNDS_FIELDS: [u64; 4] = [0, 4, 8, 12];
+const POINT_FIELDS: [u64; 2] = [0, 4];
 const CONTAINS_REACH: usize = 0x30;
 const QUORUM: usize = 3;
 const SHORT_DECODE: usize = 0x40;
@@ -629,14 +636,58 @@ fn agreed(offsets: impl IntoIterator<Item = usize>) -> Option<usize> {
     }
 }
 
+fn floats_read(body: &[Instruction], base: Register) -> Vec<u64> {
+    let mut read: Vec<u64> = body
+        .iter()
+        .filter(|instruction| {
+            instruction.op_count() == 2
+                && instruction.op1_kind() == OpKind::Memory
+                && instruction.memory_base() == base
+                && instruction.memory_index() == Register::None
+                && instruction.memory_size().size() == size_of::<f32>()
+        })
+        .map(Instruction::memory_displacement64)
+        .collect();
+
+    read.sort_unstable();
+    read.dedup();
+
+    read
+}
+
+fn tells_a_point_inside_bounds(body: &[Instruction]) -> bool {
+    floats_read(body, Register::RDI) == BOUNDS_FIELDS
+        && floats_read(body, Register::RSI) == POINT_FIELDS
+        && !body
+            .iter()
+            .any(|instruction| instruction.mnemonic() == Mnemonic::Call)
+}
+
+fn bounds_checks(image: &MainImage) -> Vec<usize> {
+    let widths: Vec<usize> = WIDTH_ADDED
+        .iter()
+        .filter_map(|added| added.parse::<Pattern>().ok())
+        .flat_map(|added| image.find_all(&added))
+        .collect();
+
+    image
+        .functions_holding(&widths)
+        .into_iter()
+        .filter(|function| function.len() <= CONTAINS_LONGEST)
+        .filter(|function| {
+            image
+                .code(function.start, function.len())
+                .is_some_and(|code| tells_a_point_inside_bounds(&decode(code, function.start)))
+        })
+        .map(|function| function.start)
+        .collect()
+}
+
 fn mouse_position_offset(image: &MainImage) -> Option<usize> {
-    let pattern = CONTAINS.parse::<Pattern>().ok()?;
-
-    let [contains] = image.find_all(&pattern)[..] else {
-        return None;
-    };
-
-    let slots = image.words_within(contains..contains + 1);
+    let slots: Vec<usize> = bounds_checks(image)
+        .into_iter()
+        .flat_map(|contains| image.words_within(contains..contains + 1))
+        .collect();
 
     agreed(
         image
@@ -662,11 +713,11 @@ fn queue_chain(image: &MainImage) -> Option<Chain> {
 }
 
 fn resolve(image: &MainImage) -> Option<Popout> {
-    let chain = queue_chain(image)?;
+    let chain = queue_chain(image).part("chain")?;
 
-    let state = state_len(image, &chain)?;
-    let request = request_len(image, &chain)?;
-    let reads = request_reads(&body(image, chain.closure))?;
+    let state = state_len(image, &chain).part("state")?;
+    let request = request_len(image, &chain).part("request")?;
+    let reads = request_reads(&body(image, chain.closure)).part("reads")?;
 
     let laid_out =
         request == REQUEST_LEN && state == REQUEST_LEN + HANDLE_LEN && reads_request(&reads);
@@ -675,14 +726,14 @@ fn resolve(image: &MainImage) -> Option<Popout> {
         return None;
     }
 
-    let workspace_of = workspace_of(image)?;
+    let workspace_of = workspace_of(image).part("workspace of")?;
 
     Some(Popout {
         queue: chain.queue,
         workspace_of,
         handle: handle_layout(&body(image, workspace_of))?,
         window_id_at: window_id_offset(image, chain.boxer)?,
-        mouse_at: mouse_position_offset(image),
+        mouse_at: mouse_position_offset(image).part("the mouse position"),
     })
 }
 
@@ -845,7 +896,46 @@ mod tests {
 
     #[test]
     fn the_patterns_parse() {
-        assert!(CONTAINS.parse::<Pattern>().is_ok());
+        for added in WIDTH_ADDED {
+            assert!(added.parse::<Pattern>().is_ok());
+        }
+    }
+
+    #[test]
+    fn a_bounds_check_is_known_by_what_it_reads_however_it_compares() {
+        let compared_as_integers = bytes(
+            "8b 16 8b 0f 89 d0 c1 f8 1f d1 e8 31 d0 89 ca c1 fa 1f d1 ea 31 ca 39 d0 7c 36 66 \
+             0f 6e c1 f3 0f 58 47 08 66 0f 7e c1 89 ca c1 fa 1f d1 ea 31 ca 39 d0 7d 1c 8b 56 \
+             04 8b 4f 04 89 d0 c1 f8 1f d1 e8 31 d0 89 ca c1 fa 1f d1 ea 31 ca 39 d0 7d 03 31 \
+             c0 c3 66 0f 6e c1 f3 0f 58 47 0c 66 0f 7e c1 89 ca c1 fa 1f d1 ea 31 ca 39 d0 0f \
+             9c c0 c3",
+        );
+        let compared_as_floats = bytes(
+            "f3 0f 10 06 f3 0f 10 0f 0f 2e c1 7a 4b 0f 2e c8 0f 87 bf 00 00 00 f3 0f 58 4f 08 \
+             0f 2e c1 7a 62 0f 2e c8 0f 86 ac 00 00 00 f3 0f 10 46 04 f3 0f 10 4f 04 0f 2e c1 \
+             7a 71 0f 2e c8 0f 87 94 00 00 00 f3 0f 58 4f 0c 0f 2e c8 0f 97 c0 0f 2e c1 0f 8a \
+             85 00 00 00 24 01 c3 0f 28 d0 0f 14 d1 0f 28 da 66 0f 72 e3 1f 66 0f 72 d3 01 66 \
+             0f ef da 66 0f 70 d3 55 66 0f 66 d3 66 0f 7e d0 a8 01 74 96 eb 53 0f 14 c1 0f 28 \
+             c8 66 0f 72 e1 1f 66 0f 72 d1 01 66 0f ef c8 66 0f 70 c1 55 66 0f 66 c1 66 0f 7e \
+             c0 a8 01 75 82 eb 2c 0f 28 d0 0f 14 d1 0f 28 da 66 0f 72 e3 1f 66 0f 72 d3 01 66 \
+             0f ef da 66 0f 70 d3 55 66 0f 66 d3 66 0f 7e d0 a8 01 0f 84 6c ff ff ff 31 c0 24 \
+             01 c3 0f 14 c1 0f 28 c8 66 0f 72 e1 1f 66 0f 72 d1 01 66 0f ef c8 66 0f 70 c1 55 \
+             66 0f 66 c1 66 0f 7e c0 24 01 c3",
+        );
+        let right_and_bottom = bytes("f3 0f 10 07 f3 0f 10 4f 04 f3 0f 58 47 08 f3 0f 58 4f 0c c3");
+
+        assert!(tells_a_point_inside_bounds(&decode(
+            &compared_as_integers,
+            0x1000
+        )));
+        assert!(tells_a_point_inside_bounds(&decode(
+            &compared_as_floats,
+            0x1000
+        )));
+        assert!(!tells_a_point_inside_bounds(&decode(
+            &right_and_bottom,
+            0x1000
+        )));
     }
 
     #[test]

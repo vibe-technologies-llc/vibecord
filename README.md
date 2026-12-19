@@ -20,11 +20,11 @@ Phoenix has no JavaScript layer to patch, so vibecord works at two layers:
   plugins such as Call Timer or Platform Indicators. It is on by default; `[inject] enabled =
   false` in the config turns it off and leaves the network layer alone.
 
-vibecord never depends on offsets or symbols inside the Discord binary. Hooks find their targets by
-strings and byte patterns at startup, and traffic vibecord does not understand is passed through
+vibecord never depends on offsets or symbols inside the Discord binary. Hooks find their targets at startup by the strings they use and by what they do, and traffic vibecord does not understand is passed through
 untouched. A plugin that panics is turned off for the session while Discord keeps working. When a
 Phoenix update does break an assumption, `vibecord doctor` says which one and `vibecord hooks`
-shows which in-client hooks still attach.
+shows which in-client hooks still attach and what each missing one lacks. vibecord stays with Discord when it updates
+and restarts itself, and if Discord crashes right after starting with the hooks, vibecord starts it again without them.
 
 ## Installing
 
@@ -68,7 +68,7 @@ which.
 | `vibecord run [-- <Phoenix args>]` | Start Discord through vibecord (the default command) |
 | `vibecord plugins` | List every plugin with its state, settings and commands |
 | `vibecord doctor` | Check the installed Phoenix against vibecord's assumptions |
-| `vibecord hooks` | Show each in-client hook and whether it attached at the last launch |
+| `vibecord hooks` | Show each in-client hook and whether it attached at the last launch; `--check` tries them on the installed Discord without starting it, `--retry` turns them back on after crashes held them back |
 | `vibecord paths` | Show where the config, key, trust bundle and control socket live |
 | `vibecord install` / `uninstall` | Take over or give back Discord's menu entry and links |
 | `vibecord sync login <server>` | Sign in to settings sync; also `status`, `now`, `logout` |

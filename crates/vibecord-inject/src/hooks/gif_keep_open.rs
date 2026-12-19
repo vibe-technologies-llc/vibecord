@@ -16,6 +16,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -165,8 +166,8 @@ fn located(image: &MainImage, text: &str) -> Option<usize> {
 }
 
 pub fn resolve(image: &MainImage) -> Option<KeepOpenKit> {
-    let open = opened_by_the_button(image)?;
-    let send = located(image, SEND)?;
+    let open = opened_by_the_button(image).part("open")?;
+    let send = located(image, SEND).part("send")?;
 
     let opening = decode_at(image, open, PROLOGUE_REACH);
     let sending = decode_at(image, send, PROLOGUE_REACH);
@@ -176,8 +177,8 @@ pub fn resolve(image: &MainImage) -> Option<KeepOpenKit> {
         .copied()
         .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
         .collect();
-    let open_lookup = first_slot_call(&opening)?;
-    let send_lookup = first_slot_call(&sending)?;
+    let open_lookup = first_slot_call(&opening).part("open lookup")?;
+    let send_lookup = first_slot_call(&sending).part("send lookup")?;
 
     (saves_the_point(&before_lookup) && open_lookup == send_lookup)
         .then_some(KeepOpenKit { open, send })

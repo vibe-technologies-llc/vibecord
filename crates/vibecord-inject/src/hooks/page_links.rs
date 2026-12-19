@@ -4,30 +4,77 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+use parking_lot::Mutex;
 
-use super::{asm::last_before, settings_view};
+use super::{
+    asm::{first_call_of, last_before},
+    download_trust::locations_naming,
+    platform_icons::read_usize,
+    settings_view,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
 
 const URL_SOURCE: &[u8] = b"mana-foundation/src/external_url.rs";
-const LOCATION_REACH: usize = 0x100;
 const SPAWN_CALL_WITHIN: usize = 0x20;
 const OPENER_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec";
 const PROLOGUE_SEARCH: usize = 0x200;
 const MIN_CALLERS: usize = 3;
 const WINDOW_REFRESH: &str = "48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 \
      73 ? 0f b6 4f ? 80 c1 fd 80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9";
+const ROUTER: &str = "41 57 41 56 41 55 41 54 53 48 83 ec 10 48 89 cb 49 89 d7 49 89 f6 49 89 fc \
+     48 89 cf ff 15 ? ? ? ? 48 85 c0 74 ? 48 8b 08 48 ff 01 74 ? 4c 8b 28 48 8b 40 08 4c 89 2c 24 \
+     48 89 44 24 ? 48 8b 48 10 48 ff c9 48 83 e1 f0 4a 8d 3c 29 48 83 c7 10 4c 89 e6 4c 89 f2 4c \
+     89 f9 49 89 d8 ff 50 ? 49 ff 4d 00";
 const REFUSED_LINK: &str = "";
+const SPAWNED_TASK_BYTES: usize = 0x1000;
 
 static OPEN_URL_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static OPENER: AtomicUsize = AtomicUsize::new(0);
+static OPENER: Mutex<Option<UrlOpener>> = Mutex::new(None);
 
-type OpenUrl = extern "C" fn(*mut u8, *const c_void, *const u8, usize) -> *mut u8;
+type SpawningOpen = extern "C" fn(*mut u8, *const c_void, *const u8, usize) -> *mut u8;
+type RoutedOpen = extern "C-unwind" fn(*const u8, usize, *mut c_void, *mut c_void);
+type PlatformOpen = extern "C" fn(*mut c_void, *const u8, usize);
+
+#[repr(C, align(16))]
+struct SpawnedTask([u8; SPAWNED_TASK_BYTES]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrlOpener {
+    Spawning { entry: usize },
+    Routed { entry: usize, platform: usize },
+}
+
+impl UrlOpener {
+    fn entry(self) -> usize {
+        match self {
+            Self::Spawning { entry } | Self::Routed { entry, .. } => entry,
+        }
+    }
+
+    pub fn open(self, app: *mut c_void, url: *const u8, len: usize) {
+        match self {
+            Self::Spawning { entry } => {
+                let spawned = Box::leak(Box::new(SpawnedTask([0; SPAWNED_TASK_BYTES])));
+                let open = unsafe { std::mem::transmute::<usize, SpawningOpen>(entry) };
+
+                open(spawned.0.as_mut_ptr(), app, url, len);
+            }
+
+            Self::Routed { platform, .. } => {
+                let open = unsafe { std::mem::transmute::<usize, PlatformOpen>(platform) };
+
+                open(app, url, len);
+            }
+        }
+    }
+}
 
 fn calls_a_slot_soon(image: &MainImage, site: usize) -> bool {
     let Some(code) = image.code(site, SPAWN_CALL_WITHIN) else {
@@ -60,16 +107,108 @@ pub fn pick_opener(candidates: &[(usize, usize)]) -> Located {
     }
 }
 
-pub fn url_opener(image: &MainImage) -> Located {
+fn copied_from(instructions: &[Instruction], register: Register) -> Option<Register> {
+    instructions
+        .iter()
+        .find(|instruction| {
+            instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op1_kind() == OpKind::Register
+                && instruction.op1_register() == register
+        })
+        .map(Instruction::op0_register)
+}
+
+fn last_copy_into(instructions: &[Instruction], register: Register) -> Option<Register> {
+    instructions
+        .iter()
+        .rev()
+        .take_while(|instruction| {
+            !matches!(
+                instruction.mnemonic(),
+                Mnemonic::Ret | Mnemonic::Call | Mnemonic::Jmp
+            )
+        })
+        .find(|instruction| {
+            instruction.op_count() > 0
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register() == register
+        })
+        .filter(|instruction| {
+            instruction.mnemonic() == Mnemonic::Mov && instruction.op1_kind() == OpKind::Register
+        })
+        .map(Instruction::op1_register)
+}
+
+fn hand_over_slot(instructions: &[Instruction]) -> Option<usize> {
+    let url = copied_from(instructions, Register::RDI)?;
+    let len = copied_from(instructions, Register::RSI)?;
+    let app = copied_from(instructions, Register::RCX)?;
+
+    let mut slots = instructions
+        .iter()
+        .enumerate()
+        .filter(|(_, instruction)| {
+            instruction.mnemonic() == Mnemonic::Jmp && instruction.is_ip_rel_memory_operand()
+        })
+        .filter(|(index, _)| {
+            let before = &instructions[..*index];
+
+            last_copy_into(before, Register::RDI) == Some(app)
+                && last_copy_into(before, Register::RSI) == Some(url)
+                && last_copy_into(before, Register::RDX) == Some(len)
+        })
+        .map(|(_, jump)| jump.ip_rel_memory_address() as usize);
+
+    let slot = slots.next()?;
+
+    slots.next().is_none().then_some(slot)
+}
+
+fn routed_opener(image: &MainImage) -> Option<UrlOpener> {
+    let router: Pattern = ROUTER.parse().ok()?;
+
+    let handing_over: Vec<UrlOpener> = image
+        .find_shaped(&router)
+        .into_iter()
+        .filter_map(|entry| {
+            let slot = hand_over_slot(&image.function_code(entry)?)?;
+            let platform = read_usize(image, slot).filter(|target| image.is_code(*target))?;
+
+            Some(UrlOpener::Routed { entry, platform })
+        })
+        .collect();
+
+    match handing_over[..] {
+        [opener] => Some(opener),
+        _ => None,
+    }
+}
+
+fn takes_a_link_for_the_app(image: &MainImage, entry: usize) -> bool {
+    image
+        .function_code(entry)
+        .as_deref()
+        .and_then(first_call_of)
+        .is_some_and(|call| {
+            call.passes(Register::RDI) == Some(Register::RSI)
+                && call.keeps(&[Register::RDI, Register::RSI, Register::RDX, Register::RCX])
+        })
+}
+
+pub fn url_opener(image: &MainImage) -> Result<UrlOpener, Located> {
+    match spawning_opener(image) {
+        Located::At(entry) => Ok(UrlOpener::Spawning { entry }),
+        missing => routed_opener(image).ok_or(missing),
+    }
+}
+
+fn spawning_opener(image: &MainImage) -> Located {
     let Ok(prologue) = OPENER_PROLOGUE.parse::<Pattern>() else {
         return Located::NotFound;
     };
 
-    let locations: Vec<usize> = image
-        .find_data(URL_SOURCE)
-        .into_iter()
-        .flat_map(|source| image.words_within(source.saturating_sub(LOCATION_REACH)..source + 1))
-        .collect();
+    let locations = locations_naming(image, URL_SOURCE);
 
     let mut starts: Vec<usize> = image
         .lea_references(&locations)
@@ -80,6 +219,7 @@ pub fn url_opener(image: &MainImage) -> Located {
 
     starts.sort_unstable();
     starts.dedup();
+    starts.retain(|start| takes_a_link_for_the_app(image, *start));
 
     let candidates: Vec<(usize, usize)> = starts
         .into_iter()
@@ -93,8 +233,8 @@ pub fn url_opener(image: &MainImage) -> Located {
     pick_opener(&candidates)
 }
 
-pub fn located_opener() -> Option<usize> {
-    Some(OPENER.load(Ordering::Acquire)).filter(|start| *start != 0)
+pub fn located_opener() -> Option<UrlOpener> {
+    *OPENER.lock()
 }
 
 pub fn window_refresh(image: &MainImage) -> Located {
@@ -109,18 +249,44 @@ fn page_link(url: *const u8, len: usize) -> bool {
     std::str::from_utf8(bytes).is_ok_and(settings_view::follow)
 }
 
-extern "C" fn open_url_detour(
+fn follows_page_link(url: *const u8, len: usize) -> bool {
+    let followed = catch_unwind(AssertUnwindSafe(|| page_link(url, len))).unwrap_or(false);
+
+    if followed {
+        let _ = catch_unwind(settings_view::redraw);
+    }
+
+    followed
+}
+
+extern "C-unwind" fn routed_detour(
+    url: *const u8,
+    len: usize,
+    window: *mut c_void,
+    app: *mut c_void,
+) {
+    if follows_page_link(url, len) {
+        return;
+    }
+
+    let original = unsafe {
+        std::mem::transmute::<usize, RoutedOpen>(OPEN_URL_ORIGINAL.load(Ordering::Acquire))
+    };
+
+    original(url, len, window, app);
+}
+
+extern "C" fn spawning_detour(
     out: *mut u8,
     app: *const c_void,
     url: *const u8,
     len: usize,
 ) -> *mut u8 {
-    let original: OpenUrl =
-        unsafe { std::mem::transmute::<usize, OpenUrl>(OPEN_URL_ORIGINAL.load(Ordering::Acquire)) };
+    let original = unsafe {
+        std::mem::transmute::<usize, SpawningOpen>(OPEN_URL_ORIGINAL.load(Ordering::Acquire))
+    };
 
-    if catch_unwind(AssertUnwindSafe(|| page_link(url, len))).unwrap_or(false) {
-        let _ = catch_unwind(settings_view::redraw);
-
+    if follows_page_link(url, len) {
         return original(out, app, REFUSED_LINK.as_ptr(), REFUSED_LINK.len());
     }
 
@@ -146,18 +312,30 @@ impl Hook for PageLinks {
 
         settings_view::install_refresh(refresh);
 
-        let opener = url_opener(image);
+        match url_opener(image) {
+            Ok(opener) => {
+                *OPENER.lock() = Some(opener);
 
-        if let Located::At(start) = opener {
-            OPENER.store(start, Ordering::Release);
+                Located::At(opener.entry())
+            }
+
+            Err(missing) => {
+                None::<UrlOpener>.part("the link opener");
+
+                missing
+            }
         }
-
-        opener
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+        let detour = match located_opener() {
+            Some(UrlOpener::Routed { .. }) => routed_detour as *const u8,
+            Some(UrlOpener::Spawning { .. }) => spawning_detour as *const u8,
+            None => return Err(HookError::Unresolved { ip: target as u64 }),
+        };
+
         let installed = unsafe {
-            InlineHook::install_with(target, open_url_detour as *const u8, |trampoline| {
+            InlineHook::install_with(target, detour, |trampoline| {
                 OPEN_URL_ORIGINAL.store(trampoline as usize, Ordering::Release);
             })
         }?;
@@ -171,6 +349,36 @@ impl Hook for PageLinks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TAKES_THE_LINK: &str = "48 89 cb 49 89 d7 49 89 f6 49 89 fc";
+    const RETURNS: &str = "48 83 c4 10 5b c3";
+    const HANDS_THE_LINK_OVER: &str =
+        "48 89 df 4c 89 e6 4c 89 f2 48 83 c4 10 5b 41 5c ff 25 10 00 00 00";
+    const HANDS_THE_LENGTH_OVER_FIRST: &str =
+        "48 89 df 4c 89 f6 4c 89 e2 48 83 c4 10 5b 41 5c ff 25 10 00 00 00";
+
+    fn decoded(parts: &[&str]) -> Vec<Instruction> {
+        let code: Vec<u8> = parts
+            .iter()
+            .flat_map(|part| part.split_whitespace())
+            .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+            .collect();
+
+        Decoder::with_ip(64, &code, 0x1000, DecoderOptions::NONE)
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn the_router_is_told_from_its_siblings_by_handing_the_link_to_the_platform() {
+        let router = decoded(&[TAKES_THE_LINK, RETURNS, HANDS_THE_LINK_OVER]);
+        let sibling = decoded(&[TAKES_THE_LINK, RETURNS]);
+        let swapped = decoded(&[TAKES_THE_LINK, RETURNS, HANDS_THE_LENGTH_OVER_FIRST]);
+
+        assert_eq!(hand_over_slot(&router), Some(0x1000 + 12 + 6 + 22 + 0x10));
+        assert_eq!(hand_over_slot(&sibling), None);
+        assert_eq!(hand_over_slot(&swapped), None);
+    }
 
     #[test]
     fn the_opener_is_the_external_url_function_with_the_most_callers() {

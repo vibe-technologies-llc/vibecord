@@ -1,15 +1,22 @@
 #![allow(clippy::missing_safety_doc)]
 
+mod functions;
 mod hook;
 mod hooks;
 mod image;
 mod memo;
+mod parts;
 mod patch;
 mod registry;
 mod scan;
+mod shape;
 mod status;
+mod stored;
 
-use std::{path::PathBuf, sync::OnceLock};
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 use parking_lot::Mutex;
 use tracing::{info, warn};
@@ -21,6 +28,7 @@ pub use crate::{
     registry::{Hook, Installed},
     scan::{FindResult, Pattern, PatternError},
     status::{HookReport, HookState, InjectReport, STATUS_PATH_ENV},
+    stored::StoredImageError,
 };
 
 pub const FINGERPRINT_TAG: &str = concat!(
@@ -62,6 +70,26 @@ fn run(cache: Option<PathBuf>) -> InjectReport {
         }
     };
 
+    let installed = install_into(&image);
+    let report = report_on(&image, &installed);
+
+    if let Err(error) = image.save_memo() {
+        warn!(%error, "saving the injection scan cache failed");
+    }
+
+    let _ = ENGINE.set(Mutex::new(installed));
+
+    report
+}
+
+pub fn check(client: &Path) -> Result<InjectReport, StoredImageError> {
+    let image = stored::load(client)?;
+    let installed = install_into(&image);
+
+    Ok(report_on(&image, &installed))
+}
+
+fn install_into(image: &MainImage) -> Installed {
     let hooks = hooks::builtin();
 
     info!(
@@ -73,19 +101,13 @@ fn run(cache: Option<PathBuf>) -> InjectReport {
 
     image.prepare();
 
-    let installed = registry::install_all(&image, &hooks);
+    registry::install_all(image, &hooks)
+}
 
-    if let Err(error) = image.save_memo() {
-        warn!(%error, "saving the injection scan cache failed");
-    }
-
-    let report = InjectReport {
+fn report_on(image: &MainImage, installed: &Installed) -> InjectReport {
+    InjectReport {
         image: image.path().display().to_string(),
         executable_bytes: image.executable_bytes(),
         hooks: installed.reports.clone(),
-    };
-
-    let _ = ENGINE.set(Mutex::new(installed));
-
-    report
+    }
 }

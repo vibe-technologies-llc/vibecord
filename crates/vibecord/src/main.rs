@@ -1,5 +1,6 @@
 mod autostart;
 mod config;
+mod crash_guard;
 mod doctor;
 mod effects;
 mod handoff;
@@ -7,17 +8,22 @@ mod install;
 mod launch;
 mod paths;
 mod phoenix;
+mod restart;
 mod settings_file;
 mod sync;
 mod trust;
 
-use std::{error::Error, process::ExitCode};
+use std::{error::Error, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
+use vibecord_inject::InjectReport;
 use vibecord_surface::Surface;
 
-use crate::{config::Config, doctor::Verdict, paths::Paths};
+use crate::{
+    config::Config, crash_guard::CrashGuard, doctor::Verdict, launch::LaunchError, paths::Paths,
+    phoenix::LocateError,
+};
 
 const LOG_ENV: &str = "VIBECORD_LOG";
 
@@ -48,7 +54,21 @@ enum Command {
     #[command(about = "Show where vibecord keeps its config, authority and trust bundle")]
     Paths,
     #[command(about = "Show the in-client hooks and whether each one installed at the last launch")]
-    Hooks,
+    Hooks {
+        #[arg(
+            long,
+            value_name = "CLIENT",
+            num_args = 0..=1,
+            help = "Try every hook on a client binary on disk, the installed one by default, without starting Discord"
+        )]
+        check: Option<Option<PathBuf>>,
+        #[arg(
+            long,
+            conflicts_with = "check",
+            help = "Use the hooks again at the next launch after they were held back for crashing Discord"
+        )]
+        retry: bool,
+    },
     #[command(
         about = "Copy vibecord to a stable place and make the Discord menu entry and discord:// links start Discord through it"
     )]
@@ -163,11 +183,25 @@ fn print_doctor(paths: &Paths) -> ExitCode {
     }
 }
 
+impl Command {
+    fn default_log_level(&self) -> &'static str {
+        match self {
+            Self::Hooks { .. } | Self::Doctor => "error",
+            _ => "info",
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
+    let command = Cli::parse()
+        .command
+        .unwrap_or(Command::Run { args: Vec::new() });
+
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_env(LOG_ENV).unwrap_or_else(|_| EnvFilter::new("info")),
+            EnvFilter::try_from_env(LOG_ENV)
+                .unwrap_or_else(|_| EnvFilter::new(command.default_log_level())),
         )
         .with_writer(std::io::stderr)
         .init();
@@ -177,10 +211,7 @@ async fn main() -> ExitCode {
         Err(error) => return report(&error),
     };
 
-    match Cli::parse()
-        .command
-        .unwrap_or(Command::Run { args: Vec::new() })
-    {
+    match command {
         Command::Run { args } => match launch::run(&paths, &args).await {
             Ok(status) => status
                 .code()
@@ -203,6 +234,7 @@ async fn main() -> ExitCode {
             println!("shim          {}", paths.shim.display());
             println!("hook status   {}", paths.inject_status.display());
             println!("hook cache    {}", paths.inject_cache.display());
+            println!("hook crashes  {}", paths.inject_crashes.display());
             println!("control       {}", paths.control_socket.display());
             println!("installed     {}", paths.install_directory.display());
             println!("menu entry    {}", paths.desktop_entry.display());
@@ -210,7 +242,12 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
 
-        Command::Hooks => print_hooks(&paths),
+        Command::Hooks {
+            check: Some(client),
+            ..
+        } => check_hooks(&paths, client),
+        Command::Hooks { retry: true, .. } => retry_hooks(&paths),
+        Command::Hooks { .. } => print_hooks(&paths),
         Command::Sync(command) => run_sync(&paths, command).await,
         Command::Install => match install::install(&paths) {
             Ok(installed) => {
@@ -367,32 +404,101 @@ fn print_hooks(paths: &Paths) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    match vibecord_inject::InjectReport::load(&paths.inject_status) {
+    if let Some(crashes) = held_back(&config, paths) {
+        println!(
+            "The hooks are held back: Discord crashed right after starting with them {crashes} times. They come back when Discord or vibecord updates, or after `vibecord hooks --retry`.\n"
+        );
+    }
+
+    match InjectReport::load(&paths.inject_status) {
         Err(_) => {
             println!("No hook status yet. Launch Phoenix once with `vibecord run`.");
             ExitCode::SUCCESS
         }
 
         Ok(report) => {
-            println!(
-                "{} of {} hooks installed in {}\n",
-                report.installed(),
-                report.hooks.len(),
-                report.image
-            );
-
-            for hook in &report.hooks {
-                let tag = if hook.state.is_installed() {
-                    "on "
-                } else {
-                    "off"
-                };
-
-                println!("[{tag}] {:<18} {}", hook.id, hook.summary);
-                println!("      {}", hook.detail);
-            }
-
+            print_hook_report(&report);
             ExitCode::SUCCESS
         }
     }
+}
+
+fn held_back(config: &Config, paths: &Paths) -> Option<u32> {
+    let install = phoenix::locate(&config.phoenix).ok()?;
+    let guard = CrashGuard::load(&paths.inject_crashes, &install.version_label());
+
+    guard.holds_hooks_back().then(|| guard.crashes())
+}
+
+fn retry_hooks(paths: &Paths) -> ExitCode {
+    let mut guard = CrashGuard::load(&paths.inject_crashes, "");
+
+    match guard.clear() {
+        Ok(()) => {
+            println!("The next launch uses the in-client hooks.");
+            ExitCode::SUCCESS
+        }
+
+        Err(source) => report(&LaunchError::CrashRecord {
+            path: paths.inject_crashes.clone(),
+            source,
+        }),
+    }
+}
+
+fn print_hook_report(report: &InjectReport) {
+    println!(
+        "{} of {} hooks installed in {}\n",
+        report.installed(),
+        report.hooks.len(),
+        report.image
+    );
+
+    for hook in &report.hooks {
+        let tag = if hook.state.is_installed() {
+            "on "
+        } else {
+            "off"
+        };
+
+        println!("[{tag}] {:<18} {}", hook.id, hook.summary);
+        println!("      {}", hook.detail);
+
+        for missing in &hook.missing {
+            println!("      missing: {missing}");
+        }
+    }
+}
+
+fn check_hooks(paths: &Paths, client: Option<PathBuf>) -> ExitCode {
+    let client = match client.map_or_else(|| installed_client(paths), Ok) {
+        Ok(client) => client,
+        Err(error) => return report(&error),
+    };
+
+    match vibecord_inject::check(&client) {
+        Err(error) => report(&error),
+
+        Ok(report) => {
+            print_hook_report(&report);
+
+            if report.installed() == report.hooks.len() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+fn installed_client(paths: &Paths) -> Result<PathBuf, LaunchError> {
+    let config = Config::load(&paths.config_file)?;
+    let install = phoenix::locate(&config.phoenix)?;
+
+    install.client_binary().ok_or_else(|| {
+        LocateError::NoClientBinary {
+            root: install.root.clone(),
+        }
+        .into()
+    })
 }

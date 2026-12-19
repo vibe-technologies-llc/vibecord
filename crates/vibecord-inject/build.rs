@@ -43,7 +43,14 @@ fn main() {
     sources(&root.join("src"), &mut files);
     files.sort();
 
-    let scans = ["src/image.rs", "src/memo.rs", "src/scan.rs"].map(|file| root.join(file));
+    let scans = [
+        "src/functions.rs",
+        "src/image.rs",
+        "src/memo.rs",
+        "src/scan.rs",
+        "src/shape.rs",
+    ]
+    .map(|file| root.join(file));
 
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=Cargo.toml");

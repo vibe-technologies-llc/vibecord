@@ -18,6 +18,14 @@
   test it, so a ClientTheme plugin would rewrite the parsed theme locally. **Done when** a
   deleted message shows as faint text in Discord's danger colour, keeping its markdown, tinted by
   an in-client hook, with no code block.
+- [M] **The vibecord pages when Phoenix's hidden pages are all hosted.** Phoenix is moving its
+  settings pages to a path that never calls the content dispatcher (`inject-updates.md`), and a
+  vibecord page can only be borrowed where a page still has an arm of its own. Canary 2.0.102020
+  leaves the two-page staff account one such page, so vibecord falls back to the single combined
+  page, and the build after that may leave none and no page at all. Direction: find how the pane
+  picks a hosted page's `Part` and give vibecord's pages a body there, or hook the pane before that
+  choice. **Done when** Plugins, Themes and About draw on a build where no hidden page has an arm
+  of its own.
 - [M] **Who reacted: avatars inside each pill.** After Equicord's WhoReacted, whose avatars sit
   inside each reaction pill beside its count. `reaction-avatars` (`inject.md`) already draws each
   reaction's own reactors right after its pill, by wrapping the element the pill's render closure

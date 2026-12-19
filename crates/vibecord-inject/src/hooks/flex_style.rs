@@ -1,6 +1,6 @@
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
-use crate::{image::MainImage, scan::Pattern};
+use crate::{image::MainImage, parts::Part, scan::Pattern};
 
 const SETTER_DECODE_BYTES: usize = 0x60;
 const SEARCH_RADIUS: usize = 0x40_0000;
@@ -323,9 +323,12 @@ pub fn pick_setters<'a>(
 pub fn resolve(image: &MainImage, flex_column: usize) -> Option<CellSetters> {
     let code = image
         .code(flex_column, SETTER_DECODE_BYTES)
-        .or_else(|| image.code(flex_column, 1))?;
-    let shape = setter_shape(code, flex_column)?;
-    let (base, window) = image.code_around(flex_column, SEARCH_RADIUS)?;
+        .or_else(|| image.code(flex_column, 1))
+        .part("code")?;
+    let shape = setter_shape(code, flex_column).part("shape")?;
+    let (base, window) = image
+        .code_around(flex_column, SEARCH_RADIUS)
+        .part("base, window")?;
 
     pick_setters(&shape, window, base, |address, len| {
         image.readable(address, len)

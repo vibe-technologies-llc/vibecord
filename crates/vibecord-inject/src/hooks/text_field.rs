@@ -13,7 +13,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 
 use super::{asm::decode, settings_view::message_hash};
-use crate::{image::MainImage, scan::Pattern};
+use crate::{image::MainImage, parts::Part, scan::Pattern};
 
 pub const FIELD_ANCHOR: &[u8] = b"user-settings-search";
 pub const READER_ANCHOR: &[u8] = b"text-input";
@@ -708,14 +708,16 @@ fn resolve_with_placeholder(image: &MainImage, creator: usize) -> Option<Placeho
     let target = |slot| read_usize(image, slot).filter(|address| image.is_code(*address));
 
     let creator_code = decode(image.code(creator, CREATOR_DECODE)?, creator);
-    let (new_slot, plain_slot) = state_new_in(&creator_code)?;
-    let plain = target(plain_slot)?;
+    let (new_slot, plain_slot) = state_new_in(&creator_code).part("new slot, plain slot")?;
+    let plain = target(plain_slot).part("plain")?;
 
     if follower_takes_text(&creator_code, plain_slot) {
         return Some(PlaceholderSetter::Text(plain));
     }
 
-    let (from, region) = image.code_around(creator, NEIGHBOURHOOD)?;
+    let (from, region) = image
+        .code_around(creator, NEIGHBOURHOOD)
+        .part("from, region")?;
     let mut sites = Vec::new();
 
     crate::image::rip_call_slots(region, from, |site, slot| {
@@ -803,10 +805,10 @@ fn resolve_plain(image: &MainImage, reader: &Reader, search_builder: usize) -> O
 pub fn resolve(image: &MainImage) -> Option<TextFieldKit> {
     let sites = anchor_sites(image);
 
-    let (builder, calls) = resolve_field(image, &sites.field)?;
-    let reader = resolve_reader(image, &sites.reader)?;
+    let (builder, calls) = resolve_field(image, &sites.field).part("builder, calls")?;
+    let reader = resolve_reader(image, &sites.reader).part("reader")?;
 
-    let create = resolve_creator(image, reader.type_id)?;
+    let create = resolve_creator(image, reader.type_id).part("create")?;
 
     let search = SearchField {
         builder,

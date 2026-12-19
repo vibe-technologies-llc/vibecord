@@ -28,6 +28,8 @@ pub struct HookReport {
     #[serde(flatten)]
     pub state: HookState,
     pub detail: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -83,12 +85,14 @@ mod tests {
                     summary: "add entries to message context menus".into(),
                     state: HookState::Installed,
                     detail: "hooked at 0x1234".into(),
+                    missing: Vec::new(),
                 },
                 HookReport {
                     id: "settings-entry".into(),
                     summary: "add a vibecord settings page".into(),
                     state: HookState::NotFound,
                     detail: "pattern did not match".into(),
+                    missing: vec!["settings title (settings_page.rs:1)".into()],
                 },
             ],
         };

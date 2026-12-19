@@ -20,6 +20,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::{Part, lose},
     registry::Hook,
 };
 
@@ -43,8 +44,6 @@ const LABEL_WORDS: usize = 4;
 const STRING_WORDS: usize = 3;
 const NO_STRING: usize = usize::MAX;
 const ICON_ARGUMENTS: usize = 3;
-const STRING_POINTER: usize = WORD;
-const STRING_LEN: usize = 2 * WORD;
 const VEC_WORDS: usize = 3;
 const CALLEE_SAVED: [Register; 6] = [
     Register::RBX,
@@ -269,18 +268,17 @@ fn search_url_call(instructions: &[Instruction]) -> Option<usize> {
 
 fn text_holder(instructions: &[Instruction], url_at: usize) -> Option<usize> {
     let arguments = arguments_of(instructions, url_at, TEXT_ARGUMENTS);
-    let holder = arguments.iter().find_map(|instruction| {
-        (instruction.mnemonic() == Mnemonic::Mov
-            && instruction.op0_register() == Register::RSI
-            && instruction.op1_kind() == OpKind::Memory
-            && instruction.memory_index() == Register::None
-            && instruction.memory_displacement64() == STRING_POINTER as u64)
-            .then(|| instruction.memory_base())
+    let (holder, pointer) = arguments.iter().find_map(|instruction| {
+        let holder = instruction.memory_base();
+
+        read_into(instruction, Register::RSI, holder)
+            .filter(|&pointer| holder != Register::RSP && pointer >= WORD)
+            .map(|pointer| (holder, pointer))
     })?;
 
     let reads_len = arguments
         .iter()
-        .any(|instruction| read_into(instruction, Register::RDX, holder) == Some(STRING_LEN));
+        .any(|instruction| read_into(instruction, Register::RDX, holder) == Some(pointer + WORD));
 
     reads_len.then_some(())?;
 
@@ -426,11 +424,12 @@ fn section_builds(instructions: &[Instruction], push: &Push) -> Vec<usize> {
 
 pub fn kit_in(image: &MainImage, before: &[Instruction], after: &[Instruction]) -> Option<MenuKit> {
     let (alloc_at, alloc, item_size) = alloc_in(image, before)?;
-    let url_at = search_url_call(&before[..alloc_at])?;
+    let url_at = search_url_call(&before[..alloc_at]).part("search url call")?;
     let search_url = slot_target(image, &before[url_at])?;
-    let message = text_holder(before, url_at)?;
+    let message = text_holder(before, url_at).part("menu state")?;
 
-    let (message_id, channel_id) = id_fields(&before[..url_at], message)?;
+    let (message_id, channel_id) =
+        id_fields(&before[..url_at], message).part("message and channel ids")?;
 
     let reach = after[0].ip() as usize + SEARCH_ITEM_REACH;
     let calls: Vec<usize> = after
@@ -457,10 +456,13 @@ pub fn kit_in(image: &MainImage, before: &[Instruction], after: &[Instruction]) 
         read_into(instruction, Register::RSI, Register::RSP)
     })?;
 
-    let push = (set_id_at + 1..after.len()).find_map(|at| push_at(after, at))?;
+    let push = (set_id_at + 1..after.len())
+        .find_map(|at| push_at(after, at))
+        .part("sections push")?;
     let grow = slot_target(image, &after[push.grow_at])?;
 
     let [build_at] = section_builds(after, &push)[..] else {
+        lose("the developer section".to_owned());
         return None;
     };
     let build_section = slot_target(image, &after[build_at])?;
@@ -511,6 +513,8 @@ pub fn resolve(image: &MainImage) -> Option<MenuKit> {
     found.dedup();
 
     let [kit] = found[..] else {
+        lose(format!("the menu among {} candidates", found.len()));
+
         return None;
     };
 

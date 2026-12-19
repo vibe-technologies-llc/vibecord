@@ -13,6 +13,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -25,7 +26,6 @@ const FORWARD_DECODE: usize = 0x30;
 const BUILDER_DECODE: usize = 0x400;
 const DIALOG_REACH: usize = 0x800;
 const CALL_ONCE_AT: usize = 0x18;
-const SCRATCH_BYTES: usize = 0x1000;
 
 #[repr(C)]
 struct RustString {
@@ -41,14 +41,9 @@ pub struct AlertSite {
 }
 
 type ClosureFn = extern "C-unwind" fn(*mut u8, *mut c_void);
-type OpenUrlFn = extern "C" fn(*mut u8, *const c_void, *const u8, usize) -> *mut u8;
 
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static OPENER: AtomicUsize = AtomicUsize::new(0);
 static URL_AT: AtomicUsize = AtomicUsize::new(0);
-
-#[repr(C, align(16))]
-struct Scratch([u8; SCRATCH_BYTES]);
 
 pub fn url_field(closure: &[Instruction]) -> Option<usize> {
     closure.iter().find_map(|instruction| {
@@ -115,11 +110,9 @@ pub fn alert_site(image: &MainImage) -> Option<AlertSite> {
 }
 
 fn open_directly(closure: *mut u8, app: *mut c_void) -> bool {
-    let opener = OPENER.load(Ordering::Acquire);
-
-    if opener == 0 || !trusts_everything() {
+    let Some(opener) = located_opener().filter(|_| trusts_everything()) else {
         return false;
-    }
+    };
 
     let url = unsafe {
         closure
@@ -132,10 +125,7 @@ fn open_directly(closure: *mut u8, app: *mut c_void) -> bool {
         return false;
     }
 
-    let opened = Box::leak(Box::new(Scratch([0; SCRATCH_BYTES])));
-    let open = unsafe { std::mem::transmute::<usize, OpenUrlFn>(opener) };
-
-    open(opened.0.as_mut_ptr(), app, url.ptr, url.len);
+    opener.open(app, url.ptr, url.len);
 
     true
 }
@@ -163,14 +153,14 @@ impl Hook for MaskedLinkAlert {
     }
 
     fn locate(&self, image: &MainImage) -> Located {
-        let Some(opener) = located_opener() else {
+        if located_opener().part("the link opener").is_none() {
             return Located::NotFound;
-        };
+        }
+
         let Some(site) = alert_site(image) else {
             return Located::NotFound;
         };
 
-        OPENER.store(opener, Ordering::Release);
         URL_AT.store(site.url_at, Ordering::Release);
 
         Located::At(site.closure)

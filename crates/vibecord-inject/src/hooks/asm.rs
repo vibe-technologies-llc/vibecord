@@ -14,6 +14,25 @@ const MOST_PUSHES: usize = 6;
 const PUSH_COMPARE_REACH: usize = 5;
 const PUSH_STORE_REACH: usize = 6;
 const GROW_DECODE: usize = 0x20;
+const JUMP_LEN: usize = 4;
+const JUMP_ENTRY: u32 = size_of::<i32>() as u32;
+
+const ARGUMENTS: [Register; 6] = [
+    Register::RDI,
+    Register::RSI,
+    Register::RDX,
+    Register::RCX,
+    Register::R8,
+    Register::R9,
+];
+const KEPT_REGISTERS: [Register; 6] = [
+    Register::RBX,
+    Register::RBP,
+    Register::R12,
+    Register::R13,
+    Register::R14,
+    Register::R15,
+];
 
 const GENERAL_REGISTERS: [[Register; 4]; 16] = [
     [Register::AL, Register::AX, Register::EAX, Register::RAX],
@@ -103,6 +122,18 @@ pub fn decode_at(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction>
 }
 
 pub fn decode_up_to(image: &MainImage, site: usize, reach: usize) -> Option<Vec<Instruction>> {
+    if let Some(function) = image.function_at(site) {
+        let from = site.saturating_sub(reach);
+
+        return Some(
+            decode_at(image, function.start, site - function.start)
+                .into_iter()
+                .filter(|instruction| instruction.ip() as usize >= from)
+                .collect(),
+        )
+        .filter(|instructions: &Vec<Instruction>| !instructions.is_empty());
+    }
+
     let (start, code) = image.code_before(site, reach)?;
 
     (0..SYNC_TRIES).find_map(|skip| {
@@ -163,6 +194,41 @@ fn is_direct_jump(instruction: &Instruction) -> bool {
         )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JumpTable {
+    pub at: usize,
+    pub table: usize,
+}
+
+pub fn jump_tables(code: &[Instruction]) -> Vec<JumpTable> {
+    code.windows(JUMP_LEN)
+        .enumerate()
+        .filter_map(|(at, run)| {
+            let [lea, load, add, jump] = run else {
+                return None;
+            };
+            let table = lea.op0_register();
+            let entry = load.op0_register();
+
+            let shaped = lea.mnemonic() == Mnemonic::Lea
+                && lea.is_ip_rel_memory_operand()
+                && load.mnemonic() == Mnemonic::Movsxd
+                && load.memory_base() == table
+                && load.memory_index_scale() == JUMP_ENTRY
+                && add.mnemonic() == Mnemonic::Add
+                && add.op0_register() == entry
+                && add.op1_register() == table
+                && jump.mnemonic() == Mnemonic::Jmp
+                && jump.op0_register() == entry;
+
+            shaped.then(|| JumpTable {
+                at,
+                table: lea.ip_rel_memory_address() as usize,
+            })
+        })
+        .collect()
+}
+
 pub fn read_word(image: &MainImage, address: usize) -> Option<usize> {
     let bytes = image.readable(address, WORD)?;
 
@@ -181,6 +247,13 @@ pub fn last_before(
     reach: usize,
     prologue: &Pattern,
 ) -> Option<usize> {
+    let function = image.function_at(site).map(|function| function.start);
+
+    if let Some(entry) = function.filter(|&entry| image.starts_shaped(prologue, entry)) {
+        return Some(entry);
+    }
+
+    let reach = function.map_or(reach, |entry| reach.min(site - entry));
     let (from, window) = image.code_before(site, reach)?;
 
     Some(from + prologue.find_all(window).last()?)
@@ -196,6 +269,92 @@ pub fn general_register(register: Register) -> Option<(Register, usize)> {
 
         Some((family[3], 1 << width))
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryCall {
+    pub at: usize,
+    pub kept: Vec<Register>,
+    held: Vec<(Register, Register)>,
+}
+
+impl EntryCall {
+    pub fn passes(&self, argument: Register) -> Option<Register> {
+        self.held
+            .iter()
+            .find(|(register, _)| *register == argument)
+            .map(|(_, value)| *value)
+    }
+
+    pub fn keeps(&self, arguments: &[Register]) -> bool {
+        arguments
+            .iter()
+            .all(|argument| self.kept.contains(argument))
+    }
+}
+
+pub fn first_call_of(code: &[Instruction]) -> Option<EntryCall> {
+    let at = code
+        .iter()
+        .position(|instruction| instruction.mnemonic() == Mnemonic::Call)?;
+
+    let mut held: Vec<(Register, Register)> = ARGUMENTS
+        .iter()
+        .map(|&argument| (argument, argument))
+        .collect();
+    let mut kept = Vec::new();
+
+    for instruction in &code[..at] {
+        let value = (instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op1_kind() == OpKind::Register)
+            .then(|| general_register(instruction.op1_register()))
+            .flatten()
+            .and_then(|(source, _)| held.iter().find(|(register, _)| *register == source))
+            .map(|(_, value)| *value);
+
+        match instruction.op0_kind() {
+            OpKind::Register if writes_its_first_operand(instruction) => {
+                let Some((target, _)) = general_register(instruction.op0_register()) else {
+                    continue;
+                };
+
+                held.retain(|(register, _)| *register != target);
+
+                if let Some(value) = value {
+                    held.push((target, value));
+
+                    if KEPT_REGISTERS.contains(&target) {
+                        kept.push(value);
+                    }
+                }
+            }
+
+            OpKind::Memory
+                if matches!(instruction.memory_base(), Register::RSP | Register::RBP) =>
+            {
+                kept.extend(value);
+            }
+
+            _ => {}
+        }
+    }
+
+    kept.sort_unstable();
+    kept.dedup();
+
+    Some(EntryCall { at, kept, held })
+}
+
+fn writes_its_first_operand(instruction: &Instruction) -> bool {
+    !matches!(
+        instruction.mnemonic(),
+        Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push | Mnemonic::Bt
+    )
+}
+
+pub fn direct_call_target(call: &Instruction) -> Option<usize> {
+    (call.mnemonic() == Mnemonic::Call && call.op0_kind() == OpKind::NearBranch64)
+        .then(|| call.near_branch64() as usize)
 }
 
 pub fn slot_call_target(image: &MainImage, call: &Instruction) -> Option<usize> {
@@ -275,8 +434,11 @@ pub fn inline_push(
         len_register,
         base,
     )?;
-    let after = instructions.get(grow_at + 1..)?;
-    let reach = &after[..after.len().min(PUSH_STORE_REACH)];
+    let reach = decode_following(
+        image,
+        instructions[grow_at].next_ip() as usize,
+        PUSH_STORE_REACH,
+    );
 
     let items = reach.iter().find_map(|instruction| {
         (instruction.mnemonic() == Mnemonic::Mov && instruction.op0_kind() == OpKind::Register)
@@ -347,6 +509,10 @@ pub unsafe fn push_inline(push: &InlinePush, vec: *mut u8, element: *const u8) {
 }
 
 pub fn function_containing(image: &MainImage, site: usize, reach: usize) -> Option<usize> {
+    if let Some(function) = image.function_at(site) {
+        return Some(function.start);
+    }
+
     let mut starts: Vec<usize> = image
         .words_within(site.saturating_sub(reach)..site + 1)
         .into_iter()
@@ -387,6 +553,40 @@ mod tests {
         assert_eq!(saved_registers_start(&code, 11), 1);
         assert_eq!(saved_registers_start(&code[2..], 9), 0);
         assert_eq!(saved_registers_start(&code, 1), 1);
+    }
+
+    #[test]
+    fn reads_a_jump_table_whatever_its_registers() {
+        let code = [
+            0x48, 0x8d, 0x15, 0x10, 0x00, 0x00, 0x00, 0x48, 0x63, 0x34, 0x82, 0x48, 0x01, 0xd6,
+            0xff, 0xe6,
+        ];
+
+        assert_eq!(
+            jump_tables(&decode(&code, 0x1000)),
+            [JumpTable {
+                at: 0,
+                table: 0x1017
+            }]
+        );
+    }
+
+    #[test]
+    fn follows_the_arguments_to_the_first_call() {
+        let code = [
+            0x49, 0x89, 0xd7, 0x89, 0xf5, 0x4c, 0x89, 0x44, 0x24, 0x18, 0x48, 0x89, 0xfe, 0x4c,
+            0x89, 0xff, 0x31, 0xd2, 0xe8, 0x00, 0x01, 0x00, 0x00, 0x49, 0x89, 0xcc,
+        ];
+
+        let call = first_call_of(&decode(&code, 0x1000)).unwrap();
+
+        assert_eq!(call.at, 6);
+        assert!(call.keeps(&[Register::RDX, Register::RSI, Register::R8]));
+        assert!(!call.keeps(&[Register::RCX]));
+        assert!(!call.keeps(&[Register::RDI]));
+        assert_eq!(call.passes(Register::RDI), Some(Register::RDX));
+        assert_eq!(call.passes(Register::RSI), Some(Register::RDI));
+        assert_eq!(call.passes(Register::RDX), None);
     }
 
     #[test]

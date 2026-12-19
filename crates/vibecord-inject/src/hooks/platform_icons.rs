@@ -21,6 +21,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::{self, Part},
     registry::Hook,
 };
 
@@ -33,7 +34,7 @@ const NAME_PROBE_WITHIN: usize = 0x40;
 const SPILL_REACH: usize = 0x100;
 const CONTAINER_REACH: usize = 0x800;
 const CONTAINER_DECODE: usize = 0x100;
-const MESSAGE_SITES: usize = 2;
+const MESSAGE_SITES: usize = 4;
 const ITEMS_READ: usize = 4;
 const CONTAINER_ARGUMENTS: usize = 4;
 const ITEM_WORDS_STORED: [usize; 3] = [0, 1, 2];
@@ -56,7 +57,7 @@ const WRAPPER_DECODE: usize = 0x40;
 const BUILDER_DECODE: usize = 0x400;
 const CALL_LEN: usize = 6;
 const WORD: usize = size_of::<usize>();
-const SITES: usize = 3;
+const SITES: usize = 6;
 const SPEC_BYTES: usize = 64;
 const ICON_ID_BYTES: usize = 2;
 const CROWN_ICON: &str = "Crown";
@@ -498,7 +499,15 @@ fn row_id_slot(image: &MainImage, lea: usize) -> Option<usize> {
 }
 
 fn row_sites(image: &MainImage, crown: u16) -> Vec<Site> {
-    let texts = image.find_data(ROW_ID);
+    let texts: Vec<usize> = image
+        .find_data(ROW_ID)
+        .into_iter()
+        .filter(|text| {
+            image
+                .readable(text + ROW_ID.len(), 1)
+                .is_some_and(|next| !next[0].is_ascii_lowercase())
+        })
+        .collect();
     let anchors: Vec<usize> = texts.iter().flat_map(|&text| [text, text - 1]).collect();
 
     let builder_of = |slot: usize| {
@@ -507,10 +516,11 @@ fn row_sites(image: &MainImage, crown: u16) -> Vec<Site> {
         Some((builder, crown_of(image, builder, crown)?))
     };
 
-    let mut sites: Vec<Site> = image
-        .lea_references(&anchors)
-        .into_iter()
-        .filter_map(|lea| {
+    let anchors = image.lea_references(&anchors);
+
+    let mut sites: Vec<Site> = anchors
+        .iter()
+        .filter_map(|&lea| {
             let id_slot = row_id_slot(image, lea);
             let id_slot = id_slot?;
             let after = decode(image.code(lea, CROWN_REACH)?, lea);
@@ -555,6 +565,10 @@ fn row_sites(image: &MainImage, crown: u16) -> Vec<Site> {
 
     sites.sort_unstable_by_key(|site| site.call);
     sites.dedup_by_key(|site| site.call);
+
+    let calls: Vec<usize> = sites.iter().map(|site| site.call).collect();
+
+    report_unread(image, &anchors, &calls, "the member row");
 
     sites
 }
@@ -878,14 +892,16 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
         )
     };
 
-    let mut sites: Vec<MessageSite> = image
-        .lea_references(&image.find_data(MESSAGE_TIME))
-        .into_iter()
-        .filter_map(site_at)
-        .collect();
+    let times = image.lea_references(&image.find_data(MESSAGE_TIME));
+
+    let mut sites: Vec<MessageSite> = times.iter().copied().filter_map(site_at).collect();
 
     sites.sort_unstable_by_key(|site| site.call);
     sites.dedup_by_key(|site| site.call);
+
+    let calls: Vec<usize> = sites.iter().map(|site| site.call).collect();
+
+    report_unread(image, &times, &calls, "the message header");
 
     sites
 }
@@ -1030,10 +1046,10 @@ fn filled<T: Copy, const N: usize>(found: Vec<T>) -> Option<[Option<T>; N]> {
 }
 
 fn resolve(image: &MainImage) -> Option<Kit> {
-    let names = icon_names(image)?;
-    let crown = icon_index(names, CROWN_ICON)?;
+    let names = icon_names(image).part("names")?;
+    let crown = icon_index(names, CROWN_ICON).part("crown")?;
 
-    let sites = filled(row_sites(image, crown))?;
+    let sites = filled(row_sites(image, crown)).part("sites")?;
     let messages = sites[0].map_or([None; MESSAGE_SITES], |site| {
         filled(message_sites(image, site.crown.new)).unwrap_or_default()
     });
@@ -1258,6 +1274,25 @@ extern "C-unwind" fn container_detour(
     container(first, second, third, fourth)
 }
 
+fn missing_place(index: usize) -> Located {
+    if index == 0 {
+        Located::NotFound
+    } else {
+        Located::NotInThisBuild
+    }
+}
+
+fn report_unread(image: &MainImage, anchors: &[usize], calls: &[usize], place: &str) {
+    for function in image.functions_holding(anchors) {
+        if !calls.iter().any(|call| function.contains(call)) {
+            parts::lose(format!(
+                "{place} in the function at {:#x}",
+                image.offset_of(function.start)
+            ));
+        }
+    }
+}
+
 pub struct PlatformIcons<const INDEX: usize>;
 
 impl<const INDEX: usize> Hook for PlatformIcons<INDEX> {
@@ -1266,22 +1301,25 @@ impl<const INDEX: usize> Hook for PlatformIcons<INDEX> {
             "member-list-platforms",
             "member-list-platforms-2",
             "member-list-platforms-3",
+            "member-list-platforms-4",
+            "member-list-platforms-5",
+            "member-list-platforms-6",
         ][INDEX]
     }
 
     fn summary(&self) -> &'static str {
-        [
+        if INDEX == 0 {
             "draws people's platforms as icons after their name in the member list (Platform \
-             Indicators)",
-            "the same for the second of the member list's row builders (Platform Indicators)",
-            "the same for the third of the member list's row builders (Platform Indicators)",
-        ][INDEX]
+             Indicators)"
+        } else {
+            "the same for another of the member list's row builders (Platform Indicators)"
+        }
     }
 
     fn locate(&self, image: &MainImage) -> Located {
         resolved(image)
             .and_then(|kit| kit.sites[INDEX])
-            .map_or(Located::NotFound, |site| Located::At(site.call))
+            .map_or(missing_place(INDEX), |site| Located::At(site.call))
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
@@ -1301,15 +1339,21 @@ pub struct MessagePlatforms<const INDEX: usize>;
 
 impl<const INDEX: usize> Hook for MessagePlatforms<INDEX> {
     fn id(&self) -> &'static str {
-        ["message-platforms", "message-platforms-2"][INDEX]
+        [
+            "message-platforms",
+            "message-platforms-2",
+            "message-platforms-3",
+            "message-platforms-4",
+        ][INDEX]
     }
 
     fn summary(&self) -> &'static str {
-        [
+        if INDEX == 0 {
             "draws the author's platforms as icons after their name on messages (Platform \
-             Indicators)",
-            "the same for the second of the message header's builders (Platform Indicators)",
-        ][INDEX]
+             Indicators)"
+        } else {
+            "the same for another of the message header's builders (Platform Indicators)"
+        }
     }
 
     fn locate(&self, image: &MainImage) -> Located {
@@ -1317,7 +1361,7 @@ impl<const INDEX: usize> Hook for MessagePlatforms<INDEX> {
 
         resolved(image)
             .and_then(|kit| kit.messages[INDEX])
-            .map_or(Located::NotFound, |site| Located::At(site.call))
+            .map_or(missing_place(INDEX), |site| Located::At(site.call))
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {

@@ -171,8 +171,12 @@ name constraints.
 - Install layout: `phoenix-<version>/{Discord, discord-packaging.json, bin/discord-phoenix, lib/discord-phoenix/}`.
   `discord-packaging.json` names the launcher in `runtime_executable`; `phoenix.rs` prefers it and falls back to
   `Discord` then `bin/discord-phoenix`. The newest version directory wins, compared numerically.
+- Updates: `https://updates.discord.com/distributions/phoenix/manifests/latest?channel=<stable|ptb|canary>&platform=linux&arch=x64`
+  names the newest build, and `https://<channel>.dl2.discordapp.net/distro/phoenix/<channel>/linux/x64/<version>/full.distro`
+  is it whole (a brotli tar), which `fetch-client.sh` in the `phoenix-update` skill reads. Phoenix updates itself
+  from the same feed (`launch.md`).
 - REST can be refused wholesale while the gateway works: on 2.0.101652 (December 2026, the staff
-  account) Discord answered every REST request, `GET channels/<c>/messages` included, with `403
+  account; again on 2.0.101989) Discord answered every REST request, `GET channels/<c>/messages` included, with `403
   {"message": "internal network error", "code": 40333}`, and a plain Phoenix launched without
   vibecord got the same, so it was not the proxy. Phoenix then shows **Messages Failed To Load**
   with **Try Again** and draws channels from its local cache, and every plugin that learns from

@@ -5,8 +5,8 @@ description: Use when authoring or repairing a concrete in-client hook for Disco
 
 # Authoring a Phoenix hook
 
-Every hook finds its target by scanning for an authored byte pattern, so the work is: find the function, prove a
-unique pattern for it, write a detour, and confirm it live. This is iterative and needs the running client; each
+Every hook finds its target in the live code by the strings it uses, by what it does with its arguments, or by an
+authored pattern (`.claude/rules/inject-updates.md`), so the work is: find the function, prove a unique way to find it, write a detour, and confirm it live. This is iterative and needs the running client; each
 attempt may crash Phoenix, so expect to relaunch.
 
 ## 1. Find the function from an anchor
@@ -32,7 +32,12 @@ a function draws. Phoenix calls its own functions through GOT slots, so `refs <s
 function's callers. Jump tables on an enum (`movzx eax, sil; lea rcx, [table]; movsxd ...`) map
 values to arms.
 
-## 2. Author and prove the pattern
+## 2. Author and prove how it is found
+
+Prefer, in this order: the function holding a string (`MainImage::functions_holding`), then what it does with its
+arguments (`asm::first_call_of`) and fields, then a register-agnostic shape (`find_shaped`), and bytes only last. Name
+each step with `.part("…")` so `vibecord hooks` says what a later build lost. Check it on every cached client with
+`vibecord hooks --check <client>` (the `phoenix-update` skill fetches them). For the byte pattern, when one is needed:
 
 Take 16–32 bytes from the function's prologue, replacing call/branch displacements and RIP-relative offsets with `?`
 so the pattern survives minor codegen changes. Prove it resolves **uniquely** across the whole executable before
@@ -69,6 +74,12 @@ Driving it there:
   settings with the gear in the user panel, click the settings search box and type `vibecord`:
   the vibecord row stays listed under "No search results" (xdotool may type `v'becord`; the row
   shows either way).
+- Before every click check the window's title (`xdotool search --name Discord getwindowname`): the
+  rail's tiles move as DM bubbles come and go, and a click that misses the test server can land on
+  Home and open a DM.
+- Links really open: put a directory first in `PATH` with `xdg-open`, `gio` and `open` scripts that only log their
+  arguments before `vibecord run`, or a click starts the user's browser.
+- `xdotool key ctrl+v` types a plain `v`; attach files with the composer's right-click menu, **Paste**.
 - Frames lag on this display, by several seconds after a click; wait before `import`, and
   capture again when the modal looks half-faded. Never judge when something redrew from
   screenshots here: a page that re-rendered within milliseconds still shows its old state for

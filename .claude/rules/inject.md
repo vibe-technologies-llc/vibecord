@@ -13,9 +13,10 @@ Phoenix. That is `vibecord-inject`: an x86-64 inline-hook engine the shim loads 
 ## Why it survives updates
 
 Phoenix is a stripped release binary with no stable symbols or ABI, so nothing may depend on a fixed address, offset
-or struct layout. Every hook is a data-defined `Hook` whose `locate` **scans the live code for an authored byte
-pattern** (`scan::Pattern`, `?` wildcards) rather than trusting an address. At startup the engine resolves each hook,
-and a hook whose pattern no longer matches uniquely resolves to `NotFound`/`Ambiguous`, `verify` can reject a wrong
+or struct layout. Every hook is a data-defined `Hook` whose `locate` **finds its target in the live code** by the strings it uses, by what it does with its arguments and, where nothing
+names it, by an authored pattern, rather than trusting an address (`inject-updates.md` has the method, the engine
+pieces for it, the crash guard and the facts of the newest build). At startup the engine resolves each hook,
+and a hook whose target is no longer found, or not uniquely, resolves to `NotFound`/`Ambiguous`, `verify` can reject a wrong
 site, installation is wrapped in `catch_unwind`, and the outcome of every hook is written to `inject-status.json`.
 A Phoenix update therefore disables the hooks it broke and leaves the rest — and `vibecord doctor` / `vibecord hooks`
 name exactly which broke. The layer is on by default; `[inject] enabled = false` turns it off, and a launch without a client binary
@@ -47,9 +48,10 @@ a `call rel32` at a stub within ±2 GB that jumps on to the detour.
 
 ## Loading contract
 
-The shim's `boot.rs` registers an `.init_array` constructor that calls `vibecord_inject::init()` only when
-`/proc/self/exe` equals `VIBECORD_INJECT_CLIENT` (the resolved main client binary), so Phoenix's helper processes,
-which inherit `LD_PRELOAD`, never inject. `init()` is a no-op unless `VIBECORD_INJECT_STATUS` is set. The launcher
+The shim's `boot.rs` registers an `.init_array` constructor that calls `vibecord_inject::init()` only when `/proc/self/exe` is `VIBECORD_INJECT_CLIENT` (the resolved main client binary) or the same file of a
+sibling `phoenix-<version>` install, which is how Phoenix restarts into an update (`shim.md`). Its helper processes,
+which inherit `LD_PRELOAD`, never inject: they run another binary or the client's with a helper argument
+(`starts_a_helper`). Nor does a client whose proxy is gone. `init()` is a no-op unless `VIBECORD_INJECT_STATUS` is set. The launcher
 sets both, and `VIBECORD_INJECT_CACHE`, only when `[inject]` is enabled and a client binary was found; without the
 cache variable every launch scans.
 
@@ -86,8 +88,7 @@ dropped so the answer equals one `memmem` pass per segment).
 when it holds that query for this binary, and the answer is written there otherwise. Inputs and
 sites are stored relative to the image's lowest mapping, so a different ASLR base still hits; a
 query with an input outside the image is never cached. The file is keyed by the client binary's
-path, size, mtime, device and inode plus `VIBECORD_INJECT_SCANS`, a hash of `image.rs`, `scan.rs`
-and `memo.rs` (`build.rs`), so a Phoenix update or a change to what a scan answers starts it
+path, size, mtime, device and inode plus `VIBECORD_INJECT_SCANS`, a hash of the scanning sources (`build.rs`, `inject-updates.md`), so a Phoenix update or a change to what a scan answers starts it
 empty, while a change to a hook only misses the queries that hook changed. A recalled answer is
 checked against the live image before it is used (the needle's bytes at each site, the word's
 value, the `lea` or `call [rip+slot]` decoding to an asked target, the pattern matching); one
@@ -154,10 +155,9 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   title's jump table. The detour answers the borrowed page with vibecord's own key, hash and
   default text, so the sidebar row and the page header say vibecord.
 - `settings-body-phoenix-dev` / `settings-body-party-mode` redirect the provider call in that
-  page's arm of the content dispatcher (`host/section.rs`; found from the one `lea` of
-  `phoenix-switch-loading` and, within 0x3000 bytes before it, the one `lea rcx, [table];
-  movsxd rax, [rcx+rax*4]; add rax, rcx` run that directly follows a `movzx` of a byte from
-  memory, whatever the registers: 2.0.101652 loads the page through `r12`. In 2.0.101652 the
+  page's arm of the content dispatcher (the function holding the `Location` of
+  `src/nav/settings/user/host/section.rs` whose one jump table directly follows a load of a byte from memory;
+  `phoenix-switch-loading`, the anchor before, left in 2.0.101989. In 2.0.101652 the
   dispatcher is `0xa5f56f1`, its table `0x17fcd34`, Phoenix Dev's arm `0xa5f66ee` and Party
   Mode's `0xa5f5ee8`) through a pointer slot
   of vibecord's (`InlineHook::redirect_call`, which rewrites only the `call [rip+slot]`
@@ -199,8 +199,9 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     settings both open the separate profile editor. Party Mode is last, so it lands on
     About. The section takes as many rows as Phoenix hides pages, up to three, and
     `Role::section(rows)` names them: three are Plugins, Themes and About, two drop Themes (still
-    a stub), and one is the combined page. Only when Phoenix hides none of them does the section
-    stay off and the single borrowed row above apply; requiring all three left that desktop
+    a stub), and one is the combined page. A page is taken only when its arm of the content dispatcher
+    is its own: the pages Phoenix moved to its hosted path share one arm and never reach the
+    dispatcher (`inject-updates.md`), so 2.0.101989 rules out PhoenixSwitch. Only when no such page is hidden does the section stay off and the single borrowed row above apply; requiring all three left that desktop
     account with no section at all.
   - **Layout.** The Staff Only entry becomes `VIBECORD_SECTION` / `vibecord` with the slots
     (`Role::section` of the slot count); every other entry loses the slot pages, since the
@@ -283,7 +284,8 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   `mov rcx, imm64`. Per site the label setter is the first call that is neither `Switch::new`
   nor the plain translate and is not hashed, the rich translate the next hashed one, and the
   description setter the call right after that; each is then a vote over all sites (a unique
-  winner with at least two votes): `label(out, &switch, text)` `0x1334f810`, the rich translate
+  winner with at least two votes, or one for a description setter, which must also copy the label
+  setter's field and take no vtable's address, since 2.0.101989's other one attaches a help link): `label(out, &switch, text)` `0x1334f810`, the rich translate
   `0x140dea70`, `description(out, &switch, rich)` `0x137ed6d0`. The click slot is the vote of
   `click_slot_in` over each site's callees after the label (0x240; `Switch::new` writes `None`
   there). `row_element(out, &switch)` (`0x13c43420`), the switch's conversion to an
@@ -460,10 +462,11 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   `{name ptr, name len, value}` where the value is `{usize::MAX, ptr, len}` (a borrowed static
   string), with `[label]({argument})` in the default text. A click reaches Phoenix's
   main-thread link function `open_url(out, &App, url, len)` (`page-links`,
-  `hooks/page_links.rs`), which spawns the opener task on a worker. It is found as the function
-  behind a `lea` of a `Location` in `mana-foundation/src/external_url.rs` followed by a GOT
-  call, whose prologue is `push rbp … push rbx; sub rsp, imm32`, choosing the one most code
-  calls through its GOT slot (nine sites in 2.0.101321). The detour follows a page link on the
+  `hooks/page_links.rs`), which spawns the opener task on a worker. It is found as the function behind a `lea` of a `Location` in `mana-foundation/src/external_url.rs` followed by a GOT
+  call, whose prologue is `push rbp … push rbx; sub rsp, imm32` and which keeps all four arguments and passes the app on
+  first, choosing the one most code calls through its GOT slot (nine sites in 2.0.101321). 2.0.101989 has no such
+  function; there the hook sits on the router `open_url(url, len, window, app)` (`inject-updates.md`), returns without
+  calling it for a page link, and opens a trusted masked link through the platform opener the router ends in. The detour follows a page link on the
   main thread, calls `Window::refresh` on the window the page last drew into (the 70-byte
   function below, now resolved by `page-links`), and hands Phoenix an empty link instead, which
   its opener refuses with a warning, so nothing opens and the return value stays Phoenix's own.
@@ -550,8 +553,7 @@ Phoenix opens every link through one opener, a zero-sized closure kept as an
 (twice). It takes `(closure, url, url_len, token, token_len)` in `rdi`..`r8`, where `token` is
 an optional `XDG_ACTIVATION_TOKEN` (null when absent), with no stack arguments. It checks the
 scheme, then tries the opener commands (`xdg-open`, `gio`, `open`) and the OpenURI portal.
-`open-link` finds it from that string: the last stack-probing prologue (`push rbp … push rbx;
-sub rsp, 0x1000; mov qword [rsp], 0; sub rsp, …`) before the first `lea`, taken only when the
+`open-link` finds it from that string: the function holding a `lea` of it, taken only when the
 code up to its first call copies `rsi`, `rdx`, `rcx` and `r8` away and passes `(url, url_len)`
 straight to the scheme check (`mov rdi, rsi; mov rsi, rdx; call`). The registers it keeps them
 in change between builds (2.0.101652, `0x11f003c9`, keeps `url` in `rbp` where 2.0.101321 used
@@ -1250,7 +1252,7 @@ style a node, and CSS text must not be relied on. The member list's setters are 
 between its row's last `new` and its crown call whose first `mov byte [reg+D], imm8` matches the
 Silent Typing button's first two centring setters (`display: flex`, `align-items: center`, which
 write the same `Style` bytes on the button). Without them the row keeps the default style, which
-`vibecord hooks` cannot tell apart from success: the row in 2.0.101321 makes nine calls there,
+`vibecord hooks` lists only as a missing part: the row in 2.0.101321 makes nine calls there,
 and a first version that kept eight dropped them all and drew the old way. Such optional parts of
 a kit are checked by reading the `KIT` statics under the gdb harness at Phoenix's entry (the
 release shim keeps its symbols, so `&'vibecord_inject::hooks::platform_icons::KIT'` resolves) and
@@ -1537,11 +1539,11 @@ everything is walked from the opener now):
   (`Presence::Niche`). The handle must be 0x20 bytes and word aligned. The weak count
   `workspace_of` takes is never given back (one per click).
 - The click point is the window's mouse position, read from the `Window` at the offset GPUI's
-  hover checks load it from: `Bounds::contains(&bounds, &point)` (`0x14106c70`, found by its
-  bytes, unique) is called through its GOT slot from 216 sites, and the offset most of them load
+  hover checks load it from: `Bounds::contains(&bounds, &point)` (`0x14106c70`, the short function that reads the bounds' four floats and the
+  point's two and calls nothing) is called through its GOT slot from 216 sites, and the offset most of them load
   the point from (`movsd`/`movups xmm, [reg+D]`, spilled with `movsd [rsp+X]`, then
   `lea rsi, [rsp+X]`) is taken when it has at least three votes and twice the runner-up's
-  (0x4068 in both builds: 17 votes in 2.0.101321, no other offset more than two). The
+  (0x4068 in both builds, 0x4300 in 2.0.101989: 17 votes in 2.0.101321, no other offset more than two). The
   `ClickEvent` the button's handler gets holds no coordinates in its first 32 words. Without the
   offset the popout opens at the window's top-left.
 - The place comes from Who Reacted's answer (the message's channel and the guild `Session`

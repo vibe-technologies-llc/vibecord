@@ -2,12 +2,20 @@ use std::{
     fs, io,
     ops::Range,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
+use iced_x86::Instruction;
+
 use crate::{
+    functions::{Functions, Memory},
     memo::{Identity, Memo, Query},
+    parts,
     scan::{FindResult, Pattern},
+    shape::{Match, Shape, decode_function},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -75,6 +83,7 @@ pub struct MainImage {
     leas_by_target: OnceLock<Vec<(usize, usize)>>,
     calls_by_slot: OnceLock<Vec<(usize, usize)>>,
     words_by_value: OnceLock<Vec<(usize, usize)>>,
+    functions: OnceLock<Option<Functions>>,
     memo: Option<Memo>,
 }
 
@@ -84,6 +93,13 @@ const RIP_RELATIVE_MODRM_MASK: u8 = 0xc7;
 const RIP_RELATIVE_MODRM: u8 = 0x05;
 const INDIRECT_CALL: [u8; 2] = [0xff, 0x15];
 const INDIRECT_CALL_LEN: usize = 6;
+const FUNCTIONS_A_TURN: usize = 4096;
+
+impl Memory for MainImage {
+    fn read(&self, address: usize, len: usize) -> Option<&'static [u8]> {
+        Self::within(&self.data, address, len)
+    }
+}
 
 fn is_wide_rex(byte: u8) -> bool {
     byte & 0xf8 == 0x48 && byte & 0x02 == 0
@@ -142,6 +158,10 @@ impl MainImage {
 
         let segments = parse_maps(maps, &want);
 
+        Self::from_segments(path, &segments)
+    }
+
+    pub(crate) fn from_segments(path: PathBuf, segments: &[Segment]) -> Result<Self, ImageError> {
         let executable: Vec<Range<usize>> = segments
             .iter()
             .filter(|segment| segment.executable)
@@ -169,6 +189,7 @@ impl MainImage {
             leas_by_target: OnceLock::new(),
             calls_by_slot: OnceLock::new(),
             words_by_value: OnceLock::new(),
+            functions: OnceLock::new(),
             memo: None,
         })
     }
@@ -177,6 +198,13 @@ impl MainImage {
         if let Ok(identity) = Identity::of(&self.path) {
             self.memo = Some(Memo::open(cache, identity));
         }
+
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_functions(mut self, functions: Vec<Range<usize>>) -> Self {
+        self.functions = OnceLock::from(Some(Functions::Listed(functions.leak())));
 
         self
     }
@@ -201,6 +229,10 @@ impl MainImage {
         self.span
             .contains(&address)
             .then(|| address - self.span.start)
+    }
+
+    pub fn offset_of(&self, address: usize) -> usize {
+        address.saturating_sub(self.span.start)
     }
 
     fn relative_all(&self, addresses: &[usize]) -> Option<Vec<usize>> {
@@ -252,6 +284,16 @@ impl MainImage {
     }
 
     pub fn find_data(&self, needle: &[u8]) -> Vec<usize> {
+        let sites = self.recall_data(needle);
+
+        if sites.is_empty() {
+            parts::lose_text(needle);
+        }
+
+        sites
+    }
+
+    fn recall_data(&self, needle: &[u8]) -> Vec<usize> {
         self.remembered(
             Some(Query::Data {
                 needle: needle.to_vec(),
@@ -594,6 +636,153 @@ impl MainImage {
             .collect()
     }
 
+    fn functions(&self) -> Option<Functions> {
+        *self
+            .functions
+            .get_or_init(|| Functions::of(self, self.span.start))
+    }
+
+    pub fn function_at(&self, address: usize) -> Option<Range<usize>> {
+        self.functions()?.containing(self, address)
+    }
+
+    pub fn functions_between(&self, range: Range<usize>) -> Vec<Range<usize>> {
+        let Some(functions) = self.functions() else {
+            return Vec::new();
+        };
+        let first = functions.first_after(range.start).saturating_sub(1);
+
+        (first..functions.len())
+            .map_while(|index| {
+                functions
+                    .get(self, index)
+                    .filter(|function| function.start < range.end)
+            })
+            .filter(|function| range.start < function.end)
+            .collect()
+    }
+
+    pub fn functions_holding(&self, sites: &[usize]) -> Vec<Range<usize>> {
+        let mut functions: Vec<Range<usize>> = sites
+            .iter()
+            .filter_map(|&site| self.function_at(site))
+            .collect();
+
+        functions.sort_unstable_by_key(|function| function.start);
+        functions.dedup();
+
+        functions
+    }
+
+    pub fn function_code(&self, address: usize) -> Option<Vec<Instruction>> {
+        let function = self.function_at(address)?;
+
+        Some(decode_function(
+            self.code(function.start, function.len())?,
+            function.start,
+        ))
+    }
+
+    pub fn shaped_in(&self, pattern: &Pattern, function: usize) -> Vec<Match> {
+        let Some(shape) = Shape::of(pattern) else {
+            return Vec::new();
+        };
+
+        self.function_code(function)
+            .map(|code| shape.find_in(&code, true))
+            .unwrap_or_default()
+    }
+
+    pub fn shaped_between(&self, pattern: &Pattern, range: Range<usize>) -> Vec<Match> {
+        let Some(shape) = Shape::of(pattern) else {
+            return Vec::new();
+        };
+
+        self.functions_between(range.clone())
+            .into_iter()
+            .filter_map(|function| {
+                Some(decode_function(
+                    self.code(function.start, function.len())?,
+                    function.start,
+                ))
+            })
+            .flat_map(|code| shape.find_in(&code, true))
+            .filter(|found| range.contains(&found.at))
+            .collect()
+    }
+
+    pub fn starts_shaped(&self, pattern: &Pattern, function: usize) -> bool {
+        self.shaped_in(pattern, function)
+            .iter()
+            .any(|found| found.at == function)
+    }
+
+    pub fn find_shaped(&self, pattern: &Pattern) -> Vec<usize> {
+        self.remembered(
+            Some(Query::Shape {
+                pattern: pattern.to_string(),
+            }),
+            || self.scan_shaped(pattern),
+            |site| {
+                self.shaped_in(pattern, site)
+                    .iter()
+                    .any(|found| found.at == site)
+            },
+        )
+    }
+
+    pub fn locate_shaped(&self, pattern: &Pattern) -> Located {
+        match self.find_shaped(pattern)[..] {
+            [] => Located::NotFound,
+            [site] => Located::At(site),
+            _ => Located::Ambiguous,
+        }
+    }
+
+    fn scan_shaped(&self, pattern: &Pattern) -> Vec<usize> {
+        let (Some(shape), Some(functions)) = (Shape::of(pattern), self.functions()) else {
+            return Vec::new();
+        };
+        let turns = AtomicUsize::new(0);
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+
+        let search = || {
+            let mut found = Vec::new();
+
+            loop {
+                let first = turns.fetch_add(FUNCTIONS_A_TURN, Ordering::Relaxed);
+
+                if first >= functions.len() {
+                    return found;
+                }
+
+                let turn = first..(first + FUNCTIONS_A_TURN).min(functions.len());
+
+                for function in turn.filter_map(|index| functions.get(self, index)) {
+                    if let Some(code) = self.code(function.start, function.len()) {
+                        let code = decode_function(code, function.start);
+
+                        found.extend(shape.find_in(&code, true).into_iter().map(|one| one.at));
+                    }
+                }
+            }
+        };
+
+        let mut sites: Vec<usize> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..workers).map(|_| scope.spawn(search)).collect();
+
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap_or_default())
+                .collect()
+        });
+
+        sites.sort_unstable();
+        sites.dedup();
+
+        sites
+    }
+
     pub fn locate(&self, pattern: &Pattern) -> Located {
         let sites = self.remembered(
             Some(Query::Unique {
@@ -637,6 +826,7 @@ impl MainImage {
 pub enum Located {
     At(usize),
     NotFound,
+    NotInThisBuild,
     Ambiguous,
 }
 

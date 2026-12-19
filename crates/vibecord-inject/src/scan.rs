@@ -59,6 +59,16 @@ impl Pattern {
         self.bytes.is_empty()
     }
 
+    pub fn filled_with(&self, fill: u8) -> Vec<u8> {
+        self.bytes
+            .iter()
+            .map(|nibble| match nibble {
+                Nibble::Byte(value) => *value,
+                Nibble::Any => fill,
+            })
+            .collect()
+    }
+
     pub fn matches(&self, code: &[u8]) -> bool {
         code.len() >= self.bytes.len() && self.matches_at(code)
     }

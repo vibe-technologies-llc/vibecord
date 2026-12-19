@@ -1,12 +1,16 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use iced_x86::{Decoder, DecoderOptions, Mnemonic};
 use tracing::{error, info, warn};
 
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts,
     status::{HookReport, HookState},
 };
+
+const LONGEST_INSTRUCTION: usize = 15;
 
 pub trait Hook: Send + Sync {
     fn id(&self) -> &'static str;
@@ -34,9 +38,30 @@ impl Installed {
     }
 }
 
-fn install_one(hook: &dyn Hook, image: &MainImage) -> (HookState, String, Option<InlineHook>) {
-    match hook.locate(image) {
-        Located::NotFound => (HookState::NotFound, "pattern matched no code".into(), None),
+fn is_inside_a_function(image: &MainImage, address: usize) -> bool {
+    let Some(function) = image.function_at(address) else {
+        return false;
+    };
+
+    let is_call = image
+        .code(address, LONGEST_INSTRUCTION)
+        .is_some_and(|code| {
+            Decoder::with_ip(64, code, address as u64, DecoderOptions::NONE)
+                .decode()
+                .mnemonic()
+                == Mnemonic::Call
+        });
+
+    function.start != address && !is_call
+}
+
+fn install_one(
+    hook: &dyn Hook,
+    image: &MainImage,
+) -> Option<(HookState, String, Option<InlineHook>)> {
+    Some(match hook.locate(image) {
+        Located::NotInThisBuild => return None,
+        Located::NotFound => (HookState::NotFound, "its target was not found".into(), None),
         Located::Ambiguous => (
             HookState::Ambiguous,
             "pattern matched more than one site".into(),
@@ -47,23 +72,34 @@ fn install_one(hook: &dyn Hook, image: &MainImage) -> (HookState, String, Option
             let target = address as *mut u8;
 
             if !hook.verify(target.cast_const()) {
-                return (
+                return Some((
                     HookState::VerifyFailed,
                     format!("verify rejected the site at {address:#x}"),
                     None,
-                );
+                ));
+            }
+
+            if is_inside_a_function(image, address) {
+                return Some((
+                    HookState::VerifyFailed,
+                    format!(
+                        "{:#x} in the client is neither a call nor the start of a function",
+                        image.offset_of(address)
+                    ),
+                    None,
+                ));
             }
 
             match unsafe { hook.install(target) } {
                 Ok(installed) => (
                     HookState::Installed,
-                    format!("hooked at {address:#x}"),
+                    format!("hooked at {:#x} in the client", image.offset_of(address)),
                     Some(installed),
                 ),
                 Err(error) => (HookState::Errored, format!("{error}"), None),
             }
         }
-    }
+    })
 }
 
 pub fn install_all(image: &MainImage, hooks: &[Box<dyn Hook>]) -> Installed {
@@ -72,20 +108,27 @@ pub fn install_all(image: &MainImage, hooks: &[Box<dyn Hook>]) -> Installed {
     for hook in hooks {
         let id = hook.id();
 
+        parts::take_lost();
+
         let outcome = catch_unwind(AssertUnwindSafe(|| install_one(hook.as_ref(), image)));
 
-        let (state, detail, installed) = outcome.unwrap_or_else(|_| {
+        let outcome = outcome.unwrap_or_else(|_| {
             error!(hook = id, "hook panicked while installing");
-            (
+            Some((
                 HookState::Panicked,
                 "panicked while installing".into(),
                 None,
-            )
+            ))
         });
+        let Some((state, detail, installed)) = outcome else {
+            continue;
+        };
+
+        let missing = parts::take_lost();
 
         match &state {
-            HookState::Installed => info!(hook = id, %detail, "hook installed"),
-            other => warn!(hook = id, ?other, %detail, "hook not installed"),
+            HookState::Installed => info!(hook = id, %detail, ?missing, "hook installed"),
+            other => warn!(hook = id, ?other, %detail, ?missing, "hook not installed"),
         }
 
         if let Some(installed) = installed {
@@ -97,6 +140,7 @@ pub fn install_all(image: &MainImage, hooks: &[Box<dyn Hook>]) -> Installed {
             summary: hook.summary().to_owned(),
             state,
             detail,
+            missing,
         });
     }
 
@@ -163,6 +207,11 @@ mod tests {
                 located: Located::At(0x1500),
                 verify: false,
             }),
+            Box::new(FakeHook {
+                id: "another build's",
+                located: Located::NotInThisBuild,
+                verify: true,
+            }),
         ];
 
         let installed = install_all(&image(), &hooks);
@@ -172,6 +221,35 @@ mod tests {
         assert_eq!(installed.reports[0].state, HookState::NotFound);
         assert_eq!(installed.reports[1].state, HookState::Ambiguous);
         assert_eq!(installed.reports[2].state, HookState::VerifyFailed);
+    }
+
+    #[test]
+    fn only_a_call_or_a_function_start_is_ever_patched() {
+        const PAGE: usize = 0x1000;
+        const CALL_AT: usize = 0x20;
+
+        let mut memory = vec![0x90_u8; PAGE * 2];
+
+        let code = (memory.as_ptr() as usize).next_multiple_of(PAGE);
+        let call = code - memory.as_ptr() as usize + CALL_AT;
+
+        memory[call..call + 5].copy_from_slice(&[0xe8, 0, 0, 0, 0]);
+
+        let maps = format!(
+            "{code:x}-{:x} r-xp 0 00:00 1  /opt/phoenix/bin/discord-phoenix\n",
+            code + PAGE
+        );
+        let image = MainImage::from_maps("/opt/phoenix/bin/discord-phoenix".into(), &maps)
+            .unwrap()
+            .with_functions(std::iter::once(code..code + PAGE).collect());
+
+        let start = is_inside_a_function(&image, code);
+        let call = is_inside_a_function(&image, code + CALL_AT);
+        let middle = is_inside_a_function(&image, code + CALL_AT + 0x10);
+
+        assert!(!start);
+        assert!(!call);
+        assert!(middle);
     }
 
     #[test]

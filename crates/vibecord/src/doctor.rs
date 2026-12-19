@@ -11,10 +11,12 @@ use vibecord_surface::Surface;
 use crate::{
     autostart::{self, AutostartState},
     config::Config,
+    crash_guard::CrashGuard,
     install::{self, EntryState},
     launch,
     paths::Paths,
-    phoenix, trust,
+    phoenix::{self, Install},
+    trust,
 };
 
 const ELF_MAGIC: &[u8] = b"\x7fELF";
@@ -121,6 +123,7 @@ const PLATFORM_NEEDLES: &[&[u8]] = &[b"client_status", b"GUILD_MEMBER_LIST_UPDAT
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
+const SELF_RESTART_NEEDLES: &[&[u8]] = &[b"--phoenix-linux-relaunch"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
     b"/quests/get-decisions",
@@ -218,6 +221,7 @@ fn probe_binary(
     needles.extend(QUEST_NEEDLES);
     needles.extend(IMAGE_NEEDLES);
     needles.extend(HAND_OFF_NEEDLES);
+    needles.extend(SELF_RESTART_NEEDLES);
     needles.extend(PROFILE_NEEDLES);
     needles.push(SPAMMER_NEEDLE);
     needles.push(SILENT_NEEDLE);
@@ -570,6 +574,20 @@ fn probe_binary(
         )
     });
 
+    findings.push(if SELF_RESTART_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "self-restart",
+            Verdict::Pass,
+            "client restarts into its own updates through a helper vibecord follows",
+        )
+    } else {
+        Finding::new(
+            "self-restart",
+            Verdict::Warn,
+            "client no longer mentions --phoenix-linux-relaunch; after Discord updates itself it may run without vibecord until vibecord starts it again",
+        )
+    });
+
     let missing_quests: Vec<String> = QUEST_NEEDLES
         .iter()
         .filter(|needle| !has(needle))
@@ -735,7 +753,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
         )),
     }
 
-    probe_inject(&config, paths, &mut findings);
+    probe_inject(&config, &install, paths, &mut findings);
     findings.push(menu_entry_finding(paths));
     findings.push(autostart_finding(paths));
 
@@ -853,7 +871,7 @@ fn menu_entry_finding(paths: &Paths) -> Finding {
     }
 }
 
-fn probe_inject(config: &Config, paths: &Paths, findings: &mut Vec<Finding>) {
+fn probe_inject(config: &Config, install: &Install, paths: &Paths, findings: &mut Vec<Finding>) {
     if !config.inject.enabled {
         findings.push(Finding::new(
             "inject",
@@ -863,27 +881,70 @@ fn probe_inject(config: &Config, paths: &Paths, findings: &mut Vec<Finding>) {
         return;
     }
 
-    match InjectReport::load(&paths.inject_status) {
-        Err(_) => findings.push(Finding::new(
+    let guard = CrashGuard::load(&paths.inject_crashes, &install.version_label());
+
+    if guard.holds_hooks_back() {
+        findings.push(Finding::new(
             "inject",
             Verdict::Warn,
-            "in-client injection is on but no status was reported yet; run vibecord once with Phoenix",
-        )),
+            format!(
+                "the hooks are held back, since Phoenix {} crashed right after starting with them {} times; `vibecord hooks --retry` uses them again",
+                install.version_label(),
+                guard.crashes()
+            ),
+        ));
+    }
 
-        Ok(report) => {
-            findings.push(Finding::new(
-                "inject",
-                Verdict::Pass,
-                format!("{} of {} hooks installed in {}", report.installed(), report.hooks.len(), report.image),
-            ));
+    let Some(client) = install.client_binary() else {
+        return;
+    };
+    let reported = InjectReport::load(&paths.inject_status)
+        .ok()
+        .filter(|report| launch::reports_on(report, &client));
 
-            for hook in report.hooks.iter().filter(|hook| !hook.state.is_installed()) {
+    let (report, seen) = match reported {
+        Some(report) => (report, "installed at the last launch"),
+
+        None => match vibecord_inject::check(&client) {
+            Ok(report) => (report, "fit this build, which has not been launched yet"),
+
+            Err(error) => {
                 findings.push(Finding::new(
-                    "hook",
+                    "inject",
                     Verdict::Warn,
-                    format!("{}: {}", hook.id, hook.detail),
+                    format!("the hooks cannot be tried on the client: {error}"),
                 ));
+                return;
             }
+        },
+    };
+
+    findings.push(Finding::new(
+        "inject",
+        Verdict::Pass,
+        format!(
+            "{} of {} hooks {seen} ({})",
+            report.installed(),
+            report.hooks.len(),
+            report.image
+        ),
+    ));
+
+    for hook in &report.hooks {
+        if !hook.state.is_installed() {
+            findings.push(Finding::new(
+                "hook",
+                Verdict::Warn,
+                format!("{}: {}", hook.id, hook.detail),
+            ));
+        }
+
+        for missing in &hook.missing {
+            findings.push(Finding::new(
+                "hook",
+                Verdict::Warn,
+                format!("{}: missing {missing}", hook.id),
+            ));
         }
     }
 }
@@ -1003,6 +1064,7 @@ mod tests {
             QUEST_NEEDLES,
             IMAGE_NEEDLES,
             HAND_OFF_NEEDLES,
+            SELF_RESTART_NEEDLES,
             PROFILE_NEEDLES,
             SPOILER_NEEDLES,
             GREET_NEEDLES,

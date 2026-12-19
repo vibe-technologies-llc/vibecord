@@ -21,7 +21,50 @@ const SENTINEL_HOST: &CStr = c"127.86.67.1";
 
 fn redirect() -> Option<&'static Redirect> {
     static REDIRECT: OnceLock<Option<Redirect>> = OnceLock::new();
-    REDIRECT.get_or_init(Redirect::from_environment).as_ref()
+    REDIRECT
+        .get_or_init(|| {
+            Redirect::from_environment().filter(|redirect| !is_refused(redirect.proxy_port()))
+        })
+        .as_ref()
+}
+
+pub fn proxy_is_gone() -> bool {
+    Redirect::from_environment().is_some_and(|redirect| is_refused(redirect.proxy_port()))
+}
+
+fn socket_address(destination: SocketAddrV4) -> sockaddr_in {
+    sockaddr_in {
+        sin_family: AF_INET as libc::sa_family_t,
+        sin_port: destination.port().to_be(),
+        sin_addr: libc::in_addr {
+            s_addr: u32::from_ne_bytes(destination.ip().octets()),
+        },
+        sin_zero: [0; 8],
+    }
+}
+
+fn is_refused(port: u16) -> bool {
+    let Some(real) = real_connect() else {
+        return false;
+    };
+
+    let address = socket_address(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+    let length = size_of::<sockaddr_in>() as socklen_t;
+
+    unsafe {
+        let probe = libc::socket(AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+
+        if probe < 0 {
+            return false;
+        }
+
+        let refused = real(probe, (&raw const address).cast::<sockaddr>(), length) != 0
+            && *libc::__errno_location() == libc::ECONNREFUSED;
+
+        libc::close(probe);
+
+        refused
+    }
 }
 
 fn next_symbol(name: &CStr) -> Option<*mut c_void> {
@@ -125,6 +168,19 @@ pub unsafe extern "C" fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proxy_that_stopped_listening_is_refused() {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let while_listening = is_refused(port);
+
+        drop(listener);
+
+        assert!(!while_listening);
+        assert!(is_refused(port));
+    }
 
     #[test]
     fn sentinel_literal_matches_the_shared_constant() {

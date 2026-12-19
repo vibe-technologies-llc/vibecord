@@ -29,6 +29,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -632,17 +633,22 @@ fn own_avatar_builder(image: &MainImage, avatar_any: usize) -> Option<usize> {
 }
 
 fn resolve(image: &MainImage) -> Option<Kit> {
-    let view = settings_view::kit()?;
-    let format = only(&image.lea_references(&image.find_data(ID_FORMAT)))?;
+    let view = settings_view::kit().part("view")?;
+    let format = only(&image.lea_references(&image.find_data(ID_FORMAT))).part("format")?;
 
-    let ids = id_hash(&decode_up_to(image, format, HASH_BEFORE)?)?;
+    let ids = id_hash(&decode_up_to(image, format, HASH_BEFORE)?).part("ids")?;
     let builder = pill_builder(&decode(image.code(format, RENDER_AFTER)?, format), |at| {
         vtable_at(image, at)
-    })?;
+    })
+    .part("builder")?;
 
-    let build = read_usize(image, builder.slot).filter(|target| image.is_code(*target))?;
-    let id_original = read_usize(image, ids.slot).filter(|target| image.is_code(*target))?;
-    let avatar_any = avatar_any(image)?;
+    let build = read_usize(image, builder.slot)
+        .filter(|target| image.is_code(*target))
+        .part("build")?;
+    let id_original = read_usize(image, ids.slot)
+        .filter(|target| image.is_code(*target))
+        .part("id original")?;
+    let avatar_any = avatar_any(image).part("avatar any")?;
 
     Some(Kit {
         ids,

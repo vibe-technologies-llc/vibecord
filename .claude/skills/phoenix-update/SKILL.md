@@ -5,6 +5,28 @@ description: Use when a new Discord Phoenix build stops working with vibecord (c
 
 # Responding to a Phoenix update
 
+## Before or after it arrives: the in-client hooks
+
+```sh
+F=.claude/skills/phoenix-update/scripts/fetch-client.sh
+for channel in stable ptb canary; do
+  ./target/debug/vibecord hooks --check "$($F $channel)" | grep -A4 '^\[off\|missing\|hooks installed'
+done
+```
+
+`fetch-client.sh <channel> [version]` downloads a build's client into `~/.cache/vibecord/clients/<version>/`, and
+`hooks --check` tries every hook on it without starting it, naming the parts each missing hook lacks. Canary is a few
+days ahead of stable, so a break found there is fixed before users see it. Keep the older clients:
+
+1. Save `hooks --check` of every cached client before changing a hook (the `hooked at 0x…` lines).
+2. Repair the hook by what it names or does (`.claude/rules/inject-updates.md`), never by re-recording bytes alone.
+3. Check again on every client. The older builds must give the same addresses as before: a count of
+   "all installed" does not show a hook that moved to the wrong function, and that crashes the client.
+4. Exercise each repaired hook live (`phoenix-hook-dev`, step 4), clicking what it draws.
+
+## The launch and the wire
+
+
 1. Build and run the probes: `cargo build --workspace && ./target/debug/vibecord doctor`. Each `FAIL`/`warn` names
    the assumption that broke:
    - `install`: layout changed. Inspect `~/.config/discord/phoenix-*/` and `discord-packaging.json`; adapt

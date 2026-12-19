@@ -50,10 +50,10 @@ settings page, platform icons and reaction avatars.
   per hook. Direction: `hooks/ffi.rs` with `Scratch`, `ClickVtable<D>`, `leaked_handler`, a
   `frame_entry!` macro, a typed `Original<F>` and one bounded interner. **Done when** the hooks
   use them and nothing else changes.
-- [S] **Status reasons.** `Located::NotFound` carries no reason, a missing kit reads as
-  `Unresolved { ip }`, and `verify` is never used. Direction: `NotFound(reason)`,
-  `HookState::Unmet { needs }`, and post-locate checks moved into `verify` or `verify` removed.
-  **Done when** `vibecord hooks` names why each hook that did not install did not.
+- [S] **Status reasons.** A hook that is not found now lists its missing parts (`parts.rs`), but one
+  whose kit or companion hook is missing still reads as `Unresolved { ip }`, and `verify` is
+  never used. Direction: `HookState::Unmet { needs }`, and `verify` removed or given the
+  post-locate checks. **Done when** `vibecord hooks` names the hook or kit such a hook waits on.
 - [M] **One control-socket worker for hooks.** Sixteen hooks each refresh their answer over the
   control socket with their own thread, client and freshness rules (the message menu waits up to
   150 ms on render). Direction: one worker with one kept `Client`, a `Feed<T>` (question,

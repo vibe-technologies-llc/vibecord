@@ -25,6 +25,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -37,7 +38,6 @@ const FILENAME_KEY: &[u8] = b"filename";
 const FILE_SIZE_KEY: &[u8] = b"file_size";
 const TILE_MEDIA: &[u8] = b"tile-media";
 const TILE_REMOVE: &[u8] = b"tile-remove";
-const TILE_MODIFY: &[u8] = b"tile-modify";
 const SERIALIZER_BACK: usize = 0x100;
 const SERIALIZER_AHEAD: usize = 0x80;
 const SIZE_READ_WITHIN: usize = 8;
@@ -53,10 +53,10 @@ const WRAPPER_DECODE: usize = 0x400;
 const ACTIONS_REACH: usize = 0x1000;
 const ID_STORES_BACK: usize = 0x20;
 const REMOVE_DECODE: usize = 0x200;
-const MODIFY_DECODE: usize = 0x200;
 const ARGUMENT_COPY_WITHIN: usize = 16;
 const HASH_BEFORE_CALL: usize = 2;
-const ICON_BEFORE_CALL: usize = 2;
+const TEXT_OUT_WITHIN: usize = 4;
+const LABEL_COPY_WITHIN: usize = 4;
 const STACK_ARGUMENTS: u64 = 2;
 const WORD: u64 = 8;
 const SHAPE_DECODE: usize = 0x100;
@@ -65,7 +65,9 @@ const BOX_ARGUMENTS_WITHIN: usize = 2;
 const LEAST_CHILD_COPIES: usize = 2;
 const ID_BYTES: usize = 0x28;
 const LABEL_WORDS: usize = 3;
+const LABEL_LAST_WORD: usize = LABEL_WORDS - 1;
 const SCRATCH_BYTES: usize = 0x1000;
+const REMOVE_ICON: &str = "Trash";
 const ANONYMISED_ICON: &str = "TextLock";
 const OWN_NAME_ICON: &str = "Text";
 const KEEP_KEY: &str = "VIBECORD_FILE_NAME_KEEP";
@@ -109,6 +111,13 @@ pub struct RemoveCalls {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ButtonLayout {
+    pub label: usize,
+    pub handler: usize,
+    pub icon: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Chain {
     actions: usize,
     remove_site: usize,
@@ -120,7 +129,7 @@ struct Kit {
     layout: UploadLayout,
     id: IdLayout,
     calls: RemoveCalls,
-    make: usize,
+    button: ButtonLayout,
     anonymised_icon: u16,
     own_name_icon: u16,
 }
@@ -164,6 +173,10 @@ impl Scratch {
     fn at(&mut self) -> *mut u8 {
         self.0.as_mut_ptr()
     }
+
+    fn put(&mut self, at: usize, bytes: &[u8]) {
+        self.0[at..at + bytes.len()].copy_from_slice(bytes);
+    }
 }
 
 struct Drawing(usize);
@@ -184,7 +197,6 @@ type Click = extern "C-unwind" fn(*const FileKey, *const c_void, *mut c_void, *m
 type TileFn =
     extern "C-unwind" fn(*mut u8, *const u8, usize, usize, usize, usize, usize, usize) -> *mut u8;
 type ChildFn = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
-type MakeFn = extern "C-unwind" fn(*mut u8, *const u8, *const usize, u32) -> *mut u8;
 type OnClickFn =
     extern "C-unwind" fn(*mut u8, *mut u8, *const FileKey, *const ClickVtable) -> *mut u8;
 type Translate =
@@ -505,12 +517,6 @@ fn is_hash_load(instruction: &Instruction) -> bool {
         && instruction.op1_kind() == OpKind::Immediate64
 }
 
-fn is_icon_load(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Mov
-        && instruction.op0_register() == Register::ECX
-        && instruction.op1_kind() == OpKind::Immediate32
-}
-
 fn preceded_by(
     instructions: &[Instruction],
     at: usize,
@@ -613,27 +619,79 @@ pub fn id_layout(around: &[Instruction], lea_at: usize, name_len: usize) -> Opti
     })
 }
 
-fn make_call(
+fn stored_at(instruction: &Instruction, base: Register) -> Option<usize> {
+    (matches!(instruction.mnemonic(), Mnemonic::Mov | Mnemonic::And)
+        && instruction.op0_kind() == OpKind::Memory
+        && instruction.memory_base() == base
+        && instruction.memory_index() == Register::None)
+        .then(|| instruction.memory_displacement64() as usize)
+}
+
+fn is_immediate(kind: OpKind) -> bool {
+    matches!(
+        kind,
+        OpKind::Immediate8
+            | OpKind::Immediate8to64
+            | OpKind::Immediate16
+            | OpKind::Immediate32
+            | OpKind::Immediate32to64
+    )
+}
+
+pub fn button_layout(
     after: &[Instruction],
-    target_of: impl Fn(usize) -> Option<usize>,
-    on_click: usize,
-) -> Option<usize> {
-    let slot_calls: Vec<usize> = (0..after.len())
-        .filter(|&at| is_slot_call(&after[at]))
-        .collect();
+    calls: &RemoveCalls,
+    icon: u16,
+) -> Option<ButtonLayout> {
+    let child_at = after
+        .iter()
+        .position(|instruction| instruction.ip() as usize == calls.child_site)?;
+    let click_at = after[..child_at].iter().rposition(is_slot_call)?;
+    let translate_at = after[..click_at].iter().rposition(is_slot_call)?;
+    let text = after[..translate_at]
+        .iter()
+        .rev()
+        .take(TEXT_OUT_WITHIN)
+        .find(|instruction| {
+            instruction.mnemonic() == Mnemonic::Lea
+                && instruction.op0_register() == Register::RDI
+                && instruction.memory_base() == Register::RSP
+        })
+        .map(|instruction| instruction.memory_displacement64() as usize)?;
 
-    slot_calls.windows(2).find_map(|pair| {
-        let [make_at, next_at] = *pair else {
-            return None;
-        };
+    let built = &after[translate_at + 1..click_at];
+    let label = built.windows(LABEL_COPY_WITHIN).find_map(|run| {
+        let last = LABEL_LAST_WORD * WORD as usize;
+        let word = run[0].op0_register();
 
-        let loads_icon = preceded_by(after, make_at, ICON_BEFORE_CALL, is_icon_load);
-        let then_clicks = slot_of(&after[next_at]).and_then(&target_of) == Some(on_click);
+        (reads_field(&run[0], Register::RSP) == Some(text + last)).then_some(())?;
 
-        (loads_icon && then_clicks)
-            .then(|| slot_of(&after[make_at]).and_then(&target_of))
-            .flatten()
-    })
+        run[1..]
+            .iter()
+            .filter(|store| store.op1_kind() == OpKind::Register && store.op1_register() == word)
+            .find_map(|store| stored_at(store, store.memory_base()))?
+            .checked_sub(last)
+    })?;
+
+    let immediates = || {
+        built
+            .iter()
+            .filter(|store| is_immediate(store.op1_kind()))
+            .filter_map(|store| Some((stored_at(store, Register::RSI)?, store)))
+    };
+    let handler = immediates()
+        .find(|(_, store)| store.memory_size().size() == WORD as usize && store.immediate(1) == 0)
+        .map(|(at, _)| at)?;
+    let icon = immediates()
+        .find(|(_, store)| store.immediate(1) as u16 == icon)
+        .map(|(at, _)| at)?;
+
+    (label == ID_BYTES && handler >= label + LABEL_WORDS * WORD as usize && icon > handler)
+        .then_some(ButtonLayout {
+            label,
+            handler,
+            icon,
+        })
 }
 
 fn agreed<T: PartialEq + Copy>(found: impl IntoIterator<Item = T>) -> Option<T> {
@@ -714,40 +772,6 @@ fn copies(body: &[Instruction]) -> Vec<usize> {
 
 fn fits_scratch(sizes: &[usize]) -> bool {
     !sizes.is_empty() && sizes.iter().all(|&size| size <= SCRATCH_BYTES)
-}
-
-fn read_extent(body: &[Instruction], base: Register) -> usize {
-    body.iter()
-        .filter(|instruction| {
-            instruction.op_count() == 2
-                && instruction.op1_kind() == OpKind::Memory
-                && instruction.memory_base() == base
-                && instruction.memory_index() == Register::None
-        })
-        .map(|instruction| {
-            instruction.memory_displacement64() as usize + instruction.memory_size().size()
-        })
-        .max()
-        .unwrap_or(0)
-}
-
-pub fn is_make(body: &[Instruction]) -> bool {
-    let leaf = body
-        .last()
-        .is_some_and(|last| last.mnemonic() == Mnemonic::Ret)
-        && !body
-            .iter()
-            .any(|instruction| instruction.mnemonic() == Mnemonic::Call);
-    let stores_icon = body.iter().any(|instruction| {
-        instruction.op0_kind() == OpKind::Memory
-            && instruction.op_count() == 2
-            && instruction.op1_kind() == OpKind::Register
-            && instruction.op1_register() == Register::CX
-    });
-
-    leaf && stores_icon
-        && read_extent(body, Register::RSI) == ID_BYTES
-        && read_extent(body, Register::RDX) == LABEL_WORDS * WORD as usize
 }
 
 pub fn is_on_click(body: &[Instruction]) -> bool {
@@ -942,23 +966,12 @@ fn actions_chain(image: &MainImage, tile_body: &[Instruction]) -> Option<Chain> 
     only(found)
 }
 
-fn make_function(image: &MainImage, on_click: usize) -> Option<usize> {
-    let sites = image.lea_references(&image.find_data(TILE_MODIFY));
-
-    agreed(sites.into_iter().filter_map(|site| {
-        let after = decode(image.code(site, MODIFY_DECODE)?, site);
-
-        make_call(&after, |slot| slot_target(image, slot), on_click)
-    }))
-    .filter(|&make| has_shape(image, make, is_make))
-}
-
 fn resolve(image: &MainImage) -> Option<Kit> {
-    let layout = upload_layout(image)?;
-    let (tile, body) = tile_function(image, &layout)?;
-    let chain = actions_chain(image, &body)?;
+    let layout = upload_layout(image).part("layout")?;
+    let (tile, body) = tile_function(image, &layout).part("tile, body")?;
+    let chain = actions_chain(image, &body).part("chain")?;
 
-    let mut around = synced_before(image, chain.remove_site, ID_STORES_BACK)?;
+    let mut around = synced_before(image, chain.remove_site, ID_STORES_BACK).part("around")?;
 
     let lea_at = around.len();
 
@@ -967,27 +980,29 @@ fn resolve(image: &MainImage) -> Option<Kit> {
         chain.remove_site,
     ));
 
-    let id = id_layout(&around, lea_at, TILE_REMOVE.len())?;
+    let id = id_layout(&around, lea_at, TILE_REMOVE.len()).part("id")?;
     let calls = remove_calls(
         &around[lea_at..],
         |slot| slot_target(image, slot),
         |called| has_shape(image, called, is_on_click),
         |called| has_shape(image, called, is_child),
-    )?;
+    )
+    .part("calls")?;
 
     if chain.remove_site >= calls.child_site || calls.child_site - chain.actions >= ACTIONS_REACH {
         return None;
     }
 
-    let make = make_function(image, calls.on_click)?;
-    let names = icon_names(image)?;
+    let names = icon_names(image).part("names")?;
+    let button =
+        button_layout(&around[lea_at..], &calls, icon_index(names, REMOVE_ICON)?).part("button")?;
 
     Some(Kit {
         tile,
         layout,
         id,
         calls,
-        make,
+        button,
         anonymised_icon: icon_index(names, ANONYMISED_ICON)?,
         own_name_icon: icon_index(names, OWN_NAME_ICON)?,
     })
@@ -1215,7 +1230,17 @@ fn build(kit: &Kit, item: usize, remove: *const u8, out: *mut u8) -> bool {
         message_hash(key),
         &static_default(text),
     );
-    function::<MakeFn>(kit.make)(made.at(), id.as_ptr(), label.as_ptr(), u32::from(icon));
+    made.put(0, &id);
+
+    for (word, value) in label.iter().enumerate() {
+        made.put(
+            kit.button.label + word * size_of::<usize>(),
+            &value.to_le_bytes(),
+        );
+    }
+
+    made.put(kit.button.icon, &u32::from(icon).to_le_bytes());
+
     function::<OnClickFn>(kit.calls.on_click)(out, made.at(), file, &CLICK_VTABLE);
 
     true
@@ -1353,9 +1378,6 @@ mod tests {
          89 7c 24 08 48 89 4c 24 10 48 c7 44 24 18 09 00 00 00 49 81 c6 88 03 00 00 48 89 c7 \
          4c 89 f6 ff 15 7b 54 69 02";
     const INLINE_FILE_SIZE_AT: usize = 0x179c11ee;
-    const NEW_MAKE: &str = "48 89 f8 48 8b 7a 10 48 89 78 38 0f 10 02 0f 11 40 28 0f 10 06 0f 10 4e 10 0f 11 00 \
-         0f 11 48 10 48 8b 56 20 48 89 50 20 66 89 48 50 66 c7 40 52 00 00 48 c7 40 40 00 00 \
-         00 00 c3";
     const NEW_ON_CLICK: &str = "41 57 41 56 53 48 89 f3 49 89 fe 48 89 d7 48 89 ce ff 15 80 18 a6 0a 49 89 c7 48 8b \
          43 40 48 85 c0 74 0f 48 ff 08 75 0a 48 8d 7b 40 ff 15 c5 c5 93 0a 4c 89 7b 40 48 8d \
          05 c2 ec 29 0a 48 89 43 48 b9 0b 00 00 00 4c 89 f7 48 89 de f3 48 a5 4c 89 f0 5b 41 \
@@ -1373,9 +1395,6 @@ mod tests {
          88 03 00 00 48 89 41 10 49 8d 47 ff 48 89 01 48 8d 7c 24 20 48 8d 74 24 68 48 8d 54 \
          24 08 e8 8d 22 5e f4 48 8d 7c 24 20 e8 4b 6a fc ff 48 8d 35 a3 e5 70 ef 48 8d 7c 24 \
          08 6a 07 5a e8 57 86 45 f4";
-    const MAKE_AT: usize = 0xf424a94;
-    const MAKE: &str = "48 89 f8 48 8b 7a 10 48 89 78 38 0f 10 02 0f 11 40 28 0f 10 06 0f 10 4e 10 0f 11 00 \
-         0f 11 48 10 48 8b 56 20 48 89 50 20 66 89 48 50 66 83 60 52 00 48 83 60 40 00 c3";
     const ON_CLICK_AT: usize = 0xf424acb;
     const ON_CLICK: &str = "41 57 41 56 53 48 89 f3 49 89 fe 48 89 d7 48 89 ce ff 15 ce 04 63 09 49 89 c7 48 8d \
          7b 40 e8 ab 96 6a fb 4c 89 7b 40 48 8d 05 7f 61 e7 08 48 89 43 48 6a 58 59 4c 89 f7 \
@@ -1386,6 +1405,7 @@ mod tests {
          00 6a 58 59 4c 89 fe f3 a4 49 ff c4 4c 89 a3 90 02 00 00 b9 c8 02 00 00 4c 89 f7 48 \
          89 de f3 a4";
     const REMOVE_AT: usize = 0xf5e87e8;
+    const REMOVE_BUTTON_ICON: u16 = 0x281;
     const REMOVE: &str = "c6 84 24 50 04 00 00 18 48 8d 05 31 ef 4b f2 48 89 84 24 58 04 00 00 48 c7 84 24 60 \
          04 00 00 0b 00 00 00 4c 89 a4 24 48 04 00 00 c6 84 24 40 04 00 00 05 45 84 ed 74 48 \
          48 8d 05 38 ef 4b f2 4c 8d 44 24 30 49 89 00 49 c7 40 08 0b 00 00 00 49 c7 40 10 01 \
@@ -1408,35 +1428,12 @@ mod tests {
          b8 00 00 00 49 8b 86 f8 03 00 00 48 89 44 24 50 49 8d be 00 02 00 00 e8 0d d7 35 fb \
          48 89 d1 49 8b be f0 01 00 00 49 8b b6 f8 01 00 00 48 89 c2 ff 15 d6 54 09 09 88 44 \
          24 3e";
-    const MODIFY_CALLED_AT: usize = 0xcc2c24d;
-    const MODIFY_CALLED: &str = "48 8d 05 94 b4 e7 f4 48 89 44 24 40 48 c7 44 24 48 0b 00 00 00 4c 89 6c 24 30 c6 44 \
-         24 28 05 45 84 ff 74 4b 48 8d 05 a7 b4 e7 f4 4c 8d 84 24 60 01 00 00 49 89 00 49 c7 \
-         40 08 09 00 00 00 49 c7 40 10 01 00 00 00 49 83 60 18 00 48 8d 35 61 6f cf f4 48 8d \
-         bc 24 d8 00 00 00 6a 20 5a 48 b9 57 c6 25 17 b9 35 d1 ea ff 15 96 19 cc 0b eb 49 48 \
-         8d 05 30 b4 e7 f4 4c 8d 84 24 60 01 00 00 49 89 00 49 c7 40 08 11 00 00 00 49 c7 40 \
-         10 01 00 00 00 49 83 60 18 00 48 8d 35 1a b4 e7 f4 48 8d bc 24 d8 00 00 00 6a 1b 5a \
-         48 b9 63 cb a3 aa bf 4c e6 3e ff 15 4b 19 cc 0b 48 8d bc 24 60 01 00 00 48 8d 74 24 \
-         28 48 8d 94 24 d8 00 00 00 b9 e5 01 00 00 ff 15 53 ab d6 0b 48 8d 7c 24 28 48 8d b4 \
-         24 60 01 00 00 48 89 da 4c 89 f1 ff 15 42 ab d6 0b";
-    const MODIFY_INLINED_AT: usize = 0xf5e86a3;
-    const MODIFY_INLINED: &str = "48 8d 05 3e f0 4b f2 48 89 44 24 48 48 c7 44 24 50 0b 00 00 00 4c 89 64 24 38 c6 44 \
-         24 30 05 45 84 ed 74 4b 48 8d 05 51 f0 4b f2 4c 8d 84 24 70 01 00 00 49 89 00 49 c7 \
-         40 08 09 00 00 00 49 c7 40 10 01 00 00 00 49 83 60 18 00 48 8d 35 0b ab 33 f2 48 8d \
-         bc 24 e8 00 00 00 6a 20 5a 48 b9 57 c6 25 17 b9 35 d1 ea ff 15 40 55 30 09 eb 49 48 \
-         8d 05 da ef 4b f2 4c 8d 84 24 70 01 00 00 49 89 00 49 c7 40 08 11 00 00 00 49 c7 40 \
-         10 01 00 00 00 49 83 60 18 00 48 8d 35 c4 ef 4b f2 48 8d bc 24 e8 00 00 00 6a 1b 5a \
-         48 b9 63 cb a3 aa bf 4c e6 3e ff 15 f5 54 30 09 48 8b 54 24 28 48 8b 84 24 f8 00 00 \
-         00 48 8d b4 24 70 01 00 00 48 89 46 38 0f 10 84 24 e8 00 00 00 0f 11 46 28 48 8d 7c \
-         24 30 0f 10 07 0f 10 4f 10 0f 29 06 0f 29 4e 10 48 8b 47 20 48 89 46 20 c7 46 50 e5 \
-         01 00 00 48 83 66 40 00 4c 89 f1 ff 15 d0 e6 3a 09";
     const FILE_SIZE_LEA_AT: usize = 0x1667_bf5e;
     const REMOVE_LEA_AT: usize = 0xf5e_87f0;
     const TRANSLATE_SLOT: usize = 0x188e_dc50;
-    const MAKE_SLOT: usize = 0x1899_6e78;
     const ON_CLICK_SLOT: usize = 0x1899_6e80;
     const CHILD_SLOT: usize = 0x1898_7318;
     const TRANSLATE: usize = 0x1335_e700;
-    const MAKE_AT_SLOT: usize = MAKE_AT;
     const PHOENIX_LAYOUT: UploadLayout = UploadLayout {
         name: 0x1e8,
         name_ptr: 8,
@@ -1463,7 +1460,6 @@ mod tests {
     fn slots(slot: usize) -> Option<usize> {
         match slot {
             TRANSLATE_SLOT => Some(TRANSLATE),
-            MAKE_SLOT => Some(MAKE_AT_SLOT),
             ON_CLICK_SLOT => Some(ON_CLICK_AT),
             CHILD_SLOT => Some(CHILD_AT),
             _ => None,
@@ -1615,27 +1611,36 @@ mod tests {
     }
 
     #[test]
-    fn make_is_the_call_given_an_icon_before_the_click_setter() {
-        let called = code(MODIFY_CALLED_AT, MODIFY_CALLED);
-        let inlined = code(MODIFY_INLINED_AT, MODIFY_INLINED);
+    fn the_remove_button_shows_where_a_button_keeps_its_parts() {
+        let around = code(REMOVE_AT, REMOVE);
+        let lea_at = around
+            .iter()
+            .position(|instruction| instruction.ip() as usize == REMOVE_LEA_AT)
+            .unwrap();
 
-        assert_eq!(make_call(&called, slots, ON_CLICK_AT), Some(MAKE_AT));
-        assert_eq!(make_call(&called, slots, CHILD_AT), None);
-        assert_eq!(make_call(&inlined, slots, ON_CLICK_AT), None);
+        let after = &around[lea_at..];
+
+        let calls = remove_calls(after, slots, |_| true, |_| true).unwrap();
+
+        assert_eq!(
+            button_layout(after, &calls, REMOVE_BUTTON_ICON),
+            Some(ButtonLayout {
+                label: 0x28,
+                handler: 0x40,
+                icon: 0x50,
+            })
+        );
+        assert_eq!(button_layout(after, &calls, REMOVE_BUTTON_ICON + 1), None);
     }
 
     #[test]
     fn the_button_functions_have_the_shapes_their_layout_comes_from() {
         let body = |hex: &str| until_return(code(0x1000, hex));
 
-        for (make, on_click, child) in
-            [(MAKE, ON_CLICK, CHILD), (NEW_MAKE, NEW_ON_CLICK, NEW_CHILD)]
-        {
-            assert!(is_make(&body(make)));
+        for (on_click, child) in [(ON_CLICK, CHILD), (NEW_ON_CLICK, NEW_CHILD)] {
             assert!(is_on_click(&body(on_click)));
             assert!(is_child(&body(child)));
-            assert!(!is_make(&body(on_click)));
-            assert!(!is_on_click(&body(make)));
+            assert!(!is_on_click(&body(child)));
             assert!(!is_child(&body(on_click)));
         }
 

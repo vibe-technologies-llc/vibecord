@@ -15,14 +15,15 @@ paths:
 `run` (the default with no subcommand; arguments after `--` go to Phoenix), `plugins`, `doctor`,
 `paths`, `hooks`, `install`, `uninstall` and `sync` (`login`, `status`, `now`, `logout`;
 `sync.md`). Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
-`info`). Any error is printed by `report` with its `caused by:` chain (`errors.md`), and `run`
+`info`, and `error` for `hooks` and `doctor`, whose answer is their output). `hooks --check [CLIENT]` tries every hook on a client file without
+starting it, and `hooks --retry` forgets the crashes that held the hooks back (`inject-updates.md`). Any error is printed by `report` with its `caused by:` chain (`errors.md`), and `run`
 exits with Phoenix's own exit code.
 
 ## Paths (`paths.rs`)
 
 Config at `<config dir>/vibecord/config.toml`; data under `<local data dir>/vibecord/`:
 `authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`, `inject-cache.json`
-(the hook engine's scan cache, `inject.md`), `plugins/<id>.json`
+(the hook engine's scan cache, `inject.md`), `inject-crashes.json` (the crash guard), `plugins/<id>.json`
 for each plugin's saved document, `sync.json` for the settings-sync profile (0600, `sync.md`), and `bin/` for the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`;
 Phoenix's own start-at-login entry is `<config dir>/autostart/discord.desktop`. The control
 socket is `$XDG_RUNTIME_DIR/vibecord/control.sock`, or `control.sock` in the data directory when
@@ -75,10 +76,23 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    it exits (see below); at the first failure it warns and stops trying.
 8. With sync set up, a task syncs whenever the file's plugin settings differ from the last
    synced ones (checked every 30 s), and once more after Phoenix exits.
-   Wait: Phoenix exiting ends the run; the proxy task ending kills Phoenix (`ProxyStopped`), since
+   Wait: Phoenix exiting ends the run, unless it restarted itself (next section); the proxy task ending kills Phoenix (`ProxyStopped`), since
    a client without its proxy would fail every request; `SIGTERM` is forwarded to Phoenix;
    `SIGINT` only logs, because the terminal already delivered it to Phoenix's process group.
-   Once Phoenix has exited the control socket file is removed.
+   Once Phoenix has exited the control socket file is removed, if it is still this launch's (its inode), since another
+   vibecord may have bound it meanwhile.
+
+## When Phoenix restarts or crashes (`restart.rs`, `crash_guard.rs`)
+
+Phoenix updates itself while it runs: about 37 seconds after the start it asks the feed, puts the new version in a
+sibling `phoenix-<version>`, and on the download button starts `bin/discord-phoenix --phoenix-linux-relaunch <pid>
+<new client> 0` and exits; the helper then starts the new client with the environment it inherited and the old directory
+goes. So when the child exits, `follow_restarts` looks for a successor (the same client file in this or a sibling
+install, started with this launch's proxy port) for a second and stays with it, proxy and control socket included,
+until none is left. Seen (December 2026) updating 2.0.101652 to 2.0.101989 through vibecord.
+
+A client that dies of a crash signal within 60 seconds of a launch with hooks is started again without them at once; the
+rest is in `inject-updates.md`.
 
 The authority and trust bundle are per user and rebuilt every launch; nothing is installed into
 the system trust store.

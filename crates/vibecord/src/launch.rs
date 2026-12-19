@@ -3,16 +3,16 @@ use std::{
     ffi::OsString,
     io,
     net::{Ipv4Addr, SocketAddr},
-    os::unix::process::ExitStatusExt,
+    os::unix::{fs::MetadataExt, process::ExitStatusExt},
     path::{Path, PathBuf},
     process::ExitStatus,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use tokio::{
     process::{Child, Command},
-    signal::unix::{SignalKind, signal},
+    signal::unix::{Signal, SignalKind, signal},
     task::JoinHandle,
 };
 use tracing::{info, warn};
@@ -32,9 +32,11 @@ use vibecord_surface::{
 use crate::{
     autostart,
     config::{Config, ConfigError},
+    crash_guard::{self, CrashGuard},
     effects, handoff, install,
     paths::Paths,
-    phoenix::{self, Install, LocateError},
+    phoenix::{self, Install, LocateError, Process},
+    restart::{Lineage, newly_started},
     settings_file::ConfigFileSettings,
     sync::Syncer,
     trust::{self, TrustError},
@@ -48,6 +50,10 @@ const STATUS_POLL: Duration = Duration::from_millis(500);
 const STATUS_WAIT: Duration = Duration::from_secs(90);
 const SERVING_TIMEOUT: Duration = Duration::from_millis(250);
 const AUTOSTART_POLL: Duration = Duration::from_secs(2);
+const RESTARTED_POLL: Duration = Duration::from_millis(500);
+const CRASHED_TITLE: &str = "Discord started without vibecord's in-client features";
+const CRASHED_ONCE: &str = "It crashed right after starting with them. Plugins that work on the network still run, and the next start tries again.";
+const CRASHED_REPEATEDLY: &str = "It keeps crashing right after starting with them. Plugins that work on the network still run. The features stay off until Discord or vibecord updates, or you run `vibecord hooks --retry`.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -101,6 +107,12 @@ pub enum LaunchError {
     Wait(#[source] io::Error),
     #[error("installing signal handlers failed")]
     Signals(#[source] io::Error),
+    #[error("removing the record of crashes at {path} failed")]
+    CrashRecord {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("the proxy stopped while Phoenix was running")]
     ProxyStopped,
 }
@@ -128,11 +140,19 @@ pub fn check_shim(path: &Path) -> Result<(), LaunchError> {
     }
 }
 
-async fn report_hooks(status: PathBuf) {
+pub fn reports_on(report: &InjectReport, client: &Path) -> bool {
+    let resolved = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+
+    report.hooks.is_empty() || resolved(Path::new(&report.image)) == resolved(client)
+}
+
+async fn report_hooks(status: PathBuf, client: PathBuf) {
     let mut waited = Duration::ZERO;
 
     let report = loop {
-        if let Ok(report) = InjectReport::load(&status) {
+        if let Ok(report) = InjectReport::load(&status)
+            && reports_on(&report, &client)
+        {
             break report;
         }
 
@@ -302,20 +322,22 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
 
     let enabled: Vec<&str> = plugins.enabled().map(|meta| meta.id).collect();
 
-    let inject_client = config
-        .inject
-        .enabled
-        .then(|| install.client_binary())
-        .flatten();
+    let client = install.client_binary();
+    let mut guard = CrashGuard::load(&paths.inject_crashes, &install.version_label());
 
-    if config.inject.enabled && inject_client.is_none() {
+    let injects = config.inject.enabled && client.is_some() && !guard.holds_hooks_back();
+
+    if config.inject.enabled && client.is_none() {
         warn!(
             "in-client injection is enabled but no client binary was found; launching without it"
         );
     }
 
-    if inject_client.is_some() {
-        let _ = std::fs::remove_file(&paths.inject_status);
+    if config.inject.enabled && guard.holds_hooks_back() {
+        warn!(
+            crashes = guard.crashes(),
+            "this Phoenix build kept crashing right after starting with the in-client hooks; launching without them until Phoenix or vibecord changes, or `vibecord hooks --retry` runs"
+        );
     }
 
     let proxy = Proxy::bind(
@@ -347,6 +369,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         }
     };
     let control_path = control.as_ref().map(|control| control.path().to_owned());
+    let control_inode = control_path.as_deref().and_then(socket_inode);
 
     if let Some(control) = control {
         tokio::spawn(async move {
@@ -366,37 +389,15 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         "launching Phoenix through vibecord"
     );
 
-    let mut command = Command::new(&install.launcher);
-
-    command
-        .args(&config.phoenix.args)
-        .args(extra_args)
-        .env(PRELOAD_ENV, preload_with(&paths.shim))
-        .env(SHIM_PROXY_PORT_ENV, port.to_string())
-        .env(SHIM_INTERCEPT_ENV, surface.intercept_env())
-        .env(SHIM_TARGET_ROOT_ENV, &install.root)
-        .env(CERT_FILE_ENV, &paths.trust_bundle)
-        .kill_on_drop(true);
-
-    if let Some(control) = &control_path {
-        command.env(CONTROL_SOCKET_ENV, control);
-    }
-
-    if let Some(client) = &inject_client {
-        command
-            .env(SHIM_INJECT_CLIENT_ENV, client)
-            .env(INJECT_STATUS_ENV, &paths.inject_status)
-            .env(INJECT_CACHE_ENV, &paths.inject_cache);
-    }
-
-    let mut child = command.spawn().map_err(|source| LaunchError::Spawn {
-        path: install.launcher.clone(),
-        source,
-    })?;
-
-    if inject_client.is_some() {
-        tokio::spawn(report_hooks(paths.inject_status.clone()));
-    }
+    let phoenix = PhoenixLaunch {
+        install: &install,
+        client: client.clone().unwrap_or_else(|| install.launcher.clone()),
+        paths,
+        args: config.phoenix.args.iter().chain(extra_args).collect(),
+        port,
+        intercept: surface.intercept_env(),
+        control_socket: control_path.clone(),
+    };
 
     let installed = install::installed_binary(paths);
     let autostart_task = installed
@@ -405,7 +406,15 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
 
     let sync_task = syncer.clone().map(|syncer| tokio::spawn(syncer.watch()));
 
-    let outcome = supervise(&mut child, &mut proxy_task).await;
+    let mut watch = Watch {
+        proxy_task: &mut proxy_task,
+        terminate: signal(SignalKind::terminate()).map_err(LaunchError::Signals)?,
+        interrupt: signal(SignalKind::interrupt()).map_err(LaunchError::Signals)?,
+    };
+
+    let outcome = phoenix
+        .run_guarded(client.filter(|_| injects), &mut guard, &mut watch)
+        .await;
 
     if let Some(task) = sync_task {
         task.abort();
@@ -423,11 +432,15 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         point_autostart_at(&paths.autostart_entry, binary);
     }
 
-    if let Some(control) = &control_path {
+    if let Some(control) = control_path.filter(|path| socket_inode(path) == control_inode) {
         let _ = std::fs::remove_file(control);
     }
 
     outcome
+}
+
+fn socket_inode(path: &Path) -> Option<u64> {
+    std::fs::metadata(path).ok().map(|metadata| metadata.ino())
 }
 
 fn settings_syncer(
@@ -455,27 +468,197 @@ fn settings_syncer(
     }
 }
 
-async fn supervise(
-    child: &mut Child,
-    proxy_task: &mut JoinHandle<Result<(), ProxyError>>,
-) -> Result<ExitStatus, LaunchError> {
-    let mut terminate = signal(SignalKind::terminate()).map_err(LaunchError::Signals)?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(LaunchError::Signals)?;
+struct Watch<'a> {
+    proxy_task: &'a mut JoinHandle<Result<(), ProxyError>>,
+    terminate: Signal,
+    interrupt: Signal,
+}
 
+struct PhoenixLaunch<'a> {
+    install: &'a Install,
+    client: PathBuf,
+    paths: &'a Paths,
+    args: Vec<&'a String>,
+    port: u16,
+    intercept: String,
+    control_socket: Option<PathBuf>,
+}
+
+impl PhoenixLaunch<'_> {
+    async fn run_guarded(
+        &self,
+        inject: Option<PathBuf>,
+        guard: &mut CrashGuard,
+        watch: &mut Watch<'_>,
+    ) -> Result<ExitStatus, LaunchError> {
+        let started = Instant::now();
+        let status = self.run_once(inject.as_deref(), watch).await?;
+
+        if inject.is_none() {
+            return Ok(status);
+        }
+
+        if !crash_guard::crashed_early(status, started.elapsed()) {
+            if started.elapsed() >= crash_guard::EARLY {
+                guard
+                    .clear()
+                    .unwrap_or_else(|error| warn!(%error, "forgetting earlier crashes failed"));
+            }
+
+            return Ok(status);
+        }
+
+        guard
+            .record()
+            .unwrap_or_else(|error| warn!(%error, "remembering the crash failed"));
+
+        warn!(%status, crashes = guard.crashes(), "Phoenix crashed right after starting with the in-client hooks; starting it again without them");
+
+        let body = if guard.holds_hooks_back() {
+            CRASHED_REPEATEDLY
+        } else {
+            CRASHED_ONCE
+        };
+
+        tokio::spawn(effects::notify(CRASHED_TITLE, body));
+
+        self.run_once(None, watch).await
+    }
+
+    async fn run_once(
+        &self,
+        inject: Option<&Path>,
+        watch: &mut Watch<'_>,
+    ) -> Result<ExitStatus, LaunchError> {
+        if inject.is_some() {
+            let _ = std::fs::remove_file(&self.paths.inject_status);
+        }
+
+        let mut child = self
+            .command(inject)
+            .spawn()
+            .map_err(|source| LaunchError::Spawn {
+                path: self.install.launcher.clone(),
+                source,
+            })?;
+
+        if let Some(client) = inject {
+            tokio::spawn(report_hooks(
+                self.paths.inject_status.clone(),
+                client.to_owned(),
+            ));
+        }
+
+        let status = supervise(&mut child, watch).await?;
+
+        self.follow_restarts(inject.is_some(), watch).await?;
+
+        Ok(status)
+    }
+
+    fn command(&self, inject: Option<&Path>) -> Command {
+        let mut command = Command::new(&self.install.launcher);
+
+        command
+            .args(&self.args)
+            .env(PRELOAD_ENV, preload_with(&self.paths.shim))
+            .env(SHIM_PROXY_PORT_ENV, self.port.to_string())
+            .env(SHIM_INTERCEPT_ENV, &self.intercept)
+            .env(SHIM_TARGET_ROOT_ENV, &self.install.root)
+            .env(CERT_FILE_ENV, &self.paths.trust_bundle)
+            .kill_on_drop(true);
+
+        if let Some(control) = &self.control_socket {
+            command.env(CONTROL_SOCKET_ENV, control);
+        }
+
+        if let Some(client) = inject {
+            command
+                .env(SHIM_INJECT_CLIENT_ENV, client)
+                .env(INJECT_STATUS_ENV, &self.paths.inject_status)
+                .env(INJECT_CACHE_ENV, &self.paths.inject_cache);
+        }
+
+        command
+    }
+
+    async fn follow_restarts(
+        &self,
+        injected: bool,
+        watch: &mut Watch<'_>,
+    ) -> Result<(), LaunchError> {
+        let lineage = Lineage::new(&self.install.root, &self.client, self.port);
+
+        let mut following: Option<Process> = None;
+
+        loop {
+            let running = lineage.successors().await;
+
+            if running.is_empty() {
+                return Ok(());
+            }
+
+            if let Some(process) = newly_started(&running, following.as_ref()) {
+                info!(
+                    pid = process.pid,
+                    client = %process.executable.display(),
+                    "Phoenix restarted itself; vibecord stays with it"
+                );
+
+                if injected {
+                    tokio::spawn(report_hooks(
+                        self.paths.inject_status.clone(),
+                        process.executable.clone(),
+                    ));
+                }
+
+                following = Some(process.clone());
+            }
+
+            tokio::select! {
+                () = tokio::time::sleep(RESTARTED_POLL) => {}
+                outcome = &mut *watch.proxy_task => {
+                    warn!(?outcome, "proxy stopped; closing Phoenix");
+                    terminate_all(&running);
+                    return Err(LaunchError::ProxyStopped);
+                }
+                _ = watch.terminate.recv() => terminate_all(&running),
+                _ = watch.interrupt.recv() => {
+                    info!("closing Phoenix");
+                    terminate_all(&running);
+                }
+            }
+        }
+    }
+}
+
+fn terminate(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
+
+fn terminate_all(processes: &[Process]) {
+    for process in processes {
+        terminate(process.pid);
+    }
+}
+
+async fn supervise(child: &mut Child, watch: &mut Watch<'_>) -> Result<ExitStatus, LaunchError> {
     loop {
         tokio::select! {
             status = child.wait() => return status.map_err(LaunchError::Wait),
-            outcome = &mut *proxy_task => {
+            outcome = &mut *watch.proxy_task => {
                 warn!(?outcome, "proxy stopped; closing Phoenix");
                 let _ = child.kill().await;
                 return Err(LaunchError::ProxyStopped);
             }
-            _ = terminate.recv() => {
-                if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
-                    unsafe { libc::kill(pid, libc::SIGTERM) };
+            _ = watch.terminate.recv() => {
+                if let Some(pid) = child.id() {
+                    terminate(pid);
                 }
             }
-            _ = interrupt.recv() => info!("waiting for Phoenix to exit"),
+            _ = watch.interrupt.recv() => info!("waiting for Phoenix to exit"),
         }
     }
 }

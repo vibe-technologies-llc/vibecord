@@ -9,7 +9,7 @@ use super::{
     asm::{decode_at, decode_up_to, general_register, last_before, offset_from, read_word},
     text_field::slot_call,
 };
-use crate::{image::MainImage, scan::Pattern};
+use crate::{image::MainImage, parts::Part, scan::Pattern};
 
 const MISSING_HANDLE: &[u8] = b"rail item drawn without a focus handle";
 const LOOKUP_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec";
@@ -366,9 +366,11 @@ pub fn resolve(image: &MainImage) -> Option<RailFocus> {
     let sites = image.lea_references(&image.find_data(MISSING_HANDLE));
     let (&first, &last) = (sites.first()?, sites.last()?);
 
-    let fields = lookup_fields(image, first)?;
-    let maker = handle_maker(&decode_at(image, last, TAIL_DECODE))?;
-    let make = read_word(image, maker.slot).filter(|target| image.is_code(*target))?;
+    let fields = lookup_fields(image, first).part("fields")?;
+    let maker = handle_maker(&decode_at(image, last, TAIL_DECODE)).part("maker")?;
+    let make = read_word(image, maker.slot)
+        .filter(|target| image.is_code(*target))
+        .part("make")?;
 
     let mut found: Vec<MapCalls> = image
         .call_references(&[maker.slot])

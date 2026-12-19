@@ -1,7 +1,12 @@
 mod host_pattern;
+mod install;
 mod surface;
 
 pub use host_pattern::{HostPattern, HostPatternError};
+pub use install::{
+    CLIENT_HELPER_ARGUMENTS, INSTALL_PREFIX, install_version, is_same_client, path_in_install,
+    starts_a_helper,
+};
 pub use surface::{
     GatewayQuery, LinkHosts, MediaHosts, Surface, SurfaceError, SurfaceOverrides,
     TransportCompression,

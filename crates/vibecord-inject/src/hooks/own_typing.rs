@@ -1,45 +1,54 @@
 use std::{
-    collections::BTreeSet,
     panic::catch_unwind,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::{asm::last_before, download_trust::locations_naming, plugin_switches};
+use iced_x86::Register;
+
+use super::{asm::first_call_of, download_trust::locations_naming, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     registry::Hook,
-    scan::Pattern,
 };
 
 const PLUGIN: &str = "silent-typing";
 const TYPING_SOURCE: &[u8] = b"crates/client/src/ops/typing.rs";
-const START_TYPING: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ? 44 89 4c 24 ? \
-                            4d 89 c5 49 89 cc 49 89 d7 89 f3";
-const LOCATION_REACH: usize = 0x400;
+const KEPT_ARGUMENTS: [Register; 5] = [
+    Register::RSI,
+    Register::RDX,
+    Register::RCX,
+    Register::R8,
+    Register::R9,
+];
 
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type StartTypingFn = extern "C" fn(usize, usize, usize, usize, usize, usize);
 
 pub fn start_typing(image: &MainImage) -> Located {
-    let Ok(prologue) = START_TYPING.parse::<Pattern>() else {
-        return Located::NotFound;
-    };
-
     let locations = locations_naming(image, TYPING_SOURCE);
+    let sites = image.lea_references(&locations);
 
-    let found: BTreeSet<usize> = image
-        .lea_references(&locations)
+    let found: Vec<usize> = image
+        .functions_holding(&sites)
         .into_iter()
-        .filter_map(|site| last_before(image, site, LOCATION_REACH, &prologue))
+        .map(|function| function.start)
+        .filter(|&start| takes_six_arguments(image, start))
         .collect();
 
-    match found.into_iter().collect::<Vec<_>>()[..] {
+    match found[..] {
         [] => Located::NotFound,
         [start] => Located::At(start),
         _ => Located::Ambiguous,
     }
+}
+
+fn takes_six_arguments(image: &MainImage, function: usize) -> bool {
+    image
+        .function_code(function)
+        .and_then(|code| first_call_of(&code))
+        .is_some_and(|call| call.keeps(&KEPT_ARGUMENTS))
 }
 
 fn hides_own_typing() -> bool {
@@ -108,10 +117,11 @@ mod tests {
     const PATH: &str = "/opt/phoenix/bin/discord-phoenix";
     const FULL_PATH: &[u8] = b"external/libdiscord/crates/client/src/ops/typing.rs";
 
-    const PROLOGUE: [u8; 33] = [
+    const FUNCTION_LEN: usize = 0x500;
+    const PROLOGUE: [u8; 38] = [
         0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x78, 0x03,
         0x00, 0x00, 0x44, 0x89, 0x4c, 0x24, 0x1c, 0x4d, 0x89, 0xc5, 0x49, 0x89, 0xcc, 0x49, 0x89,
-        0xd7, 0x89, 0xf3,
+        0xd7, 0x89, 0xf3, 0xe8, 0x00, 0x00, 0x00, 0x00,
     ];
 
     fn put(buffer: &mut [u8], at: usize, bytes: &[u8]) {
@@ -153,7 +163,14 @@ mod tests {
             end = data + CODE_LEN,
         );
 
-        MainImage::from_maps(PathBuf::from(PATH), &maps).unwrap()
+        let functions = starts
+            .iter()
+            .map(|start| code + start..code + start + FUNCTION_LEN)
+            .collect();
+
+        MainImage::from_maps(PathBuf::from(PATH), &maps)
+            .unwrap()
+            .with_functions(functions)
     }
 
     #[test]
@@ -172,13 +189,13 @@ mod tests {
     }
 
     #[test]
-    fn a_location_far_past_the_prologue_is_not_taken() {
+    fn a_location_past_the_function_is_not_taken() {
         let mut memory = vec![0x90_u8; CODE_LEN * 2];
 
         let image = image_over(
             &mut memory,
             &[START_AT],
-            &[START_AT + LOCATION_REACH + 0x40],
+            &[START_AT + FUNCTION_LEN + 0x40],
             FULL_PATH.len(),
         );
 

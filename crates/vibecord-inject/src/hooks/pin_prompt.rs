@@ -18,6 +18,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -187,12 +188,13 @@ pub fn drop_of_third_argument(
 }
 
 pub fn resolve(image: &MainImage) -> Option<PinKit> {
-    let dialog = only(function_starts(image, DIALOG_SOURCE, ThirdArgument::Word))?;
-    let shared = only(function_starts(image, SHARED_SOURCE, ThirdArgument::Flag))?;
+    let dialog = only(function_starts(image, DIALOG_SOURCE, ThirdArgument::Word)).part("dialog")?;
+    let shared = only(function_starts(image, SHARED_SOURCE, ThirdArgument::Flag)).part("shared")?;
 
     let drop_state = drop_of_third_argument(&decode_at(image, dialog, BODY_DECODE), |call| {
         callee(image, call)
-    })?;
+    })
+    .part("drop state")?;
 
     Some(PinKit {
         dialog,

@@ -16,7 +16,7 @@ use vibecord_control::Client;
 
 use super::{
     asm::{
-        InlinePush, WORD, decode_at, decode_up_to, general_register, inline_push, last_before,
+        InlinePush, WORD, decode_at, decode_following, decode_up_to, general_register, inline_push,
         offset_from, push_inline, slot_call_target,
     },
     frames::remember_main_window,
@@ -29,13 +29,11 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
-    scan::Pattern,
 };
 
 const HOME_FACE: &[u8] = b"home-face";
-const RAIL_ITEM_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec";
-const RAIL_ITEM_REACH: usize = 0x2000;
 const ITEMS_DECODE: usize = 0x100;
 const HOME_KIND: u32 = 0;
 const DOWNLOAD_KEY: &[u8] = b"DOWNLOAD_APPS";
@@ -44,7 +42,7 @@ const DOWNLOAD_DECODE: usize = 0x200;
 const TILE_STACK_ARGUMENTS: usize = 3;
 const STATE_WORDS: usize = 4;
 const HANDLER_BYTES: usize = 2 * WORD;
-const EXIT_DECODE: usize = 0x60;
+const EXIT_DECODE: usize = 24;
 const ARGUMENT_REGISTERS: [Register; 6] = [
     Register::RDI,
     Register::RSI,
@@ -353,31 +351,11 @@ fn is_direct_call(instruction: &Instruction) -> bool {
     instruction.mnemonic() == Mnemonic::Call && instruction.op0_kind() == OpKind::NearBranch64
 }
 
-fn decodes_to(image: &MainImage, start: usize, site: usize) -> bool {
-    site.checked_sub(start).is_some_and(|reach| {
-        decode_at(image, start, reach)
-            .last()
-            .is_some_and(|instruction| instruction.next_ip() as usize == site)
-    })
-}
-
 fn rail_item(image: &MainImage) -> Option<usize> {
-    let prologue = RAIL_ITEM_PROLOGUE.parse::<Pattern>().ok()?;
+    let sites = image.lea_references(&image.find_data(HOME_FACE));
 
-    let mut starts: Vec<usize> = image
-        .lea_references(&image.find_data(HOME_FACE))
-        .into_iter()
-        .filter_map(|site| {
-            last_before(image, site, RAIL_ITEM_REACH, &prologue)
-                .filter(|&start| decodes_to(image, start, site))
-        })
-        .collect();
-
-    starts.sort_unstable();
-    starts.dedup();
-
-    match starts[..] {
-        [start] => Some(start),
+    match &image.functions_holding(&sites)[..] {
+        [function] => Some(function.start),
         _ => None,
     }
 }
@@ -537,14 +515,7 @@ pub fn download_path_in(image: &MainImage, site: usize) -> Option<DownloadPath> 
         return None;
     }
 
-    let exit = after[grow_at..]
-        .iter()
-        .find(|instruction| {
-            instruction.mnemonic() == Mnemonic::Jmp
-                && instruction.op0_kind() == OpKind::NearBranch64
-        })?
-        .near_branch64() as usize;
-    let into_any = decode_at(image, exit, EXIT_DECODE)
+    let into_any = decode_following(image, after[grow_at].next_ip() as usize, EXIT_DECODE)
         .iter()
         .find_map(|instruction| slot_call_target(image, instruction))?;
 
@@ -573,16 +544,18 @@ fn download_path(image: &MainImage) -> Option<DownloadPath> {
 }
 
 pub fn resolve(image: &MainImage) -> Option<RailButton> {
-    let rail_item = rail_item(image)?;
-    let items = items_in(&decode_at(image, rail_item, ITEMS_DECODE))?;
-    let icon = icon_names(image).and_then(|names| icon_index(names, ICON))?;
+    let rail_item = rail_item(image).part("rail item")?;
+    let items = items_in(&decode_at(image, rail_item, ITEMS_DECODE)).part("items")?;
+    let icon = icon_names(image)
+        .and_then(|names| icon_index(names, ICON))
+        .part("icon")?;
 
     Some(RailButton {
         rail_item,
         items,
-        path: download_path(image)?,
+        path: download_path(image).part("Download Apps tile")?,
         icon,
-        focus: rail_focus::resolve(image),
+        focus: rail_focus::resolve(image).part("tile focus"),
     })
 }
 

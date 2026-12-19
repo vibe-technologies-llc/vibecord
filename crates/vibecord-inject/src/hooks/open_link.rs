@@ -5,27 +5,19 @@ use std::{
     time::Duration,
 };
 
-use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+use iced_x86::Register;
 use tracing::{info, warn};
 use vibecord_control::Client;
 
-use super::{
-    asm::{decode_at, last_before},
-    message_menu, settings_view,
-};
+use super::{asm::first_call_of, message_menu, settings_view};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     registry::Hook,
-    scan::Pattern,
 };
 
 const OPENER_ANCHOR: &[u8] = b"the OpenURI portal didn't open a link";
-const OPENER_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec 00 10 00 00 \
-     48 c7 04 24 00 00 00 00 48";
-const OPENER_SEARCH_WINDOW: usize = 0x4000;
-const OPENER_ENTRY_BYTES: usize = 0x80;
-const SAVED_ARGUMENTS: [Register; 4] = [Register::RSI, Register::RDX, Register::RCX, Register::R8];
+const KEPT_ARGUMENTS: [Register; 4] = [Register::RSI, Register::RDX, Register::RCX, Register::R8];
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 
 static OPEN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -33,67 +25,36 @@ static OPEN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 const REFUSED_LINK: &str = "";
 
 type OpenOutcome = usize;
-type OpenFn = extern "C" fn(*const c_void, *const u8, usize, *const u8, usize) -> OpenOutcome;
+type OpenFn =
+    extern "C" fn(*const c_void, *const u8, usize, *const u8, usize, *const c_void) -> OpenOutcome;
 
 pub fn opener(image: &MainImage) -> Located {
     let anchors = image.find_data(OPENER_ANCHOR);
     let sites = image.lea_references(&anchors);
-    let Some(&first) = sites.iter().min() else {
-        return Located::NotFound;
-    };
 
-    let Ok(prologue) = OPENER_PROLOGUE.parse::<Pattern>() else {
-        return Located::NotFound;
-    };
-    let Some(start) = last_before(image, first, OPENER_SEARCH_WINDOW, &prologue) else {
-        return Located::NotFound;
-    };
+    let openers: Vec<usize> = image
+        .functions_holding(&sites)
+        .into_iter()
+        .map(|function| function.start)
+        .filter(|&start| checks_the_scheme_first(image, start))
+        .collect();
 
-    if !checks_the_scheme_first(&decode_at(image, start, OPENER_ENTRY_BYTES)) {
-        return Located::NotFound;
-    }
-
-    if sites.iter().all(|site| site - start < OPENER_SEARCH_WINDOW) {
-        Located::At(start)
-    } else {
-        Located::Ambiguous
+    match openers[..] {
+        [] => Located::NotFound,
+        [start] => Located::At(start),
+        _ => Located::Ambiguous,
     }
 }
 
-fn register_copy(instruction: &Instruction) -> Option<(Register, Register)> {
-    (instruction.mnemonic() == Mnemonic::Mov
-        && instruction.op0_kind() == OpKind::Register
-        && instruction.op1_kind() == OpKind::Register)
-        .then(|| (instruction.op0_register(), instruction.op1_register()))
-}
-
-fn saves(instruction: &Instruction, argument: Register) -> bool {
-    instruction.mnemonic() == Mnemonic::Mov
-        && instruction.op1_kind() == OpKind::Register
-        && instruction.op1_register() == argument
-        && !matches!(instruction.op0_register(), Register::RDI | Register::RSI)
-}
-
-fn checks_the_scheme_first(entry: &[Instruction]) -> bool {
-    let Some(call) = entry
-        .iter()
-        .position(|instruction| instruction.mnemonic() == Mnemonic::Call)
-    else {
-        return false;
-    };
-    let Some(before) = call.checked_sub(2) else {
-        return false;
-    };
-
-    let passes_the_url = register_copy(&entry[before]) == Some((Register::RDI, Register::RSI))
-        && register_copy(&entry[before + 1]) == Some((Register::RSI, Register::RDX));
-    let keeps_its_arguments = SAVED_ARGUMENTS.iter().all(|&argument| {
-        entry[..before]
-            .iter()
-            .any(|instruction| saves(instruction, argument))
-    });
-
-    passes_the_url && keeps_its_arguments
+fn checks_the_scheme_first(image: &MainImage, function: usize) -> bool {
+    image
+        .function_code(function)
+        .and_then(|code| first_call_of(&code))
+        .is_some_and(|call| {
+            call.passes(Register::RDI) == Some(Register::RSI)
+                && call.passes(Register::RSI) == Some(Register::RDX)
+                && call.keeps(&KEPT_ARGUMENTS)
+        })
 }
 
 fn app_link(url: &str) -> Option<String> {
@@ -131,6 +92,7 @@ extern "C" fn open_detour(
     len: usize,
     token: *const u8,
     token_len: usize,
+    launcher: *const c_void,
 ) -> OpenOutcome {
     let original: OpenFn =
         unsafe { std::mem::transmute::<usize, OpenFn>(OPEN_ORIGINAL.load(Ordering::Acquire)) };
@@ -142,6 +104,7 @@ extern "C" fn open_detour(
             REFUSED_LINK.len(),
             token,
             token_len,
+            launcher,
         );
     }
 
@@ -150,8 +113,15 @@ extern "C" fn open_detour(
         .flatten();
 
     match replaced {
-        Some(link) => original(opener, link.as_ptr(), link.len(), token, token_len),
-        None => original(opener, url, len, token, token_len),
+        Some(link) => original(
+            opener,
+            link.as_ptr(),
+            link.len(),
+            token,
+            token_len,
+            launcher,
+        ),
+        None => original(opener, url, len, token, token_len, launcher),
     }
 }
 
@@ -227,7 +197,9 @@ mod tests {
             end = data + CODE_LEN,
         );
 
-        MainImage::from_maps(PathBuf::from(PATH), &maps).unwrap()
+        MainImage::from_maps(PathBuf::from(PATH), &maps)
+            .unwrap()
+            .with_functions(std::iter::once(code + OPENER_AT..data).collect())
     }
 
     #[test]

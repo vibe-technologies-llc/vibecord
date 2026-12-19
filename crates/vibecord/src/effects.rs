@@ -131,6 +131,15 @@ impl Notifier {
     }
 }
 
+pub async fn notify(title: &str, body: &str) {
+    let notice = Notice {
+        title: title.to_owned(),
+        body: body.to_owned(),
+    };
+
+    Notifier::default().show(APP_NAME, &notice).await;
+}
+
 fn coalesce(batch: Vec<Queued>) -> Vec<Queued> {
     let last_save = |plugin: &str| {
         batch

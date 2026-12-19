@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     ffi::c_void,
     panic::catch_unwind,
     sync::{
@@ -12,34 +13,26 @@ use iced_x86::{Decoder, DecoderOptions, Instruction, MemorySize, Mnemonic, OpKin
 use parking_lot::Mutex;
 
 use super::{
-    asm::decode_following,
+    asm::{self, decode_following},
+    download_trust::locations_naming,
     page_model::Role,
     settings_view::{self, ViewKit},
 };
 use crate::{
     hook::{HookError, InlineHook, abs_jmp},
     image::{Located, MainImage},
+    parts::Part,
     patch::ExecBuffer,
     registry::Hook,
-    scan::Pattern,
 };
 
 const TITLE_ANCHOR_KEY: &[u8] = b"DESKTOP_PHOENIX_DEV";
-const TITLE_PROLOGUE: &str = "53 48 83 ec 20 48 89 fb 40 0f b6 c6 48 8d 0d";
-const TITLE_TABLE_DISPLACEMENT: usize = 15;
-const TITLE_TABLE_NEXT_IP: usize = 19;
-const TITLE_SEARCH_WINDOW: usize = 0x2000;
 const ARM_DECODE_LIMIT: usize = 12;
 const TAIL_DECODE_LIMIT: usize = 4;
 const PROVIDER_DECODE_LIMIT: usize = 3;
 const MAX_PAGES: usize = 256;
 
-const DISPATCH_ANCHOR: &[u8] = b"phoenix-switch-loading";
-const DISPATCH_JUMP: &str = "48 8d 0d ? ? ? ? 48 63 04 81 48 01 c8";
-const DISPATCH_TABLE_DISPLACEMENT: usize = 3;
-const DISPATCH_TABLE_NEXT_IP: usize = 7;
-const PAGE_LOAD_LENGTHS: std::ops::RangeInclusive<usize> = 5..=10;
-const DISPATCH_SEARCH_WINDOW: usize = 0x3000;
+const DISPATCH_SOURCE: &[u8] = b"src/nav/settings/user/host/section.rs";
 
 const VISIBILITY_FILTER: &str =
     "41 56 53 50 4c 8b 37 49 8b 3e 0f b6 1e 89 de e8 ? ? ? ? 84 c0 74 ? 49 8b 46 08";
@@ -116,6 +109,28 @@ impl SectionTable {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageSet(u32);
+
+impl PageSet {
+    pub fn contains(self, page: u8) -> bool {
+        1_u32
+            .checked_shl(u32::from(page))
+            .is_some_and(|bit| self.0 & bit != 0)
+    }
+}
+
+impl FromIterator<u8> for PageSet {
+    fn from_iter<T: IntoIterator<Item = u8>>(pages: T) -> Self {
+        Self(
+            pages
+                .into_iter()
+                .filter_map(|page| 1_u32.checked_shl(u32::from(page)))
+                .fold(0, |set, bit| set | bit),
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SettingsPages {
     pub title: usize,
@@ -123,6 +138,7 @@ pub struct SettingsPages {
     pub candidates: [Option<Candidate>; CANDIDATES],
     pub spares: [Option<u8>; SPARES],
     pub dispatch: Option<usize>,
+    pub own_arms: PageSet,
     pub sections: Option<SectionTable>,
     pub view: Option<ViewKit>,
 }
@@ -194,18 +210,24 @@ pub fn role_of(page: u8) -> Option<Role> {
 }
 
 fn resolve(image: &MainImage) -> Option<SettingsPages> {
-    let (title, translate) = resolve_title(image)?;
-    let table = dispatch_table(image);
+    let (title, translate) = resolve_title(image).part("title, translate")?;
+    let table = dispatch_table(image).part("dispatch table");
+
+    let own_arms = table
+        .map(|table| pages_with_an_arm_of_their_own(&dispatch_arms(image, table)))
+        .unwrap_or_default();
 
     let candidates = CANDIDATE_KEYS.map(|key| {
-        let page = candidate_page(image, title, key)?;
-        let provider = provider_call(image, table?, page)?;
+        let page = candidate_page(image, title, key)
+            .filter(|page| own_arms.contains(*page))
+            .part("candidates")?;
+        let provider = provider_call(image, table?, page).part("provider")?;
 
         Some(Candidate { page, provider })
     });
-    let view = settings_view::resolve(image, translate);
+    let view = settings_view::resolve(image, translate).part("view");
     let spares = SPARE_KEYS.map(|key| candidate_page(image, title, key));
-    let sections = section_table(image);
+    let sections = section_table(image).part("sections");
 
     Some(SettingsPages {
         title,
@@ -213,6 +235,7 @@ fn resolve(image: &MainImage) -> Option<SettingsPages> {
         candidates,
         spares,
         dispatch: table,
+        own_arms,
         sections,
         view,
     })
@@ -272,8 +295,8 @@ fn is_section_entry(image: &MainImage, entry: usize) -> bool {
 }
 
 fn section_table(image: &MainImage) -> Option<SectionTable> {
-    let staff = section_entry(image, STAFF_SECTION_KEY)?;
-    let other = section_entry(image, OTHER_SECTION_KEY)?;
+    let staff = section_entry(image, STAFF_SECTION_KEY).part("staff")?;
+    let other = section_entry(image, OTHER_SECTION_KEY).part("other")?;
 
     if other != staff + SECTION_ENTRY_LEN {
         return None;
@@ -311,18 +334,24 @@ fn slot_preference(pages: &SettingsPages) -> Option<Vec<u8>> {
         plugins.page,
         staff.get(..STAFF_SLOTS)?,
         &pages.spares,
+        pages.own_arms,
     ))
-    .filter(|preference| preference.len() >= SECTION_ROWS)
+    .filter(|preference| !preference.is_empty())
 }
 
-pub fn preference_order(plugins_page: u8, staff: &[u8], spares: &[Option<u8>]) -> Vec<u8> {
+pub fn preference_order(
+    plugins_page: u8,
+    staff: &[u8],
+    spares: &[Option<u8>],
+    own_arms: PageSet,
+) -> Vec<u8> {
     let mut order = Vec::new();
 
     for page in std::iter::once(plugins_page)
         .chain(staff.iter().copied())
         .chain(spares.iter().flatten().copied())
     {
-        if !order.contains(&page) {
+        if own_arms.contains(page) && !order.contains(&page) {
             order.push(page);
         }
     }
@@ -580,23 +609,15 @@ fn resolve_title(image: &MainImage) -> Option<(usize, usize)> {
         return None;
     };
 
-    let title = title_start(image, site)?;
-    let translate = translate_call(image, site)?;
+    let title = image.function_at(site).part("title")?.start;
+    let translate = translate_call(image, site).part("translate")?;
 
     Some((title, translate))
 }
 
-fn title_start(image: &MainImage, site: usize) -> Option<usize> {
-    let prologue: Pattern = TITLE_PROLOGUE.parse().ok()?;
-
-    let (from, window) = image.code_before(site, TITLE_SEARCH_WINDOW)?;
-
-    prologue.find_all(window).last().map(|offset| from + offset)
-}
-
 fn candidate_page(image: &MainImage, title: usize, key: &[u8]) -> Option<u8> {
     let keys = image.find_data(key);
-    let inside = title..title + 2 * TITLE_SEARCH_WINDOW;
+    let inside = image.function_at(title)?;
 
     let sites: Vec<usize> = image
         .lea_references(&keys)
@@ -629,14 +650,16 @@ fn table_target(image: &MainImage, table: usize, index: usize) -> Option<usize> 
 }
 
 fn arm_index(image: &MainImage, title: usize, site: usize) -> Option<u8> {
-    let displacement = read_i32(image, title + TITLE_TABLE_DISPLACEMENT)?;
-    let table = (title + TITLE_TABLE_NEXT_IP).wrapping_add_signed(displacement as isize);
+    let function = image.function_at(title)?;
+    let table = asm::jump_tables(&image.function_code(title)?)
+        .first()?
+        .table;
 
     let arms = (0..MAX_PAGES)
         .map_while(|index| {
             let arm = table_target(image, table, index)?;
 
-            (arm > title && arm < site + TITLE_SEARCH_WINDOW).then_some(arm)
+            function.contains(&arm).then_some(arm)
         })
         .collect::<Vec<_>>();
 
@@ -650,38 +673,60 @@ fn arm_index(image: &MainImage, title: usize, site: usize) -> Option<u8> {
 }
 
 fn dispatch_table(image: &MainImage) -> Option<usize> {
-    let anchors = image.find_data(DISPATCH_ANCHOR);
-    let [site] = image.lea_references(&anchors)[..] else {
-        return None;
-    };
+    let locations = locations_naming(image, DISPATCH_SOURCE);
 
-    let jump: Pattern = DISPATCH_JUMP.parse().ok()?;
-    let (from, window) = image.code_before(site, DISPATCH_SEARCH_WINDOW)?;
-
-    let jumps: Vec<usize> = jump
-        .find_all(window)
+    let functions: BTreeSet<usize> = image
+        .lea_references(&locations)
         .into_iter()
-        .map(|offset| from + offset)
-        .filter(|&at| loads_page_byte_before(image, at))
+        .filter_map(|site| Some(image.function_at(site)?.start))
         .collect();
-    let [at] = jumps[..] else {
-        return None;
-    };
 
-    let displacement = read_i32(image, at + DISPATCH_TABLE_DISPLACEMENT)?;
+    let tables: Vec<usize> = functions
+        .into_iter()
+        .flat_map(|function| {
+            let code = image.function_code(function).unwrap_or_default();
 
-    Some((at + DISPATCH_TABLE_NEXT_IP).wrapping_add_signed(displacement as isize))
+            asm::jump_tables(&code)
+                .into_iter()
+                .filter(|jump| loads_a_byte_before(&code, jump.at))
+                .map(|jump| jump.table)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    match tables[..] {
+        [table] => Some(table),
+        _ => None,
+    }
 }
 
-fn loads_page_byte_before(image: &MainImage, at: usize) -> bool {
-    PAGE_LOAD_LENGTHS.into_iter().any(|length| {
-        decode(image, at - length, 1).first().is_some_and(|load| {
+fn dispatch_arms(image: &MainImage, table: usize) -> Vec<usize> {
+    let Some(function) = table_target(image, table, 0).and_then(|first| image.function_at(first))
+    else {
+        return Vec::new();
+    };
+
+    (0..MOST_SECTION_PAGES)
+        .map_while(|page| table_target(image, table, page).filter(|arm| function.contains(arm)))
+        .collect()
+}
+
+pub fn pages_with_an_arm_of_their_own(arms: &[usize]) -> PageSet {
+    (0_u8..)
+        .zip(arms)
+        .filter(|(_, arm)| arms.iter().filter(|other| other == arm).count() == 1)
+        .map(|(page, _)| page)
+        .collect()
+}
+
+fn loads_a_byte_before(code: &[Instruction], at: usize) -> bool {
+    at.checked_sub(1)
+        .and_then(|before| code.get(before))
+        .is_some_and(|load| {
             load.mnemonic() == Mnemonic::Movzx
                 && load.op1_kind() == OpKind::Memory
                 && load.memory_size() == MemorySize::UInt8
-                && load.next_ip() as usize == at
         })
-    })
 }
 
 fn provider_call(image: &MainImage, table: usize, page: u8) -> Option<ProviderCall> {
@@ -1181,7 +1226,7 @@ mod tests {
             0x0d,
         ];
 
-        prologue.extend(rel32(code + TITLE_TABLE_NEXT_IP, table));
+        prologue.extend(rel32(code + prologue.len() + 4, table));
         prologue.extend([0x48, 0x63, 0x04, 0x81, 0x48, 0x01, 0xc8, 0xff, 0xe0]);
         put(memory, 0, &prologue);
         put(memory, 0x40, &[0xc3]);
@@ -1221,7 +1266,7 @@ mod tests {
             &((code + TRANSLATE) as u64).to_le_bytes(),
         );
 
-        image_over(memory)
+        image_over(memory).with_functions(std::iter::once(code..code + TRANSLATE).collect())
     }
 
     #[test]
@@ -1285,6 +1330,7 @@ mod tests {
 
     const GENERAL_KEY: &[u8] = b"USER_SETTINGS_USER_SECTION";
     const NORMAL_HIDDEN: [u8; 6] = [0, 13, 22, 23, 24, 25];
+    const EVERY_PAGE: PageSet = PageSet(u32::MAX);
     const STAFF_HIDDEN: [u8; 3] = [0, 13, 16];
     const PARTY_MODE_SHOWN_HIDDEN: [u8; 2] = [0, 13];
 
@@ -1368,15 +1414,35 @@ mod tests {
     }
 
     fn preference() -> Vec<u8> {
-        preference_order(25, &[22, 23], &[Some(16), Some(0), Some(13)])
+        preference_order(25, &[22, 23], &[Some(16), Some(0), Some(13)], EVERY_PAGE)
     }
 
     #[test]
     fn prefers_phoenix_dev_and_the_staff_pages_then_the_spares() {
         assert_eq!(preference(), [25, 22, 23, 16, 0, 13]);
         assert_eq!(
-            preference_order(25, &[22, 23], &[Some(25), None, Some(0)]),
+            preference_order(25, &[22, 23], &[Some(25), None, Some(0)], EVERY_PAGE),
             [25, 22, 23, 0]
+        );
+    }
+
+    #[test]
+    fn a_page_sharing_its_arm_with_others_is_never_borrowed() {
+        let (shared, profiles, party_mode, dev) = (0x10, 0x20, 0x30, 0x40);
+        let mut arms = [shared; 31];
+
+        arms[0] = profiles;
+        arms[13] = party_mode;
+        arms[25] = dev;
+
+        let own_arms = pages_with_an_arm_of_their_own(&arms);
+
+        assert_eq!(own_arms, [0, 13, 25].into_iter().collect());
+        assert!(!own_arms.contains(16));
+        assert!(!own_arms.contains(200));
+        assert_eq!(
+            preference_order(25, &[22, 23], &[Some(16), Some(0), Some(13)], own_arms),
+            [25, 0, 13]
         );
     }
 

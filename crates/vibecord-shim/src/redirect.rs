@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use vibecord_surface::{HostPattern, INTERCEPTED_PORT, SHIM_SENTINEL_ADDRESS};
+use vibecord_surface::{HostPattern, INTERCEPTED_PORT, SHIM_SENTINEL_ADDRESS, path_in_install};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Redirect {
@@ -19,7 +19,7 @@ impl Redirect {
         executable: Option<&Path>,
     ) -> Option<Self> {
         if let Some(root) = target_root
-            && !executable.is_some_and(|executable| executable.starts_with(root))
+            && !executable.is_some_and(|executable| path_in_install(root, executable).is_some())
         {
             return None;
         }
@@ -44,6 +44,10 @@ impl Redirect {
             target_root.as_deref(),
             executable.as_deref(),
         )
+    }
+
+    pub fn proxy_port(&self) -> u16 {
+        self.proxy_port
     }
 
     pub fn intercepts(&self, host: &str) -> bool {
@@ -102,12 +106,14 @@ mod tests {
         let root = Path::new("/home/u/.config/discord/phoenix-2.0.1");
         let phoenix = root.join("bin/discord-phoenix");
         let helper = root.join("lib/discord-phoenix/discord_media");
-        let sibling = Path::new("/home/u/.config/discord/phoenix-2.0.10/bin/discord-phoenix");
+        let updated = Path::new("/home/u/.config/discord/phoenix-2.0.10/bin/discord-phoenix");
+        let electron = Path::new("/home/u/.config/discord/app-1.0.175/Discord");
         let browser = Path::new("/usr/bin/firefox");
 
         assert!(Redirect::from_parts("1", "discord.com", Some(root), Some(&phoenix)).is_some());
         assert!(Redirect::from_parts("1", "discord.com", Some(root), Some(&helper)).is_some());
-        assert!(Redirect::from_parts("1", "discord.com", Some(root), Some(sibling)).is_none());
+        assert!(Redirect::from_parts("1", "discord.com", Some(root), Some(updated)).is_some());
+        assert!(Redirect::from_parts("1", "discord.com", Some(root), Some(electron)).is_none());
         assert!(Redirect::from_parts("1", "discord.com", Some(root), Some(browser)).is_none());
         assert!(Redirect::from_parts("1", "discord.com", Some(root), None).is_none());
         assert!(Redirect::from_parts("not-a-port", "discord.com", None, None).is_none());

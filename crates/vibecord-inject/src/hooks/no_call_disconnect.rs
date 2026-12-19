@@ -62,8 +62,7 @@ fn timeout_decision(image: &MainImage) -> Located {
             image
                 .code(site, CALL_LEN)
                 .and_then(|code| call_target(site, code))
-                .and_then(|target| image.code(target, entry.len()))
-                .is_some_and(|code| entry.matches(code))
+                .is_some_and(|target| image.starts_shaped(&entry, target))
         })
         .collect();
 

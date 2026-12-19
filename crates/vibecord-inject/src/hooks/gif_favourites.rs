@@ -17,6 +17,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
     scan::Pattern,
 };
@@ -479,9 +480,9 @@ fn select_tile(image: &MainImage, view: usize) -> Option<Selection> {
 }
 
 pub fn resolve(image: &MainImage) -> Option<PickerKit> {
-    let kind = tile_kind_offset(image)?;
-    let (render, view) = picker_render(image)?;
-    let selection = select_tile(image, view)?;
+    let kind = tile_kind_offset(image).part("kind")?;
+    let (render, view) = picker_render(image).part("render, view")?;
+    let selection = select_tile(image, view).part("selection")?;
 
     (kind < selection.stride).then_some(PickerKit {
         render,
