@@ -229,6 +229,13 @@ pub fn jump_tables(code: &[Instruction]) -> Vec<JumpTable> {
         .collect()
 }
 
+pub fn table_target(image: &MainImage, table: usize, index: usize) -> Option<usize> {
+    let bytes = image.readable(table + index * size_of::<i32>(), size_of::<i32>())?;
+    let entry = i32::from_le_bytes(bytes.try_into().ok()?);
+
+    Some(table.wrapping_add_signed(entry as isize))
+}
+
 pub fn read_word(image: &MainImage, address: usize) -> Option<usize> {
     let bytes = image.readable(address, WORD)?;
 

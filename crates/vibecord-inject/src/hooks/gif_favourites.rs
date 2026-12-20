@@ -28,7 +28,7 @@ const FRONT_LIST_ID: &[u8] = b"gif-front-list";
 
 const TITLE_SEARCH: usize = 0x40;
 const FAVOURITES_ARM_REACH: usize = 0x40;
-const SWITCH_LEN: usize = 4;
+pub const SWITCH_LEN: usize = 4;
 
 const RENDER_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec 00 10 00 00 48 c7 04 24 00 \
                                00 00 00 48 81 ec";
@@ -50,7 +50,7 @@ const FAVOURITES_KIND: u8 = 0;
 const TRENDING_KIND: u64 = 1;
 const FAVOURITES_VIEW: u8 = 4;
 const FAVOURITES_RESULT: u64 = 1;
-const MOST_TILES: usize = 0x100;
+pub const MOST_TILES: usize = 0x100;
 const BETTER_GIF_PICKER: &str = "better-gif-picker";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,16 +80,16 @@ struct Selection {
     result: usize,
 }
 
-struct KindSwitch {
-    base: Register,
+pub struct KindSwitch {
+    pub base: Register,
     field: usize,
-    arm: usize,
+    pub arm: usize,
 }
 
-struct ByteStore {
-    base: Register,
-    field: usize,
-    value: u64,
+pub struct ByteStore {
+    pub base: Register,
+    pub field: usize,
+    pub value: u64,
 }
 
 #[derive(Default)]
@@ -110,7 +110,7 @@ static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 type RenderFn = extern "C-unwind" fn(*mut c_void, *mut u8, *mut c_void, *mut c_void) -> usize;
 type SelectTileFn = extern "C-unwind" fn(*mut u8, usize, *mut c_void, *mut c_void);
 
-fn only<T: PartialEq>(mut found: Vec<T>) -> Option<T> {
+pub fn only<T: PartialEq>(mut found: Vec<T>) -> Option<T> {
     found.dedup();
 
     match found.len() {
@@ -125,7 +125,7 @@ fn field(instruction: &Instruction) -> Option<usize> {
         .flatten()
 }
 
-fn register_copy(instruction: &Instruction) -> Option<(Register, Register)> {
+pub fn register_copy(instruction: &Instruction) -> Option<(Register, Register)> {
     (instruction.mnemonic() == Mnemonic::Mov
         && instruction.op0_kind() == OpKind::Register
         && instruction.op1_kind() == OpKind::Register
@@ -146,7 +146,7 @@ fn widened(register: Register) -> Register {
     }
 }
 
-fn kind_switch(run: &[Instruction]) -> Option<KindSwitch> {
+pub fn kind_switch(run: &[Instruction]) -> Option<KindSwitch> {
     let [load, test, jump, compare] = run else {
         return None;
     };
@@ -174,7 +174,7 @@ fn kind_switch(run: &[Instruction]) -> Option<KindSwitch> {
         .flatten()
 }
 
-fn byte_store(instruction: &Instruction) -> Option<ByteStore> {
+pub fn byte_store(instruction: &Instruction) -> Option<ByteStore> {
     (instruction.mnemonic() == Mnemonic::Mov
         && instruction.op0_kind() == OpKind::Memory
         && instruction.memory_size() == MemorySize::UInt8)
@@ -503,7 +503,7 @@ pub fn favourites_tile(kinds: impl IntoIterator<Item = u8>) -> Option<usize> {
     kinds.into_iter().position(|kind| kind == FAVOURITES_KIND)
 }
 
-unsafe fn read_at<T: Copy>(picker: *const u8, offset: usize) -> T {
+pub unsafe fn read_at<T: Copy>(picker: *const u8, offset: usize) -> T {
     unsafe { picker.add(offset).cast::<T>().read_unaligned() }
 }
 
@@ -527,7 +527,7 @@ unsafe fn favourites_to_open(kit: &PickerKit, picker: *mut u8) -> Option<usize> 
     favourites_tile((0..len).map(|index| unsafe { *first.add(index * kit.stride + kit.kind) }))
 }
 
-fn opens_on_favourites() -> bool {
+pub fn opens_on_favourites() -> bool {
     catch_unwind(|| plugin_switches::is_on_without_waiting(BETTER_GIF_PICKER)).unwrap_or(false)
 }
 

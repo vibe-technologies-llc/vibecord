@@ -631,22 +631,10 @@ fn candidate_page(image: &MainImage, title: usize, key: &[u8]) -> Option<u8> {
     arm_index(image, title, site)
 }
 
-fn read_i32(image: &MainImage, address: usize) -> Option<i32> {
-    let bytes = image.readable(address, 4)?;
-
-    Some(i32::from_le_bytes(bytes.try_into().ok()?))
-}
-
 fn read_usize(image: &MainImage, address: usize) -> Option<usize> {
     let bytes = image.readable(address, 8)?;
 
     Some(u64::from_le_bytes(bytes.try_into().ok()?) as usize)
-}
-
-fn table_target(image: &MainImage, table: usize, index: usize) -> Option<usize> {
-    let entry = read_i32(image, table + index * 4)?;
-
-    Some(table.wrapping_add_signed(entry as isize))
 }
 
 fn arm_index(image: &MainImage, title: usize, site: usize) -> Option<u8> {
@@ -657,7 +645,7 @@ fn arm_index(image: &MainImage, title: usize, site: usize) -> Option<u8> {
 
     let arms = (0..MAX_PAGES)
         .map_while(|index| {
-            let arm = table_target(image, table, index)?;
+            let arm = asm::table_target(image, table, index)?;
 
             function.contains(&arm).then_some(arm)
         })
@@ -701,13 +689,16 @@ fn dispatch_table(image: &MainImage) -> Option<usize> {
 }
 
 fn dispatch_arms(image: &MainImage, table: usize) -> Vec<usize> {
-    let Some(function) = table_target(image, table, 0).and_then(|first| image.function_at(first))
+    let Some(function) =
+        asm::table_target(image, table, 0).and_then(|first| image.function_at(first))
     else {
         return Vec::new();
     };
 
     (0..MOST_SECTION_PAGES)
-        .map_while(|page| table_target(image, table, page).filter(|arm| function.contains(arm)))
+        .map_while(|page| {
+            asm::table_target(image, table, page).filter(|arm| function.contains(arm))
+        })
         .collect()
 }
 
@@ -730,7 +721,7 @@ fn loads_a_byte_before(code: &[Instruction], at: usize) -> bool {
 }
 
 fn provider_call(image: &MainImage, table: usize, page: u8) -> Option<ProviderCall> {
-    let arm = table_target(image, table, usize::from(page))?;
+    let arm = asm::table_target(image, table, usize::from(page))?;
 
     decode(image, arm, PROVIDER_DECODE_LIMIT)
         .iter()

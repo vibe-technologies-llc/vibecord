@@ -6,6 +6,7 @@ mod file_name_toggle;
 mod flex_style;
 mod frames;
 mod gif_favourites;
+mod gif_host_favourites;
 mod gif_keep_open;
 mod home_badge;
 mod link_trust;
@@ -67,6 +68,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(code_block::CodeBlockToggle),
         Box::new(code_block::CodeBlockState),
         Box::new(gif_favourites::GifFavourites),
+        Box::new(gif_host_favourites::GifHostFavourites),
         Box::new(gif_keep_open::GifPickerAnchor),
         Box::new(gif_keep_open::GifPickerKeepOpen),
         Box::new(call_timer::CallTimer),

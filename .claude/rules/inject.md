@@ -810,9 +810,45 @@ picker opened empty because Discord refused the front page's `GET gifs/trending`
 picker cannot reach Favorites while the front page is missing. The list is what the front-page
 builder (`0x17f983d0` in 2.0.101989) makes of `GET gifs/trending`: Favorites always, Trending only
 when `gifs` has an entry, then the categories. Better GIF Picker therefore turns a refused front
-page into an empty one on the wire (`builtin-plugins.md`), read from the code and not yet seen
-live. In 2.0.101989 `select_tile` is `0xd177781`, the render `0xd181be1`, the list's tag, pointer and
+page into an empty one on the wire (`builtin-plugins.md`). In 2.0.101989 `select_tile` is `0xd177781`, the render `0xd181be1`, the list's tag, pointer and
 length at `0xd0`, `0xe0` and `0xe8`, `view` at `0x4d7` and `result` at `0x4d8`.
+
+### The newer picker (`hooks/gif_host_favourites.rs`)
+
+2.0.101966 and later hold a second GIF picker beside the one above, and on 2.0.101989 the GIF button
+opens only the second: `gif-picker-favourites` installs and its target never runs. An `on` in
+`vibecord hooks` says a target was found, not that Phoenix still calls it. Both hooks stay, since
+both pickers are in every build so far. Addresses here are 2.0.101989's.
+
+The view's `render(picker, cx) -> element` (`0x10fdf123`) copies the picker out for the body
+(`0x10fbf96f`, the holder of `gif-picker-front-loader`). Everything the user does goes through one
+`handle(picker, &event, cx)` (`0x10fdf754`), which switches on the event's tag byte: 1 is **Back**, 2 opens
+the tile whose index is the word at `+8`. The page is an `Option`-like byte (`0x480`): `0xff` the front
+page, 0 Trending, 1 Favorites, 4 a search. The tiles are a shared `Vec` (pointer at `0x410`, its
+items at `+0x18` and length at `+0x20`) of the same 0x38-byte tiles as before.
+
+`gif-picker-favourites-2` hooks the render and sends the Favorites tile's event through `handle`
+before Phoenix draws a picker it has not settled yet. This picker has no `result` byte telling a
+new one from one gone **Back**, so the hook remembers the entity id in `cx` (`+8`): each open, and each
+return to the GIF tab, makes a new entity. On the first open after a launch the tiles come about
+0.4 s before the favourites, and `handle` focuses the search box only when there are favourites
+(`picker+0x3c0`, count at `+0x28`); the hook sends the event once more when they arrive, if the picker
+is still on that page, or typing would go nowhere.
+
+- **Render**: the one function calling the body through its GOT slot.
+- **`handle`**: the one function holding `gif-results-stop` whose first jump table has exactly one
+  arm reading a stack word as an index (`imul i, size; add [list+items]; cmp i, [list+len]`). That arm
+  gives the tag, the index's place in the event and the tile list.
+- **Page**: the byte stored right after the cloned tile's kind switch; one arm's callee must store
+  `0xff` there. The favourites count is the list the switch's Favorites arm tests for 0.
+- **Entity**: the two halves every `notify` loads (`mov rdi,[cx]; mov esi,[cx+8]; mov edx,[cx+0xc]`).
+  The render must read both the page and the entity from its own arguments.
+
+Seen live on 2.0.101989 (December 2026, test server): right after a relaunch, on reopening and on
+coming back from the Stickers tab it opened on Favorites with the search box focused; **Back** and
+Trending worked; with the plugin off it opened on the tiles; with the front page refused
+(simulated in the plugin) it opened on Favorites and **Back** showed that tile alone. On 2.0.102020
+the hook resolves offline.
 
 ## Keeping the GIF picker open (`hooks/gif_keep_open.rs`)
 

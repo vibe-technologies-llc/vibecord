@@ -121,18 +121,11 @@ UI checks happen in the user's test server only (never in their DMs).
   request. The DM list's typing status was not seen, since DMs are off limits for live checks.
   **Done when** the user types in a DM with Silent Typing on and neither the DM list nor the
   conversation shows them as typing, and with it off Phoenix shows what it did before.
-- [S] **Better GIF Picker on Phoenix 2.0.101652 or later.** `gif-picker-favourites`, `gif-picker-anchor`
-  and `gif-picker-keep-open` were found again from the new code and install in the live client,
-  but 2.0.101652 inlined the tiles getter, so the favourites hook now reads the tile list at the
-  offsets `select_tile`'s own code gives (`inject.md`) instead of calling a function. Tried in the
-  test server (December 2026): the picker opened empty, because Discord answered
-  `GET gifs/trending` with `403` code 40333 that day (`surface.md`), so there were no tiles to
-  choose from; 2.0.101989 was the same. The plugin now answers a refused front page with an empty
-  one, which Phoenix's builder turns into the Favorites tile alone (read from the code of
-  2.0.101989, not seen). **Done when**, in the test server with Better GIF Picker and `keep_open` on, the
-  picker opens on Favorites (also right after a relaunch), **Back** shows the tiles, a favourite
-  GIF sent from it lands with the picker open again, and with the plugin off the picker opens on
-  the tiles; and, with the front page refused, the picker still opens on Favorites.
+- [S] **Better GIF Picker's `keep_open` on Phoenix 2.0.101989 or later.** Opening on Favorites was seen
+  live there (`inject.md`, the newer picker). `gif-picker-anchor` and `gif-picker-keep-open` install, but
+  were last seen working with the older picker, and no GIF was sent from the newer one. **Done
+  when**, in the test server with `keep_open` on, a favourite GIF sent from the picker lands and the
+  picker is open again on Favorites.
 
 - [S] **The hooks repaired for 2.0.101652 that changed what they call.** All install in the
   live client. `message-menu` was seen working on 2.0.101652 (`inject.md`). Two still call
