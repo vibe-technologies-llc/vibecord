@@ -806,6 +806,14 @@ picker opened empty because Discord refused the front page's `GET gifs/trending`
 `result` together as one word (`mov word [picker+view], 3` and `0x202`); `GifPicker::new` stores
 `0xff00` (`0xcd52822`).
 
+`select_tile` copies the tile out of the loaded list first and does nothing without one, so the
+picker cannot reach Favorites while the front page is missing. The list is what the front-page
+builder (`0x17f983d0` in 2.0.101989) makes of `GET gifs/trending`: Favorites always, Trending only
+when `gifs` has an entry, then the categories. Better GIF Picker therefore turns a refused front
+page into an empty one on the wire (`builtin-plugins.md`), read from the code and not yet seen
+live. In 2.0.101989 `select_tile` is `0xd177781`, the render `0xd181be1`, the list's tag, pointer and
+length at `0xd0`, `0xe0` and `0xe8`, `view` at `0x4d7` and `result` at `0x4d8`.
+
 ## Keeping the GIF picker open (`hooks/gif_keep_open.rs`)
 
 A GIF picked in chat cannot be sent with the picker left open: the picker's pick (`0xce9f14e` in
