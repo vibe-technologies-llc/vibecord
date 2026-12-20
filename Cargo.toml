@@ -42,7 +42,7 @@ jiff = {
     default-features = false,
     features = ["std", "tz-system", "tzdb-zoneinfo"]
 }
-libc = "0.2.191"
+libc = "0.2.192"
 memchr = "2.8.4"
 parking_lot = "0.13.0"
 png = "0.18.1"
@@ -57,7 +57,7 @@ serde_json = { version = "1.0.157", features = ["raw_value"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", default-features = false, features = ["std", "formatting"] }
 tokio = {
-    version = "1.54.2",
+    version = "1.55.0",
     features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"]
 }
 tokio-rustls = { version = "0.26.6", default-features = false }
@@ -71,7 +71,7 @@ tracing-subscriber = {
     features = ["ansi", "env-filter", "fmt"]
 }
 webpki-roots = "1.0.12"
-zbus = { version = "6.7.0", default-features = false, features = ["tokio"] }
+zbus = { version = "6.8.0", default-features = false, features = ["tokio"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
