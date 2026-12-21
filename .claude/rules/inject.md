@@ -144,8 +144,7 @@ besides the `Instant`; the two-instruction function it calls with the task gives
 `COMPLETED | CLOSED`, and must load the vtable from the same place. Anything that does not
 read that way leaves the hook out. A layout written down for 2.0.101321 crashed 2.0.101989 on its
 first job (chat's icons changing), at address `0x20` under the runner: the dispatch pattern still
-matched, so `hooks --check` was clean. Seen fixed (December 2026): the same forced job crashed the
-old build at once, and ran 122 times in four and a half minutes with the layout read.
+matched, so `hooks --check` was clean.
 
 
 Phoenix's user settings pages are a `u8` enum (31 values in 2.0.101321 and 2.0.101652). The sidebar reads a static
@@ -544,10 +543,8 @@ restored 500, typing `xy` into Edited prefix saved it a second later and its swi
 `""`; **Back to all plugins** returned to the page; the bar narrowed it to `43 plugins match
 “message”`; the sidebar search kept the section with Plugins for "message", all three rows for
 "vibecord" and none for "billing"; Themes showed its stub and About the status heading, the
-in-client switch and its links. The view had no back arrow then, since the Silent Typing
-button's kit did not resolve on 2.0.101652 yet; once it did (December 2026), Always Trust's
-view drew `← Always Trust settings` with the arrow beside the heading, and a click on the arrow
-returned to the grid.
+in-client switch and its links. Always Trust's view drew `← Always Trust settings` with the arrow
+beside the heading, and a click on the arrow returned to the grid.
 
 Seen live on a normal account (2.0.101321): the row sits in Other between Developer and Log Out with the
 puzzle-piece icon; the overview shows the status heading, the in-client switch and the
@@ -1069,11 +1066,10 @@ seen gone (`VERIFICATION.md`).
 The back arrow of a plugin's view is built by the same code (`back_button`): a 24 px icon
 button of the composer's variant with Phoenix's `ArrowLargeLeft` icon at 20 px in the fixed grey
 (the theme's colour is read from the composer's frame, which the settings page has none of),
-labelled `VIBECORD_BACK_TO_PLUGINS`. Seen live (December 2026) drawn on a line of its own
-above the heading, it read as stray and indented, so it now sits in a flex row with the
-heading: the button in a `div` whose padding is 0.5 rem on the right only (`p_3`, then
-`PaddingFields::write_rems`), turned into an element with `into_any`, then the heading
-appended with the heading's own `append`. Its click clears the opened plugin and calls
+labelled `VIBECORD_BACK_TO_PLUGINS`. It sits in a flex row with the heading, since on a line of
+its own above it the arrow reads as stray and indented: the button in a `div` whose padding is
+0.5 rem on the right only (`p_3`, then `PaddingFields::write_rems`), turned into an element with
+`into_any`, then the heading appended with the heading's own `append`. Its click clears the opened plugin and calls
 `Window::refresh` on the window it was given. Seen live in the row (December 2026): the arrow
 centred on the heading's capitals with a small gap, the description without the link, and a
 click back on the grid. Without the Silent Typing button's kit, the icon
@@ -1332,7 +1328,7 @@ answers are deltas since the last version, so a question costs one small round t
 
 **Chat catches up by itself.** A message header is rebuilt only when its own data changes, so
 an answer that arrives after its draw (an author whose owner or platforms the plugin learned
-later, or a status change) used to wait for the next hover. Every header draw now notes what it
+later, or a status change) would otherwise wait for the next hover. Every header draw notes what it
 drew per message (`platforms::drawn_in_chat`, the last 2,000), and each applied answer compares
 that with what the message would show now; on a difference it updates the note and flags chat
 as outdated. The next platform question asked from a render (`refresh_if_due`, on the main
