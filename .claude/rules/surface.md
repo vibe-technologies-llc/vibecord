@@ -176,12 +176,13 @@ name constraints.
   is it whole (a brotli tar), which `fetch-client.sh` in the `phoenix-update` skill reads. Phoenix updates itself
   from the same feed (`launch.md`).
 - REST can be refused wholesale while the gateway works: on 2.0.101652 (December 2026, the staff
-  account; again on 2.0.101989) Discord answered every REST request, `GET channels/<c>/messages` included, with `403
+  account; again on 2.0.101989 and 2.0.102170) Discord answered every REST request, `GET channels/<c>/messages` included, with `403
   {"message": "internal network error", "code": 40333}`, and a plain Phoenix launched without
-  vibecord got the same, so it was not the proxy. Phoenix then shows **Messages Failed To Load**
+  vibecord got the same, so it was not the proxy. On 2.0.102170 the cause was the user's VPN: once
+  they had fixed it, the next launch had no `403` and channels loaded. Phoenix then shows **Messages Failed To Load**
   with **Try Again** and draws channels from its local cache, and every plugin that learns from
   REST responses (Who Reacted's reactors, the GIF picker's front page) has nothing to work with.
-  Before blaming a hook for missing data, check the run log for `403` answers.
+  Before blaming a hook for missing data, check the run log for `403` answers, and ask about a VPN.
 
 ## Changing assumptions
 

@@ -26,8 +26,14 @@ const SPAWN_CALL_WITHIN: usize = 0x20;
 const OPENER_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec";
 const PROLOGUE_SEARCH: usize = 0x200;
 const MIN_CALLERS: usize = 3;
-const WINDOW_REFRESH: &str = "48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 \
-     73 ? 0f b6 4f ? 80 c1 fd 80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9";
+const REFRESH_OF_A_SHARED_INVALIDATOR: &str = "48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 73 ? 0f b6 4f ? 80 c1 fd \
+     80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9";
+const REFRESH_OF_AN_OWN_INVALIDATOR: &str = "48 8b 87 ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 48 10 73 ? 0f b6 40 ? 04 fd 3c fd 77 ? \
+     c6 87 ? ? ? ? 01 48 81 c7 ? ? ? ? be 01 00 00 00 ff 25";
+const WINDOW_REFRESHES: [&str; 2] = [
+    REFRESH_OF_A_SHARED_INVALIDATOR,
+    REFRESH_OF_AN_OWN_INVALIDATOR,
+];
 const ROUTER: &str = "41 57 41 56 41 55 41 54 53 48 83 ec 10 48 89 cb 49 89 d7 49 89 f6 49 89 fc \
      48 89 cf ff 15 ? ? ? ? 48 85 c0 74 ? 48 8b 08 48 ff 01 74 ? 4c 8b 28 48 8b 40 08 4c 89 2c 24 \
      48 89 44 24 ? 48 8b 48 10 48 ff c9 48 83 e1 f0 4a 8d 3c 29 48 83 c7 10 4c 89 e6 4c 89 f2 4c \
@@ -237,10 +243,25 @@ pub fn located_opener() -> Option<UrlOpener> {
     *OPENER.lock()
 }
 
+fn starts_a_function(image: &MainImage, address: usize) -> bool {
+    image
+        .function_at(address)
+        .is_none_or(|function| function.start == address)
+}
+
 pub fn window_refresh(image: &MainImage) -> Located {
-    WINDOW_REFRESH
-        .parse::<Pattern>()
-        .map_or(Located::NotFound, |pattern| image.locate(&pattern))
+    let refreshes: Vec<usize> = WINDOW_REFRESHES
+        .iter()
+        .filter_map(|refresh| refresh.parse::<Pattern>().ok())
+        .flat_map(|refresh| image.find_all(&refresh))
+        .filter(|&address| starts_a_function(image, address))
+        .collect();
+
+    match refreshes[..] {
+        [] => Located::NotFound,
+        [refresh] => Located::At(refresh),
+        _ => Located::Ambiguous,
+    }
 }
 
 fn page_link(url: *const u8, len: usize) -> bool {
@@ -307,7 +328,12 @@ impl Hook for PageLinks {
     fn locate(&self, image: &MainImage) -> Located {
         let refresh = match window_refresh(image) {
             Located::At(refresh) => refresh,
-            other => return other,
+
+            other => {
+                None::<usize>.part("Window::refresh");
+
+                return other;
+            }
         };
 
         settings_view::install_refresh(refresh);
@@ -389,5 +415,31 @@ mod tests {
         assert_eq!(pick_opener(&[(0x200, 9), (0x300, 9)]), Located::Ambiguous);
         assert_eq!(pick_opener(&[(0x100, 2)]), Located::NotFound);
         assert_eq!(pick_opener(&[]), Located::NotFound);
+    }
+
+    #[test]
+    fn each_refresh_shape_is_known_by_exactly_one_pattern() {
+        let shared = "48 89 f8 48 8b bf 10 01 00 00 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 73 1a \
+                      0f b6 4f 48 80 c1 fd 80 f9 fd 77 0e c6 80 20 01 00 00 01 be 01 00 00 00 e9 \
+                      00 00 00 00";
+        let own = "48 8b 87 10 01 00 00 48 b9 ff ff ff ff ff ff ff 7f 48 39 48 10 73 20 0f b6 40 48 \
+                   04 fd 3c fd 77 16 c6 87 20 01 00 00 01 48 81 c7 10 01 00 00 be 01 00 00 00 ff 25 \
+                   00 00 00 00";
+
+        for (code, shape) in [(shared, 0), (own, 1)] {
+            let code: Vec<u8> = code
+                .split_whitespace()
+                .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+                .collect();
+
+            let matching: Vec<usize> = WINDOW_REFRESHES
+                .iter()
+                .enumerate()
+                .filter(|(_, refresh)| refresh.parse::<Pattern>().unwrap().find_all(&code) == [0])
+                .map(|(shape, _)| shape)
+                .collect();
+
+            assert_eq!(matching, [shape]);
+        }
     }
 }

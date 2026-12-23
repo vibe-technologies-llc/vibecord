@@ -11,6 +11,7 @@ use super::asm::read_word;
 use crate::{
     hooks::page_links::window_refresh,
     image::{Located, MainImage},
+    parts::Part,
     scan::Pattern,
 };
 
@@ -143,7 +144,7 @@ impl Frames {
             return None;
         };
         let Located::At(refresh) = window_refresh(image) else {
-            return None;
+            return None::<Self>.part("Window::refresh");
         };
         let offset = |at| {
             let bytes = image.code(site + at, 4)?;

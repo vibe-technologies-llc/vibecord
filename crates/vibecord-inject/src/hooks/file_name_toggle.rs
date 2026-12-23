@@ -16,8 +16,8 @@ use tracing::warn;
 use vibecord_control::Client;
 
 use super::{
-    asm::decode,
-    platform_icons::{function, gpr, read_usize, synced_before, until_return},
+    asm::{decode, decode_up_to},
+    platform_icons::{function, gpr, read_usize, until_return},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_view::{self, MessageDefault, message_hash, static_default},
@@ -840,7 +840,7 @@ fn upload_layout(image: &MainImage) -> Option<UploadLayout> {
         key_sites(image, FILE_SIZE_KEY)
             .into_iter()
             .filter_map(|site| {
-                let before = synced_before(image, site, SERIALIZER_BACK)?;
+                let before = decode_up_to(image, site, SERIALIZER_BACK)?;
                 let after = decode(image.code(site, SERIALIZER_AHEAD)?, site);
 
                 let fields =
@@ -971,7 +971,7 @@ fn resolve(image: &MainImage) -> Option<Kit> {
     let (tile, body) = tile_function(image, &layout).part("tile, body")?;
     let chain = actions_chain(image, &body).part("chain")?;
 
-    let mut around = synced_before(image, chain.remove_site, ID_STORES_BACK).part("around")?;
+    let mut around = decode_up_to(image, chain.remove_site, ID_STORES_BACK).part("around")?;
 
     let lea_at = around.len();
 

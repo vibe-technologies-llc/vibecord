@@ -96,7 +96,7 @@ that fails empties the cache for the run and scans again. The file is rewritten 
 something was scanned or an answer went unused, and then holds just this launch's answers. A
 word holding an address (a GOT slot pointing at a function) is looked up with `words_within`,
 never with `find_data` on the address's bytes: ASLR changes that needle every launch, so it
-always scans and rewrites the file (`settings-icon` did, 40–80 ms a launch).
+always scans and rewrites the file (40–80 ms a launch).
 
 Measured on 2.0.101321 (December 2026, 27 hooks, a debug shim, under the gdb harness below):
 the engine took about 1.05 s before Phoenix's `main` with every query scanned one by one
@@ -249,14 +249,17 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     section holds Plugins and About, both open their pages, and Staff Only follows it.
 - `settings-icon` (`hooks/settings_icon.rs`) gives each vibecord row its icon (`PuzzlePiece`,
   `PaintPalette` 430, `CircleInformation` 123 in 2.0.101321) by role.
-  A page's sidebar icon comes from a 16-byte function, `movzx eax, dil; lea rcx, [table];
-  movzx eax, word [rcx+rax*2]; ret`, over a 32-entry `u16` table indexed by page. Fourteen
-  functions in 2.0.101321 match that pattern, so the one meant is the only match called directly
-  within 0x60 bytes after a `call [slot]` whose GOT slot holds the title function (the sidebar
-  asks for a page's title and then its icon). An icon id is the position of its name in
-  Phoenix's space-separated icon name list, found by its start `A Accessibility Achievements `
-  (Fire is 293, PuzzlePiece 506 in 2.0.101321). The detour answers the borrowed page with that
-  id and calls the original for every other page.
+  A page's sidebar icon is an entry of a 32-entry `u16` table indexed by page, so the hook writes
+  the table and patches no code. The table is read (`lea reg, [table]; movzx r, word [reg+page*2]`)
+  within 0x60 bytes after a `call [slot]` whose GOT slot holds the title function, since the sidebar
+  asks for a page's title and then its icon: in a 16-byte function called there, or inlined in the
+  sidebar from 2.0.102180 on. The first 31 entries must all be ids of known icons, and every title call has
+  to agree on one table. An icon id is the position of its name in Phoenix's space-separated icon
+  name list, found by its start `A Accessibility Achievements ` (Fire is 293, PuzzlePiece 506 in
+  2.0.101321). The table's page is kept writable (`InlineHook::keep_data`) with a copy of
+  Phoenix's ids, and `show_icons` writes each role's icon over its page and Phoenix's own id
+  everywhere else. `settings_page.rs` calls it whenever the section's plan or the borrowed page
+  changes. Seen live on 2.0.102170: Plugins and About with their icons, Phoenix's rows with theirs.
 - `settings-badge` (same file) keeps Party Mode's confetti cannon off the vibecord row on its
   page. The icon is not the culprit: after the row is built, the sidebar asks a 21-byte badge
   lookup, `(page) -> (path, len)` (`0x11c95b73`, `cmp dil, 0xd; lea rcx,
@@ -478,7 +481,7 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   first, choosing the one most code calls through its GOT slot (nine sites in 2.0.101321). 2.0.101989 has no such
   function; there the hook sits on the router `open_url(url, len, window, app)` (`inject-updates.md`), returns without
   calling it for a page link, and opens a trusted masked link through the platform opener the router ends in. The detour follows a page link on the
-  main thread, calls `Window::refresh` on the window the page last drew into (the 70-byte
+  main thread, calls `Window::refresh` on the window the page last drew into (the
   function below, now resolved by `page-links`), and hands Phoenix an empty link instead, which
   its opener refuses with a warning, so nothing opens and the return value stays Phoenix's own.
   The refresh re-renders the page within a frame with the pointer still. `open-link` follows
@@ -529,7 +532,11 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   `Window::refresh(&mut Window)`, which is out of line in 2.0.101321: the 70-byte function
   matching `48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 73 ? 0f b6 4f ?
   80 c1 fd 80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9` (unique), whose borrow-panic
-  `Location` names `gpui-pre/src/window/discord_invalidation.rs`. It sets the window's refresh
+  `Location` names `gpui-pre/src/window/discord_invalidation.rs`. From 2.0.102180 on the invalidator is
+  part of the window rather than behind a pointer, so the function reads it at `rdi+D` and ends by jumping through a
+  slot after `add rdi, D; mov esi, 1`. `WINDOW_REFRESHES` holds both shapes; the second also occurs inside
+  larger functions, so only a match that starts a function counts. Every hook that redraws
+  depends on it, and `hooks --check` names it as `Window::refresh` when it is lost. It sets the window's refresh
   flag and calls the invalidator's `set_dirty(true)`; seen live, the next frame re-renders the
   cached settings view. The window is the one `draw` was last called with (its `Window` lives in
   a box GPUI never moves), and the call is made on the main thread inside the click's dispatch.
@@ -1282,7 +1289,8 @@ with an empty node at each end so the gap also stands after the name and after t
 wrapper gets `align-items: center` too. Everything is found from the header: the container call is the last slot call before the
 `ret` after the `lea` whose target calls the function holding the `lea` of
 `display:inline;margin-inline-end:0.25rem` (its name styling), the item wrapper is the slot call
-just before it (checked by its first call making a wrapper whose first call is `new`), and the
+just before it (checked by its first call making a wrapper whose first call is `new`, compared through
+`asm::behind_thunk`, since 2.0.102180 calls `new` through a `jmp [slot]` thunk), and the
 message is the header's first argument, which it passes on to the name builder (`0xf603754`,
 2.0.101321 `0xf5a2cc5`, the one calling a function holding the `lea` of `name-probe-{}` within
 its first 0x40 bytes, which formats that argument as the probe's `u64`; the call is up to 0x800
@@ -1615,8 +1623,10 @@ GPUI rasterises an SVG in a closure its sprite atlas calls, `render(out, &[owner
 &bytes])` (`0x140923f0` in 2.0.101321): with `bytes.ptr` set it renders those bytes, otherwise it
 gets the path with `params.path.as_str()` (the `call [slot]` after `mov rdi, rdx`) and loads it
 through the asset source's vtable (`call [reg+0x18]`, the result `-3` for an error and `-2` for
-none). `svg-assets` finds it from the `lea` of `can't render at a zero size` and its prologue
-(unique in the binary; the other `lea` of the message formats errors). For a path in its table
+none). `svg-assets` finds it as the function holding a `lea` of `can't render at a zero size`
+(another function only formats errors with it) that passes the params, followed from `rdx`
+through its register copies and branches, to the path getter before the loader's vtable call. Its
+prologue is not used: the registers it saves change between builds. For a path in its table
 (`vibecord/KeyboardSlash.svg`, the file under `crates/vibecord-inject/icons/`) the detour passes
 a copy of the arguments whose bytes point at the static SVG, so Phoenix's own renderer draws it
 as a mask tinted like any icon; every other path goes through untouched. The SVG is white on

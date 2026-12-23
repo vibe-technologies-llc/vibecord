@@ -6,7 +6,7 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::decode,
+    asm::{behind_thunk, decode, decode_up_to},
     frames,
     platforms::{
         PLATFORM_COUNT, Place, STATUS_COUNT, drawn_in_chat, owner_of, platforms_of,
@@ -573,16 +573,6 @@ fn row_sites(image: &MainImage, crown: u16) -> Vec<Site> {
     sites
 }
 
-pub fn synced_before(image: &MainImage, site: usize, reach: usize) -> Option<Vec<Instruction>> {
-    let (from, code) = image.code_before(site, reach)?;
-
-    (0..SYNC_TRIES).find_map(|skip| {
-        let instructions = decode(code.get(skip..)?, from + skip);
-
-        (instructions.last()?.next_ip() as usize == site).then_some(instructions)
-    })
-}
-
 pub fn calls_into(
     instructions: &[Instruction],
     starts: &[usize],
@@ -847,19 +837,20 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
         })
     };
     let is_item_wrap = |item_wrap: usize| {
-        first_slot_target(image, item_wrap).and_then(|wrapper| first_slot_target(image, wrapper))
-            == Some(new)
+        first_slot_target(image, item_wrap)
+            .and_then(|wrapper| first_slot_target(image, wrapper))
+            .is_some_and(|made_by| behind_thunk(image, made_by) == behind_thunk(image, new))
     };
 
     let site_at = |lea: usize| {
-        let before = synced_before(image, lea, HEADER_REACH)?;
+        let before = decode_up_to(image, lea, HEADER_REACH)?;
         let name_call = before.iter().find(|instruction| {
             slot_call(instruction)
                 .and_then(slot_target)
                 .is_some_and(is_name_builder)
         })?;
         let (spill, message_slot) =
-            rdi_spill(&synced_before(image, name_call.ip() as usize, SPILL_REACH)?)?;
+            rdi_spill(&decode_up_to(image, name_call.ip() as usize, SPILL_REACH)?)?;
 
         let after = until_return(decode(image.code(lea, CONTAINER_REACH)?, lea));
         let slot_calls: Vec<&Instruction> = after

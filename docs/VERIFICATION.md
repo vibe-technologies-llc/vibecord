@@ -68,6 +68,17 @@ UI checks happen in the user's test server only (never in their DMs).
   while it is gone: an answer with a start means a status line drawn outside
   `call-timer-redraw`'s row (`0x10d07330` in 2.0.101652 also lays out `rtc-status-*`), `null`
   means the plugin lost the call. Check minute-only mode too.
+  The user reported it broken again on 2.0.102170 (December 2026) and it was not reproduced: both hooks
+  install there, on code identical to 2.0.101989's, and no call was joined because the user was in
+  one on another device. A call there is the first check.
+
+- [S] **The hooks repaired for 2.0.102180.** `settings-icon`, `svg-assets`, `page-links`,
+  `masked-link-alert`, `code-block-toggle`, `call-timer-redraw` and `message-platforms` were
+  repaired against the canary client, and only the offline check has seen them there. **Done
+  when** a stable build that inlines the icon lookup (2.0.102180 or later) shows vibecord's rows
+  with their icons, the crossed keyboard in the message box, a page link redrawing at once, a
+  masked link opening with no dialog, the code button fencing a selection, the call timer
+  counting and platform icons in chat.
 
 - [S] **Platform icons beside the name in chat, the friends lists and profiles.** Seen live
   (December 2026): in the member list after names; on the Friends page, in the DM list and on

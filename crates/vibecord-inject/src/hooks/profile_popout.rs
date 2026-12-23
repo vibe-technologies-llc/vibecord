@@ -3,9 +3,9 @@ use std::{ffi::c_void, sync::OnceLock};
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::{WORD, decode, function_containing},
+    asm::{WORD, decode, decode_up_to, function_containing},
     download_trust::locations_naming,
-    platform_icons::{function, gpr, read_usize, synced_before, until_return},
+    platform_icons::{function, gpr, read_usize, until_return},
     text_field::slot_call,
 };
 use crate::{image::MainImage, parts::Part, scan::Pattern};
@@ -693,7 +693,7 @@ fn mouse_position_offset(image: &MainImage) -> Option<usize> {
         image
             .call_references(&slots)
             .into_iter()
-            .filter_map(|site| point_load(&synced_before(image, site, CONTAINS_REACH)?)),
+            .filter_map(|site| point_load(&decode_up_to(image, site, CONTAINS_REACH)?)),
     )
 }
 

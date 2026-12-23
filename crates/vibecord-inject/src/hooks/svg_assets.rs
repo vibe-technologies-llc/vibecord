@@ -1,24 +1,22 @@
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+use std::{
+    collections::HashMap,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
-use super::asm::{decode_at, read_word};
+use super::asm::{KEPT_REGISTERS, general_register, slot_call_target, writes_its_first_operand};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     registry::Hook,
-    scan::Pattern,
 };
 
 const ZERO_SIZE_MESSAGE: &[u8] = b"can't render at a zero size";
-const RENDER_PROLOGUE: &str = "41 57 41 56 41 55 41 54 53 48 83 ec ? 48 89 fb 48 8b 56 08 83 7a ? \
-     00 0f 84 ? ? ? ? 83 7a ? 00 0f 84 ? ? ? ? 48 8b 06 4c 8d b0 ? ? ? ? 48 8b 76 10 48 8b 0e 48 \
-     85 c9 74";
-const RENDER_REACH: usize = 0x200;
-const RENDER_DECODE: usize = 0x120;
+const PARAMS_AT: u64 = 0x08;
 const LOAD_VTABLE_SLOT: u64 = 0x18;
 
 pub const KEYBOARD_SLASH: &str = "vibecord/KeyboardSlash.svg";
@@ -75,12 +73,91 @@ pub fn serving() -> bool {
     SERVING.load(Ordering::Acquire)
 }
 
-fn moves_params_to_first_argument(instruction: &Instruction) -> bool {
+fn loads_params(instruction: &Instruction) -> bool {
     instruction.mnemonic() == Mnemonic::Mov
         && instruction.op0_kind() == OpKind::Register
-        && instruction.op0_register() == Register::RDI
+        && instruction.op1_kind() == OpKind::Memory
+        && instruction.memory_base() == Register::RSI
+        && instruction.memory_index() == Register::None
+        && instruction.memory_displacement64() == PARAMS_AT
+}
+
+fn jumps_away(instruction: &Instruction) -> bool {
+    matches!(
+        instruction.mnemonic(),
+        Mnemonic::Jmp | Mnemonic::Ret | Mnemonic::Ud2
+    )
+}
+
+fn branches_on_a_condition(instruction: &Instruction) -> bool {
+    instruction.op0_kind() == OpKind::NearBranch64
+        && !matches!(instruction.mnemonic(), Mnemonic::Jmp | Mnemonic::Call)
+}
+
+fn holders_after(instruction: &Instruction, mut holders: Vec<Register>) -> Vec<Register> {
+    let copies = instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
         && instruction.op1_kind() == OpKind::Register
-        && instruction.op1_register() == Register::RDX
+        && holders.contains(&instruction.op1_register());
+
+    if instruction.mnemonic() == Mnemonic::Call {
+        holders.retain(|holder| KEPT_REGISTERS.contains(holder));
+    } else if writes_its_first_operand(instruction)
+        && let Some((written, _)) = general_register(instruction.op0_register())
+    {
+        holders.retain(|holder| *holder != written);
+    }
+
+    if copies || loads_params(instruction) {
+        holders.push(instruction.op0_register());
+    }
+
+    holders
+}
+
+pub fn path_call(code: &[Instruction]) -> Option<&Instruction> {
+    let mut holders: Vec<Register> = Vec::new();
+    let mut at_targets: HashMap<u64, Vec<Register>> = HashMap::new();
+    let mut reached = true;
+    let mut handed: Option<&Instruction> = None;
+
+    for instruction in code {
+        if let Some(from_jump) = at_targets.remove(&instruction.ip()) {
+            holders = if reached {
+                holders
+                    .into_iter()
+                    .filter(|holder| from_jump.contains(holder))
+                    .collect()
+            } else {
+                from_jump
+            };
+            reached = true;
+        }
+
+        if calls_loader(instruction) {
+            return handed;
+        }
+
+        if instruction.mnemonic() == Mnemonic::Call
+            && instruction.is_ip_rel_memory_operand()
+            && holders.contains(&Register::RDI)
+        {
+            handed = Some(instruction);
+        }
+
+        if branches_on_a_condition(instruction) {
+            at_targets.insert(instruction.near_branch_target(), holders.clone());
+        }
+
+        if jumps_away(instruction) {
+            reached = false;
+            holders.clear();
+        } else {
+            holders = holders_after(instruction, holders);
+        }
+    }
+
+    None
 }
 
 fn calls_loader(instruction: &Instruction) -> bool {
@@ -91,47 +168,27 @@ fn calls_loader(instruction: &Instruction) -> bool {
         && instruction.memory_displacement64() == LOAD_VTABLE_SLOT
 }
 
-fn path_of(image: &MainImage, render: usize) -> Option<usize> {
-    let instructions = decode_at(image, render, RENDER_DECODE);
+fn render_with(image: &MainImage, render: usize) -> Option<SvgRender> {
+    let code = image.function_code(render)?;
 
-    let at = instructions.windows(2).position(|pair| {
-        moves_params_to_first_argument(&pair[0])
-            && pair[1].mnemonic() == Mnemonic::Call
-            && pair[1].is_ip_rel_memory_operand()
-    })?;
+    let path_of = slot_call_target(image, path_call(&code)?)?;
 
-    instructions[at + 2..]
-        .iter()
-        .any(calls_loader)
-        .then(|| read_word(image, instructions[at + 1].ip_rel_memory_address() as usize))
-        .flatten()
-        .filter(|target| image.is_code(*target))
+    Some(SvgRender { render, path_of })
 }
 
 pub fn resolve(image: &MainImage) -> Option<SvgRender> {
-    let prologue = RENDER_PROLOGUE.parse::<Pattern>().ok()?;
+    let sites = image.lea_references(&image.find_data(ZERO_SIZE_MESSAGE));
 
-    let mut starts: Vec<usize> = image
-        .lea_references(&image.find_data(ZERO_SIZE_MESSAGE))
+    let renders: Vec<SvgRender> = image
+        .functions_holding(&sites)
         .into_iter()
-        .filter_map(|site| {
-            let (from, window) = image.code_before(site, RENDER_REACH)?;
-
-            prologue.find_all(window).last().map(|offset| from + offset)
-        })
+        .filter_map(|function| render_with(image, function.start))
         .collect();
 
-    starts.sort_unstable();
-    starts.dedup();
-
-    let [render] = starts[..] else {
-        return None;
-    };
-
-    Some(SvgRender {
-        render,
-        path_of: path_of(image, render)?,
-    })
+    match renders[..] {
+        [render] => Some(render),
+        _ => None,
+    }
 }
 
 fn served(render: &SvgRender, args: &RenderArgs) -> Option<&'static str> {
@@ -213,10 +270,46 @@ impl Hook for SvgAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hooks::asm::decode;
+
+    fn decoded(parts: &[&str]) -> Vec<Instruction> {
+        let code: Vec<u8> = parts
+            .iter()
+            .flat_map(|part| part.split_whitespace())
+            .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+            .collect();
+
+        decode(&code, 0x1000)
+    }
+
+    const LOAD: &str = "ff 50 18";
 
     #[test]
-    fn the_render_prologue_parses() {
-        assert!(RENDER_PROLOGUE.parse::<Pattern>().is_ok());
+    fn the_path_is_read_by_the_call_given_the_params() {
+        let through_rdx = decoded(&["48 8b 56 08 48 89 d7 ff 15 10 00 00 00", LOAD]);
+        let straight = decoded(&["48 8b 7e 08 ff 15 10 00 00 00", LOAD]);
+        let overwritten = decoded(&["48 8b 7e 08 48 89 c7 ff 15 10 00 00 00", LOAD]);
+        let no_loader = decoded(&["48 8b 7e 08 ff 15 10 00 00 00"]);
+
+        assert_eq!(path_call(&through_rdx).map(Instruction::ip), Some(0x1007));
+        assert_eq!(path_call(&straight).map(Instruction::ip), Some(0x1004));
+        assert_eq!(path_call(&overwritten), None);
+        assert_eq!(path_call(&no_loader), None);
+    }
+
+    #[test]
+    fn the_params_are_followed_past_the_branch_for_inline_bytes() {
+        let code = decoded(&[
+            "48 8b 7e 08",
+            "48 85 d2",
+            "74 03",
+            "31 ff",
+            "c3",
+            "ff 15 10 00 00 00",
+            LOAD,
+        ]);
+
+        assert_eq!(path_call(&code).map(Instruction::ip), Some(0x100c));
     }
 
     #[test]

@@ -9,10 +9,10 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::decode_at,
+    asm::{decode_at, decode_up_to},
     download_trust::locations_naming,
     frames::called_through_slot,
-    platform_icons::{gpr, synced_before},
+    platform_icons::gpr,
     plugin_switches,
 };
 use crate::{
@@ -224,7 +224,7 @@ pub fn rail_dm_lookup(image: &MainImage) -> Located {
         image
             .lea_references(&locations)
             .into_iter()
-            .filter_map(|site| Some((site, synced_before(image, site, LOOKUP_REACH)?)))
+            .filter_map(|site| Some((site, decode_up_to(image, site, LOOKUP_REACH)?)))
             .flat_map(|(site, instructions)| lookup_calls(&instructions, site))
             .collect(),
     )

@@ -25,7 +25,7 @@ const ARGUMENTS: [Register; 6] = [
     Register::R8,
     Register::R9,
 ];
-const KEPT_REGISTERS: [Register; 6] = [
+pub const KEPT_REGISTERS: [Register; 6] = [
     Register::RBX,
     Register::RBP,
     Register::R12,
@@ -352,7 +352,7 @@ pub fn first_call_of(code: &[Instruction]) -> Option<EntryCall> {
     Some(EntryCall { at, kept, held })
 }
 
-fn writes_its_first_operand(instruction: &Instruction) -> bool {
+pub fn writes_its_first_operand(instruction: &Instruction) -> bool {
     !matches!(
         instruction.mnemonic(),
         Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push | Mnemonic::Bt
@@ -369,6 +369,15 @@ pub fn slot_call_target(image: &MainImage, call: &Instruction) -> Option<usize> 
         .then(|| read_word(image, call.ip_rel_memory_address() as usize))
         .flatten()
         .filter(|target| image.is_code(*target))
+}
+
+pub fn behind_thunk(image: &MainImage, function: usize) -> usize {
+    decode_at(image, function, LONGEST_INSTRUCTION)
+        .first()
+        .filter(|entry| entry.mnemonic() == Mnemonic::Jmp && entry.is_ip_rel_memory_operand())
+        .and_then(|jump| read_word(image, jump.ip_rel_memory_address() as usize))
+        .filter(|target| image.is_code(*target))
+        .unwrap_or(function)
 }
 
 pub fn offset_from(instruction: &Instruction, base: Register) -> Option<usize> {
@@ -549,7 +558,31 @@ fn reaches_without_return(image: &MainImage, start: usize, site: usize) -> bool 
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+
+    const PATH: &str = "/opt/phoenix/bin/discord-phoenix";
+
+    #[test]
+    fn a_thunk_stands_for_the_function_it_jumps_to() {
+        let mut memory = [0x90_u8; 0x200];
+
+        let code = memory.as_ptr() as usize;
+        let data = code + 0x100;
+
+        memory[..6].copy_from_slice(&[0xff, 0x25, 0xfa, 0x00, 0x00, 0x00]);
+        memory[0x100..0x108].copy_from_slice(&(code + 0x40).to_le_bytes());
+
+        let maps = format!(
+            "{code:x}-{data:x} r-xp 0 00:00 1  {PATH}\n{data:x}-{end:x} r--p 0 00:00 1  {PATH}\n",
+            end = data + 0x100,
+        );
+        let image = MainImage::from_maps(PathBuf::from(PATH), &maps).unwrap();
+
+        assert_eq!(behind_thunk(&image, code), code + 0x40);
+        assert_eq!(behind_thunk(&image, code + 0x40), code + 0x40);
+    }
 
     #[test]
     fn walks_back_over_the_saved_registers() {

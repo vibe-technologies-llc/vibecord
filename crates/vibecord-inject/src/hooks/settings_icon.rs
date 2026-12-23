@@ -3,21 +3,25 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind};
+use iced_x86::{Instruction, Mnemonic};
+use parking_lot::Mutex;
 
 use super::{
+    asm::{decode_at, direct_call_target},
     page_model::Role,
     settings_page::{role_of, settings_pages},
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
+    parts::Part,
     registry::Hook,
-    scan::{FindResult, Pattern},
+    scan::Pattern,
 };
 
-const ICON_LOOKUP: &str = "40 0f b6 c7 48 8d 0d ? ? ? ? 0f b7 04 41 c3";
 const ICON_LOOKUP_LEN: usize = 16;
+const ICON_BYTES: usize = size_of::<u16>();
+const TABLE_PAGES: usize = 32;
 const AFTER_TITLE_CALL: usize = 0x60;
 const ICON_NAMES_START: &[u8] = b"A Accessibility Achievements ";
 const ICON_NAMES_WINDOW: usize = 0x8000;
@@ -26,8 +30,18 @@ const BADGE_PATH: &[u8] = b"web/poggermode/poggermode_settings_badge.svg";
 const BADGE_LOOKUP: &str = "31 c0 40 80 ff ? 48 8d 0d ? ? ? ? 48 0f 44 c1";
 const BADGE_LEA_AT: usize = 6;
 
-static ICONS: OnceLock<[Option<u16>; 4]> = OnceLock::new();
-static ICON_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+type RoleIcons = [Option<u16>; ROLES.len()];
+
+struct IconTable {
+    entries: *mut u16,
+    phoenix: Vec<u16>,
+    icons: RoleIcons,
+}
+
+unsafe impl Send for IconTable {}
+
+static ICONS: OnceLock<RoleIcons> = OnceLock::new();
+static TABLE: Mutex<Option<IconTable>> = Mutex::new(None);
 static BADGE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 #[repr(C)]
@@ -58,65 +72,104 @@ pub fn icon_names(image: &MainImage) -> Option<&'static [u8]> {
         .find_map(|len| image.readable(start, len))
 }
 
-fn is_icon_lookup(image: &MainImage, pattern: &Pattern, address: usize) -> bool {
+fn indexed_table(code: &[Instruction]) -> Option<usize> {
+    code.windows(2).find_map(|pair| {
+        let [lea, load] = pair else {
+            return None;
+        };
+
+        let shaped = lea.mnemonic() == Mnemonic::Lea
+            && lea.is_ip_rel_memory_operand()
+            && load.mnemonic() == Mnemonic::Movzx
+            && load.memory_size().size() == ICON_BYTES
+            && load.memory_base() == lea.op0_register()
+            && load.memory_index_scale() as usize == ICON_BYTES
+            && load.memory_displacement64() == 0;
+
+        shaped.then(|| lea.ip_rel_memory_address() as usize)
+    })
+}
+
+fn table_read_after(image: &MainImage, title_call: usize) -> Option<usize> {
+    let after = decode_at(image, title_call, AFTER_TITLE_CALL);
+
+    indexed_table(&after).or_else(|| {
+        after
+            .iter()
+            .filter_map(direct_call_target)
+            .find_map(|lookup| indexed_table(&decode_at(image, lookup, ICON_LOOKUP_LEN)))
+    })
+}
+
+fn holds_icons(image: &MainImage, table: usize, names: usize) -> bool {
     image
-        .code(address, ICON_LOOKUP_LEN)
-        .is_some_and(|code| pattern.find_unique(code) == FindResult::Unique(0))
-}
-
-fn direct_calls_after(image: &MainImage, site: usize) -> Vec<usize> {
-    let Some(code) = image.code(site, AFTER_TITLE_CALL) else {
-        return Vec::new();
-    };
-
-    Decoder::with_ip(64, code, site as u64, DecoderOptions::NONE)
-        .into_iter()
-        .take_while(|instruction| !instruction.is_invalid())
-        .filter(|instruction| {
-            instruction.mnemonic() == Mnemonic::Call
-                && instruction.op0_kind() == OpKind::NearBranch64
+        .readable(table, TABLE_PAGES * ICON_BYTES)
+        .is_some_and(|table| {
+            table
+                .as_chunks::<ICON_BYTES>()
+                .0
+                .iter()
+                .take(TABLE_PAGES - 1)
+                .all(|icon| usize::from(u16::from_le_bytes(*icon)) < names)
         })
-        .map(|instruction| instruction.near_branch64() as usize)
-        .collect()
 }
 
-fn icon_lookup(image: &MainImage, title: usize) -> Option<usize> {
-    let pattern: Pattern = ICON_LOOKUP.parse().ok()?;
+fn icon_count(names: &[u8]) -> usize {
+    names
+        .split(|byte| *byte == b' ')
+        .take_while(|name| name.iter().all(u8::is_ascii_alphanumeric))
+        .count()
+}
 
+fn icon_table(image: &MainImage, title: usize, names: &[u8]) -> Option<usize> {
     let slots = image.words_within(title..title + 1);
+    let count = icon_count(names);
+
     let mut found: Vec<usize> = image
         .call_references(&slots)
         .into_iter()
-        .flat_map(|site| direct_calls_after(image, site))
-        .filter(|target| is_icon_lookup(image, &pattern, *target))
+        .filter_map(|site| table_read_after(image, site))
+        .filter(|table| holds_icons(image, *table, count))
         .collect();
 
     found.sort_unstable();
     found.dedup();
 
     match found[..] {
-        [lookup] => Some(lookup),
+        [table] => Some(table),
         _ => None,
     }
 }
 
-type IconFn = extern "C" fn(u8) -> u32;
-
-fn role_icon(role: Role) -> Option<u16> {
-    let index = ROLES.iter().position(|known| *known == role)?;
-
-    ICONS.get()?[index]
+pub fn icons_shown(
+    phoenix: &[u16],
+    icons: &RoleIcons,
+    role_of: impl Fn(u8) -> Option<Role>,
+) -> Vec<u16> {
+    (0_u8..)
+        .zip(phoenix)
+        .map(|(page, phoenix)| {
+            role_of(page)
+                .and_then(|role| ROLES.iter().position(|known| *known == role))
+                .and_then(|index| icons[index])
+                .unwrap_or(*phoenix)
+        })
+        .collect()
 }
 
-extern "C" fn icon_detour(page: u8) -> u32 {
-    if let Some(icon) = role_of(page).and_then(role_icon) {
-        return u32::from(icon);
+pub fn show_icons() {
+    let table = TABLE.lock();
+
+    let Some(table) = table.as_ref() else {
+        return;
+    };
+
+    for (page, icon) in icons_shown(&table.phoenix, &table.icons, role_of)
+        .into_iter()
+        .enumerate()
+    {
+        unsafe { table.entries.add(page).write_volatile(icon) };
     }
-
-    let original: IconFn =
-        unsafe { std::mem::transmute::<usize, IconFn>(ICON_ORIGINAL.load(Ordering::Acquire)) };
-
-    original(page)
 }
 
 pub struct SettingsIcon;
@@ -131,30 +184,35 @@ impl Hook for SettingsIcon {
     }
 
     fn locate(&self, image: &MainImage) -> Located {
-        let Some(pages) = settings_pages(image) else {
-            return Located::NotFound;
-        };
-        let Some(names) = icon_names(image) else {
-            return Located::NotFound;
-        };
+        let found = settings_pages(image)
+            .zip(icon_names(image).part("the icon names"))
+            .and_then(|(pages, names)| {
+                let _ = ICONS.set(ROLES.map(|role| icon_index(names, role.icon())));
 
-        let icons = ROLES.map(|role| icon_index(names, role.icon()));
+                icon_table(image, pages.title, names).part("the pages' icon table")
+            });
 
-        if icons[0].is_none() {
-            return Located::NotFound;
-        }
-
-        let _ = ICONS.set(icons);
-
-        icon_lookup(image, pages.title).map_or(Located::NotFound, Located::At)
+        found.map_or(Located::NotFound, Located::At)
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        unsafe {
-            InlineHook::install_with(target, icon_detour as *const u8, |trampoline| {
-                ICON_ORIGINAL.store(trampoline as usize, Ordering::Release);
-            })
-        }
+        let icons = *ICONS
+            .get()
+            .ok_or(HookError::Unresolved { ip: target as u64 })?;
+
+        let installed = unsafe { InlineHook::keep_data(target, TABLE_PAGES * ICON_BYTES) }?;
+        let entries = target.cast::<u16>();
+
+        *TABLE.lock() = Some(IconTable {
+            entries,
+            phoenix: (0..TABLE_PAGES)
+                .map(|page| unsafe { entries.add(page).read_volatile() })
+                .collect(),
+            icons,
+        });
+        show_icons();
+
+        Ok(installed)
     }
 }
 
@@ -234,6 +292,8 @@ impl Hook for SettingsBadge {
 
 #[cfg(test)]
 mod tests {
+    use iced_x86::{Decoder, DecoderOptions};
+
     use super::*;
 
     #[test]
@@ -250,6 +310,47 @@ mod tests {
         let names = b"A Accessibility glued::path PuzzlePiece";
 
         assert_eq!(icon_index(names, "PuzzlePiece"), None);
+    }
+
+    fn decoded(code: &str) -> Vec<Instruction> {
+        let code: Vec<u8> = code
+            .split_whitespace()
+            .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+            .collect();
+
+        Decoder::with_ip(64, &code, 0x1000, DecoderOptions::NONE)
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn the_icon_table_is_the_one_read_two_bytes_at_a_time_by_page() {
+        let words = decoded("48 8d 0d f9 0f 00 00 0f b7 04 41 c3");
+        let bytes = decoded("48 8d 0d f9 0f 00 00 0f b6 04 01 c3");
+        let another_base = decoded("48 8d 0d f9 0f 00 00 0f b7 04 42 c3");
+
+        assert_eq!(indexed_table(&words), Some(0x2000));
+        assert_eq!(indexed_table(&bytes), None);
+        assert_eq!(indexed_table(&another_base), None);
+    }
+
+    #[test]
+    fn only_the_pages_vibecord_borrows_change_their_icon() {
+        let icons = [Some(70), Some(71), None, Some(73)];
+        let role_of = |page| match page {
+            1 => Some(Role::Plugins),
+            2 => Some(Role::Themes),
+            _ => None,
+        };
+
+        assert_eq!(
+            icons_shown(&[10, 11, 12, 13], &icons, role_of),
+            [10, 71, 12, 13]
+        );
+        assert_eq!(
+            icons_shown(&[10, 11, 12, 13], &icons, |_| None),
+            [10, 11, 12, 13]
+        );
     }
 
     #[test]

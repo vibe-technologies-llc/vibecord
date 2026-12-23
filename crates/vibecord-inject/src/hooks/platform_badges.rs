@@ -11,10 +11,10 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::decode,
+    asm::{decode, decode_up_to},
     platform_icons::{
         PLATFORM_ICONS, UiScale, crown_call, function, gpr, is_stack_read, read_usize, stored_by,
-        synced_before, ui_scale, until_return,
+        ui_scale, until_return,
     },
     platforms::{
         PLATFORM_COUNT, Place, platforms_of, refresh_in_background, shows, status_colour, statuses,
@@ -241,7 +241,7 @@ fn slots_near(image: &MainImage, text: &[u8]) -> HashSet<usize> {
     image
         .lea_references(&image.find_data(text))
         .into_iter()
-        .filter_map(|lea| synced_before(image, lea, SHARED_BEFORE))
+        .filter_map(|lea| decode_up_to(image, lea, SHARED_BEFORE))
         .flatten()
         .filter_map(|instruction| slot_call(&instruction))
         .collect()
@@ -278,7 +278,7 @@ fn child_site(
             let original = target_of(slot_call(&after[at])?)?;
 
             let shared = slots_near(image, anchor.shared_with);
-            let mut leading = synced_before(image, lea, anchor.avatar_before)?;
+            let mut leading = decode_up_to(image, lea, anchor.avatar_before)?;
 
             leading.extend_from_slice(&after[..at]);
 

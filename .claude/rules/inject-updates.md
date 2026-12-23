@@ -73,6 +73,27 @@ past the minute forgets earlier crashes. `hooks` and `doctor` say when hooks are
 (December 2026) with a stand-in client that kills itself when given hooks: restarted without them,
 held back at the third launch, used again after `--retry`.
 
+## 2.0.102170 and canary 2.0.102180 (December 2026)
+
+- **2.0.102170 (stable) moved code without changing what the hooks use.** All 51 install. The voice
+  panel (the status text, the status row `0xecf9b10`, the roll `0xecf80a5`, the panel `0xecf869e` and
+  its slide `0xecfb6f6`) is instruction for instruction that of 2.0.101989, 0x340 later. The panel draws
+  its status through the hooked row; `0xf0e4a2f` calls the roll without it and was not followed.
+- **2.0.102180 (canary) inlined small functions and stopped sharing others**, which broke seven hooks, each
+  repaired to find its target by what it does (`inject.md`): `settings-icon` (the icon lookup
+  is inlined), `svg-assets` (another prologue), `Window::refresh` (the invalidator is part of
+  the window), which `page-links`, `masked-link-alert`, `code-block-toggle` and `call-timer-redraw` need,
+  and `message-platforms` (`new` called through a thunk).
+- `asm::decode_up_to` decodes from the exact start of the function holding a site. Decoding
+  backwards from a guessed offset until it lines up misread canary's code, so no hook does it.
+- Party Mode shares the dispatcher's common arm on canary builds from 2.0.102020, so `settings-body-party-mode` is
+  `NotInThisBuild` there rather than broken. Phoenix Dev sharing it is still reported, since
+  the section's pages draw through Phoenix Dev's arm.
+
+Seen live on 2.0.102170 (a private X display): 51 of 51 hooks; the vibecord section with its icons, the
+plugin grid, a plugin's view redrawing on a click and its back arrow; the Silent Typing button's own
+icon. The canary build has only been through `hooks --check`.
+
 ## 2.0.101989 (December 2026)
 
 Addresses to start from next time; nothing in the code depends on them.

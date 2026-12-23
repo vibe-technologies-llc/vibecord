@@ -16,6 +16,7 @@ use super::{
     asm::{self, decode_following},
     download_trust::locations_naming,
     page_model::Role,
+    settings_icon,
     settings_view::{self, ViewKit},
 };
 use crate::{
@@ -135,12 +136,21 @@ impl FromIterator<u8> for PageSet {
 pub struct SettingsPages {
     pub title: usize,
     pub translate: usize,
+    pub candidate_pages: [Option<u8>; CANDIDATES],
     pub candidates: [Option<Candidate>; CANDIDATES],
     pub spares: [Option<u8>; SPARES],
     pub dispatch: Option<usize>,
     pub own_arms: PageSet,
     pub sections: Option<SectionTable>,
     pub view: Option<ViewKit>,
+}
+
+impl SettingsPages {
+    fn is_spare_candidate_sharing_its_arm(&self, index: usize) -> bool {
+        index != PLUGINS_BODY
+            && self.dispatch.is_some()
+            && self.candidate_pages[index].is_some_and(|page| !self.own_arms.contains(page))
+    }
 }
 
 struct ArmPatch {
@@ -217,10 +227,10 @@ fn resolve(image: &MainImage) -> Option<SettingsPages> {
         .map(|table| pages_with_an_arm_of_their_own(&dispatch_arms(image, table)))
         .unwrap_or_default();
 
-    let candidates = CANDIDATE_KEYS.map(|key| {
-        let page = candidate_page(image, title, key)
-            .filter(|page| own_arms.contains(*page))
-            .part("candidates")?;
+    let candidate_pages =
+        CANDIDATE_KEYS.map(|key| candidate_page(image, title, key).part("candidates"));
+    let candidates = candidate_pages.map(|page| {
+        let page = page.filter(|page| own_arms.contains(*page))?;
         let provider = provider_call(image, table?, page).part("provider")?;
 
         Some(Candidate { page, provider })
@@ -232,6 +242,7 @@ fn resolve(image: &MainImage) -> Option<SettingsPages> {
     Some(SettingsPages {
         title,
         translate,
+        candidate_pages,
         candidates,
         spares,
         dispatch: table,
@@ -543,6 +554,7 @@ impl SectionState {
             }
 
             SECTION_ON.store(false, Ordering::Release);
+            settings_icon::show_icons();
             self.plan = None;
 
             return;
@@ -564,6 +576,7 @@ impl SectionState {
 
         route_arms(&self.arms, &plan.slots);
         SECTION_ON.store(true, Ordering::Release);
+        settings_icon::show_icons();
         self.plan = Some(plan);
     }
 }
@@ -877,7 +890,11 @@ extern "C" fn visible_detour(filter: *const c_void, page: *const u8) -> bool {
     let borrowed = kept
         .or_else(|| choose_borrowed(&candidates, |candidate| original_visible(filter, candidate)));
 
-    BORROWED.store(borrowed.map_or(NO_PAGE, u16::from), Ordering::Release);
+    let borrowed_before = BORROWED.swap(borrowed.map_or(NO_PAGE, u16::from), Ordering::AcqRel);
+
+    if borrowed_before != BORROWED.load(Ordering::Acquire) {
+        settings_icon::show_icons();
+    }
 
     if borrowed == Some(page) {
         return catch_unwind(settings_view::search_lists_vibecord).unwrap_or(true);
@@ -950,12 +967,17 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
     }
 
     fn locate(&self, image: &MainImage) -> Located {
-        settings_pages(image)
-            .filter(|pages| pages.view.is_some())
-            .and_then(|pages| pages.candidates[INDEX])
-            .map_or(Located::NotFound, |candidate| {
-                Located::At(candidate.provider.site)
-            })
+        let Some(pages) = settings_pages(image).filter(|pages| pages.view.is_some()) else {
+            return Located::NotFound;
+        };
+
+        if pages.is_spare_candidate_sharing_its_arm(INDEX) {
+            return Located::NotInThisBuild;
+        }
+
+        pages.candidates[INDEX].map_or(Located::NotFound, |candidate| {
+            Located::At(candidate.provider.site)
+        })
     }
 
     unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
