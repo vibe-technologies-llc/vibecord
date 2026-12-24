@@ -54,7 +54,7 @@ rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 rustls-graviola = "0.4.6"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 time = { version = "0.3.55", default-features = false, features = ["std", "formatting"] }
 tokio = {
     version = "1.55.0",
