@@ -78,10 +78,11 @@ validated, `configure`d and saved to `config.toml` through the one `SettingsStor
 `control` onto `PluginHost::control`.
 
 `run_message_command` runs a message command the way **Apps ▸** does, without an interaction
-from the client: it fetches the target with `GET channels/<channel>/messages?around=<id>&limit=3`
+from the client: when the plugin wants the target (`wants_command_target`, `app.md`) it fetches it with `GET channels/<channel>/messages?around=<id>&limit=3`
 using the latest session's headers (`Shared::latest_session`; with none it warns and stops),
 builds an `Interaction::MessageCommand` with no nonce, hands it to `App::respond` and delivers the
-answer through the exchange's `deliver`, so fetches and later rounds behave as for an
+answer through the exchange's `deliver`, at once (only an interaction waits for its HTTP reply
+to land first), so fetches and later rounds behave as for an
 interaction. Seen live (December 2026): Message Logger's **Edit History** run this way showed
 "<user> used Edit History" and the ephemeral answer in the channel, with `guild` left empty.
 

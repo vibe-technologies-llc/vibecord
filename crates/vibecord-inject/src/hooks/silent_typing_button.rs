@@ -43,6 +43,11 @@ const COPY_DECODE: usize = 0x40;
 const KEY_TO_SCALE_CALL: usize = 2;
 const LOCATION_TO_SVG_CALL: usize = 3;
 const LOCATION_TO_CALL: usize = 4;
+const LENGTH_BYTES: usize = 8;
+const INSET_BYTES: usize = 4 * LENGTH_BYTES;
+const INSET_TOP_TO_LEFT: usize = 3 * LENGTH_BYTES;
+const LENGTH_DECODE: usize = 0x30;
+const EVENING_SHIFT_PIXELS: f32 = -1.5;
 const CLICK_STORE: &str = "4c 89 bb ? ? ? ? 48 8d 05 ? ? ? ? 48 89 83";
 const CLICK_SLOT_AT: usize = 3;
 const BUTTON_NEW_CALL: usize = 1;
@@ -78,6 +83,7 @@ pub struct ButtonKit {
     pub variant: usize,
     pub variant_value: u32,
     pub size: usize,
+    pub inset_left: Option<usize>,
     pub centring: [usize; CENTRING_CALLS],
     pub scale: usize,
     pub scale_call: ScaleCall,
@@ -113,6 +119,7 @@ struct IconButton {
     label_text: &'static str,
     selected: bool,
     size: f32,
+    shift: f32,
     icon_size: f32,
     icon: IconPath,
     colour: u32,
@@ -264,6 +271,44 @@ fn mulss_constant(image: &MainImage, instruction: &Instruction) -> Option<f32> {
         .flatten()
 }
 
+fn length_fields(setter: &[Instruction]) -> Vec<usize> {
+    setter
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
+        .filter(|instruction| {
+            instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_kind() == OpKind::Memory
+                && instruction.memory_base() == Register::RSI
+                && instruction.op1_kind() == OpKind::Register
+                && instruction.op1_register() == Register::RAX
+        })
+        .map(|store| store.memory_displacement64() as usize)
+        .collect()
+}
+
+fn left_of_inset(top_setter: &[Instruction], size_setter: &[Instruction]) -> Option<usize> {
+    let [top] = length_fields(top_setter)[..] else {
+        return None;
+    };
+    let [width, height] = length_fields(size_setter)[..] else {
+        return None;
+    };
+
+    (width == top + INSET_BYTES && height == width + LENGTH_BYTES)
+        .then_some(top + INSET_TOP_TO_LEFT)
+}
+
+fn inset_left(image: &MainImage, top_setter: usize, size_setter: usize) -> Option<usize> {
+    left_of_inset(
+        &decode_at(image, top_setter, LENGTH_DECODE),
+        &decode_at(image, size_setter, LENGTH_DECODE),
+    )
+}
+
+fn pixels(value: f32) -> u64 {
+    u64::from(value.to_bits()) << 32
+}
+
 pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
     let run = decode_at(image, site, RUN_DECODE);
     let slot_calls: Vec<usize> = (0..run.len())
@@ -324,6 +369,10 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
         variant,
         variant_value,
         size,
+        inset_left: slot_calls
+            .iter()
+            .filter(|&&index| index > variant_at && index < first_mulss)
+            .find_map(|&index| inset_left(image, target(index)?, size)),
         centring,
         scale: current_scale as *const () as usize,
         scale_call,
@@ -639,6 +688,7 @@ pub fn back_button(out: *mut u8) -> bool {
         label_text: BACK_LABEL_TEXT,
         selected: false,
         size: BACK_BUTTON_PIXELS,
+        shift: 0.0,
         icon_size: BACK_ICON_PIXELS,
         icon: function::<IconPathFn>(button.kit.icon_path)(u32::from(icon)),
         colour: ICON_COLOUR,
@@ -666,6 +716,7 @@ fn build(button: &ComposerButton, out: *mut u8, frame: *const u8) -> bool {
         label_text: LABEL_TEXT,
         selected: silent,
         size: button.kit.button_size,
+        shift: EVENING_SHIFT_PIXELS,
         icon_size: button.kit.icon_size,
         icon,
         colour: icon_colour(button, frame, silent),
@@ -709,6 +760,16 @@ fn build_icon_button(kit: ButtonKit, out: *mut u8, spec: &IconButton) -> bool {
         u32::from(spec.selected),
     );
     function::<SizeFn>(kit.size)(first.at(), second.at(), scale * spec.size);
+
+    if let Some(left) = kit.inset_left.filter(|_| spec.shift != 0.0) {
+        unsafe {
+            first
+                .at()
+                .add(left)
+                .cast::<u64>()
+                .write_unaligned(pixels(scale * spec.shift));
+        }
+    }
 
     for setter in kit.centring {
         function::<StyleFn>(setter)(second.at(), first.at());
@@ -893,6 +954,43 @@ mod tests {
     #[test]
     fn the_click_store_parses() {
         assert!(CLICK_STORE.parse::<Pattern>().is_ok());
+    }
+
+    #[test]
+    fn the_left_inset_is_read_only_where_the_size_follows_the_inset() {
+        let top = decode(
+            &[
+                0x66, 0x0f, 0x7e, 0xc0, 0x48, 0xc1, 0xe0, 0x20, 0x48, 0x89, 0x86, 0xc8, 0x01, 0x00,
+                0x00, 0xc3,
+            ],
+            0x1000,
+        );
+        let size = |width: u8| {
+            decode(
+                &[
+                    0x48,
+                    0x89,
+                    0x86,
+                    width,
+                    0x01,
+                    0x00,
+                    0x00,
+                    0x48,
+                    0x89,
+                    0x86,
+                    width + 8,
+                    0x01,
+                    0x00,
+                    0x00,
+                    0xc3,
+                ],
+                0x2000,
+            )
+        };
+
+        assert_eq!(left_of_inset(&top, &size(0xe8)), Some(0x1e0));
+        assert_eq!(left_of_inset(&top, &size(0xd8)), None);
+        assert_eq!(left_of_inset(&size(0xe8), &size(0xe8)), None);
     }
 
     #[test]

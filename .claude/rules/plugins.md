@@ -62,6 +62,8 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   (`app.md`). `on_message_command` gets a `MessageInvocation` with the target message as
   Discord has it (`None` once deleted) and returns a `CommandReply`: ephemeral markdown, plus
   dispatches to push to the client (Message Logger's **Remove From Log** sends `MESSAGE_DELETE`).
+  Fetching that copy delays the command by a round trip to Discord, so a plugin that can answer
+  without it returns `false` from `wants_command_target(command, message)` and gets `None`.
   A command whose effect shows by itself (removing, hiding or posting something) answers
   success with `CommandReply::quiet()` (plus its dispatches), so no bot message confirms it;
   failures and refusals stay `CommandReply::text`. One that fetches first uses

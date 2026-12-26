@@ -145,6 +145,10 @@ pub trait Plugin: Send + 'static {
     ) {
     }
 
+    fn wants_command_target(&self, _command: &str, _message: Snowflake) -> bool {
+        true
+    }
+
     fn on_message_command(
         &mut self,
         _context: HookContext<'_>,

@@ -295,7 +295,7 @@ fn message_commands_reach_their_plugin() {
     };
 
     assert_eq!(
-        App::message_target(&interaction),
+        App::message_to_fetch(&interaction, &host),
         Some((Snowflake(5), Snowflake(99)))
     );
 

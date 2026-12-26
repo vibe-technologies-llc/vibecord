@@ -399,6 +399,23 @@ impl PluginHost {
             .collect()
     }
 
+    pub fn wants_command_target(&self, command: &str, message: Snowflake) -> bool {
+        self.slots
+            .iter()
+            .filter(|slot| slot.is_active())
+            .find(|slot| {
+                slot.meta
+                    .message_commands
+                    .iter()
+                    .any(|declared| declared.name == command)
+            })
+            .is_some_and(|slot| {
+                slot.call("wants_command_target", true, |plugin| {
+                    plugin.wants_command_target(command, message)
+                })
+            })
+    }
+
     pub fn run_message_command(
         &self,
         plugin: &str,

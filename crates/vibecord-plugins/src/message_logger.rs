@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, CommandReply, Condition, Dispatch, DispatchFlow, Effect, Fetched,
-    HookContext, MenuIcon, MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings,
-    RequestFlow, RequestHead, RestRequest, RestResponse, SettingSpec, Snowflake, Timestamp,
-    TimestampStyle,
+    ChatCommand, ChatInvocation, CommandReply, Condition, Dispatch, DispatchFlow, Effect, Fetch,
+    Fetched, HookContext, Invocation, MenuIcon, MessageCommand, MessageInvocation, Plugin,
+    PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SettingSpec,
+    Snowflake, Timestamp, TimestampStyle,
 };
 use vibecord_surface::Surface;
 
@@ -827,11 +828,7 @@ impl MessageLogger {
 
         self.forget_logged(id);
 
-        let mut location = json!({ "id": id.json(), "channel_id": invocation.channel_id.json() });
-
-        if let Some(guild) = invocation.guild_id {
-            location["guild_id"] = guild.json();
-        }
+        let location = location_of(invocation);
 
         if is_deleted {
             self.messages.remove(&id);
@@ -855,24 +852,28 @@ impl MessageLogger {
             remembered.history.clear();
         }
 
-        let current = invocation
-            .message
-            .cloned()
-            .or_else(|| self.messages.get(&id).map(|kept| kept.message.clone()));
+        if let Some(message) = invocation.message {
+            return CommandReply::quiet().with_dispatch(restored(message.clone(), &location));
+        }
 
-        let Some(mut message) = current else {
+        let Some(mut message) = self.messages.get(&id).map(|kept| kept.message.clone()) else {
             return CommandReply::text(
                 "Removed the earlier versions from the log; they leave the view when Discord next loads the channel.",
             );
         };
 
-        if let (Some(message), Some(location)) = (message.as_object_mut(), location.as_object()) {
-            for (key, value) in location {
-                message.insert(key.clone(), value.clone());
-            }
+        if let Some(message) = message.as_object_mut() {
+            message.remove("reactions");
         }
 
-        CommandReply::quiet().with_dispatch(Dispatch::new("MESSAGE_UPDATE", None, message))
+        CommandReply::fetching_quietly(vec![Fetch::discord(
+            Method::GET,
+            format!(
+                "/channels/{}/messages?around={id}&limit=1",
+                invocation.channel_id
+            ),
+        )])
+        .with_dispatch(restored(message, &location))
     }
 
     fn learn_page(&mut self, context: HookContext<'_>, page: &[Value]) {
@@ -1052,6 +1053,29 @@ fn without_subtext_mark(text: &str) -> String {
         .unwrap_or(text.trim())
         .trim()
         .to_owned()
+}
+
+fn location_of(invocation: &MessageInvocation<'_>) -> Value {
+    let mut location = json!({
+        "id": invocation.message_id.json(),
+        "channel_id": invocation.channel_id.json(),
+    });
+
+    if let Some(guild) = invocation.guild_id {
+        location["guild_id"] = guild.json();
+    }
+
+    location
+}
+
+fn restored(mut message: Value, location: &Value) -> Dispatch {
+    if let (Some(message), Some(location)) = (message.as_object_mut(), location.as_object()) {
+        for (key, value) in location {
+            message.insert(key.clone(), value.clone());
+        }
+    }
+
+    Dispatch::new("MESSAGE_UPDATE", None, message)
 }
 
 impl Plugin for MessageLogger {
@@ -1267,6 +1291,50 @@ impl Plugin for MessageLogger {
         commands
     }
 
+    fn wants_command_target(&self, command: &str, message: Snowflake) -> bool {
+        command == REMOVE_FROM_LOG
+            && !self.changes_of(message).deleted
+            && !self.messages.contains_key(&message)
+    }
+
+    fn on_fetched(
+        &mut self,
+        _context: HookContext<'_>,
+        invocation: Invocation<'_>,
+        fetched: &[Fetched],
+    ) -> CommandReply {
+        let Invocation::Message(invocation) = invocation else {
+            return CommandReply::quiet();
+        };
+
+        let changed_since = self
+            .messages
+            .get(&invocation.message_id)
+            .is_none_or(|kept| kept.deleted_at.is_some() || !kept.history.is_empty());
+
+        if changed_since {
+            return CommandReply::quiet();
+        }
+
+        let current = fetched
+            .first()
+            .and_then(Fetched::success_json)
+            .and_then(|page| {
+                page.as_array()?
+                    .iter()
+                    .find(|message| Snowflake::field(message, "id") == Some(invocation.message_id))
+                    .cloned()
+            });
+
+        match current {
+            Some(message) => {
+                CommandReply::quiet().with_dispatch(restored(message, &location_of(&invocation)))
+            }
+
+            None => CommandReply::quiet(),
+        }
+    }
+
     fn on_message_command(
         &mut self,
         _context: HookContext<'_>,
@@ -1282,8 +1350,7 @@ impl Plugin for MessageLogger {
 
 #[cfg(test)]
 mod tests {
-    use http::Method;
-    use vibecord_plugin_api::Session;
+    use vibecord_plugin_api::{FetchResponse, Session};
 
     use super::*;
     use crate::testing::{NOW, configured, context, head, saved};
@@ -2015,6 +2082,69 @@ mod tests {
         plugin.on_dispatch(context(&session), &mut update);
 
         assert_eq!(update.data["content"], json!("-# second (edited)\nthird"));
+    }
+
+    #[test]
+    fn remove_from_log_asks_discord_only_for_an_edit_it_does_not_remember() {
+        let session = Session::default();
+        let mut plugin = logger();
+
+        plugin.on_dispatch(context(&session), &mut created("1", "9", "gone"));
+        plugin.on_dispatch(context(&session), &mut delete("1"));
+        plugin.on_dispatch(context(&session), &mut created("2", "9", "first"));
+        plugin.on_dispatch(context(&session), &mut edit("2", "second"));
+
+        let relaunched = relaunched_with(|plugin| {
+            plugin.on_dispatch(context(&session), &mut created("2", "9", "first"));
+            plugin.on_dispatch(context(&session), &mut edit("2", "second"));
+        });
+
+        assert!(!plugin.wants_command_target(REMOVE_FROM_LOG, Snowflake(1)));
+        assert!(!plugin.wants_command_target(REMOVE_FROM_LOG, Snowflake(2)));
+        assert!(!relaunched.wants_command_target(EDIT_HISTORY, Snowflake(2)));
+        assert!(relaunched.wants_command_target(REMOVE_FROM_LOG, Snowflake(2)));
+    }
+
+    #[test]
+    fn a_removed_edit_shows_at_once_and_then_as_discord_has_it() {
+        let session = Session::default();
+        let mut plugin = logger();
+        let mut loaded = message("1", "9", "first");
+
+        loaded["reactions"] = json!([{ "count": 1 }]);
+        page(&mut plugin, None, vec![loaded]);
+        plugin.on_dispatch(context(&session), &mut edit("1", "second"));
+
+        let reply = invoke(&mut plugin, REMOVE_FROM_LOG, 1);
+        let invocation = Invocation::Message(MessageInvocation {
+            command: REMOVE_FROM_LOG,
+            message_id: Snowflake(1),
+            channel_id: Snowflake(50),
+            guild_id: None,
+            message: None,
+        });
+        let current = [Fetched {
+            fetch: reply.fetches[0].clone(),
+            result: Ok(FetchResponse {
+                status: 200,
+                content_type: Some("application/json".to_owned()),
+                body: json!([message("1", "9", "third")]).to_string().into(),
+            }),
+        }];
+
+        let corrected = plugin.on_fetched(context(&session), invocation, &current);
+
+        assert!(reply.quiet && reply.is_deferred());
+        assert_eq!(reply.dispatches[0].data["content"], json!("second"));
+        assert_eq!(reply.dispatches[0].data.get("reactions"), None);
+        assert!(corrected.quiet && !corrected.is_deferred());
+        assert_eq!(corrected.dispatches[0].data["content"], json!("third"));
+
+        plugin.on_dispatch(context(&session), &mut edit("1", "fourth"));
+
+        let late = plugin.on_fetched(context(&session), invocation, &current);
+
+        assert!(late.quiet && late.dispatches.is_empty());
     }
 
     #[test]

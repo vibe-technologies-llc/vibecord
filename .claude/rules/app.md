@@ -86,7 +86,9 @@ switch is refused, so the switch stays on at the next redraw.
 A message command needs the target message, which the client does not send (only `target_id`).
 The exchange fetches `GET <api>/channels/<channel>/messages?around=<id>&limit=3` with the
 client's own headers (after the header hooks) and passes the match, or `None` for a deleted
-message, as `MessageInvocation::message`.
+message, as `MessageInvocation::message`. That request can take a second, so it is made only when
+the plugin's `wants_command_target(command, message)` says so (`App::message_to_fetch`, the
+default is yes); otherwise the command runs at once with `None`.
 
 Every bridge subscribes to the feed and writes injected dispatches through its encoder with
 `s` set to the highest sequence the host has seen (`PluginHost::last_sequence`), so a resume

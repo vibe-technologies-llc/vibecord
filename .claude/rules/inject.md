@@ -1139,6 +1139,14 @@ like the other buttons, in the fixed red (that build predated the theme colours'
 set `enabled = false` and drew the grey keyboard, typing then sent `POST channels/<c>/typing`,
 and with it on again typing sent none.
 
+The row's spacing leaves the icon 21 px from the send arrow and 18 px from the box's edge, so the
+button is drawn 1.5 px further left (`EVENING_SHIFT_PIXELS`) through the style's left inset, which moves it
+without moving its neighbours. The attach button sets its own top inset with the slot call before
+the size (`0x12ce9481` in 2.0.102170, `[rsi+0x1C8]`); the inset's four lengths (top, right, bottom,
+left, 8 bytes each, pixels in the high half) end where the size setter's width begins (`0x1E8`), and
+`left_of_inset` takes the left one (`0x1E0`) only when they do. Without it the button is not shifted. Seen
+live on 2.0.102170 (December 2026): 20 px and 19 px.
+
 The colours are the theme's (`hooks/theme_colours.rs`). Phoenix's theme is a struct of `u32`
 RGBA fields filled from its token file by a lookup `(theme, name, len) -> &mut u32` that matches
 each token name and returns `theme + field` from an arm `add rbx, imm; jmp <tail>`. 2.0.101321

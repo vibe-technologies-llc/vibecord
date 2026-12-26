@@ -39,7 +39,6 @@ use crate::{
 type ProxyBody = BoxBody<Bytes, hyper::Error>;
 
 pub(crate) async fn deliver(shared: Arc<Shared>, answer: Answer, session: Option<DiscordSession>) {
-    sleep(REPLY_DELAY).await;
     shared.app.publish(answer.events);
 
     let mut pending = answer.pending;
@@ -320,7 +319,7 @@ impl Connection {
         headers: &HeaderMap,
         head: &RequestHead,
     ) -> Response<ProxyBody> {
-        let target = match App::message_target(interaction) {
+        let target = match App::message_to_fetch(interaction, &self.shared.plugins) {
             Some((channel, message)) => self.fetch_message(headers, head, channel, message).await,
             None => None,
         };
@@ -338,11 +337,16 @@ impl Connection {
             Timestamp::now(),
         );
 
-        tokio::spawn(deliver(
+        let delivery = deliver(
             Arc::clone(&self.shared),
             answer,
             DiscordSession::from_request(head, headers),
-        ));
+        );
+
+        tokio::spawn(async move {
+            sleep(REPLY_DELAY).await;
+            delivery.await;
+        });
 
         status_only(StatusCode::NO_CONTENT)
     }

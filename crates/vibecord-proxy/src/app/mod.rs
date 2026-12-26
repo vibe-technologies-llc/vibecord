@@ -129,11 +129,16 @@ impl App {
         }
     }
 
-    pub fn message_target(interaction: &Interaction) -> Option<(Snowflake, Snowflake)> {
+    pub fn message_to_fetch(
+        interaction: &Interaction,
+        host: &PluginHost,
+    ) -> Option<(Snowflake, Snowflake)> {
         match interaction {
-            Interaction::MessageCommand { origin, target, .. } => {
-                Some((origin.channel_id, *target))
-            }
+            Interaction::MessageCommand {
+                origin,
+                name,
+                target,
+            } if host.wants_command_target(name, *target) => Some((origin.channel_id, *target)),
 
             _ => None,
         }

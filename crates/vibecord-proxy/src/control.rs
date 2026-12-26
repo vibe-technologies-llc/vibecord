@@ -19,10 +19,10 @@ use vibecord_control::{
 use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
 use crate::{
-    ControlError, Interaction, PluginState, Shared, StoreError,
+    App, ControlError, Interaction, PluginState, Shared, StoreError,
     app::{Origin, describe},
     exchange::deliver,
-    fetch::{self, Fetcher},
+    fetch::{self, DiscordSession, Fetcher},
 };
 
 const DIRECTORY_MODE: u32 = 0o700;
@@ -383,6 +383,32 @@ fn menu_command(
     Ok(())
 }
 
+async fn fetch_target(
+    shared: &Arc<Shared>,
+    plugin: &'static str,
+    session: Option<DiscordSession>,
+    channel: Snowflake,
+    message: Snowflake,
+) -> Option<Value> {
+    if session.is_none() {
+        warn!(
+            plugin,
+            "a menu entry was clicked before Phoenix sent an API request, so the message is not fetched"
+        );
+    }
+
+    let route = format!(
+        "/channels/{channel}/messages?{}",
+        fetch::target_query(message)
+    );
+    let fetched = Fetcher::new(Arc::clone(shared), plugin, session)
+        .run_all(vec![Fetch::discord(http::Method::GET, route)])
+        .await;
+    let page = fetched.first().and_then(Fetched::success_json)?;
+
+    fetch::target_in(serde_json::from_value(page).ok()?, message)
+}
+
 async fn run_menu_command(
     shared: Arc<Shared>,
     plugin: &'static str,
@@ -390,29 +416,6 @@ async fn run_menu_command(
     target: MenuTarget,
 ) {
     let session = shared.latest_session.lock().clone();
-
-    if session.is_none() {
-        warn!(
-            plugin,
-            command,
-            "a menu entry was clicked before Phoenix sent an API request, so the message is not fetched"
-        );
-    }
-
-    let route = format!(
-        "/channels/{}/messages?{}",
-        target.channel,
-        fetch::target_query(target.message)
-    );
-    let fetched = Fetcher::new(Arc::clone(&shared), plugin, session.clone())
-        .run_all(vec![Fetch::discord(http::Method::GET, route)])
-        .await;
-    let found = fetched
-        .first()
-        .and_then(Fetched::success_json)
-        .and_then(|page| serde_json::from_value(page).ok())
-        .and_then(|page| fetch::target_in(page, target.message));
-
     let interaction = Interaction::MessageCommand {
         origin: Origin {
             channel_id: target.channel,
@@ -421,6 +424,14 @@ async fn run_menu_command(
         },
         name: command.to_owned(),
         target: target.message,
+    };
+
+    let found = match App::message_to_fetch(&interaction, &shared.plugins) {
+        Some((channel, message)) => {
+            fetch_target(&shared, plugin, session.clone(), channel, message).await
+        }
+
+        None => None,
     };
 
     debug!(
