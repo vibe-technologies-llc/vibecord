@@ -212,6 +212,29 @@ impl Client {
         }
     }
 
+    pub fn set_automatic_updates(
+        &mut self,
+        enabled: bool,
+    ) -> Result<(AboutView, Saved), ClientError> {
+        match self.send(&Request::SetAutomaticUpdates { enabled })? {
+            Response::UpdatesSet { about, saved } => Ok((about, saved)),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "set_automatic_updates",
+                response: other.name(),
+            }),
+        }
+    }
+
+    pub fn update(&mut self) -> Result<AboutView, ClientError> {
+        match self.send(&Request::Update)? {
+            Response::About { about } => Ok(about),
+            other => Err(ClientError::UnexpectedResponse {
+                request: "update",
+                response: other.name(),
+            }),
+        }
+    }
+
     pub fn set_inject(&mut self, enabled: bool) -> Result<(AboutView, Saved), ClientError> {
         match self.send(&Request::SetInject { enabled })? {
             Response::Injected { about, saved } => Ok((about, saved)),
@@ -231,6 +254,7 @@ impl Response {
             Self::Link { .. } => "link",
             Self::About { .. } => "about",
             Self::Injected { .. } => "injected",
+            Self::UpdatesSet { .. } => "updates_set",
             Self::Answer { .. } => "answer",
             Self::Entries { .. } => "entries",
             Self::Started => "started",

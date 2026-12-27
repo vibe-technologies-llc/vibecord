@@ -16,12 +16,15 @@ pub use self::window::runtime_version;
 use crate::paths::Paths;
 
 pub(super) fn start(pid: u32, paths: &Paths, proxy: &Proxy) -> Sender<()> {
-    let control = proxy.control(About {
-        inject: true,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        config_file: paths.config_file.clone(),
-        data_dir: paths.data_directory.clone(),
-    });
+    let control = proxy.control(
+        About {
+            inject: true,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            config_file: paths.config_file.clone(),
+            data_dir: paths.data_directory.clone(),
+        },
+        std::sync::Arc::new(vibecord_proxy::NoUpdates),
+    );
     let runtime = Handle::current();
     let folder = paths.data_directory.join("panel");
     let (guard, stop) = mpsc::channel();

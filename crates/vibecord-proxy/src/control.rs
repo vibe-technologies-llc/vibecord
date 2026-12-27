@@ -8,7 +8,7 @@ use serde_json::Value;
 use tracing::{debug, warn};
 use vibecord_control::{
     AboutView, ChoiceOption, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response, Saved,
-    SettingKindView, SettingView,
+    SettingKindView, SettingView, UpdateView,
 };
 use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
@@ -21,6 +21,25 @@ use crate::{
     fetch::{self, DiscordSession, Fetcher},
 };
 
+pub trait Updates: Send + Sync {
+    fn view(&self) -> Option<UpdateView>;
+    fn set_automatic(&self, enabled: bool);
+    fn start(&self);
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoUpdates;
+
+impl Updates for NoUpdates {
+    fn view(&self) -> Option<UpdateView> {
+        None
+    }
+
+    fn set_automatic(&self, _enabled: bool) {}
+
+    fn start(&self) {}
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct About {
     pub version: String,
@@ -30,12 +49,13 @@ pub struct About {
 }
 
 impl About {
-    fn view(&self) -> AboutView {
+    fn view(&self, updates: &dyn Updates) -> AboutView {
         AboutView {
             version: self.version.clone(),
             inject: self.inject,
             config_file: self.config_file.clone(),
             data_dir: self.data_dir.clone(),
+            update: updates.view(),
         }
     }
 }
@@ -43,13 +63,15 @@ impl About {
 pub struct Control {
     shared: Arc<Shared>,
     about: Mutex<About>,
+    updates: Arc<dyn Updates>,
 }
 
 impl Control {
-    pub(crate) fn new(shared: Arc<Shared>, about: About) -> Self {
+    pub(crate) fn new(shared: Arc<Shared>, about: About, updates: Arc<dyn Updates>) -> Self {
         Self {
             shared,
             about: Mutex::new(about),
+            updates,
         }
     }
 
@@ -148,7 +170,26 @@ fn answer(state: &Control, request: Request) -> Response {
 
         Request::About => {
             return Response::About {
-                about: state.about.lock().view(),
+                about: state.about.lock().view(state.updates.as_ref()),
+            };
+        }
+
+        Request::Update => {
+            state.updates.start();
+
+            return Response::About {
+                about: state.about.lock().view(state.updates.as_ref()),
+            };
+        }
+
+        Request::SetAutomaticUpdates { enabled } => {
+            let saved = shared.app.set_automatic_updates(enabled);
+
+            state.updates.set_automatic(enabled);
+
+            return Response::UpdatesSet {
+                about: state.about.lock().view(state.updates.as_ref()),
+                saved: saved_view(saved),
             };
         }
 
@@ -161,7 +202,7 @@ fn answer(state: &Control, request: Request) -> Response {
             }
 
             return Response::Injected {
-                about: about.view(),
+                about: about.view(state.updates.as_ref()),
                 saved: saved_view(saved),
             };
         }

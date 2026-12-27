@@ -33,7 +33,7 @@ pub use self::{
     },
     authority::{AUTHORITY_NAME, AuthorityError, CertificateAuthority},
     codec::{GatewayEncoder, ZlibInflater},
-    control::{About, Control},
+    control::{About, Control, NoUpdates, Updates},
     crypto::missing_cpu_features,
     error::ProxyError,
     etf::{EtfError, EtfKeys, decode_etf, encode_etf},
@@ -98,8 +98,8 @@ impl Proxy {
         self.listener.local_addr().map_err(ProxyError::LocalAddress)
     }
 
-    pub fn control(&self, about: About) -> Control {
-        Control::new(Arc::clone(&self.shared), about)
+    pub fn control(&self, about: About, updates: Arc<dyn Updates>) -> Control {
+        Control::new(Arc::clone(&self.shared), about, updates)
     }
 
     #[cfg(unix)]
@@ -107,8 +107,9 @@ impl Proxy {
         &self,
         path: &std::path::Path,
         about: About,
+        updates: Arc<dyn Updates>,
     ) -> Result<ControlServer, ControlSocketError> {
-        ControlServer::bind(path, Arc::clone(&self.shared), about)
+        ControlServer::bind(path, Arc::clone(&self.shared), about, updates)
     }
 
     pub async fn run(self) -> Result<(), ProxyError> {

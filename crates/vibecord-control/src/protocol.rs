@@ -26,6 +26,10 @@ pub enum Request {
     SetInject {
         enabled: bool,
     },
+    SetAutomaticUpdates {
+        enabled: bool,
+    },
+    Update,
     Query {
         plugin: String,
         question: String,
@@ -60,6 +64,7 @@ pub enum Response {
     Link { url: String },
     About { about: AboutView },
     Injected { about: AboutView, saved: Saved },
+    UpdatesSet { about: AboutView, saved: Saved },
     Answer { answer: Value },
     Entries { entries: Vec<MenuEntry> },
     Started,
@@ -89,6 +94,43 @@ pub struct AboutView {
     pub inject: bool,
     pub config_file: PathBuf,
     pub data_dir: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<UpdateView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct UpdateView {
+    pub automatic: bool,
+    pub stage: UpdateStage,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum UpdateStage {
+    #[default]
+    Unchecked,
+    BuiltByHand,
+    Checking,
+    Current,
+    Available {
+        commit: String,
+        summary: String,
+    },
+    Building {
+        commit: String,
+    },
+    Ready {
+        commit: String,
+    },
+    Failed {
+        detail: String,
+    },
+}
+
+impl UpdateStage {
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Checking | Self::Building { .. })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

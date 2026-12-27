@@ -4,6 +4,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::ExitStatus,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -212,7 +213,11 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
         data_dir: paths.data_directory.clone(),
     };
 
-    let control = match proxy.bind_control(&paths.control_socket, about) {
+    let control = match proxy.bind_control(
+        &paths.control_socket,
+        about,
+        Arc::new(vibecord_proxy::NoUpdates),
+    ) {
         Ok(control) => Some(control),
 
         Err(error) => {

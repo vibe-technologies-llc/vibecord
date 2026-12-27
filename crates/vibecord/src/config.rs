@@ -42,6 +42,8 @@ pub const VERSION_KEY: &str = "version";
 pub const PLUGINS_KEY: &str = "plugins";
 pub const ENABLED_KEY: &str = "enabled";
 pub const INJECT_KEY: &str = "inject";
+pub const UPDATE_KEY: &str = "update";
+pub const AUTOMATIC_KEY: &str = "automatic";
 
 pub fn migrate(table: &mut toml_edit::Table, found: i64) -> bool {
     let Ok(first_step) = usize::try_from(found - 1) else {
@@ -233,12 +235,25 @@ impl Default for InjectConfig {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdateConfig {
+    pub automatic: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self { automatic: true }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub version: i64,
     pub phoenix: PhoenixConfig,
     pub inject: InjectConfig,
+    pub update: UpdateConfig,
     pub surface: SurfaceOverrides,
     pub plugins: BTreeMap<String, toml::Table>,
 }
@@ -409,6 +424,7 @@ mod tests {
 
         assert_eq!(config.version, CURRENT_VERSION);
         assert!(config.inject.enabled);
+        assert!(config.update.automatic);
         assert_eq!(
             ids(&enabled),
             vec![

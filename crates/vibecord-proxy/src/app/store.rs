@@ -16,6 +16,9 @@ pub enum SettingsChange<'a> {
     Inject {
         enabled: bool,
     },
+    AutomaticUpdates {
+        enabled: bool,
+    },
 }
 
 pub type StoreError = Box<dyn Error + Send + Sync + 'static>;

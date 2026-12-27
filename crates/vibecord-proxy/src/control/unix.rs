@@ -12,7 +12,7 @@ use tokio::{
 use tracing::{debug, info};
 use vibecord_control::{MAX_LINE, Refusal, Request, Response};
 
-use super::{About, Control};
+use super::{About, Control, Updates};
 use crate::Shared;
 
 const DIRECTORY_MODE: u32 = 0o700;
@@ -61,6 +61,7 @@ impl ControlServer {
         path: &Path,
         shared: Arc<Shared>,
         about: About,
+        updates: Arc<dyn Updates>,
     ) -> Result<Self, ControlSocketError> {
         if let Some(directory) = path.parent() {
             fs::DirBuilder::new()
@@ -90,7 +91,7 @@ impl ControlServer {
         Ok(Self {
             listener,
             path: path.to_owned(),
-            state: Arc::new(Control::new(shared, about)),
+            state: Arc::new(Control::new(shared, about, updates)),
         })
     }
 

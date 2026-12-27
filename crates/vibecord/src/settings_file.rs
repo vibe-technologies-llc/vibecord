@@ -9,7 +9,10 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 use vibecord_plugin_api::SettingValue;
 use vibecord_proxy::{SettingsChange, SettingsStore, StoreError};
 
-use crate::config::{self, CURRENT_VERSION, ENABLED_KEY, INJECT_KEY, PLUGINS_KEY, VERSION_KEY};
+use crate::config::{
+    self, AUTOMATIC_KEY, CURRENT_VERSION, ENABLED_KEY, INJECT_KEY, PLUGINS_KEY, UPDATE_KEY,
+    VERSION_KEY,
+};
 
 const TEMPORARY_SUFFIX: &str = "vibecord-saving";
 
@@ -174,6 +177,14 @@ fn updated_document(
 
             return Ok(document.to_string());
         }
+
+        SettingsChange::AutomaticUpdates { enabled } => {
+            let update = table_at(path, document.as_table_mut(), UPDATE_KEY, UPDATE_KEY)?;
+
+            update.insert(AUTOMATIC_KEY, value(enabled));
+
+            return Ok(document.to_string());
+        }
     };
 
     let plugins = table_at(path, document.as_table_mut(), PLUGINS_KEY, PLUGINS_KEY)?;
@@ -260,6 +271,10 @@ mod tests {
                 .inject
                 .enabled
         );
+
+        let updates = update("", SettingsChange::AutomaticUpdates { enabled: false });
+
+        assert!(updates.contains("[update]\nautomatic = false"));
 
         let fresh = update("", SettingsChange::Inject { enabled: false });
 

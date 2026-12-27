@@ -14,8 +14,8 @@ use vibecord_control::{AboutView, Refusal, Request, Response, Saved};
 use vibecord_control::{Client, SettingKindView};
 use vibecord_plugin_api::{Plugin, PluginSettings, SettingValue};
 use vibecord_proxy::{
-    About, CertificateAuthority, HostedPlugin, PluginHost, Proxy, Resolver, SettingsChange,
-    SettingsStore, StoreError, Upstream,
+    About, CertificateAuthority, HostedPlugin, NoUpdates, PluginHost, Proxy, Resolver,
+    SettingsChange, SettingsStore, StoreError, Upstream,
 };
 use vibecord_surface::Surface;
 
@@ -27,6 +27,7 @@ enum Recorded {
     Enabled(String, bool),
     Value(String, String, SettingValue),
     Inject(bool),
+    AutomaticUpdates(bool),
 }
 
 #[derive(Clone, Default)]
@@ -55,6 +56,7 @@ impl SettingsStore for RecordingStore {
             }
 
             SettingsChange::Inject { enabled } => Recorded::Inject(enabled),
+            SettingsChange::AutomaticUpdates { enabled } => Recorded::AutomaticUpdates(enabled),
         });
 
         Ok(())
@@ -104,6 +106,7 @@ fn about_view(inject: bool) -> AboutView {
         inject,
         config_file: about.config_file,
         data_dir: about.data_dir,
+        update: None,
     }
 }
 
@@ -150,7 +153,9 @@ async fn proxy(store: RecordingStore) -> Proxy {
 #[cfg(unix)]
 async fn start(path: &Path, store: RecordingStore) {
     let proxy = proxy(store).await;
-    let control = proxy.bind_control(path, about()).unwrap();
+    let control = proxy
+        .bind_control(path, about(), Arc::new(NoUpdates))
+        .unwrap();
 
     tokio::spawn(control.run());
 }
@@ -159,8 +164,8 @@ async fn start(path: &Path, store: RecordingStore) {
 async fn local_controls_share_live_settings_and_refusals_without_a_socket() {
     let store = RecordingStore::default();
     let proxy = proxy(store.clone()).await;
-    let control = proxy.control(about());
-    let observer = proxy.control(about());
+    let control = proxy.control(about(), Arc::new(NoUpdates));
+    let observer = proxy.control(about(), Arc::new(NoUpdates));
 
     assert_eq!(
         control.request(Request::About),
@@ -722,6 +727,10 @@ async fn replaces_a_stale_socket_but_not_a_file() {
     .unwrap();
 
     assert!(matches!(response, Response::Plugins { .. }));
-    assert!(proxy.bind_control(&file, about()).is_err());
+    assert!(
+        proxy
+            .bind_control(&file, about(), Arc::new(NoUpdates))
+            .is_err()
+    );
     assert_eq!(std::fs::read(&file).unwrap(), b"keep me");
 }

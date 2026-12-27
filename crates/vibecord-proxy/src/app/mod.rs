@@ -569,6 +569,10 @@ impl App {
         self.persist(SettingsChange::Inject { enabled })
     }
 
+    pub(crate) fn set_automatic_updates(&self, enabled: bool) -> Result<(), StoreError> {
+        self.persist(SettingsChange::AutomaticUpdates { enabled })
+    }
+
     fn persist(&self, change: SettingsChange<'_>) -> Result<(), StoreError> {
         self.store.save(change).inspect_err(|error| {
             warn!(error = %describe(error.as_ref()), "saving a vibecord setting failed");

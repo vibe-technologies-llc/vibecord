@@ -8,7 +8,8 @@ pub use self::client::{Client, ClientError};
 pub use self::{
     protocol::{
         AboutView, ChoiceOption, MAX_LINE, MenuEntry, MenuIcon, PluginView, Refusal, Request,
-        Response, SOCKET_ENV, Saved, SettingKindView, SettingView, setting_label,
+        Response, SOCKET_ENV, Saved, SettingKindView, SettingView, UpdateStage, UpdateView,
+        setting_label,
     },
     quotes::{PRESET_QUOTES, quotes},
 };

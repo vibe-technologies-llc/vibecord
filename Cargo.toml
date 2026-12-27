@@ -17,6 +17,7 @@ vibecord-proxy.path = "crates/vibecord-proxy"
 vibecord-server.path = "crates/vibecord-server"
 vibecord-surface.path = "crates/vibecord-surface"
 vibecord-sync.path = "crates/vibecord-sync"
+vibecord-update.path = "crates/vibecord-update"
 
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 bytes = "1.12.2"
@@ -54,6 +55,7 @@ rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 rustls-graviola = "0.4.6"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
+tar = { version = "0.4.47", default-features = false }
 thiserror = "2.0.24"
 time = { version = "0.3.55", default-features = false, features = ["std", "formatting"] }
 tokio = {

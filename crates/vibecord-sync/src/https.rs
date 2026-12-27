@@ -1,12 +1,21 @@
-use std::{error::Error, net::IpAddr, sync::Arc, time::Duration};
+use std::{
+    error::Error,
+    io,
+    net::IpAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use bytes::Bytes;
-use http::{HeaderName, HeaderValue, Method, Request, Uri, header};
+use http::{HeaderName, HeaderValue, Method, Request, Response, Uri, header};
 use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::Incoming as ResponseBody;
 use hyper_util::rt::TokioIo;
 use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    fs::File,
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
     time::timeout,
 };
@@ -64,6 +73,16 @@ pub enum HttpError {
     },
     #[error("{url} did not answer within {seconds} s")]
     TimedOut { url: String, seconds: u64 },
+    #[error("{url} answered with status {status}")]
+    Status { url: String, status: u16 },
+    #[error("{url} sent more than {limit} bytes")]
+    TooLarge { url: String, limit: u64 },
+    #[error("writing the download to {path} failed")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,7 +206,88 @@ impl HttpsClient {
             })?
     }
 
+    pub async fn download(
+        &self,
+        outgoing: Outgoing,
+        path: &Path,
+        limit: u64,
+        progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> Result<(), HttpError> {
+        let url = outgoing.url.clone();
+        let timed_out = |_| HttpError::TimedOut {
+            url: url.clone(),
+            seconds: EXCHANGE_TIMEOUT.as_secs(),
+        };
+        let write_failed = |source| HttpError::Write {
+            path: path.to_owned(),
+            source,
+        };
+
+        let (host, response) = timeout(EXCHANGE_TIMEOUT, self.respond(outgoing))
+            .await
+            .map_err(timed_out)??;
+
+        if !response.status().is_success() {
+            return Err(HttpError::Status {
+                url: url.clone(),
+                status: response.status().as_u16(),
+            });
+        }
+
+        let total = response
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|length| length.to_str().ok()?.parse().ok());
+        let mut body = response.into_body();
+        let mut file = File::create(path).await.map_err(write_failed)?;
+        let mut received = 0;
+
+        while let Some(frame) = timeout(EXCHANGE_TIMEOUT, body.frame())
+            .await
+            .map_err(timed_out)?
+        {
+            let frame = frame.map_err(|source| HttpError::Body {
+                host: host.clone(),
+                source: source.into(),
+            })?;
+            let Some(chunk) = frame.data_ref() else {
+                continue;
+            };
+
+            received += chunk.len() as u64;
+
+            if received > limit {
+                return Err(HttpError::TooLarge {
+                    url: url.clone(),
+                    limit,
+                });
+            }
+
+            file.write_all(chunk).await.map_err(write_failed)?;
+            progress(received, total);
+        }
+
+        file.flush().await.map_err(write_failed)
+    }
+
     async fn exchange(&self, outgoing: Outgoing) -> Result<Incoming, HttpError> {
+        let (host, response) = self.respond(outgoing).await?;
+        let status = response.status().as_u16();
+
+        let body = Limited::new(response.into_body(), BODY_LIMIT)
+            .collect()
+            .await
+            .map_err(|source| HttpError::Body { host, source })?
+            .to_bytes()
+            .to_vec();
+
+        Ok(Incoming { status, body })
+    }
+
+    async fn respond(
+        &self,
+        outgoing: Outgoing,
+    ) -> Result<(String, Response<ResponseBody>), HttpError> {
         let invalid = || HttpError::InvalidUrl {
             url: outgoing.url.clone(),
         };
@@ -220,7 +320,9 @@ impl HttpsClient {
             })?;
 
         if !secure {
-            return exchange_over(tcp, &uri, &host, outgoing).await;
+            let response = respond_over(tcp, &uri, &host, outgoing).await?;
+
+            return Ok((host, response));
         }
 
         let name = ServerName::try_from(bare.clone())
@@ -234,16 +336,18 @@ impl HttpsClient {
                 source,
             })?;
 
-        exchange_over(tls, &uri, &host, outgoing).await
+        let response = respond_over(tls, &uri, &host, outgoing).await?;
+
+        Ok((host, response))
     }
 }
 
-async fn exchange_over<S>(
+async fn respond_over<S>(
     stream: S,
     uri: &Uri,
     host: &str,
     outgoing: Outgoing,
-) -> Result<Incoming, HttpError>
+) -> Result<Response<ResponseBody>, HttpError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -287,25 +391,13 @@ where
     };
     let request = builder.body(Full::new(body)).map_err(HttpError::Request)?;
 
-    let response = sender
+    sender
         .send_request(request)
         .await
         .map_err(|source| HttpError::Send {
             host: host.to_owned(),
             source,
-        })?;
-    let status = response.status().as_u16();
-    let body = Limited::new(response.into_body(), BODY_LIMIT)
-        .collect()
-        .await
-        .map_err(|source| HttpError::Body {
-            host: host.to_owned(),
-            source,
-        })?
-        .to_bytes()
-        .to_vec();
-
-    Ok(Incoming { status, body })
+        })
 }
 
 #[cfg(test)]

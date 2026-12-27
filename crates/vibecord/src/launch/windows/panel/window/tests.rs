@@ -48,12 +48,15 @@ async fn fixture(folder: &Path) -> Control {
     .await
     .unwrap();
 
-    proxy.control(About {
-        inject: true,
-        version: "test".into(),
-        config_file: path,
-        data_dir: folder.to_owned(),
-    })
+    proxy.control(
+        About {
+            inject: true,
+            version: "test".into(),
+            config_file: path,
+            data_dir: folder.to_owned(),
+        },
+        std::sync::Arc::new(vibecord_proxy::NoUpdates),
+    )
 }
 
 #[tokio::test]

@@ -607,6 +607,7 @@ mod tests {
             inject: true,
             config_file: PathBuf::from("config.toml"),
             data_dir: PathBuf::from("data"),
+            update: None,
         };
         let mut plugins = vec![plugin(&[]), plugin(&[])];
 
