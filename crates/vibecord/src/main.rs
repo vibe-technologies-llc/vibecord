@@ -7,7 +7,7 @@ mod doctor;
 mod effects;
 #[cfg(unix)]
 mod handoff;
-#[cfg(unix)]
+#[cfg_attr(windows, path = "windows/install.rs")]
 mod install;
 mod launch;
 #[cfg_attr(windows, path = "windows/paths.rs")]
@@ -19,6 +19,7 @@ mod settings_file;
 mod sync;
 #[cfg(unix)]
 mod trust;
+mod update;
 
 #[cfg(unix)]
 use std::path::PathBuf;
@@ -39,7 +40,7 @@ const LOG_ENV: &str = "VIBECORD_LOG";
 #[derive(Parser)]
 #[command(
     name = "vibecord",
-    version,
+    version = update::version(),
     about = "Client mod host for Discord Phoenix, the native Rust Discord client"
 )]
 struct Cli {
@@ -94,14 +95,26 @@ enum Command {
         )]
         retry: bool,
     },
-    #[cfg(unix)]
-    #[command(
-        about = "Copy vibecord to a stable place and make the Discord menu entry and discord:// links start Discord through it"
+    #[cfg_attr(
+        windows,
+        command(about = "Copy vibecord to a stable place, where it can keep itself up to date")
+    )]
+    #[cfg_attr(
+        unix,
+        command(
+            about = "Copy vibecord to a stable place and make the Discord menu entry and discord:// links start Discord through it"
+        )
     )]
     Install,
-    #[cfg(unix)]
     #[command(about = "Remove what `vibecord install` put in place")]
     Uninstall,
+    #[command(
+        about = "Build the newest version for this machine and install it, once Discord is closed"
+    )]
+    Update {
+        #[arg(long, help = "Only say whether there is a newer version")]
+        check: bool,
+    },
     #[command(
         subcommand,
         about = "Keep plugin settings in step across machines through your own vibecord-server, encrypted end to end"
@@ -271,6 +284,7 @@ async fn main() -> ExitCode {
         Command::Paths => {
             println!("config        {}", paths.config_file.display());
             println!("data          {}", paths.data_directory.display());
+            println!("installed     {}", paths.install_directory.display());
 
             #[cfg(unix)]
             {
@@ -281,7 +295,6 @@ async fn main() -> ExitCode {
                 println!("hook cache    {}", paths.inject_cache.display());
                 println!("hook crashes  {}", paths.inject_crashes.display());
                 println!("control       {}", paths.control_socket.display());
-                println!("installed     {}", paths.install_directory.display());
                 println!("menu entry    {}", paths.desktop_entry.display());
                 println!("autostart     {}", paths.autostart_entry.display());
             }
@@ -298,26 +311,21 @@ async fn main() -> ExitCode {
         #[cfg(unix)]
         Command::Hooks { .. } => print_hooks(&paths),
         Command::Sync(command) => run_sync(&paths, command).await,
-        #[cfg(unix)]
+
+        Command::Update { check } => match update::from_command_line(&paths, check).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => report(&error),
+        },
+
         Command::Install => match install::install(&paths) {
             Ok(installed) => {
-                println!("installed     {}", installed.binary.display());
-                println!("              {}", installed.shim.display());
-                println!("menu entry    {}", installed.entry.display());
-
-                if let Some(autostart) = &installed.autostart {
-                    println!("autostart     {}", autostart.display());
-                }
-
-                println!(
-                    "\nDiscord's menu entry, discord:// links and Discord's own start-at-login entry now start Discord through vibecord. Run `vibecord install` again after rebuilding to update the installed copy."
-                );
+                update::forget_ready_build();
+                installed.describe();
                 ExitCode::SUCCESS
             }
 
             Err(error) => report(&error),
         },
-        #[cfg(unix)]
         Command::Uninstall => match install::uninstall(&paths) {
             Ok(uninstalled) if uninstalled.is_empty() => {
                 println!("Nothing to remove; vibecord is not installed.");
@@ -329,8 +337,13 @@ async fn main() -> ExitCode {
                     println!("removed       {}", path.display());
                 }
 
+                #[cfg(unix)]
                 if let Some(path) = uninstalled.restored {
                     println!("restored      {}", path.display());
+                }
+
+                if let Some(path) = update::remove_builds() {
+                    println!("removed       {}", path.display());
                 }
                 ExitCode::SUCCESS
             }
@@ -385,10 +398,7 @@ async fn run_sync(paths: &Paths, command: SyncCommand) -> ExitCode {
         Err(error) => return report(error.as_ref()),
     };
 
-    #[cfg(unix)]
-    let discord_closed = !launch::vibecord_is_serving(&paths.control_socket);
-    #[cfg(windows)]
-    let discord_closed = !paths.in_use();
+    let discord_closed = !launch::is_running(paths);
     let finished = match command {
         SyncCommand::Login { server } => sync::login(&syncer, &server, discord_closed).await.map(|(user, outcome)| {
             println!("Signed in as Discord user {user}: {}.", describe_outcome(&outcome));

@@ -4,7 +4,6 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::ExitStatus,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -32,6 +31,7 @@ use crate::{
     paths::Paths,
     phoenix::{Install, Process},
     restart::{Lineage, newly_started},
+    update,
 };
 
 const PRELOAD_ENV: &str = "LD_PRELOAD";
@@ -186,6 +186,7 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
         proxy,
         port,
         intercept,
+        updates,
     } = session;
 
     let client = install.client_binary();
@@ -207,17 +208,13 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
     }
 
     let about = About {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: update::version().to_owned(),
         inject: config.inject.enabled,
         config_file: paths.config_file.clone(),
         data_dir: paths.data_directory.clone(),
     };
 
-    let control = match proxy.bind_control(
-        &paths.control_socket,
-        about,
-        Arc::new(vibecord_proxy::NoUpdates),
-    ) {
+    let control = match proxy.bind_control(&paths.control_socket, about, updates) {
         Ok(control) => Some(control),
 
         Err(error) => {

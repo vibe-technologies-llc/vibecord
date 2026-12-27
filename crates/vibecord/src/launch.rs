@@ -15,7 +15,8 @@ use std::{
 
 use tracing::{info, warn};
 use vibecord_proxy::{
-    AuthorityError, CertificateAuthority, PluginHost, Proxy, ProxyError, Resolver, Upstream,
+    AuthorityError, CertificateAuthority, NoUpdates, PluginHost, Proxy, ProxyError, Resolver,
+    Updates, Upstream,
 };
 use vibecord_surface::{Surface, SurfaceError};
 
@@ -36,6 +37,7 @@ use crate::{
     phoenix::{self, Install, LocateError},
     settings_file::ConfigFileSettings,
     sync::Syncer,
+    update::{self, ClientUpdates},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -115,6 +117,8 @@ pub enum LaunchError {
         #[source]
         source: io::Error,
     },
+    #[error("starting the newly installed vibecord failed")]
+    NewVersion(#[source] io::Error),
     #[error("the proxy stopped while Phoenix was running")]
     ProxyStopped,
 }
@@ -132,6 +136,16 @@ pub fn report_chain(error: &dyn std::error::Error) -> String {
     text
 }
 
+#[cfg(unix)]
+pub fn is_running(paths: &Paths) -> bool {
+    vibecord_is_serving(&paths.control_socket)
+}
+
+#[cfg(windows)]
+pub fn is_running(paths: &Paths) -> bool {
+    paths.in_use()
+}
+
 struct Session<'a> {
     paths: &'a Paths,
     install: &'a Install,
@@ -143,6 +157,7 @@ struct Session<'a> {
     intercept: String,
     #[cfg(windows)]
     certificate: Vec<u8>,
+    updates: Arc<dyn Updates>,
 }
 
 pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, LaunchError> {
@@ -160,6 +175,14 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         }
 
         return Err(LaunchError::AlreadyRunning { pids: running });
+    }
+
+    let updates = ClientUpdates::for_installed_copy(config.update.automatic).map(Arc::new);
+
+    if let Some(updates) = &updates
+        && updates.install_ready().await
+    {
+        return update::start_new_version().map_err(LaunchError::NewVersion);
     }
 
     #[cfg(windows)]
@@ -246,6 +269,9 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         "launching Phoenix through vibecord"
     );
 
+    let update_task = updates
+        .clone()
+        .map(|updates| tokio::spawn(async move { updates.keep_current().await }));
     let sync_task = syncer.clone().map(|syncer| tokio::spawn(syncer.watch()));
     let outcome = launch(Session {
         paths,
@@ -258,6 +284,10 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         intercept,
         #[cfg(windows)]
         certificate,
+        updates: match &updates {
+            Some(updates) => updates.clone(),
+            None => Arc::new(NoUpdates),
+        },
     })
     .await;
 
@@ -265,8 +295,18 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
         task.abort();
     }
 
+    if let Some(task) = update_task {
+        task.abort();
+
+        let _ = task.await;
+    }
+
     if let Some(syncer) = &syncer {
         syncer.at_exit().await;
+    }
+
+    if let Some(updates) = &updates {
+        updates.install_ready().await;
     }
 
     outcome

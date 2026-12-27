@@ -13,6 +13,7 @@ pub struct Paths {
     pub config_file: PathBuf,
     pub data_directory: PathBuf,
     pub plugin_state: PathBuf,
+    pub install_directory: PathBuf,
 }
 
 impl Paths {
@@ -28,6 +29,7 @@ impl Paths {
         Ok(Self {
             config_file,
             plugin_state: data_directory.join("plugins"),
+            install_directory: data_directory.join("bin"),
             data_directory,
         })
     }
@@ -60,6 +62,7 @@ mod tests {
         let paths = Paths {
             config_file: directory.join("config.toml"),
             plugin_state: directory.join("plugins"),
+            install_directory: directory.join("bin"),
             data_directory: directory.clone(),
         };
 

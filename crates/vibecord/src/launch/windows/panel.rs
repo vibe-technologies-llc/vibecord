@@ -1,7 +1,10 @@
 mod window;
 
 use std::{
-    sync::mpsc::{self, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Sender},
+    },
     thread,
 };
 
@@ -10,20 +13,25 @@ use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tracing::warn;
 use vibecord_control::{PluginView, Request, Response, Saved};
-use vibecord_proxy::{About, Control, Proxy};
+use vibecord_proxy::{About, Control, Proxy, Updates};
 
 pub use self::window::runtime_version;
-use crate::paths::Paths;
+use crate::{paths::Paths, update};
 
-pub(super) fn start(pid: u32, paths: &Paths, proxy: &Proxy) -> Sender<()> {
+pub(super) fn start(
+    pid: u32,
+    paths: &Paths,
+    proxy: &Proxy,
+    updates: Arc<dyn Updates>,
+) -> Sender<()> {
     let control = proxy.control(
         About {
             inject: true,
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: update::version().to_owned(),
             config_file: paths.config_file.clone(),
             data_dir: paths.data_directory.clone(),
         },
-        std::sync::Arc::new(vibecord_proxy::NoUpdates),
+        updates,
     );
     let runtime = Handle::current();
     let folder = paths.data_directory.join("panel");

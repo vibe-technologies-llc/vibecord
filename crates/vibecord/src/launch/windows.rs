@@ -44,6 +44,7 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
         proxy,
         port,
         certificate,
+        updates,
     } = session;
 
     let mut command = command(
@@ -78,7 +79,7 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
     let _panel = config
         .inject
         .enabled
-        .then(|| panel::start(pid, paths, &proxy));
+        .then(|| panel::start(pid, paths, &proxy, updates));
 
     let serving = proxy.run_connect(move |address| {
         peer::belongs_to(address, port, pid).unwrap_or_else(|error| {

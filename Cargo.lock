@@ -1594,6 +1594,7 @@ dependencies = [
  "vibecord-server",
  "vibecord-surface",
  "vibecord-sync",
+ "vibecord-update",
  "webview2-com",
  "windows",
  "windows-sys 0.101.0",

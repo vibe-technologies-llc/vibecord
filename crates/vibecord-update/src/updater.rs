@@ -123,13 +123,17 @@ impl Updater {
                 source,
             })?;
 
-        if output.status.success() {
-            Ok(())
-        } else {
-            Err(UpdateError::Install {
+        if !output.status.success() {
+            return Err(UpdateError::Install {
                 output: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            })
+            });
         }
+
+        self.forget_ready()
+    }
+
+    pub fn forget_ready(&self) -> Result<(), UpdateError> {
+        self.workspace.forget_ready()
     }
 
     pub fn clear(&self) -> Result<(), UpdateError> {

@@ -70,6 +70,22 @@ pub struct Installed {
     pub autostart: Option<PathBuf>,
 }
 
+impl Installed {
+    pub fn describe(&self) {
+        println!("installed     {}", self.binary.display());
+        println!("              {}", self.shim.display());
+        println!("menu entry    {}", self.entry.display());
+
+        if let Some(autostart) = &self.autostart {
+            println!("autostart     {}", autostart.display());
+        }
+
+        println!(
+            "\nDiscord's menu entry, discord:// links and Discord's own start-at-login entry now start Discord through vibecord. Run `vibecord install` again after rebuilding to update the installed copy."
+        );
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Uninstalled {
     pub removed: Vec<PathBuf>,

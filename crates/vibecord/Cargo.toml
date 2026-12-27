@@ -27,6 +27,7 @@ vibecord-plugins.workspace = true
 vibecord-proxy.workspace = true
 vibecord-surface.workspace = true
 vibecord-sync.workspace = true
+vibecord-update.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
