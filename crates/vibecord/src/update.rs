@@ -51,6 +51,13 @@ fn is_installed_copy() -> bool {
     matches!((running, installed), (Ok(running), Some(installed)) if running == installed)
 }
 
+fn wait_after(error: &UpdateError) -> Duration {
+    match error {
+        UpdateError::RateLimited { minutes } => Duration::from_secs(minutes * 60),
+        _ => CHECK_EVERY,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Turn {
     Check,
@@ -215,40 +222,40 @@ impl ClientUpdates {
 
             let turn = self.state.lock().next_turn();
 
-            if let Some(turn) = turn {
-                self.take(turn).await;
-            }
-
-            wait = CHECK_EVERY;
+            wait = match turn {
+                Some(turn) => self
+                    .take(turn)
+                    .await
+                    .map_or_else(|error| wait_after(&error), |()| CHECK_EVERY),
+                None => CHECK_EVERY,
+            };
         }
     }
 
-    async fn take(&self, turn: Turn) {
+    async fn take(&self, turn: Turn) -> Result<(), UpdateError> {
         self.state.lock().stage = UpdateStage::Checking;
 
-        let release = match self.updater.latest().await {
-            Ok(release) => release,
-            Err(error) => return self.fail(&error, None),
-        };
+        let release = self
+            .updater
+            .latest()
+            .await
+            .inspect_err(|error| self.fail(error, None))?;
 
         if !self.state.lock().found(&release, turn) {
-            return;
+            return Ok(());
         }
 
         info!(commit = %release.commit, "building a newer vibecord in the background");
 
-        match self
+        let built = self
             .updater
             .build(&release.commit, Pace::Background, &|_| {})
             .await
-        {
-            Ok(built) => {
-                info!(commit = %built.commit, "a newer vibecord is ready and is installed once Discord closes");
-                self.state.lock().built(&built.commit);
-            }
+            .inspect_err(|error| self.fail(error, Some(&release.commit)))?;
 
-            Err(error) => self.fail(&error, Some(&release.commit)),
-        }
+        info!(commit = %built.commit, "a newer vibecord is ready and is installed once Discord closes");
+        self.state.lock().built(&built.commit);
+        Ok(())
     }
 
     fn fail(&self, error: &UpdateError, building: Option<&Commit>) {
@@ -451,6 +458,14 @@ mod tests {
         assert_eq!(state.next_turn(), None);
         assert!(state.ask());
         assert_eq!(state.next_turn(), Some(Turn::Build));
+    }
+
+    #[test]
+    fn a_used_up_allowance_is_waited_out_rather_than_the_whole_interval() {
+        let limited = UpdateError::RateLimited { minutes: 12 };
+
+        assert_eq!(wait_after(&limited), Duration::from_secs(720));
+        assert_eq!(wait_after(&UpdateError::NothingPublished), CHECK_EVERY);
     }
 
     #[test]

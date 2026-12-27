@@ -12,6 +12,10 @@ pub enum UpdateError {
     InvalidCommit { text: String },
     #[error("asking GitHub for the newest version failed")]
     Lookup(#[source] HttpError),
+    #[error(
+        "this network address has used up GitHub's hourly lookups, which everyone behind it shares; try again in {minutes} min"
+    )]
+    RateLimited { minutes: u64 },
     #[error("GitHub answered {status} when asked for the newest version")]
     LookupRefused { status: u16 },
     #[error("GitHub's answer about the newest version could not be read")]

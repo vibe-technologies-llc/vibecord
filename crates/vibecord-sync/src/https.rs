@@ -8,7 +8,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use http::{HeaderName, HeaderValue, Method, Request, Response, Uri, header};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, Uri, header};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming as ResponseBody;
 use hyper_util::rt::TokioIo;
@@ -137,10 +137,15 @@ impl Outgoing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Incoming {
     pub status: u16,
+    pub headers: HeaderMap,
     pub body: Vec<u8>,
 }
 
 impl Incoming {
+    pub fn number(&self, header: &str) -> Option<u64> {
+        self.headers.get(header)?.to_str().ok()?.parse().ok()
+    }
+
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
     }
@@ -273,6 +278,7 @@ impl HttpsClient {
     async fn exchange(&self, outgoing: Outgoing) -> Result<Incoming, HttpError> {
         let (host, response) = self.respond(outgoing).await?;
         let status = response.status().as_u16();
+        let headers = response.headers().clone();
 
         let body = Limited::new(response.into_body(), BODY_LIMIT)
             .collect()
@@ -281,7 +287,11 @@ impl HttpsClient {
             .to_bytes()
             .to_vec();
 
-        Ok(Incoming { status, body })
+        Ok(Incoming {
+            status,
+            headers,
+            body,
+        })
     }
 
     async fn respond(

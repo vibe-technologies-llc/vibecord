@@ -21,7 +21,9 @@ in-client updater are three callers.
 The head of the newest `push` run of `ci.yml` on `main` that succeeded, asked of GitHub's API
 without signing in (`release.rs`). `event=push` keeps out a fork's pull request from a branch called
 `main`. So a push to `main` reaches every installed copy once CI passes, and renaming the workflow
-file or the branch cuts the copies in use off from updates.
+file or the branch cuts the copies in use off from updates. GitHub allows 60 such lookups an hour per
+network address, shared by everyone behind a VPN or a carrier's NAT; when they are used up the updater waits
+until they reset (`RateLimited`).
 
 A binary built this way carries its commit through `VIBECORD_COMMIT`, printed by `--version` as
 `0.1.0+<commit>`. That is how `Updater::installed` knows what is installed. A copy without it
