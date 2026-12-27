@@ -1345,7 +1345,9 @@ async fn explicit_proxy_runs_plugins_on_rest_and_gateway_connections() {
 
     assert!(read_head(&mut gateway).await.starts_with("HTTP/1.1 200"));
 
-    let tls = tls_to(gateway, &authority, "gateway.discord.gg").await.unwrap();
+    let tls = tls_to(gateway, &authority, "gateway.discord.gg")
+        .await
+        .unwrap();
     let (mut socket, _) = tokio_tungstenite::client_async(
         "wss://gateway.discord.gg/?encoding=json&v=9&compress=zstd-stream",
         tls,
@@ -1360,7 +1362,8 @@ async fn explicit_proxy_runs_plugins_on_rest_and_gateway_connections() {
 #[tokio::test]
 async fn explicit_proxy_limits_tunnels_and_passes_other_hosts_through_unchanged() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let (proxy, authority) = bind_proxy(RootCertStore::empty(), listener.local_addr().unwrap()).await;
+    let (proxy, authority) =
+        bind_proxy(RootCertStore::empty(), listener.local_addr().unwrap()).await;
     let address = proxy.local_addr().unwrap();
 
     tokio::spawn(proxy.run_connect(|_| true));
@@ -1372,7 +1375,11 @@ async fn explicit_proxy_limits_tunnels_and_passes_other_hosts_through_unchanged(
     let mut mismatch = tunnel(address, "discord.com:443").await;
 
     assert!(read_head(&mut mismatch).await.starts_with("HTTP/1.1 200"));
-    assert!(tls_to(mismatch, &authority, "gateway.discord.gg").await.is_err());
+    assert!(
+        tls_to(mismatch, &authority, "gateway.discord.gg")
+            .await
+            .is_err()
+    );
 
     let mut client = tunnel(address, "other.example:443").await;
 
@@ -1383,10 +1390,12 @@ async fn explicit_proxy_limits_tunnels_and_passes_other_hosts_through_unchanged(
 
     client.write_all(b"ping").await.unwrap();
     server.read_exact(&mut bytes).await.unwrap();
+
     assert_eq!(&bytes, b"ping");
 
     server.write_all(b"pong").await.unwrap();
     client.read_exact(&mut bytes).await.unwrap();
+
     assert_eq!(&bytes, b"pong");
 }
 
@@ -1398,23 +1407,38 @@ async fn voice_tunnels_use_the_requested_port_and_leave_voice_tls_alone() {
 
     tokio::spawn(proxy.run_connect(|_| true));
 
-    for host in ["region.discord.media:8443", "region.discord.media:443", "region.discord.media"] {
+    for host in [
+        "region.discord.media:8443",
+        "region.discord.media:443",
+        "region.discord.media",
+    ] {
         let mut client = tunnel(address, host).await;
 
-        assert!(read_head(&mut client).await.starts_with("HTTP/1.1 200"), "{host}");
+        assert!(
+            read_head(&mut client).await.starts_with("HTTP/1.1 200"),
+            "{host}"
+        );
 
         let (mut server, _) = listener.accept().await.unwrap();
         let mut bytes = [0; 5];
 
         client.write_all(b"voice").await.unwrap();
         server.read_exact(&mut bytes).await.unwrap();
+
         assert_eq!(&bytes, b"voice");
     }
 
-    for host in ["other.example:8443", "discord.media.example:8443", "region.discord.media:0"] {
+    for host in [
+        "other.example:8443",
+        "discord.media.example:8443",
+        "region.discord.media:0",
+    ] {
         let mut client = tunnel(address, host).await;
 
-        assert!(read_head(&mut client).await.starts_with("HTTP/1.1 403"), "{host}");
+        assert!(
+            read_head(&mut client).await.starts_with("HTTP/1.1 403"),
+            "{host}"
+        );
     }
 }
 
@@ -1449,5 +1473,6 @@ async fn explicit_proxy_connects_to_the_advertised_voice_port() {
 
     server.write_all(b"voice").await.unwrap();
     client.read_exact(&mut bytes).await.unwrap();
+
     assert_eq!(&bytes, b"voice");
 }

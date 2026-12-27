@@ -14,7 +14,8 @@ encodings the bridge understands (`bridged_encoding` for JSON, `etf_encoding`), 
 plugins write links to (`media_hosts`), and Discord's web host with the release-channel and legacy
 aliases its links may carry (`link_hosts`: `canonical`, `aliases`). Its defaults are built from `DEFAULT_*` constants;
 `SurfaceOverrides` (the `[surface]` config section) replaces or extends each one. Gateway and crash-report hosts are always
-added to the intercept list; `crash_report_hosts = []` stops intercepting Sentry. Plugins receive the `Surface` through
+added to the intercept list; `crash_report_hosts = []` stops intercepting Sentry. `voice_hosts` (`*.discord.media`)
+are never intercepted; the Windows proxy tunnels them on any port (`windows.md`). Plugins receive the `Surface` through
 `vibecord_plugins::builtin(&surface)`.
 
 `HostPattern` accepts an exact host, `*.domain` (any depth of subdomain) or one `*` inside the first label

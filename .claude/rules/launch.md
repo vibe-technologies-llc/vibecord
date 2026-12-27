@@ -2,6 +2,7 @@
 paths:
   - crates/vibecord/src/main.rs
   - crates/vibecord/src/launch.rs
+  - crates/vibecord/src/launch/linux.rs
   - crates/vibecord/src/paths.rs
   - crates/vibecord/src/trust.rs
   - crates/vibecord/src/install.rs
@@ -9,6 +10,9 @@ paths:
 ---
 
 # The CLI and the launch loop
+
+This is the Linux launch. `launch.rs` holds what both platforms share (config, sync, plugins, the
+proxy) and `launch/linux.rs` the client's start and the wait; Windows is in `windows.md`.
 
 ## Commands
 

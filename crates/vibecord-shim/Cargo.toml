@@ -8,7 +8,7 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
 vibecord-inject.workspace = true
 vibecord-surface.workspace = true

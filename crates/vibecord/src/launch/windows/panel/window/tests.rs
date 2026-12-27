@@ -19,6 +19,7 @@ fn the_panel_fits_the_parent_at_multiple_display_scales() {
                 assert!(rect.left >= 0 && rect.top >= 0);
                 assert!(rect.right <= width && rect.bottom <= height);
             }
+
             assert!(timer.right - timer.left > pill.right - pill.left);
             assert!((width - open.left - open.right).abs() <= 1);
             assert!((height - open.top - open.bottom).abs() <= 1);
@@ -30,6 +31,7 @@ async fn fixture(folder: &Path) -> Control {
     let path = folder.join("config.toml");
     let surface = Surface::default();
     let config = Config::load(&path).unwrap();
+
     let plugins = config
         .hosted_plugins(vibecord_plugins::builtin(&surface))
         .unwrap();
@@ -57,7 +59,9 @@ async fn fixture(folder: &Path) -> Control {
 #[tokio::test]
 async fn plugin_changes_reach_the_running_host_and_survive_a_restart() {
     let folder = std::env::temp_dir().join(format!("vibecord-panel-{}", std::process::id()));
+
     fs::create_dir(&folder).unwrap();
+
     let control = fixture(&folder).await;
 
     for event in [
@@ -91,6 +95,7 @@ fn eval(view: &ICoreWebView2, script: &str) -> Value {
     let (tx, rx) = mpsc::channel();
     let handler = ExecuteScriptCompletedHandler::create(Box::new(move |result, text| {
         result?;
+
         let _ = tx.send(text);
         Ok(())
     }));
@@ -141,11 +146,14 @@ async fn desktop_panel_loads_and_edits_settings() {
         std::process::id(),
         jiff::Timestamp::now().as_millisecond()
     ));
+
     fs::create_dir(&folder).unwrap();
+
     let _profile = BrowserProfile(folder.clone());
     let control = fixture(&folder).await;
 
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
+
     let _apartment = Apartment;
     let host = PanelWindow(
         unsafe {
@@ -172,20 +180,27 @@ async fn desktop_panel_loads_and_edits_settings() {
         dpi: 96,
         header: Some(49),
     };
+
     frame.apply(host.0).unwrap();
+
     unsafe {
         use windows::Win32::Graphics::Gdi::{CreateRectRgn, GetWindowRgn, PtInRegion};
 
         let region = CreateRectRgn(0, 0, 0, 0);
+
         GetWindowRgn(host.0, region);
+
         assert!(PtInRegion(region, 1, 1).as_bool());
         assert!(!PtInRegion(region, 1120, 25).as_bool());
         assert!(PtInRegion(region, 1120, 60).as_bool());
+
         let _ = DeleteObject(region.into());
     }
+
     let env = environment(&folder.join("browser")).unwrap();
     let controller = create(&env, host.0).unwrap();
     let view = unsafe { controller.0.CoreWebView2().unwrap() };
+
     unsafe {
         controller
             .0
@@ -197,6 +212,7 @@ async fn desktop_panel_loads_and_edits_settings() {
             .unwrap();
         controller.0.SetIsVisible(true).unwrap();
     }
+
     let messages = load(&view).unwrap();
 
     assert!(matches!(event(&messages), Event::Ready));
@@ -209,6 +225,7 @@ async fn desktop_panel_loads_and_edits_settings() {
     send(&view, &json!({ "plugins": plugins })).unwrap();
     send(&view, &json!({ "open": true })).unwrap();
     eval(&view, "document.readyState");
+
     assert_eq!(
         eval(
             &view,
@@ -288,10 +305,12 @@ async fn desktop_panel_loads_and_edits_settings() {
     assert_eq!(handle(&control, change).unwrap()["notice"], "Saved");
 
     eval(&view, "document.getElementById('back').click()");
+
     assert_eq!(
         eval(&view, "document.activeElement.dataset.plugin"),
         "call-timer"
     );
+
     send(
         &view,
         &Frame {
@@ -302,6 +321,7 @@ async fn desktop_panel_loads_and_edits_settings() {
     )
     .unwrap();
     eval(&view, "document.readyState");
+
     assert_eq!(
         eval(
             &view,
@@ -309,7 +329,9 @@ async fn desktop_panel_loads_and_edits_settings() {
         ),
         1
     );
+
     eval(&view, "document.getElementById('close').click()");
+
     assert!(matches!(event(&messages), Event::Close));
 }
 
@@ -323,8 +345,10 @@ fn closing_settings_uses_the_same_cutout_as_the_native_close_button() {
     };
 
     assert!(on_close_button(pane, 49, POINT { x: 1635, y: 97 }));
+
     for (x, y) in [(1609, 97), (1635, 122), (1659, 97), (500, 97), (1635, 72)] {
         assert!(!on_close_button(pane, 49, POINT { x, y }));
     }
+
     assert!(!on_close_button(pane, 0, POINT { x: 1635, y: 97 }));
 }

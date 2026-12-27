@@ -12,9 +12,8 @@ use tracing::warn;
 use vibecord_control::{PluginView, Request, Response, Saved};
 use vibecord_proxy::{About, Control, Proxy};
 
-use crate::paths::Paths;
-
 pub use self::window::runtime_version;
+use crate::paths::Paths;
 
 pub(super) fn start(pid: u32, paths: &Paths, proxy: &Proxy) -> Sender<()> {
     let control = proxy.control(About {
@@ -81,6 +80,7 @@ fn handle(control: &Control, event: Event) -> Option<Value> {
             saved: Saved::ToConfig,
             ..
         } => "Saved".to_owned(),
+
         Response::Injected {
             about,
             saved: Saved::ToConfig,
@@ -90,10 +90,12 @@ fn handle(control: &Control, event: Event) -> Option<Value> {
                 "notice": "Saved. The panel setting takes effect next launch."
             }));
         }
+
         Response::Changed {
             saved: Saved::SessionOnly { detail },
             ..
         } => format!("Could not save this change. {detail}"),
+
         Response::Injected {
             saved: Saved::SessionOnly { detail },
             about,
@@ -103,9 +105,11 @@ fn handle(control: &Control, event: Event) -> Option<Value> {
                 "notice": format!("Could not save this change. {detail}")
             }));
         }
+
         Response::Refused { refusal } => {
             return Some(json!({ "refusal": refusal }));
         }
+
         Response::Answer { answer } if answer["logged_in"] == true => {
             match answer["queued"].as_u64().unwrap_or_default() {
                 0 => "Nothing is unread.".into(),
@@ -113,6 +117,7 @@ fn handle(control: &Control, event: Event) -> Option<Value> {
                 count => format!("Marking {count} channels as read."),
             }
         }
+
         Response::Answer { .. } => "Restart Discord with Read All enabled first.".into(),
         _ => return None,
     };
@@ -174,6 +179,7 @@ mod tests {
         assert_eq!(call_time(&call, 3_724_000).as_deref(), Some("1:02:03"));
 
         call["seconds"] = json!(false);
+
         assert_eq!(call_time(&call, 3_724_000).as_deref(), Some("1 h 02 min"));
     }
 

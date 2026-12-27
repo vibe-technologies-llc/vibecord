@@ -23,6 +23,7 @@ use vibecord_surface::{
     SHIM_INJECT_CLIENT_ENV, SHIM_INTERCEPT_ENV, SHIM_PROXY_PORT_ENV, SHIM_TARGET_ROOT_ENV,
 };
 
+use super::{LaunchError, Session, report_chain};
 use crate::{
     autostart,
     crash_guard::{self, CrashGuard},
@@ -31,7 +32,6 @@ use crate::{
     phoenix::{Install, Process},
     restart::{Lineage, newly_started},
 };
-use super::{LaunchError, Session, report_chain};
 
 const PRELOAD_ENV: &str = "LD_PRELOAD";
 const CERT_FILE_ENV: &str = "SSL_CERT_FILE";

@@ -18,6 +18,7 @@ pub(super) fn belongs_to(peer: SocketAddr, port: u16, pid: u32) -> io::Result<bo
     loop {
         let mut bytes = size_of_val(buffer.as_slice()) as u32;
         let table = buffer.as_mut_ptr().cast::<MIB_TCPTABLE2>();
+
         let result = unsafe { GetTcpTable2(table, &mut bytes, 0) };
 
         match result {

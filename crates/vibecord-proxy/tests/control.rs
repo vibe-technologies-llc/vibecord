@@ -1,4 +1,3 @@
-use std::{path::PathBuf, sync::Arc};
 #[cfg(unix)]
 use std::{
     io::{BufRead, BufReader, Write},
@@ -6,12 +5,13 @@ use std::{
     path::Path,
     time::Duration,
 };
+use std::{path::PathBuf, sync::Arc};
 
 use parking_lot::Mutex;
 use serde_json::json;
+use vibecord_control::{AboutView, Refusal, Request, Response, Saved};
 #[cfg(unix)]
 use vibecord_control::{Client, SettingKindView};
-use vibecord_control::{AboutView, Refusal, Request, Response, Saved};
 use vibecord_plugin_api::{Plugin, PluginSettings, SettingValue};
 use vibecord_proxy::{
     About, CertificateAuthority, HostedPlugin, PluginHost, Proxy, Resolver, SettingsChange,
@@ -164,7 +164,9 @@ async fn local_controls_share_live_settings_and_refusals_without_a_socket() {
 
     assert_eq!(
         control.request(Request::About),
-        Response::About { about: about_view(true) }
+        Response::About {
+            about: about_view(true)
+        }
     );
 
     let plugin = "call-timer".to_owned();
@@ -176,7 +178,9 @@ async fn local_controls_share_live_settings_and_refusals_without_a_socket() {
             key: key.clone(),
             value: json!(42),
         }),
-        Response::Refused { refusal: Refusal::InvalidValue { .. } }
+        Response::Refused {
+            refusal: Refusal::InvalidValue { .. }
+        }
     ));
     assert!(store.saved.lock().is_empty());
     assert!(matches!(
@@ -185,7 +189,10 @@ async fn local_controls_share_live_settings_and_refusals_without_a_socket() {
             key: key.clone(),
             value: json!(false),
         }),
-        Response::Changed { saved: Saved::ToConfig, .. }
+        Response::Changed {
+            saved: Saved::ToConfig,
+            ..
+        }
     ));
 
     let Response::Plugins { plugins } = observer.request(Request::List) else {

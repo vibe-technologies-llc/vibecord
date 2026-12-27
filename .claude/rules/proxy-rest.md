@@ -8,6 +8,8 @@ paths:
 
 # The REST exchange
 
+- Connections arrive as raw TLS on Linux (`Proxy::run`) and inside an HTTP `CONNECT` on Windows
+  (`Proxy::run_connect`, `windows.md`); from the TLS handshake on they are the same.
 - The proxy reads the SNI, issues a leaf for it and terminates TLS with ALPN `http/1.1` only, so
   every request is visible as HTTP/1.1.
 - Header name case is preserved both ways (`preserve_header_case` on the hyper server and

@@ -240,7 +240,6 @@ impl Plugin for PlatformIndicators {
             self.epoch += 1;
             self.version = 0;
             self.users.clear();
-            self.owners.clear();
             self.recent.clear();
         }
 
@@ -292,7 +291,9 @@ impl Plugin for PlatformIndicators {
         response: &mut RestResponse,
     ) {
         if let Some(Value::Array(page)) = response.body.as_ref() {
-            page.iter().for_each(|message| self.learn_author(message));
+            page.iter()
+                .rev()
+                .for_each(|message| self.learn_author(message));
         }
     }
 }
@@ -494,6 +495,56 @@ mod tests {
     }
 
     #[test]
+    fn a_loaded_page_lists_its_newest_author_first() {
+        let mut plugin = PlatformIndicators::default();
+
+        for id in ["41", "42"] {
+            dispatch(
+                &mut plugin,
+                "PRESENCE_UPDATE",
+                json!({ "user_id": id, "client_status": { "web": "online" } }),
+            );
+        }
+
+        let session = Session::default();
+        let mut newest_first = RestResponse {
+            status: 200,
+            body: Some(json!([
+                { "id": "502", "author": { "id": "42", "username": "newer" } },
+                { "id": "501", "author": { "id": "41", "username": "older" } },
+            ])),
+        };
+
+        plugin.on_response(
+            HookContext::new(&session),
+            &head(http::Method::GET, "/api/v9/channels/1/messages"),
+            &mut newest_first,
+        );
+
+        let listed = ask(&mut plugin, "recent-devices");
+
+        assert_eq!(listed[0]["name"], json!("newer"));
+        assert_eq!(listed[1]["name"], json!("older"));
+    }
+
+    #[test]
+    fn a_new_login_keeps_who_wrote_each_message() {
+        let mut plugin = PlatformIndicators::default();
+
+        dispatch(
+            &mut plugin,
+            "MESSAGE_CREATE",
+            json!({ "id": "500", "author": { "id": "40" } }),
+        );
+        dispatch(&mut plugin, READY, json!({}));
+
+        assert_eq!(
+            ask(&mut plugin, "platforms 0 0 500")["owners"],
+            json!([[500, 40]])
+        );
+    }
+
+    #[test]
     fn the_recent_author_list_uses_live_presences_and_clears_at_login() {
         let mut plugin = PlatformIndicators::default();
 
@@ -519,6 +570,7 @@ mod tests {
         );
 
         dispatch(&mut plugin, READY, json!({}));
+
         assert_eq!(ask(&mut plugin, "recent-devices"), json!([]));
         assert!(plugin.recent.is_empty());
     }

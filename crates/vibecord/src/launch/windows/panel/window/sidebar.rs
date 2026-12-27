@@ -30,7 +30,7 @@ use windows::{
 
 use super::{Apartment, belongs_to};
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sidebar {
     pub entry: Option<Entry>,
     pub content: RECT,
@@ -39,7 +39,7 @@ pub(super) struct Sidebar {
     pub searching: bool,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Entry {
     pub bounds: RECT,
     pub viewport: Range<i32>,
@@ -85,9 +85,11 @@ fn valid_pane(search: RECT, pane: RECT) -> bool {
 
 fn pane_bounds(search: RECT, dialog: RECT, pane: Option<RECT>) -> Option<RECT> {
     let line = search.bottom - search.top;
+
     if line < 20 || search.left < dialog.left || search.left - dialog.left > line * 3 {
         return None;
     }
+
     if let Some(pane) = pane.filter(|pane| valid_pane(search, *pane)) {
         return Some(pane);
     }
@@ -122,6 +124,7 @@ fn entry(search: RECT, pane: RECT, tabs: &[Tab]) -> Option<Entry> {
         bottom: phoenix.bottom + height * 2 / 3,
         ..phoenix
     };
+
     if tabs.iter().any(|tab| {
         let other = tab.bounds;
         other.left < bounds.right
@@ -185,21 +188,26 @@ impl Tracking {
     fn sample(&mut self, hwnd: HWND, now: Instant) -> Option<Sidebar> {
         let row = self.layout.entry.as_mut()?;
         let mut origin = POINT::default();
+
         let bounds = unsafe {
             ClientToScreen(hwnd, &mut origin).ok().ok()?;
             relative(self.phoenix.CurrentBoundingRectangle().ok()?, origin)
         };
+
         if bounds.left != row.bounds.left
             || bounds.right != row.bounds.right
             || bounds.bottom <= bounds.top
         {
             return None;
         }
+
         if bounds.bottom != row.bounds.top {
             row.move_to(bounds.bottom);
             self.motion.last_change = Some(now);
         }
+
         let age = now.duration_since(self.checked);
+
         if age >= Duration::from_millis(110) && !self.motion.moving(now) {
             return None;
         }
@@ -219,6 +227,7 @@ impl Observer {
             let automation: IUIAutomation =
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
             let rows = automation.CreateCacheRequest()?;
+
             rows.AddProperty(UIA_NamePropertyId)?;
             rows.AddProperty(UIA_BoundingRectanglePropertyId)?;
             rows.AddProperty(UIA_SelectionItemIsSelectedPropertyId)?;
@@ -233,12 +242,15 @@ impl Observer {
 
     fn locate(&mut self, hwnd: HWND) -> Result<Option<Sidebar>> {
         let now = Instant::now();
+
         if let Some(tracking) = self.tracking.as_mut()
             && let Some(layout) = tracking.sample(hwnd, now)
         {
             return Ok(Some(layout));
         }
+
         self.tracking = None;
+
         let mut origin = POINT::default();
         let condition = |kind: UIA_CONTROLTYPE_ID| unsafe {
             self.automation
@@ -247,6 +259,7 @@ impl Observer {
 
         unsafe {
             ClientToScreen(hwnd, &mut origin).ok()?;
+
             let root = self.automation.ElementFromHandle(hwnd)?;
             let dialog =
                 root.FindFirst(TreeScope_Children, &condition(UIA_WindowControlTypeId)?)?;
@@ -259,14 +272,17 @@ impl Observer {
             let edits =
                 dialog.FindAll(TreeScope_Descendants, &condition(UIA_EditControlTypeId)?)?;
             let mut fields = None;
+
             for index in 0..edits.Length()?.min(16) {
                 let edit = edits.GetElement(index)?;
                 let search = relative(edit.CurrentBoundingRectangle()?, origin);
+
                 if let Some(content) = pane_bounds(search, dialog_bounds, pane) {
                     fields = Some((search, content, edit.CurrentHasKeyboardFocus()?.as_bool()));
                     break;
                 }
             }
+
             let Some((search, content, searching)) = fields else {
                 return Ok(None);
             };
@@ -292,15 +308,18 @@ impl Observer {
                 }
 
                 let name = item.CachedName()?.to_string().trim().to_owned();
+
                 if item
                     .GetCachedPropertyValue(UIA_SelectionItemIsSelectedPropertyId)
                     .is_ok_and(|value| bool::try_from(&value).unwrap_or(false))
                 {
                     selected = Some(name.clone());
                 }
+
                 if name.eq_ignore_ascii_case("Phoenix") {
                     phoenix = Some(item);
                 }
+
                 tabs.push(Tab { name, bounds });
             }
 
@@ -322,6 +341,7 @@ impl Observer {
                 selected,
                 searching,
             };
+
             if let Some(phoenix) = phoenix
                 && layout.entry.is_some()
             {
@@ -362,6 +382,7 @@ pub(super) fn watch(hwnd: HWND, pid: u32, panel: HWND) -> watch::Receiver<Option
                 let layout = visible
                     .then(|| observer.locate(hwnd).ok().flatten())
                     .flatten();
+
                 let interval = if !visible {
                     observer.tracking = None;
                     Duration::from_millis(300)
@@ -372,10 +393,12 @@ pub(super) fn watch(hwnd: HWND, pid: u32, panel: HWND) -> watch::Receiver<Option
                 } else {
                     Duration::from_millis(24)
                 };
+
                 if *tx.borrow() != layout {
                     if tx.send(layout).is_err() {
                         break;
                     }
+
                     let _ = unsafe {
                         PostMessageW(Some(HWND(wake as _)), WM_NULL, WPARAM(0), LPARAM(0))
                     };
@@ -422,12 +445,19 @@ mod tests {
     fn polling_speeds_up_only_while_the_native_tab_is_moving() {
         let start = Instant::now();
         let mut motion = Motion::default();
+
         let idle = motion.interval(start);
+
         assert!(idle >= Duration::from_millis(7));
+
         motion.last_change = Some(start);
+
         assert!(motion.interval(start) < Duration::from_millis(2));
+
         let next = start + Duration::from_millis(70);
+
         motion.last_change = Some(next);
+
         assert!(motion.interval(next + Duration::from_millis(50)) < idle);
         assert_eq!(motion.interval(next + Duration::from_millis(100)), idle);
     }
@@ -468,8 +498,11 @@ mod tests {
         let dialog = rect(85, 25, 1400, 888);
         let search = rect(141, 115, 180, 38);
         let games = rect(339, 195, 1145, 717);
+
         assert!(pane_bounds(rect(451, 154, 220, 38), dialog, Some(games)).is_none());
+
         let pane = pane_bounds(search, dialog, Some(games)).unwrap();
+
         assert_eq!(pane_bounds(search, dialog, None), Some(pane));
         assert!(entry(search, pane, &[tab("Phoenix", 400)]).is_some());
     }
@@ -477,9 +510,11 @@ mod tests {
     #[test]
     fn registered_games_can_expand_or_change_roles_without_removing_the_entry() {
         let mut tabs = vec![tab("Phoenix", 15), tab("Registrierte Spiele", 102)];
+
         let expected = layout(&tabs).unwrap();
 
         assert_eq!(expected.bounds.bottom, 75);
+
         tabs[1].bounds = rect(98, 102, 228, 108);
         tabs.push(Tab {
             name: "Aktuelles Spiel".into(),
@@ -489,8 +524,11 @@ mod tests {
             name: "Hinzugefügte Spiele".into(),
             bounds: rect(119, 174, 203, 36),
         });
+
         assert_eq!(layout(&tabs), Some(expected.clone()));
+
         tabs.remove(1);
+
         assert_eq!(layout(&tabs), Some(expected.clone()));
         assert_eq!(layout(&tabs[..1]), Some(expected));
     }
@@ -505,26 +543,38 @@ mod tests {
         }
 
         let mut clipped = tab("Phoenix", 155);
+
         clipped.bounds.bottom = 165;
+
         assert!(layout(&[clipped, tab("Games", 216)]).is_none());
     }
 
     #[test]
     fn scrolling_clips_only_the_part_outside_the_viewport_and_never_accumulates_drift() {
         let mut entry = layout(&[tab("Phoenix", 400), tab("Games", 487)]).unwrap();
+
         let initial = entry.clone();
         let viewport = entry.viewport.clone();
 
         for _ in 0..50 {
             entry.move_to(viewport.start - 20);
+
             assert_eq!(entry.visible(), 20..24);
+
             entry.move_to(viewport.start - 24);
+
             assert!(entry.visible().is_empty());
+
             entry.move_to(viewport.end - 12);
+
             assert_eq!(entry.visible(), 0..12);
+
             entry.move_to(viewport.end);
+
             assert!(entry.visible().is_empty());
+
             entry.move_to(initial.bounds.top);
+
             assert_eq!(entry, initial);
         }
     }
@@ -534,6 +584,7 @@ mod tests {
         for scale in [1, 2, 3] {
             let origin = POINT { x: -1920, y: 0 };
             let mut tabs = [tab("Phoenix", 400), tab("Game settings", 487)];
+
             for tab in &mut tabs {
                 tab.bounds = relative(
                     rect(
@@ -545,8 +596,10 @@ mod tests {
                     origin,
                 );
             }
+
             let search = rect(141 * scale, 115 * scale, 180 * scale, 38 * scale);
             let pane = rect(339 * scale, 75 * scale, 1145 * scale, 837 * scale);
+
             let row = entry(search, pane, &tabs).unwrap();
 
             assert_eq!(row.bounds.top, 436 * scale);

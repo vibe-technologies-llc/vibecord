@@ -52,10 +52,12 @@ async fn open(request: Request<Incoming>, shared: Arc<Shared>) -> StatusCode {
 
     let host = destination.host().to_ascii_lowercase();
     let voice = shared.surface.is_voice(&host);
+
     let port = match destination.port_u16() {
         Some(INTERCEPTED_PORT) => INTERCEPTED_PORT,
         Some(port) if voice && port != 0 => port,
         None if voice && destination.as_str() == destination.host() => INTERCEPTED_PORT,
+
         port => {
             warn!(%host, ?port, "unsupported tunnel destination");
             return StatusCode::FORBIDDEN;
@@ -82,6 +84,7 @@ async fn open(request: Request<Incoming>, shared: Arc<Shared>) -> StatusCode {
         };
 
         let mut client = TokioIo::new(stream);
+
         let result = match upstream {
             Some(mut server) => copy_bidirectional(&mut client, &mut server)
                 .await

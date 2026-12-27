@@ -5,8 +5,10 @@ mod quotes;
 
 #[cfg(unix)]
 pub use self::client::{Client, ClientError};
-pub use self::protocol::{
-    AboutView, ChoiceOption, MAX_LINE, MenuEntry, MenuIcon, PluginView, Refusal, Request,
-    Response, SOCKET_ENV, Saved, SettingKindView, SettingView, setting_label,
+pub use self::{
+    protocol::{
+        AboutView, ChoiceOption, MAX_LINE, MenuEntry, MenuIcon, PluginView, Refusal, Request,
+        Response, SOCKET_ENV, Saved, SettingKindView, SettingView, setting_label,
+    },
+    quotes::{PRESET_QUOTES, quotes},
 };
-pub use self::quotes::{PRESET_QUOTES, quotes};

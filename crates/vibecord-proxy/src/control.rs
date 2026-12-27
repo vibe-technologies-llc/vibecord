@@ -7,20 +7,19 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::{debug, warn};
 use vibecord_control::{
-    AboutView, ChoiceOption, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response,
-    Saved, SettingKindView, SettingView,
+    AboutView, ChoiceOption, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response, Saved,
+    SettingKindView, SettingView,
 };
 use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
+#[cfg(unix)]
+pub use self::unix::{ControlServer, ControlSocketError};
 use crate::{
     App, ControlError, Interaction, PluginState, Shared, StoreError,
     app::{Origin, describe},
     exchange::deliver,
     fetch::{self, DiscordSession, Fetcher},
 };
-
-#[cfg(unix)]
-pub use self::unix::{ControlServer, ControlSocketError};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct About {

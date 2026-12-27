@@ -26,4 +26,4 @@ the next definitions found with `dlsym(RTLD_NEXT, ..)`.
   stays out of the way (and `boot.rs` loads no hooks), so a client that outlives vibecord and restarts itself goes to
   Discord directly.
 - `boot.rs` holds the `.init_array` entry that starts the hook engine; its gate is in `inject.md`.
-- Linux only; other platforms need their own injection (`docs/FEATURES.md`).
+- Linux only; Windows reaches the proxy through `--proxy-server` instead (`windows.md`).

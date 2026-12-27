@@ -45,6 +45,7 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
         port,
         certificate,
     } = session;
+
     let mut command = command(
         &install.launcher,
         port,
@@ -67,13 +68,17 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
         path: install.launcher.clone(),
         source,
     })?;
+
     let pid = child
         .id()
         .ok_or_else(|| LaunchError::Wait(std::io::Error::other("Phoenix exited before startup")))?;
 
     info!(pid, "Windows network plugins active");
 
-    let _panel = config.inject.enabled.then(|| panel::start(pid, paths, &proxy));
+    let _panel = config
+        .inject
+        .enabled
+        .then(|| panel::start(pid, paths, &proxy));
 
     let serving = proxy.run_connect(move |address| {
         peer::belongs_to(address, port, pid).unwrap_or_else(|error| {
@@ -114,6 +119,7 @@ mod tests {
     fn only_the_child_gets_the_proxy_and_arguments_keep_their_order() {
         let path = Path::new(r"C:\Program Files\Discord\Discord.exe");
         let args = ["--start-minimized".to_owned(), "with spaces".to_owned()];
+
         let child = command(path, 1234, args.iter()).unwrap();
         let child = child.as_std();
 

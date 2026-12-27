@@ -196,13 +196,16 @@ fn load(view: &ICoreWebView2) -> windows::core::Result<Receiver<Event>> {
             })),
             &mut token,
         )?;
+
         let mut initial = true;
+
         view.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
                     let mut uri = PWSTR::null();
 
                     args.Uri(&mut uri)?;
+
                     let uri = take_pwstr(uri);
                     let bundled = uri.starts_with("data:text/html;charset=utf-8;base64,")
                         || uri == "about:blank";
@@ -224,6 +227,7 @@ fn load(view: &ICoreWebView2) -> windows::core::Result<Receiver<Event>> {
 
                     if take_pwstr(source) == "about:blank" {
                         args.WebMessageAsJson(&mut message)?;
+
                         let message = take_pwstr(message);
 
                         if message.len() <= MAX_LINE
@@ -257,6 +261,7 @@ fn bounds(width: i32, height: i32, dpi: u32, open: bool, timer: bool) -> RECT {
     } else {
         (scale(if timer { 184 } else { 100 }), scale(26))
     };
+
     let left = if open {
         (width - w) / 2
     } else {
@@ -289,6 +294,7 @@ impl Frame {
             header,
         } = self;
         let edge = (24 * dpi as i32 + 48) / 96;
+
         let left = if header.is_some() { -edge } else { 0 };
 
         unsafe {
@@ -305,12 +311,14 @@ impl Frame {
 
                 if result.0 == 0 {
                     let _ = DeleteObject(frame.into());
+
                     return Err(windows::core::Error::from_thread());
                 }
             }
 
             if SetWindowRgn(panel, Some(frame), true) == 0 {
                 let _ = DeleteObject(frame.into());
+
                 return Err(windows::core::Error::from_thread());
             }
         }
@@ -343,7 +351,9 @@ fn pump(timeout: u32) -> bool {
             if msg.message == WM_QUIT {
                 return false;
             }
+
             let _ = TranslateMessage(&msg);
+
             DispatchMessageW(&msg);
         }
     }
@@ -372,6 +382,7 @@ impl Activity {
             if self.taskbar.is_none() {
                 let taskbar: ITaskbarList3 =
                     CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
+
                 taskbar.HrInit()?;
                 self.taskbar = Some(taskbar);
             }
@@ -496,7 +507,9 @@ fn show(
                     ready = true;
                     info!("in-client panel ready");
                 }
+
                 Event::Close => open = false,
+
                 change => {
                     if open && let Some(message) = handle(control, change) {
                         send(&view, &message)?;
@@ -509,6 +522,7 @@ fn show(
 
         if !ready || unsafe { IsIconic(parent).as_bool() || !IsWindowVisible(parent).as_bool() } {
             button.hide();
+
             if last_position.take().is_some() {
                 let _ = unsafe { ShowWindow(panel.0, SW_HIDE) };
             }
@@ -518,6 +532,7 @@ fn show(
 
         if layouts.has_changed().unwrap_or(false) {
             let layout = layouts.borrow_and_update().clone();
+
             if open
                 && let Some(previous) = &sidebar
                 && layout.as_ref().is_none_or(|current| {
@@ -531,12 +546,14 @@ fn show(
         }
 
         let foreground = unsafe { GetForegroundWindow() };
+
         if open
             && panel_focused
             && foreground == parent
             && let Some(layout) = &sidebar
         {
             let mut cursor = POINT::default();
+
             if unsafe {
                 GetCursorPos(&mut cursor).is_ok() && ScreenToClient(parent, &mut cursor).as_bool()
             } && on_close_button(layout.content, layout.header, cursor)
@@ -546,22 +563,29 @@ fn show(
                 button.hide();
             }
         }
+
         panel_focused = foreground == panel.0;
 
         if !open && last_position.take().is_some() {
             unsafe {
                 let _ = ShowWindow(panel.0, SW_HIDE);
+
                 if panel_focused {
                     let _ = SetForegroundWindow(parent);
                 }
+
                 controller.0.SetIsVisible(false)?;
             }
+
             panel_focused = false;
         }
 
         let mut position = POINT::default();
+
         unsafe { ClientToScreen(parent, &mut position).ok()? };
+
         let closing = Instant::now() < closing_until;
+
         if closing {
             button.hide();
         } else if let Some(layout) = &sidebar {
@@ -591,6 +615,7 @@ fn show(
         let mut size = RECT::default();
         unsafe {
             GetClientRect(parent, &mut size)?;
+
             let dpi = GetDpiForWindow(parent);
 
             if sidebar.is_none() && !closing {
@@ -600,6 +625,7 @@ fn show(
                 if activity.label.len() > 25 {
                     rect.right = (rect.left + (dpi as i32 * 390 / 96)).min(size.right * 3 / 4);
                 }
+
                 button.place(
                     position,
                     button::Location::Title(rect, &activity.label),
@@ -666,6 +692,7 @@ pub(super) fn run(
     stop: Receiver<()>,
 ) -> webview2_com::Result<()> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+
     let _apartment = Apartment;
     let mut env = None;
 

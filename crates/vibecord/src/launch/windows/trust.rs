@@ -16,8 +16,10 @@ use windows_sys::{
 
 pub(super) fn thumbprint(der: &[u8]) -> io::Result<String> {
     let mut hash = [0; 20];
+
     let mut len = hash.len() as u32;
     let size = u32::try_from(der.len()).map_err(io::Error::other)?;
+
     let result = unsafe {
         CryptHashCertificate(
             0,
@@ -89,6 +91,7 @@ impl Store {
 
             match thumbprint(der) {
                 Ok(hash) => found.push(hash),
+
                 Err(error) => {
                     unsafe { CertFreeCertificateContext(context) };
                     return Err(error);
@@ -100,6 +103,7 @@ impl Store {
     pub(super) fn add(&self, der: &[u8]) -> io::Result<TemporaryRoot<'_>> {
         let mut context = ptr::null_mut();
         let size = u32::try_from(der.len()).map_err(io::Error::other)?;
+
         let added = unsafe {
             CertAddEncodedCertificateToStore(
                 self.0,
@@ -196,6 +200,7 @@ mod tests {
         let ca = || CertificateAuthority::ephemeral(vec!["example.org".into()]).unwrap();
         let first = ca();
         let second = ca();
+
         let mut original = store.add(first.certificate_der()).unwrap();
 
         assert!(store.add(first.certificate_der()).is_err());
@@ -215,6 +220,7 @@ mod tests {
         assert!(store.add(first.certificate_der()).is_err());
 
         original.remove().unwrap();
+
         assert_eq!(count(&store), 0);
         assert!(store.vibecord_roots().unwrap().is_empty());
     }

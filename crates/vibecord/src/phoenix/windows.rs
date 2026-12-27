@@ -22,8 +22,10 @@ fn executable(pid: u32, buffer: &mut [u16]) -> Option<PathBuf> {
     }
 
     let mut length = buffer.len() as u32;
+
     let read = unsafe {
         let read = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length);
+
         CloseHandle(process);
         read
     };

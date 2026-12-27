@@ -271,6 +271,7 @@ async fn main() -> ExitCode {
         Command::Paths => {
             println!("config        {}", paths.config_file.display());
             println!("data          {}", paths.data_directory.display());
+
             #[cfg(unix)]
             {
                 println!("authority     {}", paths.authority_certificate.display());

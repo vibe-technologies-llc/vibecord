@@ -32,6 +32,8 @@ paths:
   | x86-64 relocation | `iced-x86` with `decoder`, `encoder`, `block_encoder` only | |
   | Images (Petpet) | `png` (defaults), `gif` with `std`, `color_quant` | both pure Rust (`fdeflate`/`miniz_oxide`, `weezl`); `png`'s `zlib-rs` feature stays off |
   | Sync encryption | XChaCha20-Poly1305, SHA-256 and randomness from `graviola`; `argon2` with only `alloc` | one crypto provider for TLS and sealing; argon2 is pure Rust |
+  | Windows system calls | `windows-sys`; `windows` where COM is needed | Microsoft's own bindings, only the features used, only on Windows |
+  | Windows settings panel | `webview2-com` | bindings to the system's WebView2 runtime |
   | Sync passphrase prompt | `rpassword` | reads from the terminal without echo, through `libc` only |
   | Sync server HTTP | `hyper` `http1` server and client, `hyper-util` `tokio` | the same stack as the proxy |
 

@@ -9,7 +9,8 @@ when you launch it through vibecord. Some features still require the Linux rende
 
 ## How it works
 
-Phoenix has no JavaScript layer to patch. The network layer is shared across platforms, and each platform displays settings differently.
+Phoenix has no JavaScript layer to patch. The network layer is shared across platforms, and each
+platform displays settings differently.
 
 - **Network.** A local TLS proxy runs plugins on REST and gateway traffic. It generates an
   authority on your machine, constrains it to the configured domains and only directs Phoenix

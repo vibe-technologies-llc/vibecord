@@ -2,6 +2,7 @@
 paths:
   - crates/vibecord-control/**
   - crates/vibecord-proxy/src/control.rs
+  - crates/vibecord-proxy/src/control/**
   - crates/vibecord-proxy/tests/control.rs
 ---
 
@@ -67,7 +68,10 @@ shim, kept in step by the fingerprint check), so the protocol has no version fie
 blocking (`std::os::unix::net`) with a caller-chosen timeout, since its user runs inside Phoenix
 with no async runtime; `Client::from_env` reads `VIBECORD_CONTROL_SOCKET`.
 
-## Server (`vibecord-proxy/src/control.rs`)
+## Server (`vibecord-proxy/src/control.rs`, `control/unix.rs`)
+
+`Control` answers a `Request` in process, on every platform: the Windows panel holds one directly
+(`Proxy::control`, `windows.md`). The socket below is the Unix transport in front of it.
 
 `Proxy::bind_control(path, about)` takes the launch's `About` and creates the parent directory `0700`, removes a stale socket left by
 a crashed run (but refuses to delete anything that is not a socket), binds, and sets the socket

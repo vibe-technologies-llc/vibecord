@@ -50,6 +50,17 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `self-restart` | It mentions `--phoenix-linux-relaunch`, the helper it restarts into its own updates with, which vibecord follows (`launch.md`); warns otherwise |
 | `inject`, `hook` | With `[inject]` on: the last launch's status report when it is about the installed client, otherwise every hook tried on the client file (`vibecord_inject::check`); one warning per hook that did not install and per part one is missing, and a warning while the crash guard holds the hooks back |
 
+On Windows `system-roots`, `shim`, `preload`, `dns`, `hand-off`, `self-restart`, `inject`, `hook`,
+`menu-entry` and `autostart` do not apply. `binary` checks for a PE executable, `trust` for
+`CertGetCertificateChain`, and these are added:
+
+| Probe | Checks |
+|---|---|
+| `proxy` | The client mentions `proxy-server` (whole, or in the two pieces the compiler splits it into) and `proxy settings`, so `--proxy-server` reaches the proxy; warns otherwise |
+| `panel` | With `[inject]` on: the WebView2 runtime is installed; warns otherwise |
+| `user-roots` | While vibecord is closed, no vibecord certificate is left in the user's trusted roots; warns with the thumbprints otherwise |
+| `features` | Says whether the panel is on and what stays Linux only |
+
 Binary probes stream the file in chunks and look for byte needles, carrying the overlap so a needle
 split across a chunk boundary is still found (`scan_finds_needles_across_chunk_boundaries`). A needle
 is looked up only among the ones handed to `scan`, so each new constant joins that list;

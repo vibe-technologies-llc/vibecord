@@ -1,0 +1,66 @@
+---
+paths:
+  - crates/vibecord/src/launch.rs
+  - crates/vibecord/src/launch/windows.rs
+  - crates/vibecord/src/launch/windows/**
+  - crates/vibecord/src/windows/**
+  - crates/vibecord/src/phoenix/windows.rs
+  - crates/vibecord-proxy/src/connect.rs
+---
+
+# Windows
+
+Windows shares the proxy, the plugins, the config and settings sync with Linux. It has no shim and
+no hook engine (`vibecord-shim` and `vibecord-inject` are empty crates there), so what differs is
+how Phoenix reaches the proxy, how it trusts it, and where settings are shown.
+
+## Launch (`launch/windows.rs`)
+
+- `launch::run` is shared; each platform's `launch(Session)` starts the client and waits for it.
+- `vibecord run` refuses without `--temporary-trust`, which only counts before `--`: an argument
+  meant for Phoenix can never grant it. Nothing else turns it on, the config included.
+- The install is `%LOCALAPPDATA%\Discord\phoenix-<version>\Discord.exe`. A launcher named by the
+  packaging manifest is used only when it stays inside the install and is an `.exe`.
+- Phoenix is started directly with `--proxy-server=http://127.0.0.1:<port>`. Another `--proxy-*`
+  argument is refused (`ConflictingProxy`).
+- One vibecord runs at a time, held by a lock on `%LOCALAPPDATA%\vibecord\run.lock`
+  (`Paths::lock`); `doctor` and `sync` read "Discord is open" from it (`Paths::in_use`).
+- Ctrl+C, Ctrl+Break, closing the terminal and shutting down stop Phoenix, so the root below is
+  removed on each of them. There is no following of updates or restarts, no hand-off, no `install`
+  and no `hooks` command (`docs/FEATURES.md`).
+
+## Trust (`launch/windows/trust.rs`)
+
+The authority is `CertificateAuthority::ephemeral`: its key is never written and it expires in
+seven days. Its certificate is added to the current user's `ROOT` store for the run, which every
+program of that user reads, hence the consent flag. `TemporaryRoot` removes exactly the certificate
+it added, on success and on every early return. A killed vibecord leaves it behind, with no key
+left anywhere to abuse it; `doctor` lists such leftovers by thumbprint.
+
+## Reaching the proxy (`vibecord-proxy/src/connect.rs`, `launch/windows/peer.rs`)
+
+- `Proxy::run_connect(allow)` serves HTTP `CONNECT` instead of raw TLS. `allow` looks the peer up in
+  the TCP table and admits only connections owned by the Phoenix process vibecord started; when
+  that cannot be read, the connection is refused.
+- An intercepted host on port 443 goes through the same `exchange::serve` as on Linux, and its SNI
+  has to match the `CONNECT` host. Any other host is tunnelled untouched, on port 443 only, except
+  the surface's `voice_hosts`, which keep whatever port Discord's voice gateway asked for.
+
+## The panel (`launch/windows/panel*`)
+
+- With `[inject] enabled = true` a thread owns a Win32 button and a WebView2 window, both owned by
+  Phoenix's window. `sidebar.rs` finds User Settings through UI Automation and places the button
+  under the **Phoenix** tab; without it the button sits in the title bar. A panel that fails only
+  warns: network plugins keep running.
+- The page is bundled in the binary, may navigate nowhere and has a `default-src 'none'` policy. It
+  sends only the typed `Event`s in `panel.rs`, which reach the same `Control` as the Linux socket
+  (`control.md`); a new page feature adds an `Event`, never a raw `Request`.
+- `panel.js` lists the plugins that need the Linux renderer in `linux`, and the ones whose Windows
+  form differs in `descriptions`. A plugin with a new in-client part goes into one of them.
+
+## Checking
+
+`cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc` checks this code from
+Linux, and `cargo xwin test` runs its tests under Wine. The two
+ignored `panel::` tests need a real desktop with WebView2:
+`cargo test --locked -p vibecord 'panel::' -- --include-ignored`.

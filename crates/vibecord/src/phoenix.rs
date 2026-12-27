@@ -19,7 +19,6 @@ use vibecord_surface::{is_same_client, path_in_install, starts_a_helper};
 
 #[cfg(windows)]
 pub use self::windows::running_processes;
-
 use crate::config::PhoenixConfig;
 
 const PACKAGING_FILE: &str = "discord-packaging.json";

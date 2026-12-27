@@ -83,9 +83,12 @@ fn text(
             w!("Segoe UI"),
         );
         let old_font = SelectObject(dc, font.into());
+
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, color);
+
         let align = if centered { DT_CENTER } else { DT_LEFT };
+
         DrawTextW(
             dc,
             &mut label[..n],
@@ -93,6 +96,7 @@ fn text(
             align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
         SelectObject(dc, old_font);
+
         let _ = DeleteObject(font.into());
     }
 }
@@ -107,8 +111,11 @@ fn icon(dc: HDC, hwnd: HWND, center: i32, color: COLORREF) {
     unsafe {
         let pen = SelectObject(dc, GetStockObject(NULL_PEN));
         let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+
         SetDCBrushColor(dc, color);
+
         let _ = Polygon(dc, &points);
+
         SelectObject(dc, brush);
         SelectObject(dc, pen);
     }
@@ -117,27 +124,34 @@ fn icon(dc: HDC, hwnd: HWND, center: i32, color: COLORREF) {
 fn fill(dc: HDC, rect: RECT, color: COLORREF) {
     unsafe {
         let brush = CreateSolidBrush(color);
+
         FillRect(dc, &rect, brush);
+
         let _ = DeleteObject(brush.into());
     }
 }
 
 fn highlight(dc: HDC, rect: RECT, radius: i32, light: u32) {
     let shade = |level| COLORREF(SURFACE.0 + 0x010101 * level);
+
     fill(dc, rect, shade(light));
 
     let radius = radius
         .min((rect.bottom - rect.top) / 2)
         .min((rect.right - rect.left) / 2);
     let center = radius as f32 - 0.5;
+
     for y in 0..radius {
         for x in 0..radius {
             let distance = (center - x as f32).hypot(center - y as f32);
             let coverage = (radius as f32 + 0.5 - distance).clamp(0.0, 1.0);
+
             if coverage == 1.0 {
                 break;
             }
+
             let color = shade((coverage * light as f32).round() as u32);
+
             for px in [rect.left + x, rect.right - 1 - x] {
                 for py in [rect.top + y, rect.bottom - 1 - y] {
                     let _ = unsafe { SetPixelV(dc, px, py, color) };
@@ -153,14 +167,19 @@ fn paint(item: &DRAWITEMSTRUCT) {
     unsafe {
         let dc = CreateCompatibleDC(Some(item.hDC));
         let bitmap = CreateCompatibleBitmap(item.hDC, width, height);
+
         if !dc.is_invalid() && !bitmap.is_invalid() {
             let old = SelectObject(dc, bitmap.into());
+
             draw(dc, item);
+
             let _ = BitBlt(item.hDC, 0, 0, width, height, Some(dc), 0, 0, SRCCOPY);
+
             SelectObject(dc, old);
         } else {
             draw(item.hDC, item);
         }
+
         let _ = DeleteObject(bitmap.into());
         let _ = DeleteDC(dc);
     }
@@ -172,6 +191,7 @@ fn draw(dc: HDC, item: &DRAWITEMSTRUCT) {
     let active = ACTIVE.get() || item.itemState.0 & ODS_SELECTED.0 != 0;
     let hover = hovered(hwnd) || item.itemState.0 & ODS_FOCUS.0 != 0;
     let sidebar = SIDEBAR.get();
+
     let color = if active || hover {
         COLORREF(0xffffff)
     } else {
@@ -181,9 +201,11 @@ fn draw(dc: HDC, item: &DRAWITEMSTRUCT) {
     if sidebar {
         fill(dc, rect, SURFACE);
         rect.top += scale(hwnd, 2);
+
         if active || hover {
             highlight(dc, rect, scale(hwnd, 8), if active { 16 } else { 8 });
         }
+
         icon(dc, hwnd, (rect.top + rect.bottom) / 2, color);
         rect.left += scale(hwnd, 36);
         text(dc, hwnd, rect, 15, color, active, false);
@@ -193,6 +215,7 @@ fn draw(dc: HDC, item: &DRAWITEMSTRUCT) {
             (_, true) => COLORREF(0x413b3a),
             _ => COLORREF(0x242020),
         };
+
         fill(dc, rect, background);
         text(dc, hwnd, rect, 13, color, true, true);
     }
@@ -206,14 +229,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             LRESULT(0)
         }
+
         WM_COMMAND if w.0 == 1 => {
             CLICKED.set(true);
             LRESULT(0)
         }
+
         WM_DRAWITEM if w.0 == 1 && l.0 != 0 => {
             paint(unsafe { &*(l.0 as *const DRAWITEMSTRUCT) });
             LRESULT(1)
         }
+
         _ => unsafe { DefWindowProcW(hwnd, message, w, l) },
     }
 }
@@ -292,8 +318,10 @@ impl Button {
     pub fn place(&mut self, origin: POINT, location: Location<'_>, active: bool) -> Result<()> {
         let (rect, label, clip) = match location {
             Location::Title(rect, label) => (rect, label, None),
+
             Location::Sidebar(entry) => {
                 let visible = entry.visible();
+
                 if visible.is_empty() {
                     self.hide();
                     return Ok(());
@@ -319,26 +347,33 @@ impl Button {
                     || self.placement.is_none_or(|(_, old)| {
                         old.right - old.left != w || old.bottom - old.top != h
                     });
+
                 if size_changed {
                     SetWindowPos(self.control, None, 0, 0, w, h, flags)?;
                 }
+
                 if size_changed || self.clip != clip {
                     let region = match &clip {
                         None => {
                             let edge = scale(self.control, 14);
                             Some(CreateRoundRectRgn(0, 0, w + 1, h + 1, edge, edge))
                         }
+
                         Some(span) if span.start > 0 || span.end < h => {
                             Some(CreateRectRgn(0, span.start, w, span.end))
                         }
+
                         Some(_) => None,
                     };
+
                     if SetWindowRgn(self.host.0, region, true) == 0
                         && let Some(region) = region
                     {
                         let _ = DeleteObject(region.into());
                     }
+
                     self.clip = clip;
+
                     let _ = InvalidateRect(Some(self.host.0), None, false);
                 }
 
@@ -361,8 +396,10 @@ impl Button {
             }
 
             let hover = hovered(self.control);
+
             if changed || resized || self.hovered != hover {
                 self.hovered = hover;
+
                 let _ = InvalidateRect(Some(self.control), None, false);
                 let _ = UpdateWindow(self.control);
             }
@@ -388,6 +425,7 @@ mod tests {
             let client = GetDC(Some(hwnd));
             let dc = CreateCompatibleDC(Some(client));
             let bitmap = CreateCompatibleBitmap(client, 220, 24);
+
             let old = SelectObject(dc, bitmap.into());
             let item = DRAWITEMSTRUCT {
                 hDC: dc,
@@ -400,11 +438,15 @@ mod tests {
                 itemState: ODS_SELECTED,
                 ..Default::default()
             };
+
             paint(&item);
+
             let top = scale(hwnd, 2);
             let selected = COLORREF(0x494342);
+
             assert_eq!(GetPixel(dc, 175, 0), SURFACE);
             assert_eq!(GetPixel(dc, 175, top), selected);
+
             for y in [top, 23] {
                 assert_eq!(GetPixel(dc, 0, y), SURFACE);
                 assert_eq!(GetPixel(dc, 219, y), SURFACE);
@@ -413,9 +455,12 @@ mod tests {
                     pixel != SURFACE && pixel != selected
                 }));
             }
+
             SelectObject(dc, old);
+
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(dc);
+
             ReleaseDC(Some(hwnd), client);
         }
     }
@@ -424,6 +469,7 @@ mod tests {
         use windows::Win32::Graphics::Gdi::{GetWindowRgn, PtInRegion};
 
         let origin = POINT { x: -5000, y: -5000 };
+
         for (top, visible, clipped) in [(142, 20, 1), (900, 2, 20)] {
             entry.bounds.top = top;
             entry.bounds.bottom = top + 24;
@@ -432,17 +478,22 @@ mod tests {
                 .unwrap();
             unsafe {
                 let region = CreateRectRgn(0, 0, 0, 0);
+
                 GetWindowRgn(button.host.0, region);
+
                 assert!(PtInRegion(region, 100, visible).as_bool());
                 assert!(!PtInRegion(region, 100, clipped).as_bool());
+
                 let _ = DeleteObject(region.into());
             }
         }
+
         entry.bounds.top = 912;
         entry.bounds.bottom = 936;
         button
             .place(origin, Location::Sidebar(&entry), false)
             .unwrap();
+
         assert!(button.placement.is_none());
     }
 
@@ -484,9 +535,11 @@ mod tests {
                     false,
                 )
                 .unwrap();
+
             let mut placed = RECT::default();
 
             unsafe { GetWindowRect(button.control, &mut placed) }.unwrap();
+
             assert_eq!(placed.left, x + 100);
             assert_eq!(placed.right, x + 190);
         }
@@ -500,6 +553,7 @@ mod tests {
             },
             viewport: 156..912,
         };
+
         button
             .place(
                 POINT { x: -5000, y: -5000 },
@@ -507,10 +561,15 @@ mod tests {
                 false,
             )
             .unwrap();
+
         let mut placed = RECT::default();
+
         unsafe { GetWindowRect(button.control, &mut placed) }.unwrap();
+
         assert_eq!(placed.bottom, -5000 + 460);
+
         unsafe { GetWindowRect(button.host.0, &mut placed) }.unwrap();
+
         assert_eq!(placed.bottom, -5000 + 460);
 
         let motion = WPARAM(120 << 16);
@@ -519,6 +578,7 @@ mod tests {
 
         unsafe {
             SendMessageW(button.control, WM_MOUSEWHEEL, Some(motion), Some(point));
+
             assert!(
                 PeekMessageW(
                     &mut message,
@@ -530,13 +590,16 @@ mod tests {
                 .as_bool()
             );
         }
+
         assert_eq!(message.wParam, motion);
         assert_eq!(message.lParam, point);
         assert!(!button.clicked());
 
         unsafe { SendMessageW(button.control, BM_CLICK, None, None) };
+
         assert!(button.clicked());
         assert!(!button.clicked());
+
         check_highlight(button.control);
         check_clip(&mut button, entry);
         button.hide();

@@ -73,6 +73,7 @@ pub async fn serve(
         .server_name()
         .ok_or(ProxyError::MissingServerName)?
         .to_ascii_lowercase();
+
     if target.is_some_and(|expected| expected != host) {
         return Err(ProxyError::MismatchedServerName);
     }

@@ -460,6 +460,14 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   decorations, per-file switches and plugins marked Linux only still require the Linux renderer.
   **Done when** Phoenix owns the settings tab and its navigation, the remaining features work
   on Windows and `vibecord doctor` can check their availability.
+- [M: blocked decision] **Trust the authority in Phoenix alone on Windows.** `--temporary-trust`
+  puts the authority in the current user's root store, so every program of that user may trust it
+  while Discord runs, and a killed vibecord leaves it there. The alternative is code loaded into
+  the client vibecord starts, answering its own `crypt32` root lookups with the authority added,
+  as `SSL_CERT_FILE` does on Linux; it would need no consent flag, but looks like injection to
+  antivirus software. **Recommendation:** do it together with **Windows GPUI integration**, which
+  has to load code into the client anyway, and keep the store until then. **Done when** the user
+  has ruled on it.
 - [M] **Windows restarts and updates.** The Windows proxy authorizes only the child it started
   and stops when the child exits. **Done when** an update can restart Phoenix with plugins and
   the temporary root is removed when the last managed client exits.

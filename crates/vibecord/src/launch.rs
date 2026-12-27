@@ -20,6 +20,14 @@ use vibecord_proxy::{
 use vibecord_surface::{Surface, SurfaceError};
 
 #[cfg(unix)]
+use self::linux::launch;
+#[cfg(unix)]
+pub use self::linux::{check_shim, reports_on, shim_fingerprint, vibecord_is_serving};
+#[cfg(windows)]
+use self::windows::launch;
+#[cfg(windows)]
+pub use self::windows::{panel::runtime_version, trusted_roots};
+#[cfg(unix)]
 use crate::trust::{self, TrustError};
 use crate::{
     config::{Config, ConfigError},
@@ -29,15 +37,6 @@ use crate::{
     settings_file::ConfigFileSettings,
     sync::Syncer,
 };
-
-#[cfg(unix)]
-use self::linux::launch;
-#[cfg(unix)]
-pub use self::linux::{check_shim, reports_on, shim_fingerprint, vibecord_is_serving};
-#[cfg(windows)]
-use self::windows::launch;
-#[cfg(windows)]
-pub use self::windows::{panel::runtime_version, trusted_roots};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {

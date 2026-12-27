@@ -14,27 +14,13 @@ native switch row in a two-column grid, each opening a view of its own settings 
 functions, changes sent over the control socket), theming later. Plugin settings and the context-menu entries
 still ride the network layer as a virtual Discord application the proxy answers itself (`/vibecord`, **Apps ▸** on
 messages). Neither layer depends on any address, offset or symbol
-inside the stripped binary; hooks find their targets at startup by the strings they use and by what they do. Linux supports both
-layers. Windows uses a settings overlay and requires explicit temporary user trust. macOS was ruled
-out by the user (re-signing Discord breaks its updater).
+inside the stripped binary; hooks find their targets at startup by the strings they use and by what they do.
 
-## Windows launch
+**Linux** has both layers. **Windows** has the network layer and, in place of the injection layer, a WebView2 settings
+panel laid over Phoenix; features that need Phoenix's renderer are Linux only. macOS was ruled out by the user
+(re-signing Discord breaks its updater).
 
-`cargo xtask install` installs the CLI through Cargo. `vibecord run --temporary-trust` starts
-`%LOCALAPPDATA%\Discord\phoenix-<version>\Discord.exe` with its own `--proxy-server` argument.
-The local CONNECT listener verifies the child PID, handles the configured hosts and tunnels
-other HTTPS connections. The CA key stays in memory. Windows trust covers the current user
-for the run. `vibecord doctor` checks for leftover roots after an interrupted exit. See
-`crates/vibecord/src/launch/windows.rs` and the Windows section of the README.
-
-With `[inject] enabled = true`, the Windows launcher owns a Win32 button and a WebView2
-window. UI Automation supplies the sidebar bounds, search focus and current tab. The title
-bar is the fallback. The bundled page talks to the same `Control` as the Linux socket through
-a small set of typed actions in `launch/windows/panel.rs`. There is no Windows GPUI hook.
-Run the two desktop tests on Windows with
-`cargo test --locked -p vibecord 'panel::' -- --include-ignored`.
-
-## How a Linux launch works
+## How a launch works on Linux
 
 1. `vibecord run` loads `~/.config/vibecord/config.toml` (versioned, migrated), builds the `Surface`, finds the newest
    `phoenix-*` install and refuses if Phoenix is already running.
@@ -50,6 +36,13 @@ Run the two desktop tests on Windows with
    client connection (webpki roots), and runs REST hooks. WebSocket upgrades to gateway hosts are bridged frame by
    frame through the plugin host; any other upgrade is relayed raw.
 
+## How a launch works on Windows
+
+`vibecord run --temporary-trust` shares steps 1 and 5 but preloads nothing. It makes an authority whose key stays in
+memory, trusts it in the current user's root store until Phoenix exits, and starts `Discord.exe` with
+`--proxy-server` pointing at the proxy, which then speaks `CONNECT` and admits only that process. The panel is a
+Win32 button and a WebView2 window the launcher owns. `.claude/rules/windows.md` has the design.
+
 ## Crates
 
 | Crate | Role |
@@ -59,19 +52,20 @@ Run the two desktop tests on Windows with
 | `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (on by default) |
 | `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost`, the vibecord application (`app/`), the control socket server (`control.rs`) |
 | `vibecord-control` | The control socket's line protocol and the blocking client in-client code uses to list and change plugins |
-| `vibecord-shim` | `cdylib` preloaded into Phoenix; the only `unsafe` FFI lives in `src/interpose.rs` |
+| `vibecord-shim` | `cdylib` preloaded into Phoenix on Linux; the only `unsafe` FFI lives in `src/interpose.rs` |
 | `vibecord-plugin-api` | The `Plugin` trait, typed events, `Session` model, settings schema |
 | `vibecord-plugins` | Built-in plugins, registered in `builtin()` in `src/lib.rs` |
 | `vibecord-xref` | Dev tool: cross-references and disassembly for the stripped client binary when authoring hooks |
 | `vibecord-sync` | What the settings-sync client and server share: wire types, the end-to-end envelope, the three-way merge, an HTTPS client |
 | `vibecord-server` | The self-hosted settings-sync server: Discord OAuth sign-in, encrypted settings per allowed account (`docs/sync-server.md`) |
-| `xtask` | `cargo xtask install` (alias in `.cargo/config.toml`): builds `vibecord` and `vibecord-shim` together, then runs `vibecord install` |
+| `xtask` | `cargo xtask install` (alias in `.cargo/config.toml`): builds `vibecord` and `vibecord-shim` together, then runs `vibecord install`; on Windows installs the CLI through Cargo |
 
 ## Invariants
 
 - **Update resilience comes from never depending on the binary's internals.** No offsets, signatures or symbol
-  names of Discord code anywhere; vibecord hooks only libc, TLS and Discord's wire protocol.
-- **Phoenix knowledge lives in `vibecord-surface` (plus `phoenix.rs`, `handoff.rs` and `doctor.rs` in the CLI)**, and the user can
+  names of Discord code anywhere; vibecord hooks only libc, TLS and Discord's wire protocol,
+  and on Windows uses the client's own proxy option, the certificate store and UI Automation.
+- **Phoenix knowledge lives in `vibecord-surface` (plus `phoenix.rs`, `handoff.rs`, `doctor.rs` and `launch/windows/` in the CLI)**, and the user can
   override it through the `[surface]` config section without a rebuild. The proxy and plugins never hard-code Discord
   hosts or query parameter names.
 - **Fail open.** Unknown gateway encodings or compressions, non-JSON bodies, unparseable payloads and non-gateway
@@ -96,6 +90,7 @@ cargo test --workspace
 cargo test -p vibecord-plugins message_logger::tests::edits_show_history_and_survive_deletion
 cargo test -p vibecord-proxy --test end_to_end
 cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc   # the Windows code, from Linux
 rust-formatter .                   # never cargo fmt
 python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord doctor     # checks the installed Phoenix against every assumption
@@ -122,6 +117,7 @@ cargo xtask install                # release build of vibecord and the shim, the
 | `.claude/rules/roadmap.md` | How `docs/ROADMAP.md` and its lists are kept (always loaded) |
 | `.claude/rules/dependencies.md` | Workspace dependencies, versions, features, pure-Rust choices |
 | `.claude/rules/launch.md` | The CLI commands, paths, trust bundle and the launch loop |
+| `.claude/rules/windows.md` | The Windows launch: temporary trust, the `CONNECT` proxy, the settings panel, what is Linux only |
 | `.claude/rules/config.md` | Config versioning, migrations, sections and strictness |
 | `.claude/rules/surface.md` | What Phoenix was observed to do, where that knowledge lives, how overrides work |
 | `.claude/rules/doctor.md` | The `vibecord doctor` probes and their verdicts |
