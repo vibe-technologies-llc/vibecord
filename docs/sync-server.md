@@ -5,6 +5,10 @@ machine you run vibecord on shares them. The settings are encrypted on each mach
 passphrase the server never sees; the server stores ciphertext, the Discord user ids it allows,
 and hashes of device tokens. How it works is in `.claude/rules/sync.md`.
 
+The deployment commands here target Linux. On Windows, files inherit access permissions
+from their parent directory. Use a private directory accessible only to the server account
+for the client secret and server data.
+
 ## 1. A Discord application
 
 In the Discord Developer Portal create an application (any name), open **OAuth2**, and:

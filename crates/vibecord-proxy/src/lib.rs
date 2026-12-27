@@ -2,6 +2,7 @@ mod app;
 mod authority;
 mod background;
 mod codec;
+mod connect;
 mod control;
 mod crypto;
 mod error;
@@ -15,7 +16,6 @@ mod upstream;
 
 use std::{
     net::SocketAddr,
-    path::Path,
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -24,14 +24,16 @@ use tokio::{net::TcpListener, sync::mpsc};
 use tracing::{debug, info};
 use vibecord_surface::Surface;
 
+#[cfg(unix)]
+pub use self::control::{ControlServer, ControlSocketError};
 pub use self::{
     app::{
         APPLICATION_ID, Answer, App, Interaction, Pending, SessionOnlySettings, SettingsChange,
         SettingsStore, StoreError,
     },
-    authority::{AuthorityError, CertificateAuthority},
+    authority::{AUTHORITY_NAME, AuthorityError, CertificateAuthority},
     codec::{GatewayEncoder, ZlibInflater},
-    control::{About, ControlServer, ControlSocketError},
+    control::{About, Control},
     crypto::missing_cpu_features,
     error::ProxyError,
     etf::{EtfError, EtfKeys, decode_etf, encode_etf},
@@ -96,23 +98,52 @@ impl Proxy {
         self.listener.local_addr().map_err(ProxyError::LocalAddress)
     }
 
+    pub fn control(&self, about: About) -> Control {
+        Control::new(Arc::clone(&self.shared), about)
+    }
+
+    #[cfg(unix)]
     pub fn bind_control(
         &self,
-        path: &Path,
+        path: &std::path::Path,
         about: About,
     ) -> Result<ControlServer, ControlSocketError> {
         ControlServer::bind(path, Arc::clone(&self.shared), about)
     }
 
     pub async fn run(self) -> Result<(), ProxyError> {
+        self.listen(None::<fn(SocketAddr) -> bool>).await
+    }
+
+    pub async fn run_connect(self, allow: impl Fn(SocketAddr) -> bool) -> Result<(), ProxyError> {
+        self.listen(Some(allow)).await
+    }
+
+    async fn listen(self, allow: Option<impl Fn(SocketAddr) -> bool>) -> Result<(), ProxyError> {
         info!(address = ?self.listener.local_addr().ok(), "proxy listening");
 
         loop {
             let (stream, peer) = self.listener.accept().await.map_err(ProxyError::Accept)?;
+            let explicit = allow.is_some();
+
+            if let Some(allow) = &allow
+                && (!peer.ip().is_loopback() || !allow(peer))
+            {
+                debug!(%peer, "refused a connection from outside the launched client");
+                continue;
+            }
+
             let shared = Arc::clone(&self.shared);
+            let _ = stream.set_nodelay(true);
 
             tokio::spawn(async move {
-                if let Err(error) = exchange::serve(stream, shared).await {
+                let result = if explicit {
+                    connect::serve(stream, shared).await
+                } else {
+                    exchange::serve(stream, shared, None).await
+                };
+
+                if let Err(error) = result {
                     debug!(%peer, error = %error, "client connection ended with an error");
                 }
             });

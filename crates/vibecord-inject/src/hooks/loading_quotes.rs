@@ -8,6 +8,9 @@ use std::{
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+#[cfg(test)]
+use vibecord_control::PRESET_QUOTES;
+use vibecord_control::quotes;
 
 use super::{
     asm::{decode, decode_following, last_before, read_word, saved_registers_start},
@@ -44,25 +47,6 @@ const LOADING_QUOTES: &str = "loading-quotes";
 const PRESET_SETTING: &str = "preset_quotes";
 const DISCORD_SETTING: &str = "discord_quotes";
 const CUSTOM_SETTING: &str = "custom_quotes";
-const CUSTOM_SEPARATOR: char = '|';
-
-pub const PRESET_QUOTES: &[&str] = &[
-    "Tuning the vibes…",
-    "Untangling the gateway…",
-    "Polishing every pixel by hand…",
-    "Asking the proxy nicely…",
-    "Counting snowflakes, one by one…",
-    "Herding packets back into line…",
-    "Brewing a fresh pot of bytes…",
-    "Bribing the rate limiter…",
-    "Teaching the hooks a new trick…",
-    "Checking under the couch for unread messages…",
-    "Sorting your servers by vibe…",
-    "Loading, but with style…",
-    "Dusting off the emoji drawer…",
-    "Reminding the client who is in charge…",
-    "Folding the settings page into a paper plane…",
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoadingLine {
@@ -173,17 +157,6 @@ pub fn resolve(image: &MainImage) -> Option<LoadingLine> {
     };
 
     Some(line)
-}
-
-pub fn quotes(presets: bool, custom: &str) -> Vec<&str> {
-    let custom = custom
-        .split(CUSTOM_SEPARATOR)
-        .map(str::trim)
-        .filter(|quote| !quote.is_empty());
-
-    let presets: &[&str] = if presets { PRESET_QUOTES } else { &[] };
-
-    presets.iter().copied().chain(custom).collect()
 }
 
 pub fn pick(index: usize, seed: usize, quotes: usize, discord_lines: Option<usize>) -> Pick {

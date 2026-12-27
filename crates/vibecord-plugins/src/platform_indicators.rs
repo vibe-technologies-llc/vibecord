@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
@@ -31,6 +31,7 @@ const PLACE_OPTIONS: Options = &[
     ("profiles", "Profile popouts and full profiles"),
 ];
 const MESSAGES_PLACE: u8 = 1 << 1;
+const RECENT_AUTHORS: usize = 24;
 const OWNERS_KEPT: usize = 20_000;
 const PLATFORMS: [&str; 4] = ["desktop", "mobile", "web", "embedded"];
 const STATUS_BITS: u32 = 2;
@@ -74,6 +75,7 @@ pub struct PlatformIndicators {
     version: u64,
     users: HashMap<Snowflake, Known>,
     owners: Bounded<Snowflake, Snowflake>,
+    recent: VecDeque<(Snowflake, String)>,
     places: u8,
 }
 
@@ -84,6 +86,7 @@ impl Default for PlatformIndicators {
             version: 0,
             users: HashMap::new(),
             owners: Bounded::new(OWNERS_KEPT),
+            recent: VecDeque::new(),
             places: (1 << PLACE_OPTIONS.len()) - 1,
         }
     }
@@ -101,7 +104,44 @@ impl PlatformIndicators {
 
         if let (Some(id), Some(author)) = (Snowflake::field(message, "id"), author) {
             self.owners.insert(id, author);
+
+            let user = &message["author"];
+
+            if let Some(name) = user["global_name"]
+                .as_str()
+                .or_else(|| user["username"].as_str())
+            {
+                self.recent.retain(|(user, _)| *user != author);
+                self.recent.push_front((author, name.to_owned()));
+                self.recent.truncate(RECENT_AUTHORS);
+            }
         }
+    }
+
+    fn recent_devices(&self) -> Value {
+        let authors = self.recent.iter().filter_map(|(id, name)| {
+            let known = self.users.get(id)?;
+            let devices: Vec<_> = PLATFORMS
+                .iter()
+                .enumerate()
+                .filter_map(|(index, platform)| {
+                    let code = known.platforms >> (index as u32 * STATUS_BITS) & STATUS_MASK;
+
+                    let status = match code {
+                        1 => "online",
+                        2 => "idle",
+                        3 => "dnd",
+                        _ => return None,
+                    };
+
+                    Some(json!([platform, status]))
+                })
+                .collect();
+
+            (!devices.is_empty()).then(|| json!({ "name": name, "devices": devices }))
+        });
+
+        Value::Array(authors.collect())
     }
 
     fn record(&mut self, user: Snowflake, platforms: u8) {
@@ -200,6 +240,8 @@ impl Plugin for PlatformIndicators {
             self.epoch += 1;
             self.version = 0;
             self.users.clear();
+            self.owners.clear();
+            self.recent.clear();
         }
 
         self.walk(&event.data);
@@ -222,6 +264,10 @@ impl Plugin for PlatformIndicators {
     }
 
     fn on_query(&mut self, _context: HookContext<'_>, question: &str) -> Option<Value> {
+        if question == "recent-devices" {
+            return self.draws_on_messages().then(|| self.recent_devices());
+        }
+
         let mut words = question.split_whitespace();
 
         if words.next() != Some(PLATFORMS_QUESTION) {
@@ -445,6 +491,36 @@ mod tests {
             ask(&mut plugin, "platforms 0 0 500 501 502 x")["owners"],
             json!([[500, 40], [501, 41]])
         );
+    }
+
+    #[test]
+    fn the_recent_author_list_uses_live_presences_and_clears_at_login() {
+        let mut plugin = PlatformIndicators::default();
+
+        for id in ["91", "92"] {
+            dispatch(
+                &mut plugin,
+                "MESSAGE_CREATE",
+                json!({ "id": id, "author": { "id": "41", "global_name": "Ari" } }),
+            );
+        }
+
+        assert_eq!(ask(&mut plugin, "recent-devices"), json!([]));
+
+        dispatch(
+            &mut plugin,
+            "PRESENCE_UPDATE",
+            json!({ "user_id": "41", "client_status": { "mobile": "idle", "web": "online" } }),
+        );
+
+        assert_eq!(
+            ask(&mut plugin, "recent-devices"),
+            json!([{ "name": "Ari", "devices": [["mobile", "idle"], ["web", "online"]] }])
+        );
+
+        dispatch(&mut plugin, READY, json!({}));
+        assert_eq!(ask(&mut plugin, "recent-devices"), json!([]));
+        assert!(plugin.recent.is_empty());
     }
 
     #[test]

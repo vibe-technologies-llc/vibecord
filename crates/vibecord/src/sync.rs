@@ -1,7 +1,8 @@
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -32,6 +33,7 @@ use crate::{
 
 const PROFILE_FILE: &str = "sync.json";
 const PROFILE_VERSION: u32 = 1;
+#[cfg(unix)]
 const PRIVATE_FILE: u32 = 0o600;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -209,11 +211,15 @@ fn save_profile(path: &Path, profile: &Profile) -> Result<(), SyncError> {
         fs::create_dir_all(directory).map_err(failed)?;
     }
 
-    fs::OpenOptions::new()
+    let mut options = fs::OpenOptions::new();
+
+    #[cfg(unix)]
+    options.mode(PRIVATE_FILE);
+
+    options
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(PRIVATE_FILE)
         .open(&partial)
         .and_then(|mut file| io::Write::write_all(&mut file, &bytes))
         .map_err(failed)?;
@@ -820,7 +826,12 @@ async fn wait_for_code(listener: TcpListener, state: &str) -> Result<String, Syn
 }
 
 fn open_in_browser(url: &str) {
-    let opened = std::process::Command::new("xdg-open")
+    #[cfg(unix)]
+    let opener = "xdg-open";
+    #[cfg(windows)]
+    let opener = "explorer.exe";
+
+    let opened = std::process::Command::new(opener)
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1159,14 +1170,14 @@ mod tests {
                     r#"
                     listen = "{address}"
                     public_url = "http://{address}"
-                    data_dir = "{}"
+                    data_dir = {}
                     allowed_users = ["{USER}"]
 
                     [discord]
                     client_id = "1"
                     client_secret_file = "/nonexistent"
                     "#,
-                    root.join("server").display()
+                    toml::Value::String(root.join("server").display().to_string())
                 ),
             )
             .unwrap();

@@ -1,8 +1,30 @@
 # Verification
 
-Built and tested headless, never seen in the real client. The `live-check` skill covers the launch
-path without Phoenix; a real run is `./target/debug/vibecord run` with Discord closed first. Live
-UI checks happen in the user's test server only (never in their DMs).
+On Linux, the `live-check` skill covers the launch path without Phoenix. For a real run, close
+Discord first and run `./target/debug/vibecord run`. Live UI checks happen in the user's test
+server only (never in their DMs).
+
+## Windows
+
+The signed-in Windows tester confirmed voice connected after the voice gateway tunnel began
+preserving the requested port. Run `cargo test --locked -p vibecord 'panel::' -- --include-ignored`
+on a Windows desktop with WebView2 for the real button, page, navigation and settings tests.
+They run with a test window and local plugin host without touching Discord or the trust store.
+
+- [S] **Windows panel layout.** Open User Settings and scroll to Phoenix. Check that the
+  Vibecord entry sits directly below it and Discord draws its own Games & Apps heading. Scroll
+  with the pointer over Vibecord, then expand Registered Games and confirm Vibecord stays
+  visible above the heading. Check the original close button, native search, plugin filter
+  and Escape. Switch tabs, resize, move between monitors and reopen Settings.
+  **Done when** the rounded highlight stays separate from Phoenix, the
+  row scrolls smoothly through both edges of the viewport, Registered Games stays clickable
+  and closing Settings leaves no visible panel at each display scale.
+- [S] **Signed-in gateway and settings.** A separate, signed-out Windows Phoenix 2.0.102170
+  reached the local proxy for an API request and the temporary certificate was removed on exit.
+  The gateway and plugin checks used a local test upstream. **Done when** a signed-in launch
+  through `vibecord run --temporary-trust` receives READY, `/vibecord` can change a plugin in
+  a test server, the change persists across a restart and `vibecord doctor` reports no leftover
+  root after exit.
 
 ## In-client layer
 

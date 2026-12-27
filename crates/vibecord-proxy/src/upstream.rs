@@ -42,10 +42,10 @@ impl Upstream {
         )
     }
 
-    async fn address(&self, host: &str) -> Result<SocketAddr, ProxyError> {
+    async fn address(&self, host: &str, port: u16) -> Result<SocketAddr, ProxyError> {
         match self.resolver {
             Resolver::Fixed(address) => Ok(address),
-            Resolver::System => lookup_host((host, HTTPS_PORT))
+            Resolver::System => lookup_host((host, port))
                 .await
                 .map_err(|source| ProxyError::Resolve {
                     host: host.to_owned(),
@@ -58,19 +58,29 @@ impl Upstream {
         }
     }
 
+    pub(crate) async fn tunnel(&self, host: &str, port: u16) -> Result<TcpStream, ProxyError> {
+        let address = self.address(host, port).await?;
+
+        TcpStream::connect(address)
+            .await
+            .map_err(|source| ProxyError::UpstreamConnect {
+                host: host.to_owned(),
+                source,
+            })
+    }
+
     pub async fn connect(&self, host: &str) -> Result<TlsStream<TcpStream>, ProxyError> {
         let connect_error = |source| ProxyError::UpstreamConnect {
             host: host.to_owned(),
             source,
         };
 
-        let address = self.address(host).await?;
         let name =
             ServerName::try_from(host.to_owned()).map_err(|_| ProxyError::InvalidServerName {
                 host: host.to_owned(),
             })?;
 
-        let tcp = TcpStream::connect(address).await.map_err(connect_error)?;
+        let tcp = self.tunnel(host, HTTPS_PORT).await?;
 
         tcp.set_nodelay(true).map_err(connect_error)?;
 

@@ -81,6 +81,7 @@ pub struct SurfaceOverrides {
     pub extra_intercept_hosts: Vec<String>,
     pub crash_report_hosts: Option<Vec<String>>,
     pub gateway_hosts: Option<Vec<String>>,
+    pub voice_hosts: Option<Vec<String>>,
     pub gateway_query: Option<GatewayQuery>,
     pub gateway_compressions: Option<BTreeMap<String, TransportCompression>>,
     pub media_hosts: Option<MediaHosts>,
@@ -100,6 +101,7 @@ pub enum SurfaceError {
 const DEFAULT_INTERCEPT: &[&str] = &["discord.com"];
 const DEFAULT_CRASH_REPORT: &[&str] = &["*.sentry.io"];
 const DEFAULT_GATEWAY: &[&str] = &["gateway.discord.gg", "gateway-*.discord.gg"];
+const DEFAULT_VOICE: &[&str] = &["*.discord.media"];
 const DEFAULT_COMPRESSIONS: &[(&str, TransportCompression)] = &[
     ("zstd-stream", TransportCompression::ZstdStream),
     ("zlib-stream", TransportCompression::ZlibStream),
@@ -110,6 +112,7 @@ pub struct Surface {
     intercept: Vec<HostPattern>,
     crash_report: Vec<HostPattern>,
     gateway: Vec<HostPattern>,
+    voice: Vec<HostPattern>,
     pub gateway_query: GatewayQuery,
     pub compressions: BTreeMap<String, TransportCompression>,
     pub media: MediaHosts,
@@ -145,6 +148,11 @@ impl Surface {
             None => parse_all("gateway_hosts", DEFAULT_GATEWAY)?,
         };
 
+        let voice = match &overrides.voice_hosts {
+            Some(hosts) => parse_all("voice_hosts", hosts)?,
+            None => parse_all("voice_hosts", DEFAULT_VOICE)?,
+        };
+
         for pattern in crash_report.iter().chain(&gateway) {
             if !intercept.contains(pattern) {
                 intercept.push(pattern.clone());
@@ -162,6 +170,7 @@ impl Surface {
             intercept,
             crash_report,
             gateway,
+            voice,
             gateway_query: overrides.gateway_query.clone().unwrap_or_default(),
             compressions,
             media: overrides.media_hosts.clone().unwrap_or_default(),
@@ -199,6 +208,10 @@ impl Surface {
 
     pub fn intercepts(&self, host: &str) -> bool {
         self.intercept.iter().any(|pattern| pattern.matches(host))
+    }
+
+    pub fn is_voice(&self, host: &str) -> bool {
+        self.voice.iter().any(|pattern| pattern.matches(host))
     }
 
     pub fn is_gateway(&self, host: &str) -> bool {

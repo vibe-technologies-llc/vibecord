@@ -1,6 +1,7 @@
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     fs, io,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -12,7 +13,9 @@ use vibecord_sync::{Envelope, Stored, encode, sha256};
 const ACCOUNTS: &str = "accounts";
 const TOKENS: &str = "tokens.json";
 const PARTIAL_SUFFIX: &str = "partial";
+#[cfg(unix)]
 const PRIVATE_DIRECTORY: u32 = 0o700;
+#[cfg(unix)]
 const PRIVATE_FILE: u32 = 0o600;
 
 #[derive(Debug, thiserror::Error)]
@@ -82,14 +85,17 @@ impl Store {
     pub fn open(root: &Path) -> Result<Self, StoreError> {
         let accounts = root.join(ACCOUNTS);
         let prepare = |path: &Path| -> Result<(), StoreError> {
-            fs::create_dir_all(path)
-                .and_then(|()| {
-                    fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_DIRECTORY))
-                })
-                .map_err(|source| StoreError::Prepare {
-                    path: path.to_owned(),
-                    source,
-                })
+            let failed = |source| StoreError::Prepare {
+                path: path.to_owned(),
+                source,
+            };
+
+            fs::create_dir_all(path).map_err(failed)?;
+            #[cfg(unix)]
+            fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_DIRECTORY))
+                .map_err(failed)?;
+
+            Ok(())
         };
 
         prepare(root)?;
@@ -127,11 +133,15 @@ impl Store {
         };
         let bytes = serde_json::to_vec(value).unwrap_or_default();
 
-        fs::OpenOptions::new()
+        let mut options = fs::OpenOptions::new();
+
+        #[cfg(unix)]
+        options.mode(PRIVATE_FILE);
+
+        options
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(PRIVATE_FILE)
             .open(&partial)
             .and_then(|mut file| {
                 io::Write::write_all(&mut file, &bytes).and_then(|()| file.sync_all())
@@ -285,14 +295,17 @@ mod tests {
         assert_eq!(store.settings("1").unwrap().envelope, Some(envelope("c")));
         assert_eq!(store.settings("2").unwrap().envelope, None);
 
-        let mode = fs::metadata(root.join("accounts/1.json"))
-            .unwrap()
-            .permissions()
-            .mode();
-        let dir_mode = fs::metadata(&root).unwrap().permissions().mode();
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(root.join("accounts/1.json"))
+                .unwrap()
+                .permissions()
+                .mode();
+            let dir_mode = fs::metadata(&root).unwrap().permissions().mode();
 
-        assert_eq!(mode & 0o777, PRIVATE_FILE);
-        assert_eq!(dir_mode & 0o777, PRIVATE_DIRECTORY);
+            assert_eq!(mode & 0o777, PRIVATE_FILE);
+            assert_eq!(dir_mode & 0o777, PRIVATE_DIRECTORY);
+        }
 
         fs::remove_dir_all(root).unwrap();
     }

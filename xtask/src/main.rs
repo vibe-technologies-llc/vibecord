@@ -1,14 +1,23 @@
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::{
-    env,
-    ffi::OsString,
-    io,
+    env, io,
     path::{Path, PathBuf},
     process::{Command, ExitCode, ExitStatus},
 };
 
+#[cfg(unix)]
 const PACKAGES: [&str; 2] = ["vibecord", "vibecord-shim"];
+#[cfg(unix)]
 const BINARY: &str = "vibecord";
+#[cfg(unix)]
 const TARGET_DIR_ENV: &str = "CARGO_TARGET_DIR";
+#[cfg(windows)]
+const USAGE: &str = "usage: cargo xtask install [--debug]
+
+Install vibecord.exe in Cargo's bin directory (release unless --debug).
+Start Phoenix with `vibecord run --temporary-trust`. Remove with `cargo uninstall vibecord`.";
+#[cfg(unix)]
 const USAGE: &str = "usage: cargo xtask <task>
 
 tasks:
@@ -43,6 +52,7 @@ enum Profile {
     Debug,
 }
 
+#[cfg(unix)]
 impl Profile {
     fn directory(self) -> &'static str {
         match self {
@@ -94,12 +104,14 @@ fn workspace_root() -> PathBuf {
     manifest.parent().unwrap_or(manifest).to_owned()
 }
 
+#[cfg(unix)]
 fn target_directory(root: &Path, configured: Option<OsString>) -> PathBuf {
     configured
         .filter(|directory| !directory.is_empty())
         .map_or_else(|| root.join("target"), |directory| root.join(directory))
 }
 
+#[cfg(unix)]
 fn build_arguments(profile: Profile) -> Vec<&'static str> {
     let mut arguments = vec!["build", "--locked"];
 
@@ -112,6 +124,39 @@ fn build_arguments(profile: Profile) -> Vec<&'static str> {
     }
 
     arguments
+}
+
+#[cfg(windows)]
+fn install_arguments(profile: Profile) -> Vec<&'static str> {
+    let mut arguments = vec![
+        "install",
+        "--locked",
+        "--path",
+        "crates/vibecord",
+        "--bin",
+        "vibecord",
+    ];
+
+    if profile == Profile::Debug {
+        arguments.push("--debug");
+    }
+
+    arguments
+}
+
+#[cfg(windows)]
+fn install(profile: Profile) -> Result<(), TaskError> {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+
+    run(
+        "installing vibecord",
+        Command::new(cargo)
+            .args(install_arguments(profile))
+            .current_dir(workspace_root()),
+    )?;
+
+    eprintln!("Close Discord, then run `vibecord run --temporary-trust`.");
+    Ok(())
 }
 
 fn run(step: &'static str, command: &mut Command) -> Result<(), TaskError> {
@@ -128,6 +173,7 @@ fn run(step: &'static str, command: &mut Command) -> Result<(), TaskError> {
     }
 }
 
+#[cfg(unix)]
 fn install(profile: Profile) -> Result<(), TaskError> {
     let root = workspace_root();
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -219,6 +265,26 @@ mod tests {
         ));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_installs_the_cli_without_the_linux_shim() {
+        let arguments = install_arguments(Profile::Release);
+
+        assert_eq!(
+            arguments,
+            [
+                "install",
+                "--locked",
+                "--path",
+                "crates/vibecord",
+                "--bin",
+                "vibecord"
+            ]
+        );
+        assert!(install_arguments(Profile::Debug).contains(&"--debug"));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn the_build_covers_the_shim_so_it_never_goes_stale() {
         let arguments = build_arguments(Profile::Release);
@@ -237,6 +303,7 @@ mod tests {
         assert!(!build_arguments(Profile::Debug).contains(&"--release"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_target_directory_follows_cargo_target_dir() {
         let root = Path::new("/work/vibecord");

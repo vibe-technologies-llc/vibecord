@@ -18,7 +18,7 @@ use hyper_util::rt::TokioIo;
 use rustls::server::Acceptor;
 use serde_json::Value;
 use tokio::{
-    net::TcpStream,
+    io::{AsyncRead, AsyncWrite},
     sync::Mutex,
     time::{Instant, sleep, timeout_at},
 };
@@ -60,9 +60,11 @@ const REPLY_DELAY: Duration = Duration::from_millis(60);
 const MAX_REQUEST_ROUNDS: u8 = 4;
 const REQUEST_FETCH_BUDGET: Duration = Duration::from_secs(6);
 
-pub async fn serve(stream: TcpStream, shared: Arc<Shared>) -> Result<(), ProxyError> {
-    let _ = stream.set_nodelay(true);
-
+pub async fn serve(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    shared: Arc<Shared>,
+    target: Option<&str>,
+) -> Result<(), ProxyError> {
     let start = LazyConfigAcceptor::new(Acceptor::default(), stream)
         .await
         .map_err(ProxyError::ClientHandshake)?;
@@ -71,6 +73,10 @@ pub async fn serve(stream: TcpStream, shared: Arc<Shared>) -> Result<(), ProxyEr
         .server_name()
         .ok_or(ProxyError::MissingServerName)?
         .to_ascii_lowercase();
+    if target.is_some_and(|expected| expected != host) {
+        return Err(ProxyError::MismatchedServerName);
+    }
+
     let config = shared.authority.server_config(&host)?;
 
     let tls = start

@@ -226,7 +226,7 @@ mod flow {
                 r#"
                 listen = "{address}"
                 public_url = "http://{address}"
-                data_dir = "{}"
+                data_dir = {}
                 allowed_users = ["{USER}"]
 
                 [discord]
@@ -235,7 +235,7 @@ mod flow {
                 api = "http://{discord}/api"
                 authorize_url = "http://{discord}/authorize"
                 "#,
-                root.display()
+                toml::Value::String(root.display().to_string())
             ),
         )
         .unwrap();

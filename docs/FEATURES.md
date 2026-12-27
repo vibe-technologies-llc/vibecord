@@ -455,29 +455,11 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 
 ## Platforms
 
-- [M: blocked decision] **How vibecord gets into Windows Phoenix and is trusted there.** Linux
-  rides two things Windows lacks: `LD_PRELOAD` passing through the launcher to the client, and
-  `SSL_CERT_FILE` adding the name-constrained authority for that one process. Two choices change
-  what touches the user's machine, so they are the user's:
-  - *Loading the shim.* (a) A proxy DLL (`version.dll` or the like) written into the Phoenix
-    install folder, which the launcher's updates may remove and which loads into every launch,
-    vibecord's or not; (b) `vibecord run` starts Phoenix itself, suspended, and loads the shim
-    with a remote `LoadLibraryW` thread, writing nothing into Discord's folder but skipping the
-    launcher's update step and looking like injection to antivirus software.
-    **Recommendation: (b)**, which keeps Discord's folder untouched, matches Linux, where nothing
-    runs outside `vibecord run`, and lets `vibecord run` run the launcher's update first.
-  - *Trust.* (a) Install the authority into the user's `CurrentUser\Root` store, which Windows
-    confirms with a prompt, persists, and every program on the machine then trusts (only for the
-    intercepted names, by its name constraints); (b) the shim answers the client's own root-store
-    reads in-process (`crypt32`'s `CertOpenStore` / `CertOpenSystemStoreW` handing back a
-    collection with the authority added), so only that client process trusts it, as on Linux.
-    **Recommendation: (b)**, the same scope as `SSL_CERT_FILE`; which `crypt32` calls Phoenix
-    makes (`rustls-native-certs` reads the store, `rustls-platform-verifier` builds chains with
-    `CertGetCertificateChain`) has to be read from the Windows binary first, and becomes a doctor
-    probe.
-  **Done when** the user has ruled on both.
-- [L: blocked How vibecord gets into Windows Phoenix and is trusted there] **Windows.** The shim
-  is Linux-only. Windows needs the chosen loading and trust, plus hooks on `ws2_32`'s resolver
-  (`GetAddrInfoW`/`getaddrinfo`) and `connect` for the sentinel scheme. **Done when** `vibecord
-  run` on Windows reaches the proxy with plugins active and `vibecord doctor` has Windows probes
-  for each new assumption.
+- [L] **Windows GPUI integration.** The launcher hosts a settings panel over the Windows
+  client. The title bar, Devices and Read All cover some in-client features. Inline message
+  decorations, per-file switches and plugins marked Linux only still require the Linux renderer.
+  **Done when** Phoenix owns the settings tab and its navigation, the remaining features work
+  on Windows and `vibecord doctor` can check their availability.
+- [M] **Windows restarts and updates.** The Windows proxy authorizes only the child it started
+  and stops when the child exits. **Done when** an update can restart Phoenix with plugins and
+  the temporary root is removed when the last managed client exits.

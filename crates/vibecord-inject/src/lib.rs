@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 #![allow(clippy::missing_safety_doc)]
 
 mod functions;
