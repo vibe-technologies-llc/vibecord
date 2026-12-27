@@ -1,0 +1,20 @@
+[package]
+name = "vibecord-installer"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+clap.workspace = true
+eframe.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+vibecord-update.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Console"] }
+
+[lints]
+workspace = true
