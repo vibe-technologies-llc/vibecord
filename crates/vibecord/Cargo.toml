@@ -10,7 +10,6 @@ clap.workspace = true
 dirs.workspace = true
 http.workspace = true
 jiff.workspace = true
-libc.workspace = true
 memchr.workspace = true
 parking_lot.workspace = true
 rpassword.workspace = true
@@ -24,12 +23,42 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 vibecord-control.workspace = true
 vibecord-plugin-api.workspace = true
-vibecord-inject.workspace = true
 vibecord-plugins.workspace = true
 vibecord-proxy.workspace = true
 vibecord-surface.workspace = true
 vibecord-sync.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+vibecord-inject.workspace = true
 zbus.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+webview2-com.workspace = true
+windows = {
+    workspace = true,
+    features = [
+        "Win32_Foundation",
+        "Win32_Graphics_Gdi",
+        "Win32_System_Com",
+        "Win32_System_Variant",
+        "Win32_UI_Accessibility",
+        "Win32_UI_Controls",
+        "Win32_UI_Shell",
+        "Win32_UI_HiDpi",
+        "Win32_UI_WindowsAndMessaging"
+    ]
+}
+windows-sys = {
+    workspace = true,
+    features = [
+        "Win32_Foundation",
+        "Win32_NetworkManagement_IpHelper",
+        "Win32_Security_Cryptography",
+        "Win32_System_ProcessStatus",
+        "Win32_System_Threading"
+    ]
+}
 
 [dev-dependencies]
 vibecord-server.workspace = true

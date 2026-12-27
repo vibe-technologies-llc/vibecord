@@ -175,13 +175,13 @@ pub enum ConfigError {
     Syntax {
         path: PathBuf,
         #[source]
-        source: toml_edit::TomlError,
+        source: Box<toml_edit::TomlError>,
     },
     #[error("{path} does not have the shape of a vibecord config")]
     Parse {
         path: PathBuf,
         #[source]
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
     #[error(
         "{path} has `version = {found}`, but this build understands versions up to {supported}; update vibecord"
@@ -261,13 +261,13 @@ impl Config {
     pub fn parse(path: &Path, text: &str) -> Result<Self, ConfigError> {
         let parse_error = |source| ConfigError::Parse {
             path: path.to_owned(),
-            source,
+            source: Box::new(source),
         };
 
         let mut document: toml_edit::DocumentMut =
             text.parse().map_err(|source| ConfigError::Syntax {
                 path: path.to_owned(),
-                source,
+                source: Box::new(source),
             })?;
 
         let found = document

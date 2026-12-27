@@ -71,6 +71,9 @@ tracing-subscriber = {
     features = ["ansi", "env-filter", "fmt"]
 }
 webpki-roots = "1.0.12"
+webview2-com = "0.39.1"
+windows = { version = "0.62.2", default-features = false }
+windows-sys = { version = "0.101.0", default-features = false }
 zbus = { version = "6.9.0", default-features = false, features = ["tokio"] }
 
 [workspace.lints.rust]

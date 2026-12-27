@@ -1,19 +1,13 @@
-use std::{
-    fs, io,
-    os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+#[cfg(unix)]
+mod unix;
+
+use std::{path::PathBuf, sync::Arc};
 
 use parking_lot::Mutex;
 use serde_json::Value;
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
-};
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 use vibecord_control::{
-    AboutView, ChoiceOption, MAX_LINE, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response,
+    AboutView, ChoiceOption, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response,
     Saved, SettingKindView, SettingView,
 };
 use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake, Timestamp};
@@ -25,40 +19,8 @@ use crate::{
     fetch::{self, DiscordSession, Fetcher},
 };
 
-const DIRECTORY_MODE: u32 = 0o700;
-const SOCKET_MODE: u32 = 0o600;
-
-#[derive(Debug, thiserror::Error)]
-pub enum ControlSocketError {
-    #[error("creating the control socket directory {path} failed")]
-    Directory {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
-    #[error("{path} exists and is not a socket, so it was left alone")]
-    NotASocket { path: PathBuf },
-    #[error("removing the stale control socket {path} failed")]
-    RemoveStale {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
-    #[error("binding the control socket {path} failed")]
-    Bind {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
-    #[error("restricting the control socket {path} to its owner failed")]
-    Permissions {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
-    #[error("accepting a control connection failed")]
-    Accept(#[source] io::Error),
-}
+#[cfg(unix)]
+pub use self::unix::{ControlServer, ControlSocketError};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct About {
@@ -79,148 +41,25 @@ impl About {
     }
 }
 
-pub struct ControlServer {
-    listener: UnixListener,
-    path: PathBuf,
-    state: Arc<ControlState>,
+pub struct Control {
+    shared: Arc<Shared>,
+    about: Mutex<About>,
 }
 
-pub(crate) struct ControlState {
-    pub shared: Arc<Shared>,
-    pub about: Mutex<About>,
-}
-
-impl ControlServer {
-    pub(crate) fn bind(
-        path: &Path,
-        shared: Arc<Shared>,
-        about: About,
-    ) -> Result<Self, ControlSocketError> {
-        if let Some(directory) = path.parent() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(DIRECTORY_MODE)
-                .create(directory)
-                .map_err(|source| ControlSocketError::Directory {
-                    path: directory.to_owned(),
-                    source,
-                })?;
+impl Control {
+    pub(crate) fn new(shared: Arc<Shared>, about: About) -> Self {
+        Self {
+            shared,
+            about: Mutex::new(about),
         }
-
-        remove_stale(path)?;
-
-        let listener = UnixListener::bind(path).map_err(|source| ControlSocketError::Bind {
-            path: path.to_owned(),
-            source,
-        })?;
-
-        fs::set_permissions(path, fs::Permissions::from_mode(SOCKET_MODE)).map_err(|source| {
-            ControlSocketError::Permissions {
-                path: path.to_owned(),
-                source,
-            }
-        })?;
-
-        Ok(Self {
-            listener,
-            path: path.to_owned(),
-            state: Arc::new(ControlState {
-                shared,
-                about: Mutex::new(about),
-            }),
-        })
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub async fn run(self) -> Result<(), ControlSocketError> {
-        info!(path = %self.path.display(), "control socket listening");
-
-        loop {
-            let (stream, _) = self
-                .listener
-                .accept()
-                .await
-                .map_err(ControlSocketError::Accept)?;
-            let state = Arc::clone(&self.state);
-
-            tokio::spawn(async move {
-                if let Err(error) = serve(stream, &state).await {
-                    debug!(%error, "control connection ended with an error");
-                }
-            });
-        }
+    pub fn request(&self, request: Request) -> Response {
+        answer(self, request)
     }
 }
 
-fn remove_stale(path: &Path) -> Result<(), ControlSocketError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_socket() => {
-            fs::remove_file(path).map_err(|source| ControlSocketError::RemoveStale {
-                path: path.to_owned(),
-                source,
-            })
-        }
-
-        Ok(_) => Err(ControlSocketError::NotASocket {
-            path: path.to_owned(),
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(ControlSocketError::RemoveStale {
-            path: path.to_owned(),
-            source,
-        }),
-    }
-}
-
-async fn serve(stream: UnixStream, state: &ControlState) -> io::Result<()> {
-    let (reader, mut writer) = stream.into_split();
-    let mut reader = BufReader::new(reader);
-    let mut line = String::new();
-
-    loop {
-        line.clear();
-
-        let read = (&mut reader)
-            .take(MAX_LINE as u64 + 1)
-            .read_line(&mut line)
-            .await?;
-
-        if read == 0 {
-            return Ok(());
-        }
-
-        let too_long = !line.ends_with('\n') && read > MAX_LINE;
-
-        let response = if too_long {
-            Response::Refused {
-                refusal: Refusal::RequestTooLong { limit: MAX_LINE },
-            }
-        } else {
-            match serde_json::from_str::<Request>(&line) {
-                Ok(request) => answer(state, request),
-                Err(error) => Response::Refused {
-                    refusal: Refusal::MalformedRequest {
-                        detail: error.to_string(),
-                    },
-                },
-            }
-        };
-
-        let mut encoded = serde_json::to_vec(&response).map_err(io::Error::other)?;
-
-        encoded.push(b'\n');
-        writer.write_all(&encoded).await?;
-
-        if too_long {
-            return Ok(());
-        }
-    }
-}
-
-pub(crate) fn answer(state: &ControlState, request: Request) -> Response {
+fn answer(state: &Control, request: Request) -> Response {
     let shared = &state.shared;
     let host = &shared.plugins;
 

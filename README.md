@@ -1,34 +1,101 @@
 # vibecord
 
 A client mod for **Discord Phoenix**, Discord's native Rust client, in the spirit of Vencord and
-Equicord. It comes with 84 built-in plugins, a settings page inside Discord's own settings, and
-optional end-to-end encrypted settings sync between your machines.
+Equicord. It comes with 84 built-in plugins and optional end-to-end encrypted settings sync.
 
-Linux only for now.
+**Linux** supports network plugins and in-client features, including a settings page inside Discord.
+**[Windows](#windows)** supports network plugins and a settings panel that appears over Phoenix
+when you launch it through vibecord. Some features still require the Linux renderer hooks.
 
 ## How it works
 
-Phoenix has no JavaScript layer to patch, so vibecord works at two layers:
+Phoenix has no JavaScript layer to patch. The network layer is shared across platforms, and each platform displays settings differently.
 
-- **Network.** A local TLS-intercepting proxy sits between Phoenix and Discord and runs plugins on
-  REST and gateway traffic. Its certificate authority is created on your machine, never leaves it,
-  and is name-constrained to Discord's own domains, so it cannot vouch for any other site. Only
-  Phoenix is pointed at the proxy; the rest of the system is untouched.
-- **Injection.** An inline-hook engine loaded into the client draws what the wire cannot reach: a
+- **Network.** A local TLS proxy runs plugins on REST and gateway traffic. It generates an
+  authority on your machine, constrains it to the configured domains and only directs Phoenix
+  through the proxy. On Linux Phoenix gets its own trust bundle. Windows requires temporary
+  trust for the current Windows user.
+- **Injection (Linux).** An inline-hook engine loaded into the client draws what the wire cannot reach: a
   **vibecord** page in Phoenix's settings sidebar (vibecord's status, its in-client switch, and
   every plugin as a native switch with its own settings view), plus the in-client parts of
-  plugins such as Call Timer or Platform Indicators. It is on by default; `[inject] enabled =
-  false` in the config turns it off and leaves the network layer alone.
+  plugins such as Call Timer or Platform Indicators. It is on by default. Setting `enabled = false`
+  under `[inject]` in the config turns it off and leaves the network layer alone.
+- **Panel (Windows).** The launcher uses Windows UI Automation to locate User Settings. It
+  places a Win32 button below Phoenix and displays plugin settings in a WebView2 window
+  over the content pane. This overlay uses the same plugin controls as Linux.
+  It does not add a tab to Phoenix’s GPUI tree. The same `[inject]` switch controls the panel.
 
-vibecord never depends on offsets or symbols inside the Discord binary. Hooks find their targets at startup by the strings they use and by what they do, and traffic vibecord does not understand is passed through
-untouched. A plugin that panics is turned off for the session while Discord keeps working. When a
-Phoenix update does break an assumption, `vibecord doctor` says which one and `vibecord hooks`
-shows which in-client hooks still attach and what each missing one lacks. vibecord stays with Discord when it updates
-and restarts itself, and if Discord crashes right after starting with the hooks, vibecord starts it again without them.
+vibecord passes through traffic it does not understand. If a plugin panics, vibecord disables it
+for the session and Discord keeps working. Run `vibecord doctor` to check compatibility after a
+Phoenix update.
+
+On Linux, hooks find their targets at startup by the strings they use and by what they do.
+`vibecord hooks` shows which hooks attached. vibecord follows Discord through an update or
+restart and retries without hooks if Discord crashes just after starting.
 
 ## Installing
 
 You need a current Rust toolchain and Discord Phoenix installed through the Discord launcher.
+
+### Windows
+
+Use 64-bit Rust for MSVC and the Visual Studio C++ build tools with a Windows SDK. Check that
+Phoenix is installed under `%LOCALAPPDATA%\Discord\phoenix-<version>`. A standalone `app-*` folder
+contains the Electron client and will be ignored. The panel needs the Microsoft Edge WebView2
+Runtime. If it is missing, `vibecord doctor` warns and network plugins can still run.
+
+From PowerShell in this checkout, install the CLI and check the detected client.
+
+```powershell
+cargo xtask install
+vibecord doctor
+```
+
+**Quit Discord from the tray first.** Start it through vibecord each time you want plugins.
+
+```powershell
+vibecord run --temporary-trust
+```
+
+**Trust applies to your whole Windows user account.** Each run generates a new certificate
+authority and asks Windows to add its public certificate to the
+[current user's trusted roots](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certopensystemstorew).
+Other apps under your account may trust it too. Check the thumbprint printed by vibecord against any Windows
+prompt. The signing key stays in memory. The proxy accepts connections only from the Phoenix
+process it starts. Discord's files, shortcuts and the Windows proxy settings stay as they were.
+The authority expires after seven days. Restart through vibecord for longer sessions.
+
+Keep the terminal open. Quit Discord normally and approve removal if Windows asks. After a
+forced shutdown or a failed removal, run `vibecord doctor` with vibecord closed. If it reports
+a leftover certificate, open `certmgr.msc` and check **Trusted Root Certification Authorities ▸
+Certificates**. Remove only the `vibecord local interception authority` entry that matches the
+reported thumbprint.
+
+Open **User Settings**, scroll to **Phoenix**, then select **Vibecord** directly below it.
+The button follows Phoenix as you scroll and leaves the next section heading to Discord.
+It hides while searching or when there is too little space.
+If the entry is missing, close Settings and use **Vibecord** in the title bar. Select a plugin
+name for its settings. Press Escape to go back or close the panel.
+
+| Feature | Windows behavior |
+| --- | --- |
+| Plugin settings | Search, filter and change plugins. The panel labels unsupported plugins **Linux only**. |
+| Call Timer and Loading Quotes | The title bar shows elapsed call time or a short startup quote. |
+| Platform Indicators | **Devices** shows presence for recent message authors when the plugin is enabled. Inline icons require Linux. |
+| Read All | Enable it, restart Discord, then use **Read All** in the panel and confirm. |
+| No System Badge | Requests removal of the taskbar overlay while enabled. |
+| Who Reacted and Anonymise File Names | Use the Apps command for reaction lists and plugin settings for upload names. Inline avatars and per-file switches require Linux. |
+
+The panel matches the dark theme. The `/vibecord` command and
+`%APPDATA%\vibecord\config.toml` also work with the panel disabled. Plugin data and the sync
+profile live under `%LOCALAPPDATA%\vibecord`. Notifications go to the terminal. The
+`vibecord hooks` command, automatic restarts and shortcut management are Linux only.
+After a Phoenix update or restart, quit the client and start it through vibecord again.
+
+To run from source without installing, use `cargo run --locked -p vibecord -- run --temporary-trust`.
+To remove the installed CLI, run `cargo uninstall vibecord`. Your config and plugin data stay in place.
+
+### Linux
 
 ```sh
 cargo xtask install
@@ -50,11 +117,12 @@ cargo build --workspace --release
 
 ## Using
 
-Turn plugins on and off and change their settings in any of these places:
+You can turn plugins on and off and change their settings in any of these places.
 
-- **Discord's settings ▸ vibecord**, drawn by the injection layer;
-- the **`/vibecord`** command in any chat, answered by vibecord itself;
-- `~/.config/vibecord/config.toml`, one `[plugins.<id>]` table per plugin.
+- **Discord's settings ▸ vibecord** on Linux, drawn by the injection layer.
+- **Vibecord** below **Phoenix** in User Settings or in the title bar on Windows.
+- The **`/vibecord`** command in any chat, answered by vibecord itself.
+- The configuration file shown by `vibecord paths`, one `[plugins.<id>]` table per plugin.
 
 vibecord writes the config file only for a change you make in Discord or through sync, one key at a
 time, and keeps your comments and layout. Older config files are migrated in place when a plugin or
@@ -65,12 +133,13 @@ which.
 
 | Command | Does |
 | --- | --- |
-| `vibecord run [-- <Phoenix args>]` | Start Discord through vibecord (the default command) |
+| `vibecord run [-- <Phoenix args>]` | Start Discord through vibecord on Linux (the default command) |
+| `vibecord run --temporary-trust [-- <Phoenix args>]` | Start Discord with plugins and the Windows panel |
 | `vibecord plugins` | List every plugin with its state, settings and commands |
 | `vibecord doctor` | Check the installed Phoenix against vibecord's assumptions |
-| `vibecord hooks` | Show each in-client hook and whether it attached at the last launch; `--check` tries them on the installed Discord without starting it, `--retry` turns them back on after crashes held them back |
-| `vibecord paths` | Show where the config, key, trust bundle and control socket live |
-| `vibecord install` / `uninstall` | Take over or give back Discord's menu entry and links |
+| `vibecord hooks` | Linux only. Show which hooks attached at the last launch. `--check` tries them on the installed Discord without starting it, `--retry` turns them back on after crashes held them back |
+| `vibecord paths` | Show configuration and data paths for this platform |
+| `vibecord install` / `uninstall` | Linux only. Take over or give back Discord's menu entry and links |
 | `vibecord sync login <server>` | Sign in to settings sync; also `status`, `now`, `logout` |
 
 Set `VIBECORD_LOG` (an `EnvFilter`, such as `info,vibecord_proxy=debug`) for more output.
@@ -85,7 +154,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 ## Plugins
 
 `vibecord plugins` prints the full description and every setting of each one. Plugins marked
-*in-client* need the injection layer.
+*in-client* describe the Linux integration. See the [Windows feature table](#windows) for the panel equivalents.
 
 **Privacy**
 

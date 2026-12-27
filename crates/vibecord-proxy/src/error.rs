@@ -18,6 +18,8 @@ pub enum ProxyError {
     ClientHandshake(#[source] io::Error),
     #[error("the client did not name a server in its TLS handshake")]
     MissingServerName,
+    #[error("the TLS server name differs from the CONNECT destination")]
+    MismatchedServerName,
     #[error("issuing a certificate failed")]
     Authority(#[from] AuthorityError),
     #[error("resolving {host} failed")]

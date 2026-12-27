@@ -1,21 +1,40 @@
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
 use std::{
     ffi::{OsStr, OsString},
-    fs, io,
+    io,
     os::unix::ffi::{OsStrExt, OsStringExt},
+};
+use std::{
+    fs,
     path::{Path, PathBuf},
 };
 
 use serde::Deserialize;
-use vibecord_surface::{install_version, is_same_client, path_in_install, starts_a_helper};
+use vibecord_surface::install_version;
+#[cfg(unix)]
+use vibecord_surface::{is_same_client, path_in_install, starts_a_helper};
+
+#[cfg(windows)]
+pub use self::windows::running_processes;
 
 use crate::config::PhoenixConfig;
 
 const PACKAGING_FILE: &str = "discord-packaging.json";
+#[cfg(windows)]
+const FALLBACK_LAUNCHERS: &[&str] = &["Discord.exe"];
+#[cfg(unix)]
 const FALLBACK_LAUNCHERS: &[&str] = &["Discord", "bin/discord-phoenix"];
 const CLIENT_BINARY_DIRECTORY: &str = "bin";
+#[cfg(unix)]
 const CLIENT_BINARY_NAME: &str = "discord-phoenix";
+#[cfg(unix)]
 const DATA_DIRECTORY: &str = "phoenix";
+#[cfg(unix)]
 const HAND_OFF_FILE: &str = "app.port";
+#[cfg(unix)]
 const DELETED_MARK: &[u8] = b" (deleted)";
 
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +47,7 @@ pub enum LocateError {
         "the Phoenix install at {root} has no launcher; looked for the packaging manifest and {FALLBACK_LAUNCHERS:?}"
     )]
     NoLauncher { root: PathBuf },
+    #[cfg(unix)]
     #[error("the Phoenix install at {root} has no client binary under {CLIENT_BINARY_DIRECTORY}/")]
     NoClientBinary { root: PathBuf },
 }
@@ -65,6 +85,7 @@ impl Install {
             .join(".")
     }
 
+    #[cfg(unix)]
     pub fn client_binaries(&self) -> Vec<PathBuf> {
         let Ok(entries) = fs::read_dir(self.root.join(CLIENT_BINARY_DIRECTORY)) else {
             return Vec::new();
@@ -80,14 +101,17 @@ impl Install {
         binaries
     }
 
+    #[cfg(unix)]
     pub fn data_directory(&self) -> Option<PathBuf> {
         Some(self.root.parent()?.join(DATA_DIRECTORY))
     }
 
+    #[cfg(unix)]
     pub fn hand_off_file(&self) -> Option<PathBuf> {
         Some(self.data_directory()?.join(HAND_OFF_FILE))
     }
 
+    #[cfg(unix)]
     pub fn client_binary(&self) -> Option<PathBuf> {
         let preferred = self
             .root
@@ -103,10 +127,12 @@ impl Install {
 }
 
 pub fn default_roots() -> Vec<PathBuf> {
-    dirs::config_dir()
-        .map(|directory| directory.join("discord"))
-        .into_iter()
-        .collect()
+    #[cfg(unix)]
+    let root = dirs::config_dir().map(|directory| directory.join("discord"));
+    #[cfg(windows)]
+    let root = dirs::data_local_dir().map(|directory| directory.join("Discord"));
+
+    root.into_iter().collect()
 }
 
 fn launcher_in(root: &Path) -> Option<PathBuf> {
@@ -119,6 +145,19 @@ fn launcher_in(root: &Path) -> Option<PathBuf> {
         .iter()
         .map(String::as_str)
         .chain(FALLBACK_LAUNCHERS.iter().copied())
+        .filter(|relative| {
+            let path = Path::new(relative);
+
+            !cfg!(windows)
+                || (path.components().all(|part| {
+                    matches!(
+                        part,
+                        std::path::Component::Normal(_) | std::path::Component::CurDir
+                    )
+                }) && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
+        })
         .map(|relative| root.join(relative))
         .find(|candidate| candidate.is_file())
 }
@@ -174,6 +213,7 @@ pub fn locate(config: &PhoenixConfig) -> Result<Install, LocateError> {
     })
 }
 
+#[cfg(unix)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
     pub pid: u32,
@@ -181,6 +221,7 @@ pub struct Process {
     pub first_argument: Option<OsString>,
 }
 
+#[cfg(unix)]
 impl Process {
     fn read(pid: u32) -> Option<Self> {
         let executable = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
@@ -212,6 +253,7 @@ impl Process {
     }
 }
 
+#[cfg(unix)]
 fn without_deleted_mark(executable: PathBuf) -> PathBuf {
     executable
         .as_os_str()
@@ -221,6 +263,7 @@ fn without_deleted_mark(executable: PathBuf) -> PathBuf {
         .unwrap_or(executable)
 }
 
+#[cfg(unix)]
 fn processes(wanted: impl Fn(&Path) -> bool) -> io::Result<Vec<Process>> {
     Ok(fs::read_dir("/proc")?
         .filter_map(Result::ok)
@@ -230,12 +273,14 @@ fn processes(wanted: impl Fn(&Path) -> bool) -> io::Result<Vec<Process>> {
         .collect())
 }
 
+#[cfg(unix)]
 pub fn running_processes(root: &Path) -> io::Result<Vec<u32>> {
     let running = processes(|executable| path_in_install(root, executable).is_some())?;
 
     Ok(running.into_iter().map(|process| process.pid).collect())
 }
 
+#[cfg(unix)]
 pub fn running_clients(root: &Path, client: &Path) -> io::Result<Vec<Process>> {
     processes(|executable| is_same_client(root, client, executable))
 }
@@ -287,9 +332,11 @@ mod tests {
     fn picks_the_newest_version_numerically() {
         let scratch = Scratch::new("newest");
 
-        scratch.install("phoenix-2.0.9", &[("bin/discord-phoenix", "")]);
+        let client = FALLBACK_LAUNCHERS.last().unwrap();
 
-        let newest = scratch.install("phoenix-2.0.101321", &[("bin/discord-phoenix", "")]);
+        scratch.install("phoenix-2.0.9", &[(client, "")]);
+
+        let newest = scratch.install("phoenix-2.0.101321", &[(client, "")]);
 
         scratch.install("phoenix-old", &[("bin/discord-phoenix", "")]);
         scratch.install("app-1.0.174", &[("Discord", "")]);
@@ -298,7 +345,8 @@ mod tests {
 
         assert_eq!(install.root, newest);
         assert_eq!(install.version_label(), "2.0.101321");
-        assert_eq!(install.launcher, newest.join("bin/discord-phoenix"));
+        assert_eq!(install.launcher, newest.join(client));
+        #[cfg(unix)]
         assert_eq!(
             install.hand_off_file(),
             Some(scratch.0.join("phoenix/app.port"))
@@ -313,17 +361,41 @@ mod tests {
             &[
                 (
                     "discord-packaging.json",
-                    r#"{"runtime_executable": "launch.sh", "version": 7}"#,
+                    r#"{"runtime_executable": "launch.exe", "version": 7}"#,
                 ),
-                ("launch.sh", ""),
+                ("launch.exe", ""),
                 ("bin/discord-phoenix", ""),
             ],
         );
 
         assert_eq!(
             locate(&config_for(&scratch)).unwrap().launcher,
-            root.join("launch.sh")
+            root.join("launch.exe")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_uses_the_versioned_client_and_ignores_the_updater_and_helpers() {
+        let scratch = Scratch::new("windows-phoenix");
+        let root = scratch.install(
+            "phoenix-2.0.102170",
+            &[
+                ("Discord.exe", ""),
+                ("discord_media.exe", ""),
+                (
+                    "discord-packaging.json",
+                    r#"{"runtime_executable":"../Discord.exe"}"#,
+                ),
+            ],
+        );
+
+        scratch.install("app-1.0.9275", &[("Discord.exe", "")]);
+        fs::write(scratch.0.join("Discord.exe"), "").unwrap();
+
+        let install = locate(&config_for(&scratch)).unwrap();
+
+        assert_eq!(install.launcher, root.join("Discord.exe"));
     }
 
     #[test]
@@ -343,6 +415,7 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_process_is_known_by_its_executable_arguments_and_environment() {
         let this = Process::read(std::process::id()).unwrap();

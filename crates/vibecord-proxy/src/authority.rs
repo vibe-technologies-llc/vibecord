@@ -20,8 +20,9 @@ use time::{Duration, OffsetDateTime};
 
 use crate::signing::{EcdsaKey, KeyError, random_serial};
 
-const AUTHORITY_NAME: &str = "vibecord local interception authority";
+pub const AUTHORITY_NAME: &str = "vibecord local interception authority";
 const AUTHORITY_VALIDITY: Duration = Duration::days(825);
+const SESSION_VALIDITY: Duration = Duration::days(7);
 const LEAF_VALIDITY: Duration = Duration::days(30);
 const CLOCK_SKEW: Duration = Duration::days(1);
 const HTTP1_ALPN: &[u8] = b"http/1.1";
@@ -108,17 +109,22 @@ impl CertificateAuthority {
             }
         };
 
-        Self::from_key(key, permitted_domains)
+        Self::from_key(key, permitted_domains, AUTHORITY_VALIDITY)
     }
 
     pub fn ephemeral(permitted_domains: Vec<String>) -> Result<Self, AuthorityError> {
         Self::from_key(
             EcdsaKey::generate().map_err(AuthorityError::GenerateKey)?,
             permitted_domains,
+            SESSION_VALIDITY,
         )
     }
 
-    fn from_key(key: EcdsaKey, permitted_domains: Vec<String>) -> Result<Self, AuthorityError> {
+    fn from_key(
+        key: EcdsaKey,
+        permitted_domains: Vec<String>,
+        validity: Duration,
+    ) -> Result<Self, AuthorityError> {
         let now = OffsetDateTime::now_utc();
 
         let mut params = CertificateParams::default();
@@ -139,7 +145,7 @@ impl CertificateAuthority {
             excluded_subtrees: Vec::new(),
         });
         params.not_before = now - CLOCK_SKEW;
-        params.not_after = now + AUTHORITY_VALIDITY;
+        params.not_after = now + validity;
         params.serial_number = Some(random_serial().map_err(AuthorityError::Serial)?);
 
         let certificate = params

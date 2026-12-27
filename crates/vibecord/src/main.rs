@@ -1,29 +1,38 @@
+#[cfg(unix)]
 mod autostart;
 mod config;
+#[cfg(unix)]
 mod crash_guard;
 mod doctor;
 mod effects;
+#[cfg(unix)]
 mod handoff;
+#[cfg(unix)]
 mod install;
 mod launch;
+#[cfg_attr(windows, path = "windows/paths.rs")]
 mod paths;
 mod phoenix;
+#[cfg(unix)]
 mod restart;
 mod settings_file;
 mod sync;
+#[cfg(unix)]
 mod trust;
 
-use std::{error::Error, path::PathBuf, process::ExitCode};
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::{error::Error, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
+#[cfg(unix)]
 use vibecord_inject::InjectReport;
 use vibecord_surface::Surface;
 
-use crate::{
-    config::Config, crash_guard::CrashGuard, doctor::Verdict, launch::LaunchError, paths::Paths,
-    phoenix::LocateError,
-};
+use crate::{config::Config, doctor::Verdict, paths::Paths};
+#[cfg(unix)]
+use crate::{crash_guard::CrashGuard, launch::LaunchError, phoenix::LocateError};
 
 const LOG_ENV: &str = "VIBECORD_LOG";
 
@@ -40,8 +49,23 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(about = "Launch Phoenix with plugins active (the default)")]
+    #[cfg_attr(
+        unix,
+        command(about = "Launch Phoenix with plugins active (the default)")
+    )]
+    #[cfg_attr(
+        windows,
+        command(
+            about = "Launch Phoenix with plugins and the Vibecord panel (requires --temporary-trust)"
+        )
+    )]
     Run {
+        #[cfg(windows)]
+        #[arg(
+            long,
+            help = "Temporarily trust a new CA for the current Windows user, including other apps, until Phoenix exits"
+        )]
+        temporary_trust: bool,
         #[arg(last = true, help = "Arguments passed through to Phoenix")]
         args: Vec<String>,
     },
@@ -51,8 +75,9 @@ enum Command {
         about = "Check whether the installed Phoenix build still fits vibecord's assumptions"
     )]
     Doctor,
-    #[command(about = "Show where vibecord keeps its config, authority and trust bundle")]
+    #[command(about = "Show where vibecord keeps its configuration and data")]
     Paths,
+    #[cfg(unix)]
     #[command(about = "Show the in-client hooks and whether each one installed at the last launch")]
     Hooks {
         #[arg(
@@ -69,10 +94,12 @@ enum Command {
         )]
         retry: bool,
     },
+    #[cfg(unix)]
     #[command(
         about = "Copy vibecord to a stable place and make the Discord menu entry and discord:// links start Discord through it"
     )]
     Install,
+    #[cfg(unix)]
     #[command(about = "Remove what `vibecord install` put in place")]
     Uninstall,
     #[command(
@@ -186,7 +213,9 @@ fn print_doctor(paths: &Paths) -> ExitCode {
 impl Command {
     fn default_log_level(&self) -> &'static str {
         match self {
-            Self::Hooks { .. } | Self::Doctor => "error",
+            #[cfg(unix)]
+            Self::Hooks { .. } => "error",
+            Self::Doctor => "error",
             _ => "info",
         }
     }
@@ -194,9 +223,11 @@ impl Command {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let command = Cli::parse()
-        .command
-        .unwrap_or(Command::Run { args: Vec::new() });
+    let command = Cli::parse().command.unwrap_or(Command::Run {
+        #[cfg(windows)]
+        temporary_trust: false,
+        args: Vec::new(),
+    });
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -212,7 +243,18 @@ async fn main() -> ExitCode {
     };
 
     match command {
-        Command::Run { args } => match launch::run(&paths, &args).await {
+        #[cfg(windows)]
+        Command::Run {
+            temporary_trust: false,
+            ..
+        } => {
+            eprintln!(
+                "Windows needs your consent for each launch. Run `vibecord run --temporary-trust` to trust a temporary CA for your Windows user, including other apps, until Phoenix exits."
+            );
+            ExitCode::FAILURE
+        }
+
+        Command::Run { args, .. } => match launch::run(&paths, &args).await {
             Ok(status) => status
                 .code()
                 .and_then(|code| u8::try_from(code).ok())
@@ -229,26 +271,33 @@ async fn main() -> ExitCode {
         Command::Paths => {
             println!("config        {}", paths.config_file.display());
             println!("data          {}", paths.data_directory.display());
-            println!("authority     {}", paths.authority_certificate.display());
-            println!("trust bundle  {}", paths.trust_bundle.display());
-            println!("shim          {}", paths.shim.display());
-            println!("hook status   {}", paths.inject_status.display());
-            println!("hook cache    {}", paths.inject_cache.display());
-            println!("hook crashes  {}", paths.inject_crashes.display());
-            println!("control       {}", paths.control_socket.display());
-            println!("installed     {}", paths.install_directory.display());
-            println!("menu entry    {}", paths.desktop_entry.display());
-            println!("autostart     {}", paths.autostart_entry.display());
+            #[cfg(unix)]
+            {
+                println!("authority     {}", paths.authority_certificate.display());
+                println!("trust bundle  {}", paths.trust_bundle.display());
+                println!("shim          {}", paths.shim.display());
+                println!("hook status   {}", paths.inject_status.display());
+                println!("hook cache    {}", paths.inject_cache.display());
+                println!("hook crashes  {}", paths.inject_crashes.display());
+                println!("control       {}", paths.control_socket.display());
+                println!("installed     {}", paths.install_directory.display());
+                println!("menu entry    {}", paths.desktop_entry.display());
+                println!("autostart     {}", paths.autostart_entry.display());
+            }
             ExitCode::SUCCESS
         }
 
+        #[cfg(unix)]
         Command::Hooks {
             check: Some(client),
             ..
         } => check_hooks(&paths, client),
+        #[cfg(unix)]
         Command::Hooks { retry: true, .. } => retry_hooks(&paths),
+        #[cfg(unix)]
         Command::Hooks { .. } => print_hooks(&paths),
         Command::Sync(command) => run_sync(&paths, command).await,
+        #[cfg(unix)]
         Command::Install => match install::install(&paths) {
             Ok(installed) => {
                 println!("installed     {}", installed.binary.display());
@@ -267,6 +316,7 @@ async fn main() -> ExitCode {
 
             Err(error) => report(&error),
         },
+        #[cfg(unix)]
         Command::Uninstall => match install::uninstall(&paths) {
             Ok(uninstalled) if uninstalled.is_empty() => {
                 println!("Nothing to remove; vibecord is not installed.");
@@ -334,7 +384,10 @@ async fn run_sync(paths: &Paths, command: SyncCommand) -> ExitCode {
         Err(error) => return report(error.as_ref()),
     };
 
+    #[cfg(unix)]
     let discord_closed = !launch::vibecord_is_serving(&paths.control_socket);
+    #[cfg(windows)]
+    let discord_closed = !paths.in_use();
     let finished = match command {
         SyncCommand::Login { server } => sync::login(&syncer, &server, discord_closed).await.map(|(user, outcome)| {
             println!("Signed in as Discord user {user}: {}.", describe_outcome(&outcome));
@@ -390,6 +443,7 @@ fn describe_time(milliseconds: i64) -> String {
         .unwrap_or_else(|_| "unknown".to_owned())
 }
 
+#[cfg(unix)]
 fn print_hooks(paths: &Paths) -> ExitCode {
     let config = match Config::load(&paths.config_file) {
         Ok(config) => config,
@@ -423,6 +477,7 @@ fn print_hooks(paths: &Paths) -> ExitCode {
     }
 }
 
+#[cfg(unix)]
 fn held_back(config: &Config, paths: &Paths) -> Option<u32> {
     let install = phoenix::locate(&config.phoenix).ok()?;
     let guard = CrashGuard::load(&paths.inject_crashes, &install.version_label());
@@ -430,6 +485,7 @@ fn held_back(config: &Config, paths: &Paths) -> Option<u32> {
     guard.holds_hooks_back().then(|| guard.crashes())
 }
 
+#[cfg(unix)]
 fn retry_hooks(paths: &Paths) -> ExitCode {
     let mut guard = CrashGuard::load(&paths.inject_crashes, "");
 
@@ -446,6 +502,7 @@ fn retry_hooks(paths: &Paths) -> ExitCode {
     }
 }
 
+#[cfg(unix)]
 fn print_hook_report(report: &InjectReport) {
     println!(
         "{} of {} hooks installed in {}\n",
@@ -470,6 +527,7 @@ fn print_hook_report(report: &InjectReport) {
     }
 }
 
+#[cfg(unix)]
 fn check_hooks(paths: &Paths, client: Option<PathBuf>) -> ExitCode {
     let client = match client.map_or_else(|| installed_client(paths), Ok) {
         Ok(client) => client,
@@ -491,6 +549,7 @@ fn check_hooks(paths: &Paths, client: Option<PathBuf>) -> ExitCode {
     }
 }
 
+#[cfg(unix)]
 fn installed_client(paths: &Paths) -> Result<PathBuf, LaunchError> {
     let config = Config::load(&paths.config_file)?;
     let install = phoenix::locate(&config.phoenix)?;
@@ -501,4 +560,26 @@ fn installed_client(paths: &Paths) -> Result<PathBuf, LaunchError> {
         }
         .into()
     })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forwarded_phoenix_arguments_cannot_grant_temporary_trust() {
+        let consent = |args: &[&str]| {
+            matches!(
+                Cli::try_parse_from(args).unwrap().command,
+                Some(Command::Run {
+                    temporary_trust: true,
+                    ..
+                })
+            )
+        };
+
+        assert!(!consent(&["vibecord", "run"]));
+        assert!(!consent(&["vibecord", "run", "--", "--temporary-trust"]));
+        assert!(consent(&["vibecord", "run", "--temporary-trust"]));
+    }
 }

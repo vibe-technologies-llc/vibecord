@@ -32,7 +32,7 @@ use vibecord_proxy::{
     APPLICATION_ID, CertificateAuthority, EtfKeys, GatewayEncoder, HostedPlugin, PluginHost, Proxy,
     Resolver, SessionOnlySettings, Upstream, decode_etf, encode_etf,
 };
-use vibecord_surface::{Surface, TransportCompression};
+use vibecord_surface::{Surface, SurfaceOverrides, TransportCompression};
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls_graviola::default_provider())
@@ -548,6 +548,18 @@ async fn start_proxy_to(
     roots: RootCertStore,
     upstream: SocketAddr,
 ) -> (SocketAddr, CertificateDer<'static>) {
+    let (proxy, authority) = bind_proxy(roots, upstream).await;
+    let address = proxy.local_addr().unwrap();
+
+    tokio::spawn(proxy.run());
+
+    (address, authority)
+}
+
+async fn bind_proxy(
+    roots: RootCertStore,
+    upstream: SocketAddr,
+) -> (Proxy, CertificateDer<'static>) {
     let mut surface = Surface::default();
 
     surface.intercept_also("media.discordapp.net").unwrap();
@@ -596,11 +608,8 @@ async fn start_proxy_to(
     )
     .await
     .unwrap();
-    let address = proxy.local_addr().unwrap();
 
-    tokio::spawn(proxy.run());
-
-    (address, authority_certificate)
+    (proxy, authority_certificate)
 }
 
 async fn connect_through(
@@ -608,6 +617,16 @@ async fn connect_through(
     authority: &CertificateDer<'static>,
     host: &str,
 ) -> TlsStream<TcpStream> {
+    let tcp = TcpStream::connect(proxy).await.unwrap();
+
+    tls_to(tcp, authority, host).await.unwrap()
+}
+
+async fn tls_to(
+    tcp: TcpStream,
+    authority: &CertificateDer<'static>,
+    host: &str,
+) -> std::io::Result<TlsStream<TcpStream>> {
     let mut roots = RootCertStore::empty();
 
     roots.add(authority.clone()).unwrap();
@@ -620,12 +639,9 @@ async fn connect_through(
 
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
 
-    let tcp = TcpStream::connect(proxy).await.unwrap();
-
     TlsConnector::from(Arc::new(config))
         .connect(ServerName::try_from(host.to_owned()).unwrap(), tcp)
         .await
-        .unwrap()
 }
 
 async fn call(
@@ -1286,4 +1302,152 @@ async fn request_hooks_answer_from_their_own_requests() {
             { "status": 204, "bytes": 0, "json": null },
         ])
     );
+}
+
+async fn tunnel(proxy: SocketAddr, destination: &str) -> TcpStream {
+    let mut tcp = TcpStream::connect(proxy).await.unwrap();
+    let request = format!("CONNECT {destination} HTTP/1.1\r\nHost: {destination}\r\n\r\n");
+
+    tcp.write_all(request.as_bytes()).await.unwrap();
+    tcp
+}
+
+#[tokio::test]
+async fn explicit_proxy_runs_plugins_on_rest_and_gateway_connections() {
+    let upstream = fake_discord().await;
+    let (proxy, authority) = bind_proxy(upstream.roots, upstream.address).await;
+    let address = proxy.local_addr().unwrap();
+
+    tokio::spawn(proxy.run_connect(|_| true));
+
+    let mut rest = tunnel(address, "Discord.com:443").await;
+
+    assert!(read_head(&mut rest).await.starts_with("HTTP/1.1 200"));
+
+    let tls = tls_to(rest, &authority, "discord.com").await.unwrap();
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+        .await
+        .unwrap();
+
+    tokio::spawn(connection);
+
+    let (status, _, _) = call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/channels/1/typing",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let mut gateway = tunnel(address, "gateway.discord.gg:443").await;
+
+    assert!(read_head(&mut gateway).await.starts_with("HTTP/1.1 200"));
+
+    let tls = tls_to(gateway, &authority, "gateway.discord.gg").await.unwrap();
+    let (mut socket, _) = tokio_tungstenite::client_async(
+        "wss://gateway.discord.gg/?encoding=json&v=9&compress=zstd-stream",
+        tls,
+    )
+    .await
+    .unwrap();
+
+    assert!(socket.next().await.unwrap().unwrap().is_binary());
+    assert!(upstream.gateway_queries.lock().await[0].contains("compress=zlib-stream"));
+}
+
+#[tokio::test]
+async fn explicit_proxy_limits_tunnels_and_passes_other_hosts_through_unchanged() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (proxy, authority) = bind_proxy(RootCertStore::empty(), listener.local_addr().unwrap()).await;
+    let address = proxy.local_addr().unwrap();
+
+    tokio::spawn(proxy.run_connect(|_| true));
+
+    let mut wrong_port = tunnel(address, "discord.com:80").await;
+
+    assert!(read_head(&mut wrong_port).await.starts_with("HTTP/1.1 403"));
+
+    let mut mismatch = tunnel(address, "discord.com:443").await;
+
+    assert!(read_head(&mut mismatch).await.starts_with("HTTP/1.1 200"));
+    assert!(tls_to(mismatch, &authority, "gateway.discord.gg").await.is_err());
+
+    let mut client = tunnel(address, "other.example:443").await;
+
+    assert!(read_head(&mut client).await.starts_with("HTTP/1.1 200"));
+
+    let (mut server, _) = listener.accept().await.unwrap();
+    let mut bytes = [0; 4];
+
+    client.write_all(b"ping").await.unwrap();
+    server.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"ping");
+
+    server.write_all(b"pong").await.unwrap();
+    client.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"pong");
+}
+
+#[tokio::test]
+async fn voice_tunnels_use_the_requested_port_and_leave_voice_tls_alone() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (proxy, _) = bind_proxy(RootCertStore::empty(), listener.local_addr().unwrap()).await;
+    let address = proxy.local_addr().unwrap();
+
+    tokio::spawn(proxy.run_connect(|_| true));
+
+    for host in ["region.discord.media:8443", "region.discord.media:443", "region.discord.media"] {
+        let mut client = tunnel(address, host).await;
+
+        assert!(read_head(&mut client).await.starts_with("HTTP/1.1 200"), "{host}");
+
+        let (mut server, _) = listener.accept().await.unwrap();
+        let mut bytes = [0; 5];
+
+        client.write_all(b"voice").await.unwrap();
+        server.read_exact(&mut bytes).await.unwrap();
+        assert_eq!(&bytes, b"voice");
+    }
+
+    for host in ["other.example:8443", "discord.media.example:8443", "region.discord.media:0"] {
+        let mut client = tunnel(address, host).await;
+
+        assert!(read_head(&mut client).await.starts_with("HTTP/1.1 403"), "{host}");
+    }
+}
+
+#[tokio::test]
+async fn explicit_proxy_connects_to_the_advertised_voice_port() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let surface = Surface::from_overrides(&SurfaceOverrides {
+        voice_hosts: Some(vec!["127.0.0.1".into()]),
+        ..SurfaceOverrides::default()
+    })
+    .unwrap();
+    let proxy = Proxy::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap(),
+        Upstream::public(Resolver::System),
+        PluginHost::new(Vec::new()),
+        Box::new(SessionOnlySettings),
+        surface,
+    )
+    .await
+    .unwrap();
+    let address = proxy.local_addr().unwrap();
+
+    tokio::spawn(proxy.run_connect(|_| true));
+
+    let mut client = tunnel(address, &listener.local_addr().unwrap().to_string()).await;
+
+    assert!(read_head(&mut client).await.starts_with("HTTP/1.1 200"));
+
+    let (mut server, _) = listener.accept().await.unwrap();
+    let mut bytes = [0; 5];
+
+    server.write_all(b"voice").await.unwrap();
+    client.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"voice");
 }

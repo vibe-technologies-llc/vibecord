@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Vibecord</title>
+<main>
+  <header>
+    <button id="back" hidden>Vibecord</button>
+    <h1>Vibecord</h1>
+    <time hidden></time>
+    <button id="devices" hidden>Devices</button>
+    <button id="read" hidden>Read All</button>
+    <button id="close" aria-label="Close settings" title="Close (Esc)">×</button>
+  </header>
+  <section id="browse">
+    <h2>General</h2>
+    <div class="row">
+      <div><strong>Show Vibecord in Discord</strong><small>Changes to the settings panel take effect the next time Discord starts.</small></div>
+      <input id="inject" aria-label="Show Vibecord in Discord" type="checkbox" role="switch" checked>
+    </div>
+    <div class="heading"><h2>Plugins</h2><span id="status"></span></div>
+    <nav>
+      <label class="search">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+        </svg>
+        <input type="search" id="search" placeholder="Search plugins" aria-label="Search plugins" autocomplete="off">
+      </label>
+      <select id="filter" aria-label="Filter plugins">
+        <option value="all">All plugins</option>
+        <option value="on">Enabled</option>
+        <option value="off">Disabled</option>
+        <option value="unsupported">Linux only</option>
+      </select>
+    </nav>
+    <div id="grid"></div>
+  </section>
+  <section id="details" hidden></section>
+  <div role="status" id="notice"></div>
+</main>

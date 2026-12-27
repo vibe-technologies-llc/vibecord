@@ -1,27 +1,45 @@
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, Read},
     path::Path,
 };
 
 use memchr::memmem::Finder;
+#[cfg(unix)]
 use vibecord_inject::{FINGERPRINT_TAG, InjectReport};
 use vibecord_surface::Surface;
 
+#[cfg(unix)]
 use crate::{
     autostart::{self, AutostartState},
-    config::Config,
     crash_guard::CrashGuard,
     install::{self, EntryState},
     launch,
-    paths::Paths,
-    phoenix::{self, Install},
+    phoenix::Install,
     trust,
 };
+use crate::{config::Config, paths::Paths, phoenix};
 
-const ELF_MAGIC: &[u8] = b"\x7fELF";
 const SCAN_CHUNK: usize = 8 * 1024 * 1024;
+#[cfg(unix)]
+const ELF_MAGIC: &[u8] = b"\x7fELF";
+#[cfg(unix)]
 const SETUID_BITS: u32 = 0o6000;
+#[cfg(unix)]
+const TRANSPORT: &[&[u8]] = &[
+    b"getaddrinfo",
+    b"\0connect\0",
+    b"hickory-proto",
+    b"SSL_CERT_FILE",
+];
+#[cfg(windows)]
+const TRANSPORT: &[&[u8]] = &[
+    b"proxy-server",
+    b"proxy-se",
+    b"y-server",
+    b"proxy settings",
+    b"CertGetCertificateChain",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -85,12 +103,35 @@ fn scan(path: &Path, needles: &[&[u8]]) -> io::Result<Vec<bool>> {
     }
 }
 
+#[cfg(unix)]
 fn is_elf(path: &Path) -> bool {
     let mut magic = [0; 4];
     File::open(path)
         .and_then(|mut file| file.read_exact(&mut magic))
         .is_ok()
         && magic == ELF_MAGIC
+}
+
+#[cfg(windows)]
+fn is_windows_client(path: &Path) -> bool {
+    use std::io::{Seek, SeekFrom};
+
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut header = [0; 64];
+
+    if file.read_exact(&mut header).is_err() || &header[..2] != b"MZ" {
+        return false;
+    }
+
+    let offset = u32::from_le_bytes([header[60], header[61], header[62], header[63]]);
+    let mut signature = [0; 4];
+
+    file.seek(SeekFrom::Start(u64::from(offset)))
+        .and_then(|_| file.read_exact(&mut signature))
+        .is_ok()
+        && &signature == b"PE\0\0"
 }
 
 const APP_NEEDLES: &[&[u8]] = &[
@@ -122,7 +163,9 @@ const WEB_SEARCH_NEEDLES: &[&[u8]] = &[b"SEARCH_WITH_GOOGLE", b"https://www.goog
 const PLATFORM_NEEDLES: &[&[u8]] = &[b"client_status", b"GUILD_MEMBER_LIST_UPDATE"];
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
+#[cfg(unix)]
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
+#[cfg(unix)]
 const SELF_RESTART_NEEDLES: &[&[u8]] = &[b"--phoenix-linux-relaunch"];
 const QUEST_NEEDLES: &[&[u8]] = &[
     b"/quests/@me",
@@ -208,19 +251,16 @@ fn probe_binary(
         .flatten()
         .collect();
 
-    let mut needles: Vec<&[u8]> = vec![
-        b"getaddrinfo",
-        b"\0connect\0",
-        b"hickory-proto",
-        b"SSL_CERT_FILE",
-    ];
+    let mut needles = TRANSPORT.to_vec();
 
     needles.extend(APP_NEEDLES);
     needles.push(ANSI_NEEDLE);
     needles.extend(UPLOAD_NEEDLES);
     needles.extend(QUEST_NEEDLES);
     needles.extend(IMAGE_NEEDLES);
+    #[cfg(unix)]
     needles.extend(HAND_OFF_NEEDLES);
+    #[cfg(unix)]
     needles.extend(SELF_RESTART_NEEDLES);
     needles.extend(PROFILE_NEEDLES);
     needles.push(SPAMMER_NEEDLE);
@@ -261,6 +301,7 @@ fn probe_binary(
             .any(|(candidate, hit)| *hit && *candidate == needle)
     };
 
+    #[cfg(unix)]
     findings.push(match (has(b"getaddrinfo") && has(b"\0connect\0"), has(b"hickory-proto")) {
         (true, false) => Finding::new("dns", Verdict::Pass, "client resolves through libc getaddrinfo and connects through libc connect"),
         (true, true) => Finding::new(
@@ -275,6 +316,7 @@ fn probe_binary(
         ),
     });
 
+    #[cfg(unix)]
     findings.push(if has(b"SSL_CERT_FILE") {
         Finding::new("trust", Verdict::Pass, "client reads SSL_CERT_FILE, so the vibecord authority can be trusted per launch")
     } else {
@@ -284,6 +326,39 @@ fn probe_binary(
             "client no longer mentions SSL_CERT_FILE; it may pin its own roots and reject the vibecord authority",
         )
     });
+
+    #[cfg(windows)]
+    {
+        let proxy = has(b"proxy-server") || (has(b"proxy-se") && has(b"y-server"));
+
+        findings.push(if proxy && has(b"proxy settings") {
+            Finding::new(
+                "proxy",
+                Verdict::Pass,
+                "client contains the --proxy-server option",
+            )
+        } else {
+            Finding::new(
+                "proxy",
+                Verdict::Warn,
+                "cannot confirm --proxy-server support. Phoenix may ignore the local proxy",
+            )
+        });
+
+        findings.push(if has(b"CertGetCertificateChain") {
+            Finding::new(
+                "trust",
+                Verdict::Pass,
+                "client uses Windows chain validation. Run with --temporary-trust to request user-wide trust for this launch",
+            )
+        } else {
+            Finding::new(
+                "trust",
+                Verdict::Warn,
+                "cannot confirm that this client uses Windows certificate validation",
+            )
+        });
+    }
 
     let known: Vec<String> = compression_names
         .iter()
@@ -560,6 +635,7 @@ fn probe_binary(
         )
     });
 
+    #[cfg(unix)]
     findings.push(if HAND_OFF_NEEDLES.iter().all(|needle| has(needle)) {
         Finding::new(
             "hand-off",
@@ -574,6 +650,7 @@ fn probe_binary(
         )
     });
 
+    #[cfg(unix)]
     findings.push(if SELF_RESTART_NEEDLES.iter().all(|needle| has(needle)) {
         Finding::new(
             "self-restart",
@@ -689,12 +766,56 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
         )
     });
 
+    #[cfg(unix)]
     findings.push(match trust::system_bundle() {
         Ok(path) => Finding::new("system-roots", Verdict::Pass, format!("{}", path.display())),
         Err(error) => Finding::new("system-roots", Verdict::Fail, format!("{error}")),
     });
 
+    #[cfg(unix)]
     findings.push(shim_finding(&paths.shim));
+
+    #[cfg(windows)]
+    if config.inject.enabled {
+        findings.push(match crate::launch::runtime_version() {
+            Ok(version) => Finding::new(
+                "panel",
+                Verdict::Pass,
+                format!("WebView2 {version} available for the in-client panel"),
+            ),
+            Err(error) => Finding::new(
+                "panel",
+                Verdict::Warn,
+                format!(
+                    "install the Microsoft Edge WebView2 Runtime for the in-client panel ({error})"
+                ),
+            ),
+        });
+    }
+
+    #[cfg(windows)]
+    if !paths.in_use() {
+        findings.push(match crate::launch::trusted_roots() {
+            Ok(roots) if roots.is_empty() => Finding::new(
+                "user-roots",
+                Verdict::Pass,
+                "no vibecord certificate remains in the current user's trusted roots",
+            ),
+            Ok(roots) => Finding::new(
+                "user-roots",
+                Verdict::Warn,
+                format!(
+                    "vibecord is closed but certificates remain. Check these thumbprints in certmgr.msc before removing any leftover certificates ({})",
+                    roots.join(", ")
+                ),
+            ),
+            Err(error) => Finding::new(
+                "user-roots",
+                Verdict::Warn,
+                format!("cannot inspect the current user's trusted roots: {error}"),
+            ),
+        });
+    }
 
     let install = match phoenix::locate(&config.phoenix) {
         Ok(install) => {
@@ -720,6 +841,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
     match phoenix::running_processes(&install.root) {
         Ok(pids) if pids.is_empty() => {}
 
+        #[cfg(unix)]
         Ok(pids) if launch::vibecord_is_serving(&paths.control_socket) => {
             findings.push(Finding::new(
                 "running",
@@ -740,6 +862,7 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
         )),
     }
 
+    #[cfg(unix)]
     match install
         .client_binaries()
         .into_iter()
@@ -753,18 +876,50 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
         )),
     }
 
+    #[cfg(windows)]
+    {
+        if is_windows_client(&install.launcher) {
+            probe_binary(
+                &install.launcher,
+                &surface,
+                &mod_fields(&config),
+                &mut findings,
+            );
+        } else {
+            findings.push(Finding::new(
+                "binary",
+                Verdict::Fail,
+                format!("{} is not a Windows executable", install.launcher.display()),
+            ));
+        }
+
+        findings.push(Finding::new(
+            "features",
+            Verdict::Pass,
+            if config.inject.enabled {
+                "Vibecord panel enabled in User Settings and the title bar. GPUI hooks and automatic restarts are Linux only"
+            } else {
+                "network plugins only. The Windows panel is off (set [inject] enabled = true to turn it on)"
+            },
+        ));
+    }
+
+    #[cfg(unix)]
     probe_inject(&config, &install, paths, &mut findings);
+    #[cfg(unix)]
     findings.push(menu_entry_finding(paths));
+    #[cfg(unix)]
     findings.push(autostart_finding(paths));
 
     findings
 }
 
+#[cfg(unix)]
 fn other_discord_entries(entry: &Path) -> Vec<String> {
     let Some(directory) = entry.parent() else {
         return Vec::new();
     };
-    let Ok(entries) = fs::read_dir(directory) else {
+    let Ok(entries) = std::fs::read_dir(directory) else {
         return Vec::new();
     };
 
@@ -773,12 +928,13 @@ fn other_discord_entries(entry: &Path) -> Vec<String> {
         .map(|found| found.path())
         .filter(|path| path != entry && path.extension().is_some_and(|ext| ext == "desktop"))
         .filter(|path| {
-            fs::read_to_string(path).is_ok_and(|contents| autostart::starts_discord(&contents))
+            std::fs::read_to_string(path).is_ok_and(|contents| autostart::starts_discord(&contents))
         })
         .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
         .collect()
 }
 
+#[cfg(unix)]
 fn autostart_finding(paths: &Paths) -> Finding {
     let entry = &paths.autostart_entry;
     let shown = entry.display();
@@ -834,6 +990,7 @@ fn autostart_finding(paths: &Paths) -> Finding {
     }
 }
 
+#[cfg(unix)]
 fn menu_entry_finding(paths: &Paths) -> Finding {
     let entry = paths.desktop_entry.display();
 
@@ -871,6 +1028,7 @@ fn menu_entry_finding(paths: &Paths) -> Finding {
     }
 }
 
+#[cfg(unix)]
 fn probe_inject(config: &Config, install: &Install, paths: &Paths, findings: &mut Vec<Finding>) {
     if !config.inject.enabled {
         findings.push(Finding::new(
@@ -949,6 +1107,7 @@ fn probe_inject(config: &Config, install: &Install, paths: &Paths, findings: &mu
     }
 }
 
+#[cfg(unix)]
 fn shim_finding(shim: &Path) -> Finding {
     let Ok(library) = std::fs::read(shim) else {
         return Finding::new(
@@ -1057,13 +1216,14 @@ mod tests {
         let mod_fields = vec!["has_client_mods".to_owned()];
 
         let mut contents: Vec<u8> = Vec::new();
-        let fixed: [&[u8]; 3] = [b"getaddrinfo", b"\0connect\0", b"SSL_CERT_FILE"];
         let groups = [
             APP_NEEDLES,
             UPLOAD_NEEDLES,
             QUEST_NEEDLES,
             IMAGE_NEEDLES,
+            #[cfg(unix)]
             HAND_OFF_NEEDLES,
+            #[cfg(unix)]
             SELF_RESTART_NEEDLES,
             PROFILE_NEEDLES,
             SPOILER_NEEDLES,
@@ -1076,7 +1236,15 @@ mod tests {
             BANNER_NEEDLES,
             WEB_SEARCH_NEEDLES,
             PLATFORM_NEEDLES,
-            &fixed,
+            #[cfg(unix)]
+            &[b"getaddrinfo", b"\0connect\0", b"SSL_CERT_FILE"],
+            #[cfg(windows)]
+            &[
+                b"proxy-se",
+                b"y-server",
+                b"proxy settings",
+                b"CertGetCertificateChain",
+            ],
             &[ANSI_NEEDLE, SPAMMER_NEEDLE, SILENT_NEEDLE, MENTION_NEEDLE],
         ];
 

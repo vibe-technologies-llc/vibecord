@@ -1,0 +1,191 @@
+mod window;
+
+use std::{
+    sync::mpsc::{self, Sender},
+    thread,
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::runtime::Handle;
+use tracing::warn;
+use vibecord_control::{PluginView, Request, Response, Saved};
+use vibecord_proxy::{About, Control, Proxy};
+
+use crate::paths::Paths;
+
+pub use self::window::runtime_version;
+
+pub(super) fn start(pid: u32, paths: &Paths, proxy: &Proxy) -> Sender<()> {
+    let control = proxy.control(About {
+        inject: true,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        config_file: paths.config_file.clone(),
+        data_dir: paths.data_directory.clone(),
+    });
+    let runtime = Handle::current();
+    let folder = paths.data_directory.join("panel");
+    let (guard, stop) = mpsc::channel();
+
+    let thread = thread::Builder::new()
+        .name("vibecord-panel".into())
+        .spawn(move || {
+            let _entered = runtime.enter();
+
+            if let Err(error) = window::run(pid, &folder, control, stop) {
+                warn!(%error, "in-client panel unavailable, network plugins will keep running");
+            }
+        });
+
+    if let Err(error) = thread {
+        warn!(%error, "could not start the in-client panel");
+    }
+
+    guard
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Event {
+    Ready,
+    Close,
+    SetEnabled {
+        plugin: String,
+        enabled: bool,
+    },
+    SetValue {
+        plugin: String,
+        key: String,
+        value: Value,
+    },
+    SetInject {
+        enabled: bool,
+    },
+    ReadAll,
+}
+
+fn handle(control: &Control, event: Event) -> Option<Value> {
+    let request = match event {
+        Event::SetEnabled { plugin, enabled } => Request::SetEnabled { plugin, enabled },
+        Event::SetValue { plugin, key, value } => Request::SetValue { plugin, key, value },
+        Event::SetInject { enabled } => Request::SetInject { enabled },
+        Event::ReadAll => Request::Act {
+            plugin: "read-all".into(),
+            action: "read_all".into(),
+        },
+        Event::Ready | Event::Close => return None,
+    };
+
+    let notice = match control.request(request) {
+        Response::Changed {
+            saved: Saved::ToConfig,
+            ..
+        } => "Saved".to_owned(),
+        Response::Injected {
+            about,
+            saved: Saved::ToConfig,
+        } => {
+            return Some(json!({
+                "inject": about.inject,
+                "notice": "Saved. The panel setting takes effect next launch."
+            }));
+        }
+        Response::Changed {
+            saved: Saved::SessionOnly { detail },
+            ..
+        } => format!("Could not save this change. {detail}"),
+        Response::Injected {
+            saved: Saved::SessionOnly { detail },
+            about,
+        } => {
+            return Some(json!({
+                "inject": about.inject,
+                "notice": format!("Could not save this change. {detail}")
+            }));
+        }
+        Response::Refused { refusal } => {
+            return Some(json!({ "refusal": refusal }));
+        }
+        Response::Answer { answer } if answer["logged_in"] == true => {
+            match answer["queued"].as_u64().unwrap_or_default() {
+                0 => "Nothing is unread.".into(),
+                1 => "Marking 1 channel as read.".into(),
+                count => format!("Marking {count} channels as read."),
+            }
+        }
+        Response::Answer { .. } => "Restart Discord with Read All enabled first.".into(),
+        _ => return None,
+    };
+
+    Some(json!({ "notice": notice }))
+}
+
+fn query(control: &Control, plugin: &str, question: &str) -> Value {
+    match control.request(Request::Query {
+        plugin: plugin.to_owned(),
+        question: question.to_owned(),
+    }) {
+        Response::Answer { answer } => answer,
+        _ => Value::Null,
+    }
+}
+
+fn call_time(call: &Value, now: i64) -> Option<String> {
+    let elapsed = now.saturating_sub(call["started_at"].as_i64()?).max(0) / 1000;
+    let hours = elapsed / 3600;
+    let minutes = elapsed / 60 % 60;
+
+    Some(if call["seconds"].as_bool().unwrap_or(true) {
+        format!("{hours}:{minutes:02}:{:02}", elapsed % 60)
+    } else {
+        format!("{hours} h {minutes:02} min")
+    })
+}
+
+fn loading_quote(plugins: &[PluginView], seed: usize) -> Option<&str> {
+    let plugin = plugins
+        .iter()
+        .find(|p| p.id == "loading-quotes" && p.enabled && !p.faulted)?;
+    let value = |key| {
+        plugin
+            .settings
+            .iter()
+            .find(|s| s.key == key)
+            .map(|s| &s.value)
+    };
+    let choices = vibecord_control::quotes(
+        value("preset_quotes")?.as_bool()?,
+        value("custom_quotes")?.as_str()?,
+    );
+
+    choices.get(seed % choices.len().max(1)).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timer_handles_both_formats_and_clock_changes() {
+        let mut call = json!({ "started_at": 1000, "seconds": true });
+
+        assert_eq!(call_time(&Value::Null, 1), None);
+        assert_eq!(call_time(&call, 0).as_deref(), Some("0:00:00"));
+        assert_eq!(call_time(&call, 3_724_000).as_deref(), Some("1:02:03"));
+
+        call["seconds"] = json!(false);
+        assert_eq!(call_time(&call, 3_724_000).as_deref(), Some("1 h 02 min"));
+    }
+
+    #[test]
+    fn the_panel_cannot_forward_arbitrary_control_requests() {
+        for input in [
+            r#"{"op":"act","plugin":"read-all","action":"read_all"}"#,
+            r#"{"op":"open_link","url":"https://example.com"}"#,
+            r#"{"op":"run_message_command","plugin":"test","command":"x","channel":2,"message":1}"#,
+            r#"{"op":"set_value","plugin":"a","key":"b","value":2,"extra":1}"#,
+        ] {
+            assert!(serde_json::from_str::<Event>(input).is_err());
+        }
+    }
+}

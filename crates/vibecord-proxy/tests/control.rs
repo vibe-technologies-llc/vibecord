@@ -1,14 +1,17 @@
+use std::{path::PathBuf, sync::Arc};
+#[cfg(unix)]
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
-    path::{Path, PathBuf},
-    sync::Arc,
+    path::Path,
     time::Duration,
 };
 
 use parking_lot::Mutex;
 use serde_json::json;
-use vibecord_control::{AboutView, Client, Refusal, Request, Response, Saved, SettingKindView};
+#[cfg(unix)]
+use vibecord_control::{Client, SettingKindView};
+use vibecord_control::{AboutView, Refusal, Request, Response, Saved};
 use vibecord_plugin_api::{Plugin, PluginSettings, SettingValue};
 use vibecord_proxy::{
     About, CertificateAuthority, HostedPlugin, PluginHost, Proxy, Resolver, SettingsChange,
@@ -16,6 +19,7 @@ use vibecord_proxy::{
 };
 use vibecord_surface::Surface;
 
+#[cfg(unix)]
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq)]
@@ -57,10 +61,12 @@ impl SettingsStore for RecordingStore {
     }
 }
 
+#[cfg(unix)]
 struct Socket {
     path: PathBuf,
 }
 
+#[cfg(unix)]
 impl Socket {
     fn new(name: &str) -> Self {
         Self {
@@ -71,6 +77,7 @@ impl Socket {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Socket {
     fn drop(&mut self) {
         if let Some(directory) = self.path.parent() {
@@ -109,7 +116,7 @@ fn about() -> About {
     }
 }
 
-async fn start(path: &Path, store: RecordingStore) {
+async fn proxy(store: RecordingStore) -> Proxy {
     let surface = Surface::default();
     let authority = CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap();
 
@@ -128,7 +135,7 @@ async fn start(path: &Path, store: RecordingStore) {
         ),
     ]);
 
-    let proxy = Proxy::bind(
+    Proxy::bind(
         "127.0.0.1:0".parse().unwrap(),
         authority,
         Upstream::public(Resolver::System),
@@ -137,13 +144,63 @@ async fn start(path: &Path, store: RecordingStore) {
         surface,
     )
     .await
-    .unwrap();
+    .unwrap()
+}
 
+#[cfg(unix)]
+async fn start(path: &Path, store: RecordingStore) {
+    let proxy = proxy(store).await;
     let control = proxy.bind_control(path, about()).unwrap();
 
     tokio::spawn(control.run());
 }
 
+#[tokio::test]
+async fn local_controls_share_live_settings_and_refusals_without_a_socket() {
+    let store = RecordingStore::default();
+    let proxy = proxy(store.clone()).await;
+    let control = proxy.control(about());
+    let observer = proxy.control(about());
+
+    assert_eq!(
+        control.request(Request::About),
+        Response::About { about: about_view(true) }
+    );
+
+    let plugin = "call-timer".to_owned();
+    let key = "seconds".to_owned();
+
+    assert!(matches!(
+        control.request(Request::SetValue {
+            plugin: plugin.clone(),
+            key: key.clone(),
+            value: json!(42),
+        }),
+        Response::Refused { refusal: Refusal::InvalidValue { .. } }
+    ));
+    assert!(store.saved.lock().is_empty());
+    assert!(matches!(
+        control.request(Request::SetValue {
+            plugin: plugin.clone(),
+            key: key.clone(),
+            value: json!(false),
+        }),
+        Response::Changed { saved: Saved::ToConfig, .. }
+    ));
+
+    let Response::Plugins { plugins } = observer.request(Request::List) else {
+        panic!("expected the plugin list");
+    };
+    let timer = plugins.iter().find(|item| item.id == plugin).unwrap();
+
+    assert_eq!(timer.settings[0].value, json!(false));
+    assert_eq!(
+        *store.saved.lock(),
+        [Recorded::Value(plugin, key, SettingValue::Bool(false))]
+    );
+}
+
+#[cfg(unix)]
 async fn client(path: &Path) -> Client {
     let path = path.to_owned();
 
@@ -152,6 +209,7 @@ async fn client(path: &Path) -> Client {
         .unwrap()
 }
 
+#[cfg(unix)]
 async fn send(mut client: Client, request: Request) -> (Client, Response) {
     tokio::task::spawn_blocking(move || {
         let response = client.send(&request).unwrap();
@@ -162,6 +220,7 @@ async fn send(mut client: Client, request: Request) -> (Client, Response) {
     .unwrap()
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn lists_every_plugin_with_its_settings() {
     let socket = Socket::new("list");
@@ -202,6 +261,7 @@ async fn lists_every_plugin_with_its_settings() {
     assert!(status.value.is_string());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn changes_apply_to_the_session_and_are_saved() {
     let socket = Socket::new("change");
@@ -257,6 +317,7 @@ async fn changes_apply_to_the_session_and_are_saved() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn refuses_bad_changes_and_reports_a_failed_save() {
     let socket = Socket::new("refuse");
@@ -313,6 +374,7 @@ async fn refuses_bad_changes_and_reports_a_failed_save() {
     ));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn reports_vibecord_and_saves_the_in_client_switch() {
     let socket = Socket::new("about");
@@ -359,6 +421,7 @@ async fn reports_vibecord_and_saves_the_in_client_switch() {
     ));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn answers_malformed_lines_and_keeps_the_socket_private() {
     let socket = Socket::new("malformed");
@@ -394,6 +457,7 @@ async fn answers_malformed_lines_and_keeps_the_socket_private() {
     assert_eq!(mode, 0o600);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn links_are_handed_to_the_plugins_before_they_open() {
     let socket = Socket::new("open-link");
@@ -417,6 +481,7 @@ async fn links_are_handed_to_the_plugins_before_they_open() {
     assert_eq!(other, "https://example.com/a?b");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn questions_reach_the_plugin_they_name() {
     let socket = Socket::new("query");
@@ -458,6 +523,7 @@ async fn questions_reach_the_plugin_they_name() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn in_client_controls_reach_the_plugin_they_name() {
     let socket = Socket::new("controls");
@@ -567,6 +633,7 @@ async fn in_client_controls_reach_the_plugin_they_name() {
     assert_eq!(bare.unwrap()["anonymise"], json!(true));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn menu_entries_come_only_from_running_plugins_and_bad_runs_are_refused() {
     let socket = Socket::new("menu");
@@ -620,6 +687,7 @@ async fn menu_entries_come_only_from_running_plugins_and_bad_runs_are_refused() 
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn replaces_a_stale_socket_but_not_a_file() {
     let socket = Socket::new("stale");

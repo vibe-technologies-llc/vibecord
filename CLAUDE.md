@@ -14,10 +14,27 @@ native switch row in a two-column grid, each opening a view of its own settings 
 functions, changes sent over the control socket), theming later. Plugin settings and the context-menu entries
 still ride the network layer as a virtual Discord application the proxy answers itself (`/vibecord`, **Apps ▸** on
 messages). Neither layer depends on any address, offset or symbol
-inside the stripped binary; hooks find their targets at startup by the strings they use and by what they do. Linux only
-for now; Windows is planned and macOS was ruled out by the user (re-signing Discord breaks its updater).
+inside the stripped binary; hooks find their targets at startup by the strings they use and by what they do. Linux supports both
+layers. Windows uses a settings overlay and requires explicit temporary user trust. macOS was ruled
+out by the user (re-signing Discord breaks its updater).
 
-## How a launch works
+## Windows launch
+
+`cargo xtask install` installs the CLI through Cargo. `vibecord run --temporary-trust` starts
+`%LOCALAPPDATA%\Discord\phoenix-<version>\Discord.exe` with its own `--proxy-server` argument.
+The local CONNECT listener verifies the child PID, handles the configured hosts and tunnels
+other HTTPS connections. The CA key stays in memory. Windows trust covers the current user
+for the run. `vibecord doctor` checks for leftover roots after an interrupted exit. See
+`crates/vibecord/src/launch/windows.rs` and the Windows section of the README.
+
+With `[inject] enabled = true`, the Windows launcher owns a Win32 button and a WebView2
+window. UI Automation supplies the sidebar bounds, search focus and current tab. The title
+bar is the fallback. The bundled page talks to the same `Control` as the Linux socket through
+a small set of typed actions in `launch/windows/panel.rs`. There is no Windows GPUI hook.
+Run the two desktop tests on Windows with
+`cargo test --locked -p vibecord 'panel::' -- --include-ignored`.
+
+## How a Linux launch works
 
 1. `vibecord run` loads `~/.config/vibecord/config.toml` (versioned, migrated), builds the `Surface`, finds the newest
    `phoenix-*` install and refuses if Phoenix is already running.
