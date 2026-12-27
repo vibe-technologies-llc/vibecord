@@ -393,7 +393,11 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 - [M] **No Blocked Messages: replies, ignored users and per-user choice.** From Equicord's
   NoBlockedMessages: also hide ignored users, hide replies to blocked users, let AutoMod
   messages through, silence notices from blocked users, and choose per user between hiding and
-  Phoenix's collapse. **Done when** each holds in the test server.
+  Phoenix's collapse. Loaded history too: the plugin only drops `MESSAGE_CREATE` and
+  `MESSAGE_UPDATE`, so a blocked user's messages come back in the pages of
+  `GET channels/*/messages`. Before removing them there, check how Phoenix reads a page shorter
+  than its `limit`: it may take one for the start of the channel. **Done when** each holds in the
+  test server, and scrolling back past a blocked user's messages still reaches the older ones.
 - [M] **Silent Typing: hide others' typing.** From Equicord's SilentTyping: drop `TYPING_START`
   of others, everywhere or per server and channel lists, show typing again for a few seconds
   after a send, and always show it in the voice channel's chat. Hook work: per-place hiding
@@ -453,8 +457,142 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   Themes `nitro_first` (which colours win); Greet Sticker Picker `greet_mode` (send the sticker as
   a normal message); Show Connections `show_github_orgs`. **Done when** each holds.
 
+## Settings pages and commands
+
+From the convenience audit of December 2026, as are the sections up to **Platforms**: read from
+the code, not reported by the user.
+
+- [M] **`/vibecord` reaches every plugin.** `picker` (`app/panel.rs`) and the command's `plugin`
+  choices (`settings_command` in `app/mod.rs`) each take the first 25 of the 84 built-ins, so the
+  rest can neither be opened nor turned on there, and nothing says so. It is the only settings
+  page when the in-client layer is off or held back. The overview also lists every plugin in one
+  message, more than twice the 4000 characters a command's answer is cut to. Direction: pages of
+  25 with previous and next buttons, for the select and the list alike, and the `plugin` option
+  as free text matched on id or name (or autocomplete, if Phoenix sends it for a local
+  application). **Done when** the last plugin of `builtin()` can be found, opened and turned on
+  from `/vibecord` alone.
+- [M] **Turn a crashed plugin on again without a restart.** A panic sets `faulted` in
+  `PluginHost` for the rest of the session. `/vibecord` says it "stays off until Discord
+  restarts", the in-client page and the Windows panel say it stopped, and none can start it again
+  or say what failed. Direction: keep the hook and panic message in the slot and show them, and
+  a **Start again** that builds a fresh plugin from its constructor, configures and restores it
+  as at launch, since the panicked one may be half changed; a second fault holds until the next
+  launch. **Done when** a plugin made to panic once runs again from the settings page, and the
+  page names the hook that failed.
+- [S] **Windows panel: defaults and files.** The panel shows neither a setting's default nor a
+  way back to it, though `SettingKindView` carries it, and never links `config.toml` or the data
+  directory, though its `About` holds both paths. The Linux page does all three. Direction: a
+  **Default** button where the value differs (`panel.js`), and a typed `Event` for each of the two
+  paths. **Done when** a changed text setting returns to its default in one click and both open.
+- [S] **Say so when plugin data cannot be saved.** `effects.rs` only logs a failed `Effect::Save`,
+  so `/tag-add` answers that the tag is saved and it is gone after a relaunch; a setting that
+  cannot be saved does say it holds for the session only. Direction: one notice per plugin and
+  launch naming the plugin and the cause. **Done when** saving a tag with a read-only plugin
+  directory gives one notice.
+
+## Command line, logs and updates
+
+- [S] **`vibecord plugins` shows the values in use.** `list_plugins` (`main.rs`) prints each
+  setting's kind and description, never its value, and only ever all 84 plugins. Direction: print
+  the value from `Config::settings_for`, marking those that differ from the default, take plugin
+  ids to show only those, and add `--enabled`. Print Music Rich Presence's `api_key` only as set
+  or empty, since the output is likely to be pasted into a report. **Done when** `vibecord plugins
+  message-logger` prints that plugin alone, with the values the next launch uses.
+- [M] **Change settings from the command line.** Without the client, a plugin can only be turned
+  on by editing `config.toml` by hand. Direction: `vibecord plugins enable|disable <id>` and
+  `set|reset <id> <key> [value]`, checked against the plugin's specs and written by
+  `ConfigFileSettings`; on Linux through the control socket while vibecord runs, so the change
+  also applies at once. The invariant in `CLAUDE.md` on who writes the config gains this caller.
+  **Done when** each works with Discord open and closed, comments in the file survive, and a
+  wrong value is refused with the setting's range or options.
+- [M] **A log file.** Logging goes to stderr only (`main.rs`). A launch from the menu leaves it in
+  the session's journal, where one exists, which nothing tells the user; on Windows it is gone
+  with the terminal. Direction: also write a size-bounded file in the data directory, the last
+  launch's kept beside it, and name it in `vibecord paths` and in the errors that stop a launch.
+  It must hold nothing the log does not hold today. **Done when** a launch from the menu leaves a
+  log that `vibecord paths` points to, on both systems.
+- [M] **Go back to the version before.** Only `vibecord-installer install --commit <sha>` installs
+  an older build. It needs the full SHA, which nothing recorded, and `[update] automatic` then
+  brings the bad build back: the updater looks a minute after launch and takes any newest commit
+  that is not its own (`update.rs`). Direction: record the replaced commit at each install, add
+  `vibecord update --back` and a button in the installer, and skip the version left behind, in
+  a stored record, until a newer one passes CI. **Done when** going back works without knowing a SHA
+  and survives the automatic check until the next push to `main`.
+- [S] **Install a finished build without the network.** `from_command_line` (`update.rs`) asks
+  GitHub before anything else, so `vibecord update` fails offline or with the hourly lookups used
+  up even when `Updater::ready` holds a finished build; only a launch installs it. Direction:
+  when the lookup fails and a ready build differs from the installed commit, install that and say
+  the newest version could not be checked. `--check` names a waiting build too. **Done when**
+  `vibecord update` with a ready build and no network installs it.
+
+## Settings sync
+
+- [S] **Sync's state on the settings pages.** A failed sync only reaches the log (`at_launch` and
+  `push_if_changed` in `sync.rs`), and no settings page mentions sync, so a revoked token or a dead
+  server goes unnoticed until `vibecord sync status` is run, which does not name the last failure
+  either. Direction: keep the last failure and its time beside the profile, show it in `status`,
+  and give `AboutView` an optional sync line for the Linux page and the Windows panel. **Done when**
+  stopping the server and changing a setting shows the failure in both places, and it clears
+  after the next sync.
+- [L] **List and sign out single devices.** The server's `TokenRecord` holds a hash, the account and
+  a time, so a lost machine can be shut out only with `logout --forget`, which deletes the
+  settings and every sign-in. An offline `logout` leaves its token behind, and its advice to log
+  in and out again does not remove that token, since a login makes a new one. Direction: an id for
+  each token, a device name the user types at login (sealed, so the server still learns only the
+  user id, `sync.md`), routes to list and revoke by id, and `vibecord sync devices [revoke <id>]`.
+  Old `tokens.json` records load and get an id. **Done when** one of two devices is revoked from the
+  other and can no longer sync, and the offline `logout` message names a step that works.
+- [M] **Change the sync passphrase.** The only way is `logout --forget` and signing in again on
+  every machine. Direction: `vibecord sync passphrase` seals the current contents under a fresh
+  salt and the new key with `if_revision`; the other machines, told by the changed salt, stop with
+  an error that says to enter the new passphrase, and a command for that keeps their sign-in and
+  merge base. A lost device keeps what it already read and its token, so pair it with **List and
+  sign out single devices**. **Done when** a second machine syncs again after entering the new passphrase, with no
+  setting lost.
+- [M] **Keep a plugin out of sync.** `file_snapshot` takes every `[plugins.*]` table, so a plugin
+  wanted on one machine only is turned on everywhere. Direction: a per-machine list, itself never
+  synced, of plugins whose settings and saved document are neither sent nor taken; their entries
+  in the shared copy stay as they are for the other machines, as entries this build cannot write
+  do. `vibecord sync status` names them. **Done when** a plugin left out on one machine keeps its
+  own state there while two others still share theirs.
+
+## Convenience in built-ins
+
+- [M] **Message Logger: the whole log, newest first, and clearing it.** `/message-log` answers for
+  one channel, oldest first, and the answer is cut at 4000 characters (`MAX_CONTENT` in
+  `app/mod.rs`), so in a busy channel the newest deletions are the ones cut off. Another channel's
+  log needs opening that channel, and a deleted channel's cannot be read at all. Entries leave one
+  at a time through **Remove From Log**. Direction: newest first with a `page` option and a line
+  saying how many are left, options for a user and for every channel, and
+  `/message-log-clear` for a channel or everything, which also drops the saved images it held.
+  **Done when** the newest deletion of a channel with 100 entries is on the first page, and
+  clearing the channel survives a relaunch.
+- [S] **Hide Attachments: show everything again.** Up to 2000 hidden message ids are kept across
+  launches, and each comes back only from its own message's menu. Direction: `/hidden-attachments`
+  saying how many are hidden, with an option to show them all; only ids are stored, so the
+  messages reappear when their channel is next loaded. **Done when** one command empties the
+  saved list and a reloaded channel shows its files.
+- [S] **Clear URLs: say when the fetched rules are not used.** A refusal or a body that is not a
+  ruleset marks the refresh done and leaves the bundled rules in use without a log line
+  (`on_background_fetched`). Direction: log it always, and give a notice only when `rules_url` is
+  not the default, since that is a mistake the user can fix. **Done when** a `rules_url` that
+  answers with HTML gives one notice naming the reason, and links are still cleaned.
+
+## Hook authoring tools
+
+- [S] **`vibecord-xref` says when it cuts its answer.** `strings` stops at 50 matches,
+  `string-refs` at 20 and data references at 40 (`main.rs`), all without a word, so a missing
+  reference reads as absent. Direction: a closing line with how many were left out, and `--limit`.
+  **Done when** a common string's output ends with that count and `--limit` shows the rest.
+
 ## Platforms
 
+- [M] **Plugin notices on Windows.** `Notifier::show` (`effects.rs`) only prints to the terminal
+  there, so Relationship Notifier, Better Sessions, New Guild Settings and Questify tell the user
+  nothing they are likely to see. Direction: a Windows toast through the `windows` crate, checking
+  first which application id one needs without a Start menu shortcut (`windows.md`: `install`
+  writes none), with the panel's notice line as the fallback. **Done when** a Better Sessions notice
+  shows on the Windows desktop.
 - [L] **Windows GPUI integration.** The launcher hosts a settings panel over the Windows
   client. The title bar, Devices and Read All cover some in-client features. Inline message
   decorations, per-file switches and plugins marked Linux only still require the Linux renderer.

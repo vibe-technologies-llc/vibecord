@@ -10,7 +10,7 @@ commit, not into a commit message.
 | File | Holds |
 |---|---|
 | [VERIFICATION.md](VERIFICATION.md) | Built and tested against the fake upstream or curl, never seen working in the real Phoenix client. |
-| [FEATURES.md](FEATURES.md) | What is not built: in-client hooks and the UI on top of them, new plugins, other platforms. |
+| [FEATURES.md](FEATURES.md) | What is not built: in-client hooks and the UI on top of them, new plugins, settings pages, the command line, updates, settings sync, other platforms. |
 | [BUGS.md](BUGS.md) | Built, and seen misbehaving in the real Phoenix client. |
 | [DEBT.md](DEBT.md) | Built and working, but repeating itself or tangling concerns: refactors with no change in behaviour. |
 
