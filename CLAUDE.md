@@ -106,6 +106,9 @@ cargo xtask install                # release build of vibecord and the shim, the
 ./target/debug/vibecord-server --config <file>        # the sync server (docs/sync-server.md)
 ```
 
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: the format and comment checks, then
+clippy with warnings denied, the build and the tests on Linux and on Windows.
+
 `VIBECORD_LOG` takes an `EnvFilter` (`VIBECORD_LOG=info,vibecord_proxy=debug`). `VIBECORD_SHIM` overrides the shim path.
 
 ## Rules and skills

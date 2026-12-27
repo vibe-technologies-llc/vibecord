@@ -61,6 +61,6 @@ left anywhere to abuse it; `doctor` lists such leftovers by thumbprint.
 ## Checking
 
 `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc` checks this code from
-Linux, and `cargo xwin test` runs its tests under Wine. The two
-ignored `panel::` tests need a real desktop with WebView2:
+Linux, and `cargo xwin test` runs its tests under Wine. CI runs clippy and the tests on Windows
+itself, the two ignored `panel::` tests included; those need a desktop with WebView2:
 `cargo test --locked -p vibecord 'panel::' -- --include-ignored`.

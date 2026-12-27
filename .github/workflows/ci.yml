@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  style:
+    name: Format and comments
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup toolchain install nightly --profile minimal --component rustfmt
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install rust-formatter
+        run: cargo install --locked --git https://github.com/vibe-technologies-llc/rust-formatter rust-formatter
+      - name: Format
+        run: rust-formatter --check .
+      - name: Comments
+        run: python3 -I .claude/hooks/no_comments.py --all
+
+  test:
+    name: Clippy and tests on ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Build
+        run: cargo build --locked --workspace
+      - name: Tests
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: Panel tests on the desktop
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p vibecord 'panel::' -- --include-ignored

@@ -287,6 +287,9 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
+Every pull request runs these on Linux and Windows, with Clippy warnings as errors, and checks the
+formatting with [rust-formatter](https://github.com/vibe-technologies-llc/rust-formatter).
+
 [CLAUDE.md](CLAUDE.md) maps the crates and their invariants, `.claude/rules/` holds the design one
 subject per file, and [docs/ROADMAP.md](docs/ROADMAP.md) indexes the open work.
 
