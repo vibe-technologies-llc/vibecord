@@ -49,7 +49,7 @@ use windows::{
     core::{BOOL, HSTRING, Interface, PWSTR, w},
 };
 
-use super::{Event, call_time, handle, loading_quote, query};
+use super::{Event, call_time, handle, loading_quote, query, update_state};
 
 const PAGE: &str = concat!(
     include_str!("panel.html"),
@@ -366,6 +366,7 @@ struct Activity {
     plugins: Vec<PluginView>,
     label: String,
     devices: Value,
+    updates: Value,
     taskbar: Option<ITaskbarList3>,
     badge_error: bool,
 }
@@ -428,6 +429,15 @@ impl Activity {
 
         if open {
             send(view, &json!({ "call": time }))?;
+
+            if let Response::About { about } = control.request(Request::About) {
+                let updates = update_state(&about);
+
+                if refresh || updates != self.updates {
+                    send(view, &json!({ "update": updates }))?;
+                    self.updates = updates;
+                }
+            }
 
             let devices = query(control, "platform-indicators", "recent-devices");
 

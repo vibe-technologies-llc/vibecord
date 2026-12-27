@@ -39,6 +39,7 @@ mod system_badge;
 mod task_layout;
 mod text_field;
 mod theme_colours;
+mod update_watch;
 
 use crate::registry::Hook;
 

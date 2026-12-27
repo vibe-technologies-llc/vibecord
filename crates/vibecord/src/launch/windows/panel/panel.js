@@ -194,6 +194,15 @@ function renderDevices() {
   people.replaceChildren(...rows)
 }
 
+function showUpdate(update) {
+  $('#updates').hidden = !update
+  if (!update) return
+  $('#automatic').checked = update.automatic
+  $('#stage').textContent = update.description
+  $('#update').hidden = !update.action
+  $('#update').textContent = update.action || ''
+}
+
 function notice(text, error = false) {
   clearTimeout(noticeTimeout)
   if (text) noticeTimeout = setTimeout(() => notice(''), error ? 8500 : 5000)
@@ -214,6 +223,8 @@ $('#back').onclick = () => {
   target.focus({preventScroll: true})
 }
 $('#inject').onchange = event => send('set_inject', { enabled: event.target.checked })
+$('#automatic').onchange = event => send('set_automatic_updates', { enabled: event.target.checked })
+$('#update').onclick = () => send('update')
 $('#read').onclick = () => {
   if (Date.now() < confirmUntil) {
     confirmUntil = 0
@@ -259,6 +270,7 @@ window.chrome.webview.addEventListener('message', ({ data }) => {
     $('time').textContent = data.call || ''
   }
   if ('inject' in data) $('#inject').checked = data.inject
+  if ('update' in data) showUpdate(data.update)
   if (data.notice) notice(data.notice, data.notice.startsWith('Could not'))
   if (data.refusal) notice(data.refusal.detail || 'This change was refused.', true)
   if (data.plugins) {

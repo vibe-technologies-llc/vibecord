@@ -16,7 +16,7 @@ use serde_json::Value;
 use tracing::warn;
 use vibecord_control::{
     AboutView, ChoiceOption, Client, PluginView, Request, Response, Saved, SettingKindView,
-    SettingView, setting_label,
+    SettingView, UpdateView, setting_label,
 };
 
 use super::{
@@ -24,10 +24,11 @@ use super::{
     flex_style::{self, CellSetters},
     page_model::{
         self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, NumberRow, PageLink, Role,
-        SETTINGS_ARGUMENT, TextRow,
+        SETTINGS_ARGUMENT, TextRow, UPDATE_ARGUMENT,
     },
     plugin_switches, silent_typing_button,
     text_field::{self, FieldKind, Handle, Placeholder, TextFieldKit},
+    update_watch,
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -963,6 +964,15 @@ static INJECT_VTABLE: ToggleVtable = ToggleVtable {
     call: flip_inject,
 };
 
+static UPDATES_VTABLE: ToggleVtable = ToggleVtable {
+    drop_in_place: keep,
+    size: size_of::<usize>(),
+    align: align_of::<usize>(),
+    call_once: flip_updates,
+    call_mut: flip_updates,
+    call: flip_updates,
+};
+
 static SETTING_VTABLE: ToggleVtable = ToggleVtable {
     drop_in_place: keep,
     size: size_of::<usize>(),
@@ -1097,6 +1107,21 @@ impl RowSpec {
                 (CONFIG_ARGUMENT, PageLink::OpenConfig.url()),
                 (DATA_ARGUMENT, PageLink::OpenData.url()),
             ],
+        }
+    }
+
+    fn updates(update: &UpdateView) -> Self {
+        let description = page_model::update_description(&update.stage, links_ready());
+        let hash = message_hash(&description);
+
+        Self {
+            cache_key: format!("vibecord/updates/{hash:016X}"),
+            switch_id: "vibecord-switch-updates".to_owned(),
+            name_key: "VIBECORD_UPDATES_NAME".to_owned(),
+            name: "Automatic updates".to_owned(),
+            description_key: format!("VIBECORD_UPDATES_DESCRIPTION_{hash:016X}"),
+            description,
+            links: vec![(UPDATE_ARGUMENT, PageLink::Update.url())],
         }
     }
 
@@ -1279,6 +1304,10 @@ fn inject_row() -> &'static RowText {
     row_text(RowSpec::inject(), || 0)
 }
 
+fn updates_row(update: &UpdateView) -> &'static RowText {
+    row_text(RowSpec::updates(update), || 0)
+}
+
 pub fn links_ready() -> bool {
     LINKS_READY.load(Ordering::Acquire)
 }
@@ -1359,6 +1388,8 @@ pub fn follow(url: &str) -> bool {
                 open_path(&about.data_dir);
             }
         }
+
+        PageLink::Update => update_watch::request_update(),
 
         PageLink::SetNumber { plugin, key, value } => send_value(&plugin, &key, Value::from(value)),
     }
@@ -1564,6 +1595,30 @@ fn about() -> Option<AboutView> {
         .and_then(|listing| listing.about.clone())
 }
 
+pub fn learn_about(about: AboutView) -> bool {
+    let mut cached = PLUGINS.lock();
+
+    let Some(listing) = cached.as_mut() else {
+        return false;
+    };
+    let changed = listing.about.as_ref() != Some(&about);
+
+    listing.about = Some(about);
+
+    changed
+}
+
+pub fn show_automatic_updates(enabled: bool) {
+    if let Some(update) = PLUGINS
+        .lock()
+        .as_mut()
+        .and_then(|listing| listing.about.as_mut())
+        .and_then(|about| about.update.as_mut())
+    {
+        update.automatic = enabled;
+    }
+}
+
 fn plugins() -> Vec<PluginView> {
     let mut cached = PLUGINS.lock();
 
@@ -1705,6 +1760,17 @@ extern "C-unwind" fn flip_inject(
     _cx: *mut c_void,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| set_inject(checked != 0)));
+}
+
+extern "C-unwind" fn flip_updates(
+    _value: *const usize,
+    checked: u8,
+    _window: *mut c_void,
+    _cx: *mut c_void,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        update_watch::set_automatic(checked != 0)
+    }));
 }
 
 extern "C-unwind" fn toggle(
@@ -2419,6 +2485,14 @@ fn draw_status(page: &mut Page, heading: Heading, plugins: &[PluginView]) {
     if let Some(about) = &about {
         page.add_row(about.inject, inject_row(), &INJECT_VTABLE);
     }
+
+    if let Some(update) = about.as_ref().and_then(|about| about.update.as_ref()) {
+        page.add_row(update.automatic, updates_row(update), &UPDATES_VTABLE);
+
+        if update.stage.is_busy() {
+            update_watch::watch();
+        }
+    }
 }
 
 fn draw_grid(page: &mut Page, plugins: &[PluginView]) {
@@ -2488,6 +2562,8 @@ fn draw_search(
 
 #[cfg(test)]
 mod tests {
+    use vibecord_control::UpdateStage;
+
     use super::*;
 
     const LOCATION: usize = 0x5000;
@@ -2617,6 +2693,26 @@ mod tests {
         assert!(attaches_a_handler(&code, |address| address == vtable));
         assert!(!attaches_a_handler(&code, |_| false));
         assert!(!attaches_a_handler(&code[1..], |_| true));
+    }
+
+    #[test]
+    fn the_updates_row_takes_new_keys_with_new_words() {
+        let spec = |stage| {
+            RowSpec::updates(&UpdateView {
+                automatic: true,
+                stage,
+            })
+        };
+
+        let current = spec(UpdateStage::Current);
+        let again = spec(UpdateStage::Current);
+        let checking = spec(UpdateStage::Checking);
+
+        assert_eq!(current.cache_key, again.cache_key);
+        assert_eq!(current.description_key, again.description_key);
+        assert_ne!(current.cache_key, checking.cache_key);
+        assert_ne!(current.description_key, checking.description_key);
+        assert_eq!(current.name_key, checking.name_key);
     }
 
     #[test]

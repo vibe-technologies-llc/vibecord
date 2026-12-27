@@ -2,6 +2,7 @@
 mod client;
 mod protocol;
 mod quotes;
+mod update;
 
 #[cfg(unix)]
 pub use self::client::{Client, ClientError};
