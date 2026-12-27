@@ -1,6 +1,6 @@
 use serde_json::Value;
 use vibecord_control::{
-    AboutView, ChoiceOption, PluginView, SettingKindView, SettingView, setting_label,
+    AboutView, ChoiceOption, PluginView, SettingKindView, SettingView, UpdateStage, setting_label,
 };
 
 pub const LINK_ORIGIN: &str = "https://vibecord.invalid/";
@@ -8,6 +8,7 @@ pub const SETTINGS_ARGUMENT: &str = "settingsUrl";
 pub const BACK_ARGUMENT: &str = "backUrl";
 pub const CONFIG_ARGUMENT: &str = "configUrl";
 pub const DATA_ARGUMENT: &str = "dataUrl";
+pub const UPDATE_ARGUMENT: &str = "updateUrl";
 pub const DOWN_MORE_ARGUMENT: &str = "downMoreUrl";
 pub const DOWN_ARGUMENT: &str = "downUrl";
 pub const UP_ARGUMENT: &str = "upUrl";
@@ -19,6 +20,7 @@ const PLUGIN_PATH: &str = "plugin/";
 const CONFIG_PATH: &str = "open/config";
 const DATA_PATH: &str = "open/data";
 const SET_PATH: &str = "set/";
+const UPDATE_PATH: &str = "update";
 const MINUS: char = '\u{2212}';
 const EMPTY_TEXT: &str = "empty";
 const TEXT_SHOWN_CHARACTERS: usize = 48;
@@ -99,6 +101,7 @@ pub enum PageLink {
     Plugin(String),
     OpenConfig,
     OpenData,
+    Update,
     SetNumber {
         plugin: String,
         key: String,
@@ -118,6 +121,7 @@ impl PageLink {
             PLUGINS_PATH => Some(Self::Plugins),
             CONFIG_PATH => Some(Self::OpenConfig),
             DATA_PATH => Some(Self::OpenData),
+            UPDATE_PATH => Some(Self::Update),
 
             _ => {
                 if let Some(target) = path.strip_prefix(SET_PATH) {
@@ -151,6 +155,7 @@ impl PageLink {
             Self::Plugin(id) => format!("{PLUGIN_PATH}{id}"),
             Self::OpenConfig => CONFIG_PATH.to_owned(),
             Self::OpenData => DATA_PATH.to_owned(),
+            Self::Update => UPDATE_PATH.to_owned(),
             Self::SetNumber { plugin, key, value } => format!("{SET_PATH}{plugin}/{key}/{value}"),
         };
 
@@ -398,6 +403,15 @@ pub fn inject_description(linked: bool) -> String {
     )
 }
 
+pub fn update_description(stage: &UpdateStage, linked: bool) -> String {
+    let description = rich_escape(&stage.description());
+
+    match stage.action().filter(|_| linked) {
+        Some(label) => format!("{description} {}", link(label, UPDATE_ARGUMENT)),
+        None => description,
+    }
+}
+
 pub fn status_heading(about: Option<&AboutView>, plugins: &[PluginView]) -> String {
     let on = plugins.iter().filter(|plugin| plugin.enabled).count();
     let faulted: Vec<&str> = plugins
@@ -488,6 +502,7 @@ mod tests {
             PageLink::Plugin("read-all".into()),
             PageLink::OpenConfig,
             PageLink::OpenData,
+            PageLink::Update,
         ] {
             assert_eq!(PageLink::parse(&link.url()), Some(link));
         }
@@ -598,6 +613,63 @@ mod tests {
             long.label,
             format!("Deleted marker: “{}…”", "x".repeat(TEXT_SHOWN_CHARACTERS))
         );
+    }
+
+    #[test]
+    fn every_update_stage_reads_in_words_with_its_link() {
+        let commit = || "c489c16f00dfeed".to_owned();
+        let check = "[Check now]({updateUrl})";
+        let update = "[Update now]({updateUrl})";
+
+        let stages = [
+            (
+                UpdateStage::Unchecked,
+                "No check for updates has been made yet.",
+                Some(check),
+            ),
+            (
+                UpdateStage::BuiltByHand,
+                "This copy was built by hand, so it isn't updated automatically.",
+                Some(update),
+            ),
+            (UpdateStage::Checking, "Checking for updates…", None),
+            (UpdateStage::Current, "vibecord is up to date.", Some(check)),
+            (
+                UpdateStage::Available {
+                    commit: commit(),
+                    summary: "Fix {braces}".into(),
+                },
+                "A new version is available: c489c16, “Fix (braces)”.",
+                Some(update),
+            ),
+            (
+                UpdateStage::Building { commit: commit() },
+                "Building version c489c16…",
+                None,
+            ),
+            (
+                UpdateStage::Ready { commit: commit() },
+                "The new version, c489c16, is installed once Discord is closed.",
+                None,
+            ),
+            (
+                UpdateStage::Failed {
+                    detail: "no {cargo}".into(),
+                },
+                "Updating failed: no (cargo)",
+                Some(check),
+            ),
+        ];
+
+        for (stage, words, offered) in stages {
+            let linked = match offered {
+                Some(offered) => format!("{words} {offered}"),
+                None => words.to_owned(),
+            };
+
+            assert_eq!(update_description(&stage, true), linked);
+            assert_eq!(update_description(&stage, false), words);
+        }
     }
 
     #[test]

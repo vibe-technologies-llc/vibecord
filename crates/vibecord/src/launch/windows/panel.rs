@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tracing::warn;
-use vibecord_control::{PluginView, Request, Response, Saved};
+use vibecord_control::{AboutView, PluginView, Request, Response, Saved};
 use vibecord_proxy::{About, Control, Proxy, Updates};
 
 pub use self::window::runtime_version;
@@ -71,6 +71,10 @@ enum Event {
     SetInject {
         enabled: bool,
     },
+    SetAutomaticUpdates {
+        enabled: bool,
+    },
+    Update,
     ReadAll,
 }
 
@@ -79,6 +83,8 @@ fn handle(control: &Control, event: Event) -> Option<Value> {
         Event::SetEnabled { plugin, enabled } => Request::SetEnabled { plugin, enabled },
         Event::SetValue { plugin, key, value } => Request::SetValue { plugin, key, value },
         Event::SetInject { enabled } => Request::SetInject { enabled },
+        Event::SetAutomaticUpdates { enabled } => Request::SetAutomaticUpdates { enabled },
+        Event::Update => Request::Update,
         Event::ReadAll => Request::Act {
             plugin: "read-all".into(),
             action: "read_all".into(),
@@ -117,6 +123,27 @@ fn handle(control: &Control, event: Event) -> Option<Value> {
             }));
         }
 
+        Response::UpdatesSet {
+            about,
+            saved: Saved::ToConfig,
+        } => {
+            return Some(json!({ "update": update_state(&about), "notice": "Saved" }));
+        }
+
+        Response::UpdatesSet {
+            saved: Saved::SessionOnly { detail },
+            about,
+        } => {
+            return Some(json!({
+                "update": update_state(&about),
+                "notice": format!("Could not save this change. {detail}")
+            }));
+        }
+
+        Response::About { about } => {
+            return Some(json!({ "update": update_state(&about) }));
+        }
+
         Response::Refused { refusal } => {
             return Some(json!({ "refusal": refusal }));
         }
@@ -134,6 +161,16 @@ fn handle(control: &Control, event: Event) -> Option<Value> {
     };
 
     Some(json!({ "notice": notice }))
+}
+
+fn update_state(about: &AboutView) -> Value {
+    about.update.as_ref().map_or(Value::Null, |update| {
+        json!({
+            "automatic": update.automatic,
+            "description": update.stage.description(),
+            "action": update.stage.action(),
+        })
+    })
 }
 
 fn query(control: &Control, plugin: &str, question: &str) -> Value {
@@ -179,7 +216,59 @@ fn loading_quote(plugins: &[PluginView], seed: usize) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use vibecord_control::{UpdateStage, UpdateView};
+
     use super::*;
+
+    #[test]
+    fn the_panel_is_told_the_update_stage_only_when_there_is_an_updater() {
+        let mut about = AboutView {
+            version: "0.3.0".into(),
+            inject: true,
+            config_file: PathBuf::from("config.toml"),
+            data_dir: PathBuf::from("data"),
+            update: None,
+        };
+
+        assert_eq!(update_state(&about), Value::Null);
+
+        about.update = Some(UpdateView {
+            automatic: false,
+            stage: UpdateStage::Current,
+        });
+
+        assert_eq!(
+            update_state(&about),
+            json!({
+                "automatic": false,
+                "description": "vibecord is up to date.",
+                "action": "Check now",
+            })
+        );
+
+        about.update = Some(UpdateView {
+            automatic: true,
+            stage: UpdateStage::Checking,
+        });
+
+        assert_eq!(update_state(&about)["action"], Value::Null);
+    }
+
+    #[test]
+    fn the_panel_sends_typed_update_events() {
+        let switched =
+            serde_json::from_str::<Event>(r#"{"op":"set_automatic_updates","enabled":false}"#);
+        let asked = serde_json::from_str::<Event>(r#"{"op":"update"}"#);
+
+        assert!(matches!(
+            switched,
+            Ok(Event::SetAutomaticUpdates { enabled: false })
+        ));
+        assert!(matches!(asked, Ok(Event::Update)));
+        assert!(serde_json::from_str::<Event>(r#"{"op":"set_automatic_updates"}"#).is_err());
+    }
 
     #[test]
     fn timer_handles_both_formats_and_clock_changes() {

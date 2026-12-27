@@ -314,6 +314,48 @@ async fn desktop_panel_loads_and_edits_settings() {
         "call-timer"
     );
 
+    assert_eq!(
+        eval(
+            &view,
+            "document.getElementById('updates').getClientRects().length"
+        ),
+        0
+    );
+
+    send(
+        &view,
+        &json!({ "update": {
+            "automatic": true,
+            "description": "<b>vibecord</b> is up to date.",
+            "action": "Check now",
+        } }),
+    )
+    .unwrap();
+    eval(&view, "document.readyState");
+
+    assert_eq!(
+        eval(&view, "document.getElementById('stage').textContent"),
+        "<b>vibecord</b> is up to date."
+    );
+    assert_eq!(
+        eval(&view, "document.getElementById('automatic').checked"),
+        true
+    );
+
+    eval(&view, "document.getElementById('update').click()");
+
+    assert!(matches!(event(&messages), Event::Update));
+
+    eval(&view, "document.getElementById('automatic').click()");
+
+    let change = event(&messages);
+
+    assert!(matches!(
+        change,
+        Event::SetAutomaticUpdates { enabled: false }
+    ));
+    assert_eq!(handle(&control, change).unwrap()["notice"], "Saved");
+
     send(
         &view,
         &Frame {
