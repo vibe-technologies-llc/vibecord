@@ -66,3 +66,33 @@ jobs:
       - name: Panel tests on the desktop
         if: runner.os == 'Windows'
         run: cargo test --locked -p vibecord 'panel::' -- --include-ignored
+
+  installer:
+    name: Installer for ${{ matrix.name }}
+    if: github.event_name == 'push'
+    needs: [style, test]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+            file: vibecord-installer
+          - name: Windows
+            os: windows-latest
+            file: vibecord-installer.exe
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --locked --release -p vibecord-installer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vibecord-installer-${{ matrix.name }}
+          path: target/release/${{ matrix.file }}
+          if-no-files-found: error

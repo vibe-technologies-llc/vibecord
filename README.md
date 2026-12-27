@@ -36,16 +36,51 @@ restart and retries without hooks if Discord crashes just after starting.
 
 ## Installing
 
-You need a current Rust toolchain and Discord Phoenix installed through the Discord launcher.
+You need Discord Phoenix, installed through the Discord launcher.
+
+### The installer
+
+`vibecord-installer` downloads the newest version that passed its checks, builds it on your computer
+for your processor, and installs it. The first build takes a few minutes. It uses the Rust on
+your system when that is recent enough, and otherwise downloads a private copy. Linux needs a C
+linker (your distribution's `gcc` package) and Windows the Visual Studio C++ build tools.
+
+Get it from the artifacts of the newest passing run under **Actions ▸ CI** (GitHub asks you to sign
+in), or run it from a checkout.
+
+```sh
+cargo run --release -p vibecord-installer
+```
+
+With no arguments it opens a window. It also works from a terminal.
+
+| Command | Does |
+| --- | --- |
+| `vibecord-installer install [--commit <sha>]` | Build and install the newest version, or one commit |
+| `vibecord-installer check` | Show the installed and the newest version |
+| `vibecord-installer uninstall` | Remove vibecord and its build files. Your settings stay |
+
+On Windows, read [what starting through vibecord asks you to trust](#windows) first.
+
+### Updates
+
+An installed copy keeps itself up to date. While Discord runs it looks for a newer version every six
+hours, builds it in the background at low priority, and installs it once you close Discord.
+**Automatic updates** on vibecord's page in Discord's settings shows what it is doing, checks on
+request and turns it off, as does `automatic = false` under `[update]` in the config.
+`vibecord update` does the same from a terminal. A copy you built yourself is only replaced when you
+ask for it.
 
 ### Windows
 
-Use 64-bit Rust for MSVC and the Visual Studio C++ build tools with a Windows SDK. Check that
+Building from a checkout needs 64-bit Rust for MSVC and the Visual Studio C++ build tools with a Windows SDK. Check that
 Phoenix is installed under `%LOCALAPPDATA%\Discord\phoenix-<version>`. A standalone `app-*` folder
 contains the Electron client and will be ignored. The panel needs the Microsoft Edge WebView2
 Runtime. If it is missing, `vibecord doctor` warns and network plugins can still run.
 
-From PowerShell in this checkout, install the CLI and check the detected client.
+The installer puts `vibecord.exe` in `%LOCALAPPDATA%\vibecord\bin`, and its **Start Discord** button runs
+the command below. To install the CLI from a checkout instead, which gives a copy that does not update
+itself, use PowerShell.
 
 ```powershell
 cargo xtask install
@@ -90,13 +125,15 @@ name for its settings. Press Escape to go back or close the panel.
 The panel matches the dark theme. The `/vibecord` command and
 `%APPDATA%\vibecord\config.toml` also work with the panel disabled. Plugin data and the sync
 profile live under `%LOCALAPPDATA%\vibecord`. Notifications go to the terminal. The
-`vibecord hooks` command, automatic restarts and shortcut management are Linux only.
+`vibecord hooks` command, automatic restarts and menu entries are Linux only.
 After a Phoenix update or restart, quit the client and start it through vibecord again.
 
 To run from source without installing, use `cargo run --locked -p vibecord -- run --temporary-trust`.
 To remove the installed CLI, run `cargo uninstall vibecord`. Your config and plugin data stay in place.
 
 ### Linux
+
+To install from a checkout, with a current Rust toolchain:
 
 ```sh
 cargo xtask install
@@ -140,7 +177,8 @@ which.
 | `vibecord doctor` | Check the installed Phoenix against vibecord's assumptions |
 | `vibecord hooks` | Linux only. Show which hooks attached at the last launch. `--check` tries them on the installed Discord without starting it, `--retry` turns them back on after crashes held them back |
 | `vibecord paths` | Show configuration and data paths for this platform |
-| `vibecord install` / `uninstall` | Linux only. Take over or give back Discord's menu entry and links |
+| `vibecord install` / `uninstall` | Install or remove this copy. On Linux this also takes over or gives back Discord's menu entry and links |
+| `vibecord update [--check]` | Build and install the newest version, or only look for one |
 | `vibecord sync login <server>` | Sign in to settings sync; also `status`, `now`, `logout` |
 
 Set `VIBECORD_LOG` (an `EnvFilter`, such as `info,vibecord_proxy=debug`) for more output.

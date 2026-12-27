@@ -18,7 +18,7 @@ permissions keep other users out.
 One JSON object per line each way, one response per request, requests answered in order on a
 connection that stays open. `Request` is tagged by `op`: `list`, `set_enabled { plugin,
 enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
-`set_inject { enabled }`, `query { plugin, question }`, `act { plugin, action }`,
+`set_inject { enabled }`, `set_automatic_updates { enabled }`, `update`, `query { plugin, question }`, `act { plugin, action }`,
 `menu_entries { message }`, `run_message_command { plugin, command, guild, channel, message }`,
 `control { plugin, control, input }` (`input` any JSON, `null` when left out).
 `Response` is tagged by `result`:
@@ -39,7 +39,10 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   (`PluginHost::open_link`), or the same link when none changed it.
 - `about { about }` answers `about` with an `AboutView`: vibecord's version, whether
   `[inject] enabled` is set for the next launch, and the paths of `config.toml` and the data
-  directory, which the in-client page shows and opens.
+  directory, which the in-client page shows and opens. `update` holds the updater's `automatic` switch
+  and `stage` (`update.md`), and is missing when this copy does not update itself. `update` (check, or
+  build what was found) answers with it at once, without waiting for the work.
+- `updates_set { about, saved }` answers `set_automatic_updates`, saved as `[update] automatic`.
 - `injected { about, saved }` answers `set_inject`: the change is saved as `[inject] enabled`
   and applies at the next launch; `about.inject` changes only when the save succeeded.
 - `answer { answer }` answers `query` with the named plugin's `on_query` (`PluginHost::query`),
@@ -73,10 +76,12 @@ with no async runtime; `Client::from_env` reads `VIBECORD_CONTROL_SOCKET`.
 `Control` answers a `Request` in process, on every platform: the Windows panel holds one directly
 (`Proxy::control`, `windows.md`). The socket below is the Unix transport in front of it.
 
-`Proxy::bind_control(path, about)` takes the launch's `About` and creates the parent directory `0700`, removes a stale socket left by
+`Proxy::bind_control(path, about, updates)` takes the launch's `About` and its `Updates` (`NoUpdates` when
+there is no updater) and creates the parent directory `0700`, removes a stale socket left by
 a crashed run (but refuses to delete anything that is not a socket), binds, and sets the socket
 `0600`. `ControlServer::run` serves each connection on its own task. `answer` maps a change onto
-`App::set_enabled` / `App::set_value` / `App::set_inject`, the same path the `/vibecord` panel takes, so changes are
+`App::set_enabled` / `App::set_value` / `App::set_inject` /
+`App::set_automatic_updates`, the same path the `/vibecord` panel takes, so changes are
 validated, `configure`d and saved to `config.toml` through the one `SettingsStore`;
 `open_link` onto `PluginHost::open_link`, `query` onto `PluginHost::query`, `act` onto `PluginHost::act` and
 `control` onto `PluginHost::control`.

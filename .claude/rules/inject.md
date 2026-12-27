@@ -354,6 +354,8 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   2. The **In-client integration** switch, `[inject] enabled` through `set_inject` (applies at
      the next launch), whose description links **Open config.toml** and **Open the data
      folder**.
+     Under it, when this copy updates itself, the **Automatic updates** switch, whose description is
+     the updater's stage with **Check now** or **Update now** (`update.md`).
   3. A **Plugins** heading over a two-column grid of the plugins' switch rows, sorted by name.
      A plugin with settings ends its description with a **Settings** link; a faulted one starts
      with "Stopped after a fault this session."

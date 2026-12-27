@@ -15,8 +15,9 @@ paths:
   at that moment, never recalled from memory.
 - **Pure Rust first.** A crate that links or builds a C library is used only where no Rust
   alternative covers the need, and features that switch a crate to a C backend stay off. Nothing
-  in the tree builds C: `cargo tree -i cc --target all` prints nothing and must keep printing
-  nothing. The choices that keep it so:
+  in the tree builds C. `cc` is in the lock file for two crates under the installer's window that never
+  compile with it here (`wayland-backend`, only with a feature that is off, and Android's
+  `android-activity`); `cargo tree -i cc --target all` must name no other. The choices that keep it so:
 
   | Need | Choice | Why |
   |---|---|---|
@@ -34,6 +35,8 @@ paths:
   | Sync encryption | XChaCha20-Poly1305, SHA-256 and randomness from `graviola`; `argon2` with only `alloc` | one crypto provider for TLS and sealing; argon2 is pure Rust |
   | Windows system calls | `windows-sys`; `windows` where COM is needed | Microsoft's own bindings, only the features used, only on Windows |
   | Windows settings panel | `webview2-com` | bindings to the system's WebView2 runtime |
+  | Installer window | `eframe` with `glow`, `wayland`, `x11`, `clipboard`, `default_fonts` | links no system library, so it runs where it was not built; GPUI needs several |
+  | Source archive | `tar` with `flate2` | |
   | Sync passphrase prompt | `rpassword` | reads from the terminal without echo, through `libc` only |
   | Sync server HTTP | `hyper` `http1` server and client, `hyper-util` `tokio` | the same stack as the proxy |
 

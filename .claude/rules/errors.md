@@ -5,7 +5,8 @@
   `ProxyError` in the proxy; `HookError`, `PatternError`, `ImageError`, `StoredImageError` in the hook engine;
   `SurfaceError`, `HostPatternError`, `SettingsError` in the data crates; `RulesError` in Clear
   URLs' rule parser; `SyncError` in the
-  CLI's `sync.rs`; `CryptoError`, `HttpError`, `RandomError` in `vibecord-sync`; `ServerError`,
+  CLI's `sync.rs`; `CryptoError`, `HttpError`, `RandomError` in `vibecord-sync`; `UpdateError` in
+  `vibecord-update`; `InstallerError`, `WorkerError` in `vibecord-installer`; `ServerError`,
   `ConfigError`, `StoreError`, `OAuthError`, `LoginRefusal` in `vibecord-server`.
 - One variant per failure, named for what went wrong and carrying typed data:
   `ShimMissing { path }`, `AlreadyRunning { pids }`, `UnsupportedVersion { path, found,

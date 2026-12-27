@@ -35,8 +35,8 @@ paths:
   migration tested against the older shape. Existing files must keep loading.
 - vibecord writes the file only when the user changes something on the `/vibecord` panel or
   through the control socket (`settings_file.rs`, `app.md`, `control.md`), or settings sync the user
-  signed into brings a change from another machine (`sync.md`, which may also remove a key): one key under `[plugins.<id>]`, or `enabled` under `[inject]` for the page's in-client
-  switch, comments and layout kept. A file at an older version is migrated in place first (its `version`
+  signed into brings a change from another machine (`sync.md`, which may also remove a key): one key under `[plugins.<id>]`, `enabled` under `[inject]` for the page's in-client
+  switch, or `automatic` under `[update]`, comments and layout kept. A file at an older version is migrated in place first (its `version`
   rewritten where it stands, comments kept); one newer than this build, or below 1, is refused.
 - Every plugin is hosted, on or off; a turned-off plugin whose settings are invalid only warns and
   starts from its defaults if turned on, so a typo in an unused table never stops a launch.
@@ -44,7 +44,7 @@ paths:
   errors. A `[plugins.<id>]` table for a plugin this build does not have only logs a warning, so configs survive
   plugin removals.
 - `[plugins.<id>]` takes `enabled` plus the plugin's settings; `[phoenix]` takes `executable`, `install_roots` and
-  `args`; `[inject]` takes `enabled` (default `true`, `inject.md`); `[surface]` takes `SurfaceOverrides`.
+  `args`; `[inject]` takes `enabled` (default `true`, `inject.md`); `[update]` takes `automatic` (default `true`, `update.md`); `[surface]` takes `SurfaceOverrides`.
 - Settings are validated by kind (`bool`, `integer` within `min..=max`, `text` passing its `TextRule`,
   `choice` among its option values, `list` as a TOML array of option values, duplicates dropped and
   kept in option order) in `vibecord-plugin-api/src/settings.rs`; `vibecord plugins` prints each with

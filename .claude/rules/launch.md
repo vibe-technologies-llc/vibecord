@@ -17,7 +17,7 @@ proxy) and `launch/linux.rs` the client's start and the wait; Windows is in `win
 ## Commands
 
 `run` (the default with no subcommand; arguments after `--` go to Phoenix), `plugins`, `doctor`,
-`paths`, `hooks`, `install`, `uninstall` and `sync` (`login`, `status`, `now`, `logout`;
+`paths`, `hooks`, `install`, `uninstall`, `update` (`update.md`) and `sync` (`login`, `status`, `now`, `logout`;
 `sync.md`). Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
 `info`, and `error` for `hooks` and `doctor`, whose answer is their output). `hooks --check [CLIENT]` tries every hook on a client file without
 starting it, and `hooks --retry` forgets the crashes that held the hooks back (`inject-updates.md`). Any error is printed by `report` with its `caused by:` chain (`errors.md`), and `run`
@@ -50,6 +50,8 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    `vibecord-inject`'s sources (its `build.rs`); both binaries carry it, so `cargo build -p
    vibecord`, which relinks only the CLI, can no longer launch an old shim whose hooks silently
    differ.
+   A newer vibecord that was built but not installed yet is installed here, and started in this
+   one's place (`update.md`).
 3. When settings sync is set up (`sync.json` exists), sync once (5 s, failing open) and reload
    the config if that wrote anything, so changes from other machines apply in this launch.
    Resolve every plugin as on or off from the config, and add the `intercept_hosts` of those
@@ -84,7 +86,7 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    a client without its proxy would fail every request; `SIGTERM` is forwarded to Phoenix;
    `SIGINT` only logs, because the terminal already delivered it to Phoenix's process group.
    Once Phoenix has exited the control socket file is removed, if it is still this launch's (its inode), since another
-   vibecord may have bound it meanwhile.
+   vibecord may have bound it meanwhile. Last, a newer vibecord built during the run is installed.
 
 ## When Phoenix restarts or crashes (`restart.rs`, `crash_guard.rs`)
 

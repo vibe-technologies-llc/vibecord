@@ -26,6 +26,13 @@ They run with a test window and local plugin host without touching Discord or th
   a test server, the change persists across a restart and `vibecord doctor` reports no leftover
   root after exit.
 
+- [S] **Installer and updater on Windows.** Unit tests, `vibecord install`, `uninstall` and the
+  installer's `check` ran under Wine; no build has. On a Windows desktop with the C++ build tools,
+  double-click `vibecord-installer.exe`, install, press **Start Discord** and accept the prompt.
+  **Done when** no console window stays open, the copy in `%LOCALAPPDATA%\vibecord\bin` starts Discord,
+  the panel's **Automatic updates** row follows a check, and a newer version replaces the running
+  `vibecord.exe` after Discord closes.
+
 ## In-client layer
 
 - [S] **List settings and dependent rows on the plugin views.** Lists (`SettingKind::List`)

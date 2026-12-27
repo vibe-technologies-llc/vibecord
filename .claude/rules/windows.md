@@ -26,8 +26,16 @@ how Phoenix reaches the proxy, how it trusts it, and where settings are shown.
 - One vibecord runs at a time, held by a lock on `%LOCALAPPDATA%\vibecord\run.lock`
   (`Paths::lock`); `doctor` and `sync` read "Discord is open" from it (`Paths::in_use`).
 - Ctrl+C, Ctrl+Break, closing the terminal and shutting down stop Phoenix, so the root below is
-  removed on each of them. There is no following of updates or restarts, no hand-off, no `install`
-  and no `hooks` command (`docs/FEATURES.md`).
+  removed on each of them. There is no following of updates or restarts, no hand-off, and no
+  `hooks` command (`docs/FEATURES.md`).
+
+## `install` and `uninstall` (`windows/install.rs`)
+
+`install` copies `vibecord.exe` to `%LOCALAPPDATA%\vibecord\bin`, where it can update itself
+(`update.md`). A running executable cannot be overwritten but can be renamed, so the old one is
+moved aside first and deleted by the next install; `uninstall` moves it to the temporary directory. No
+shortcut is written, since starting needs the consent flag. `cargo xtask install` still goes
+through `cargo install` and gives a copy that does not update itself.
 
 ## Trust (`launch/windows/trust.rs`)
 

@@ -47,7 +47,7 @@ Win32 button and a WebView2 window the launcher owns. `.claude/rules/windows.md`
 
 | Crate | Role |
 | --- | --- |
-| `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`, `hooks`, `install`, `uninstall`): config and its panel writer, install discovery, trust bundle, launch loop, the menu and start-at-login entries that start Discord through vibecord |
+| `vibecord` | CLI (`run`, `plugins`, `doctor`, `paths`, `hooks`, `install`, `uninstall`, `update`): config and its panel writer, install discovery, trust bundle, launch loop, the menu and start-at-login entries that start Discord through vibecord |
 | `vibecord-surface` | Every Phoenix-specific fact (hosts, gateway query names, compressions) as overridable data |
 | `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (on by default) |
 | `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost`, the vibecord application (`app/`), the control socket server (`control.rs`) |
@@ -57,6 +57,8 @@ Win32 button and a WebView2 window the launcher owns. `.claude/rules/windows.md`
 | `vibecord-plugins` | Built-in plugins, registered in `builtin()` in `src/lib.rs` |
 | `vibecord-xref` | Dev tool: cross-references and disassembly for the stripped client binary when authoring hooks |
 | `vibecord-sync` | What the settings-sync client and server share: wire types, the end-to-end envelope, the three-way merge, an HTTPS client |
+| `vibecord-update` | Finds the newest commit that passed CI, builds it for this machine's CPU and installs it |
+| `vibecord-installer` | An egui window and CLI over `vibecord-update` |
 | `vibecord-server` | The self-hosted settings-sync server: Discord OAuth sign-in, encrypted settings per allowed account (`docs/sync-server.md`) |
 | `xtask` | `cargo xtask install` (alias in `.cargo/config.toml`): builds `vibecord` and `vibecord-shim` together, then runs `vibecord install`; on Windows installs the CLI through Cargo |
 
@@ -101,13 +103,16 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord-xref --binary <client> string-refs <text>   # find the code behind a string
 ./target/debug/vibecord run -- <phoenix args>
 ./target/debug/vibecord install    # copy to ~/.local/share/vibecord/bin and take over Discord's menu entry
+./target/debug/vibecord update     # build and install the newest commit that passed CI; --check only looks
+cargo run -p vibecord-installer    # the installer window; also install, check, uninstall
 cargo xtask install                # release build of vibecord and the shim, then `vibecord install` (xtask/)
 ./target/debug/vibecord sync login https://<server>   # sign in to settings sync; also status, now, logout
 ./target/debug/vibecord-server --config <file>        # the sync server (docs/sync-server.md)
 ```
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: the format and comment checks, then
-clippy with warnings denied, the build and the tests on Linux and on Windows.
+clippy with warnings denied, the build and the tests on Linux and on Windows. A push to `main` that passes is what every installed copy updates
+itself to (`.claude/rules/update.md`).
 
 `VIBECORD_LOG` takes an `EnvFilter` (`VIBECORD_LOG=info,vibecord_proxy=debug`). `VIBECORD_SHIM` overrides the shim path.
 
@@ -120,6 +125,7 @@ clippy with warnings denied, the build and the tests on Linux and on Windows.
 | `.claude/rules/roadmap.md` | How `docs/ROADMAP.md` and its lists are kept (always loaded) |
 | `.claude/rules/dependencies.md` | Workspace dependencies, versions, features, pure-Rust choices |
 | `.claude/rules/launch.md` | The CLI commands, paths, trust bundle and the launch loop |
+| `.claude/rules/update.md` | The installer, building from source for this machine, the in-client updater |
 | `.claude/rules/windows.md` | The Windows launch: temporary trust, the `CONNECT` proxy, the settings panel, what is Linux only |
 | `.claude/rules/config.md` | Config versioning, migrations, sections and strictness |
 | `.claude/rules/surface.md` | What Phoenix was observed to do, where that knowledge lives, how overrides work |
