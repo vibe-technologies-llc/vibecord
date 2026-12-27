@@ -265,7 +265,10 @@ fn notice(ui: &mut Ui, state: &State) {
     };
 
     ui.label(match notice {
-        Notice::Installed => "vibecord is installed.",
+        Notice::Installed => {
+            "vibecord is installed. If Discord is open, restart it to use this version."
+        }
+
         Notice::Cancelled => "The build was cancelled.",
         Notice::Uninstalled => "vibecord was uninstalled.",
         Notice::Started => "Discord is starting through vibecord.",

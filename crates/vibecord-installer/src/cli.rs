@@ -104,7 +104,10 @@ pub fn install(commit: Option<Commit>) -> Result<(), InstallerError> {
         let built = updater.build(&commit, Pace::Full, &report).await?;
 
         updater.install(&built, &report).await?;
-        println!("Installed vibecord {}.", commit.short());
+        println!(
+            "Installed vibecord {}. If Discord is open, restart it to use this version.",
+            commit.short()
+        );
         Ok(())
     })?
 }
