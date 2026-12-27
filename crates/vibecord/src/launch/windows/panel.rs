@@ -27,7 +27,7 @@ pub(super) fn start(
     let control = proxy.control(
         About {
             inject: true,
-            version: update::version().to_owned(),
+            version: update::short_version(),
             config_file: paths.config_file.clone(),
             data_dir: paths.data_directory.clone(),
         },

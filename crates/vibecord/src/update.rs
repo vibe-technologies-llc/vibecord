@@ -31,6 +31,13 @@ pub fn version() -> &'static str {
     &VERSION
 }
 
+pub fn short_version() -> String {
+    match own_commit() {
+        Some(commit) => format!("{}+{}", env!("CARGO_PKG_VERSION"), commit.short()),
+        None => env!("CARGO_PKG_VERSION").to_owned(),
+    }
+}
+
 fn own_commit() -> Option<Commit> {
     COMMIT.and_then(|commit| Commit::parse(commit).ok())
 }

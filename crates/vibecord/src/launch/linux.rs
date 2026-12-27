@@ -208,7 +208,7 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
     }
 
     let about = About {
-        version: update::version().to_owned(),
+        version: update::short_version(),
         inject: config.inject.enabled,
         config_file: paths.config_file.clone(),
         data_dir: paths.data_directory.clone(),
