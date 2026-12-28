@@ -6,6 +6,8 @@ use std::{
     },
 };
 
+use vibecord_control::known::code_block_button;
+
 use super::{
     asm::{matches_at, read_word},
     frames, plugin_switches,
@@ -18,8 +20,6 @@ use crate::{
     scan::Pattern,
 };
 
-const PLUGIN: &str = "code-block-button";
-const DETECT_LANGUAGE: &str = "detect_language";
 const TOGGLE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? 00 00 48 89 fd 48 85 d2 \
                       0f 84 ? ? ? ? 4d 89 c7 49 89 d4 49 89 f5 41 0f b6 c1 \
                       48 8d 15 ? ? ? ? 4c 8b 04 c2 48 8d 15 ? ? ? ? 44 0f b6 0c 10";
@@ -337,12 +337,16 @@ extern "C-unwind" fn toggle_detour(
         std::mem::transmute::<usize, ToggleFn>(TOGGLE_ORIGINAL.load(Ordering::Acquire))
     };
 
-    if kind != CODE || !catch_unwind(|| plugin_switches::is_on(PLUGIN)).unwrap_or(false) {
+    if kind != CODE
+        || !catch_unwind(|| plugin_switches::is_on(code_block_button::ID)).unwrap_or(false)
+    {
         return original()(out, text, len, anchor, head, kind);
     }
 
-    let detect_language =
-        catch_unwind(|| plugin_switches::is_switched_on(PLUGIN, DETECT_LANGUAGE)).unwrap_or(false);
+    let detect_language = catch_unwind(|| {
+        plugin_switches::is_switched_on(code_block_button::ID, code_block_button::DETECT_LANGUAGE)
+    })
+    .unwrap_or(false);
 
     match catch_unwind(|| fence::toggle(text_of(text, len), anchor, head, detect_language)) {
         Ok(Some(fenced)) if write_edit(out, &fenced) => out,
@@ -364,7 +368,8 @@ extern "C-unwind" fn state_detour(
     kind: u8,
 ) -> bool {
     if kind == CODE
-        && catch_unwind(|| plugin_switches::is_on_without_waiting(PLUGIN)).unwrap_or(false)
+        && catch_unwind(|| plugin_switches::is_on_without_waiting(code_block_button::ID))
+            .unwrap_or(false)
     {
         return catch_unwind(|| fence::is_fenced(text_of(text, len), anchor, head))
             .unwrap_or(false);

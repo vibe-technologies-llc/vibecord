@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use jiff::{ZonedDateTime, tz::TimeZone};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use vibecord_control::known::anonymise_file_names;
 use vibecord_plugin_api::{
     Condition, ControlRefusal, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow,
     RequestHead, RestRequest, SettingSpec, Timestamp,
@@ -14,12 +15,10 @@ const SPOILER_PREFIX: &str = "SPOILER_";
 const UPLOAD_CAPACITY: usize = 64;
 const MARK_CAPACITY: usize = 64;
 const MARK_LIFETIME_MILLIS: i64 = 30 * 60 * 1000;
-const FILE_CONTROL: &str = "file";
-const MARKS_QUESTION: &str = "marks";
 const FALLBACK_NAME: &str = "file";
 
 static META: PluginMeta = PluginMeta {
-    id: "anonymise-file-names",
+    id: anonymise_file_names::ID,
     name: "Anonymise File Names",
     description: "Replaces the names of files you upload with random, timestamp or fixed names. A switch \
                   beside each file in the message box keeps that file's own name, or with \
@@ -42,7 +41,7 @@ static META: PluginMeta = PluginMeta {
         ),
         SettingSpec::integer("random_length", "Length of random names.", 7, 1, 64),
         SettingSpec::bool(
-            "anonymise_by_default",
+            anonymise_file_names::BY_DEFAULT,
             "Anonymise every file unless it is switched off in the message box; \
                           when off, only the files switched on there are anonymised.",
             true,
@@ -392,7 +391,7 @@ impl AnonymiseFileNames {
             })
             .collect();
 
-        json!({ "anonymise_by_default": self.by_default, "files": files })
+        json!({ anonymise_file_names::BY_DEFAULT: self.by_default, "files": files })
     }
 }
 
@@ -415,7 +414,7 @@ impl Plugin for AnonymiseFileNames {
             },
         };
 
-        let by_default = settings.bool("anonymise_by_default");
+        let by_default = settings.bool(anonymise_file_names::BY_DEFAULT);
 
         if by_default != self.by_default {
             self.marks.clear();
@@ -452,8 +451,8 @@ impl Plugin for AnonymiseFileNames {
         input: &Value,
     ) -> Result<Value, ControlRefusal> {
         match name {
-            MARKS_QUESTION => return Ok(self.marks_answer(context.now)),
-            FILE_CONTROL => {}
+            anonymise_file_names::MARKS => return Ok(self.marks_answer(context.now)),
+            anonymise_file_names::FILE => {}
             _ => return Err(ControlRefusal::UnknownControl),
         }
 
@@ -503,7 +502,7 @@ mod tests {
         session: &Session,
         input: Value,
     ) -> Result<Value, ControlRefusal> {
-        plugin.on_control(context(session), FILE_CONTROL, &input)
+        plugin.on_control(context(session), anonymise_file_names::FILE, &input)
     }
 
     fn names(request: RestRequest, list: &str) -> Vec<String> {
@@ -641,7 +640,7 @@ mod tests {
         plugin.on_request(context(&session), &mut message);
 
         let marks = plugin
-            .on_control(context(&session), MARKS_QUESTION, &Value::Null)
+            .on_control(context(&session), anonymise_file_names::MARKS, &Value::Null)
             .unwrap();
 
         assert_eq!(
@@ -836,7 +835,7 @@ mod tests {
         .unwrap();
 
         let held = plugin
-            .on_control(context(&session), MARKS_QUESTION, &Value::Null)
+            .on_control(context(&session), anonymise_file_names::MARKS, &Value::Null)
             .unwrap();
 
         switch(
@@ -847,7 +846,7 @@ mod tests {
         .unwrap();
 
         let forgotten = plugin
-            .on_control(context(&session), MARKS_QUESTION, &Value::Null)
+            .on_control(context(&session), anonymise_file_names::MARKS, &Value::Null)
             .unwrap();
 
         assert_eq!(

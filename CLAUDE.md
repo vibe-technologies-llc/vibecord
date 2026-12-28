@@ -51,7 +51,7 @@ processes. The panel is a Win32 button and a WebView2 window the launcher owns. 
 | `vibecord-surface` | Every Phoenix-specific fact (hosts, gateway query names, compressions) as overridable data |
 | `vibecord-inject` | x86-64 inline-hook engine loaded into the client for inline UI integration (on by default) |
 | `vibecord-proxy` | Authority, TLS interception, REST exchange, gateway bridge and codecs, `PluginHost`, the vibecord application (`app/`), the control socket server (`control.rs`) |
-| `vibecord-control` | The control socket's line protocol and the blocking client in-client code uses to list and change plugins |
+| `vibecord-control` | The control socket's line protocol, the blocking client in-client code uses to list and change plugins, and the ids both sides name (`known`) |
 | `vibecord-shim` | `cdylib` preloaded into Phoenix on Linux; the only `unsafe` FFI lives in `src/interpose.rs` |
 | `vibecord-plugin-api` | The `Plugin` trait, typed events, `Session` model, settings schema |
 | `vibecord-plugins` | Built-in plugins, registered in `builtin()` in `src/lib.rs` |

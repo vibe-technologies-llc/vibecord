@@ -4,6 +4,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use vibecord_control::known::always_trust;
+
 use super::{asm::read_word, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
@@ -19,8 +21,6 @@ const PROLOGUE_SEARCH: usize = 0x1000;
 const WRITES_NOTHING_SUSPICIOUS: [u8; 7] = [0x48, 0xc7, 0x03, 0xff, 0xff, 0xff, 0xff];
 const NOTHING_SUSPICIOUS: usize = usize::MAX;
 const WORD: usize = size_of::<usize>();
-const ALWAYS_TRUST: &str = "always-trust";
-const FILE_SETTING: &str = "file";
 
 static CHECK_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
@@ -82,7 +82,8 @@ pub fn suspicious_download_check(image: &MainImage) -> Located {
 }
 
 fn trusts_every_file() -> bool {
-    catch_unwind(|| plugin_switches::is_switched_on(ALWAYS_TRUST, FILE_SETTING)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_switched_on(always_trust::ID, always_trust::FILE))
+        .unwrap_or(false)
 }
 
 extern "C" fn check_detour(out: *mut usize, url: *const u8, len: usize) -> *mut usize {

@@ -9,6 +9,7 @@ use std::{
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+use vibecord_control::known::bypass_pin_prompt;
 
 use super::{
     asm::{decode_at, last_before, read_word, saved_registers_start},
@@ -29,7 +30,6 @@ const FRAME_SETUP: &str = "53 48 81 ec";
 const PROLOGUE_SEARCH: usize = 0x200;
 const ENTRY_DECODE: usize = 0x80;
 const BODY_DECODE: usize = 0x400;
-const BYPASS_PIN_PROMPT: &str = "bypass-pin-prompt";
 const KEPT_ARGUMENTS: [Register; 4] = [Register::RDI, Register::RSI, Register::RCX, Register::R8];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,7 +242,7 @@ fn drop_state(drop: StateDrop, mut state: usize) {
 }
 
 fn bypassing() -> bool {
-    catch_unwind(|| plugin_switches::is_on(BYPASS_PIN_PROMPT)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_on(bypass_pin_prompt::ID)).unwrap_or(false)
 }
 
 extern "C-unwind" fn dialog_detour(

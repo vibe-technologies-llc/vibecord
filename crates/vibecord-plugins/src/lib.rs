@@ -383,6 +383,10 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
 mod tests {
     use std::collections::HashSet;
 
+    use serde_json::Value;
+    use vibecord_control::known;
+    use vibecord_plugin_api::{ControlRefusal, HookContext, PluginSettings, Session};
+
     use super::*;
 
     #[test]
@@ -520,6 +524,38 @@ mod tests {
                     (1..=32).contains(&command.name.chars().count()),
                     "{}",
                     command.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn what_both_sides_of_the_control_socket_name_is_declared_by_its_plugin() {
+        let session = Session::default();
+        let mut plugins = builtin(&Surface::default());
+
+        for known in known::PLUGINS {
+            let plugin = plugins
+                .iter_mut()
+                .find(|plugin| plugin.meta().id == known.id)
+                .unwrap_or_else(|| panic!("no plugin `{}`", known.id));
+
+            for key in known.settings {
+                let declared = plugin.meta().settings.iter().any(|spec| spec.key == *key);
+
+                assert!(declared, "`{}` declares no setting `{key}`", known.id);
+            }
+
+            plugin.configure(&PluginSettings::defaults(plugin.meta().settings));
+
+            for name in known.requests {
+                let answer = plugin.on_control(HookContext::new(&session), name, &Value::Null);
+
+                assert_ne!(
+                    answer,
+                    Err(ControlRefusal::UnknownControl),
+                    "`{}` does not take `{name}`",
+                    known.id
                 );
             }
         }

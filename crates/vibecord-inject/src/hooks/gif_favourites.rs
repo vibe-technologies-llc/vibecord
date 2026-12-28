@@ -9,6 +9,7 @@ use std::{
 };
 
 use iced_x86::{Instruction, MemorySize, Mnemonic, OpKind, Register};
+use vibecord_control::known::better_gif_picker;
 
 use super::{
     asm::{decode, decode_at, last_before},
@@ -51,7 +52,6 @@ const TRENDING_KIND: u64 = 1;
 const FAVOURITES_VIEW: u8 = 4;
 const FAVOURITES_RESULT: u64 = 1;
 pub const MOST_TILES: usize = 0x100;
-const BETTER_GIF_PICKER: &str = "better-gif-picker";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileList {
@@ -528,7 +528,7 @@ unsafe fn favourites_to_open(kit: &PickerKit, picker: *mut u8) -> Option<usize> 
 }
 
 pub fn opens_on_favourites() -> bool {
-    catch_unwind(|| plugin_switches::is_on_without_waiting(BETTER_GIF_PICKER)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_on_without_waiting(better_gif_picker::ID)).unwrap_or(false)
 }
 
 extern "C-unwind" fn render_detour(

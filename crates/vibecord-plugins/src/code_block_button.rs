@@ -1,7 +1,8 @@
+use vibecord_control::known::code_block_button;
 use vibecord_plugin_api::{Plugin, PluginMeta, SettingSpec};
 
 static META: PluginMeta = PluginMeta {
-    id: "code-block-button",
+    id: code_block_button::ID,
     name: "Code Block Button",
     description: "Makes the code button of the text toolbar fence the selection in a ``` code \
                   block on lines of its own instead of wrapping it in single backticks, with \
@@ -14,7 +15,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[SettingSpec::bool(
-        "detect_language",
+        code_block_button::DETECT_LANGUAGE,
         "Guess the language of the selected code and name it after the opening \
                       fence (```rust), so it is highlighted.",
         true,

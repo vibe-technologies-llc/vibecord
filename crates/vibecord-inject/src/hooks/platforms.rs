@@ -8,7 +8,7 @@ use std::{
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 use tracing::warn;
-use vibecord_control::{Client, ClientError};
+use vibecord_control::{Client, ClientError, known::platform_indicators};
 
 use super::{
     frames::refresh_main_window_after_frame,
@@ -21,8 +21,6 @@ pub const STATUS_COUNT: usize = 3;
 const FIXED_COLOURS: [u32; STATUS_COUNT] = [0x23a5_5aff, 0xf0b2_32ff, 0xf23f_43ff];
 const STATUS_BITS: u32 = 2;
 const STATUS_MASK: u8 = 0b11;
-const PLUGIN: &str = "platform-indicators";
-const QUESTION: &str = "platforms";
 const FRESH_FOR: Duration = Duration::from_millis(100);
 const PENDING_GAP: Duration = Duration::from_millis(20);
 const FAILED_PAUSE: Duration = Duration::from_secs(1);
@@ -168,7 +166,12 @@ impl Platforms {
     }
 
     pub fn question(&self, asked: &[u64]) -> String {
-        let mut question = format!("{QUESTION} {} {}", self.epoch, self.version);
+        let mut question = format!(
+            "{} {} {}",
+            platform_indicators::PLATFORMS,
+            self.epoch,
+            self.version
+        );
 
         for id in asked {
             question.push(' ');
@@ -211,7 +214,7 @@ fn ask(client: &mut Option<Client>, question: &str) -> Result<Value, ClientError
     };
 
     let connected = client.insert(connected);
-    let answer = connected.query(PLUGIN, question);
+    let answer = connected.query(platform_indicators::ID, question);
 
     if answer.is_err() {
         *client = None;

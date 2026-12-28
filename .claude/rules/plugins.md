@@ -182,5 +182,9 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   and that settings are consistent (unique keys, unique option values, conditions naming an
   earlier setting of the right kind, message command names of at most 32 characters).
 
+An id, setting key or request name that code on both sides of the control socket uses (a hook or
+the Windows panel as well as the plugin) is a constant in `vibecord_control::known`, which the
+plugin's `META` and its callers name; a `lib.rs` test checks every entry against `builtin()`.
+
 Renaming or removing a plugin id or setting key breaks existing configs (unknown settings are errors): it needs a
 config migration (`.claude/rules/config.md`).

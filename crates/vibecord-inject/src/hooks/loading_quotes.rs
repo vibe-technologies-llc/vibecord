@@ -10,7 +10,7 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 #[cfg(test)]
 use vibecord_control::PRESET_QUOTES;
-use vibecord_control::quotes;
+use vibecord_control::{known::loading_quotes, quotes};
 
 use super::{
     asm::{decode, decode_following, last_before, read_word, saved_registers_start},
@@ -43,10 +43,6 @@ const TEXT_FIELDS: [u64; 2] = [0x08, 0x18];
 const TEXT_WORDS: usize = 3;
 const SCRATCH_WORDS: usize = 32;
 const PLAIN_TEXT: u64 = 0;
-const LOADING_QUOTES: &str = "loading-quotes";
-const PRESET_SETTING: &str = "preset_quotes";
-const DISCORD_SETTING: &str = "discord_quotes";
-const CUSTOM_SETTING: &str = "custom_quotes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoadingLine {
@@ -185,13 +181,16 @@ fn seed() -> usize {
 }
 
 fn chosen_quote(index: usize, line: &LoadingLine) -> Option<&'static str> {
-    if !plugin_switches::is_on(LOADING_QUOTES) {
+    if !plugin_switches::is_on(loading_quotes::ID) {
         return None;
     }
 
-    let presets = plugin_switches::is_switched_on(LOADING_QUOTES, PRESET_SETTING);
-    let with_discord = plugin_switches::is_switched_on(LOADING_QUOTES, DISCORD_SETTING);
-    let custom = plugin_switches::text_setting(LOADING_QUOTES, CUSTOM_SETTING).unwrap_or_default();
+    let presets =
+        plugin_switches::is_switched_on(loading_quotes::ID, loading_quotes::PRESET_QUOTES);
+    let with_discord =
+        plugin_switches::is_switched_on(loading_quotes::ID, loading_quotes::DISCORD_QUOTES);
+    let custom = plugin_switches::text_setting(loading_quotes::ID, loading_quotes::CUSTOM_QUOTES)
+        .unwrap_or_default();
 
     let quotes = quotes(presets, &custom);
     let discord_lines = with_discord.then_some(line.discord_lines);

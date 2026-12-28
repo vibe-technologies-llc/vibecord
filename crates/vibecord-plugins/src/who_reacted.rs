@@ -1,5 +1,6 @@
 use http::Method;
 use serde_json::{Value, json};
+use vibecord_control::known::who_reacted;
 use vibecord_plugin_api::{
     CommandReply, ControlRefusal, Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext,
     Invocation, MAX_FETCHES_PER_ROUND, MessageCommand, MessageInvocation, Plugin, PluginMeta,
@@ -14,8 +15,6 @@ use crate::{
     permissions::ChannelAccess,
     routes,
 };
-
-pub const REACTORS_QUESTION: &str = "reactors";
 
 const WHO_REACTED: &str = "Who Reacted";
 const MAX_REACTIONS_KEY: &str = "max_reactions";
@@ -36,7 +35,7 @@ const UNAVAILABLE: &str =
     "Discord no longer has this message (it was deleted, or fetching it failed).";
 
 static META: PluginMeta = PluginMeta {
-    id: "who-reacted",
+    id: who_reacted::ID,
     name: "Who Reacted",
     description: "Shows the avatars of the people who reacted next to a message's reactions (needs the injection layer) and adds Who Reacted to the Apps menu: the people behind each reaction on a message.",
     authors: &["vibecord"],
@@ -697,7 +696,7 @@ impl Plugin for WhoReacted {
         name: &str,
         _input: &Value,
     ) -> Result<Value, ControlRefusal> {
-        if name.split_whitespace().next() != Some(REACTORS_QUESTION) {
+        if name.split_whitespace().next() != Some(who_reacted::REACTORS) {
             return Err(ControlRefusal::UnknownControl);
         }
 

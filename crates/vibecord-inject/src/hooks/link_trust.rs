@@ -6,6 +6,7 @@ use std::{
 };
 
 use iced_x86::{Instruction, Register};
+use vibecord_control::known::always_trust;
 
 use super::{
     asm::{direct_call_target, first_call_of},
@@ -20,8 +21,6 @@ use crate::{
 const TRUSTED_KEY: &[u8] = b"libdiscord.masked_link.trusted";
 const SEARCH_RADIUS: usize = 0x20000;
 const GETTER_LEA_WITHIN: usize = 0x20;
-const ALWAYS_TRUST: &str = "always-trust";
-const DOMAIN_SETTING: &str = "domain";
 
 static TRUST_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
@@ -78,7 +77,8 @@ fn looks_the_host_up(code: &[Instruction], getters: &[usize]) -> bool {
 }
 
 pub fn trusts_everything() -> bool {
-    catch_unwind(|| plugin_switches::is_switched_on(ALWAYS_TRUST, DOMAIN_SETTING)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_switched_on(always_trust::ID, always_trust::DOMAIN))
+        .unwrap_or(false)
 }
 
 extern "C" fn trust_detour(store: *const c_void, url: *const u8, len: usize) -> bool {

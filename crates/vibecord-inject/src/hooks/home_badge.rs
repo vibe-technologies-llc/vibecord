@@ -5,6 +5,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use vibecord_control::known::fix_discord;
+
 use super::{download_trust::locations_naming, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
@@ -18,8 +20,6 @@ const PROLOGUE: &str = "55 41 56 53 48 83 ec ? 49 89 d6 48 89 fb";
 const PROLOGUE_SEARCH: usize = 0x80;
 const LEA_LEN: usize = 7;
 const SATURATING_SUM: &str = "48 89 df ff 15 ? ? ? ? 01 e8 b9 ff ff ff ff 0f 42 c1";
-const FIX_DISCORD: &str = "fix-discord";
-const HIDE_PENDING_COUNT: &str = "hide_pending_count";
 const NO_COUNT: u32 = 0;
 
 static BADGE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -66,8 +66,10 @@ pub fn home_badge(image: &MainImage) -> Located {
 }
 
 fn hides_pending_count() -> bool {
-    catch_unwind(|| plugin_switches::is_switched_on(FIX_DISCORD, HIDE_PENDING_COUNT))
-        .unwrap_or(false)
+    catch_unwind(|| {
+        plugin_switches::is_switched_on(fix_discord::ID, fix_discord::HIDE_PENDING_COUNT)
+    })
+    .unwrap_or(false)
 }
 
 extern "C" fn badge_detour(cx: *mut c_void, unused: *mut c_void, store: *mut c_void) -> u32 {

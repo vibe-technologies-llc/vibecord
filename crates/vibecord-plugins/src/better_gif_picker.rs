@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use http::Method;
 use serde_json::json;
+use vibecord_control::known::better_gif_picker;
 use vibecord_plugin_api::{
     HookContext, Plugin, PluginMeta, RequestHead, RestResponse, SettingSpec,
 };
@@ -9,7 +10,7 @@ use vibecord_plugin_api::{
 const SUCCESS: Range<u16> = 200..300;
 
 static META: PluginMeta = PluginMeta {
-    id: "better-gif-picker",
+    id: better_gif_picker::ID,
     name: "Better GIF Picker",
     description: "Opens the GIF picker on your favourites instead of the trending and category \
                   tiles, also when Discord refuses to send those tiles, and can keep it open after \
@@ -21,7 +22,7 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[SettingSpec::bool(
-        "keep_open",
+        better_gif_picker::KEEP_OPEN,
         "Open the GIF picker again right after a GIF from it is sent.",
         false,
     )],

@@ -8,6 +8,7 @@ use std::{
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+use vibecord_control::known::better_gif_picker;
 
 use super::{
     asm::{decode_at, read_word},
@@ -30,9 +31,6 @@ const PROLOGUE_REACH: usize = 0x60;
 const SEND: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ? 4c 89 4c 24 08 44 89 c5 49 89 \
                     cc 49 89 d6 48 89 f3 49 89 fd 4c 8b bc 24 ? ? ? ? 49 8b 37 48 8d bc 24 ? ? ? \
                     ? ff 15";
-
-const BETTER_GIF_PICKER: &str = "better-gif-picker";
-const KEEP_OPEN: &str = "keep_open";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeepOpenKit {
@@ -200,8 +198,13 @@ pub fn unpack(anchor: u64) -> (f32, f32) {
 }
 
 fn keeps_open() -> bool {
-    catch_unwind(|| plugin_switches::is_switched_on_without_waiting(BETTER_GIF_PICKER, KEEP_OPEN))
-        .unwrap_or(false)
+    catch_unwind(|| {
+        plugin_switches::is_switched_on_without_waiting(
+            better_gif_picker::ID,
+            better_gif_picker::KEEP_OPEN,
+        )
+    })
+    .unwrap_or(false)
 }
 
 fn open_original() -> OpenFn {

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use http::Method;
 use serde_json::Value;
+use vibecord_control::known::silent_typing;
 use vibecord_plugin_api::{
     Condition, Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings,
     RequestFlow, RequestHead, RestRequest, SettingSpec, Snowflake, SyntheticResponse, Timestamp,
@@ -23,7 +24,7 @@ const TRACKED_SENDS: usize = 200;
 const MAX_RESUME_SECONDS: i64 = 600;
 
 static META: PluginMeta = PluginMeta {
-    id: "silent-typing",
+    id: silent_typing::ID,
     name: "Silent Typing",
     description: "Stops the client from telling others that you are typing, and from showing you \
                   as typing yourself.",

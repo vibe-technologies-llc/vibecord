@@ -14,7 +14,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{runtime::Handle, sync::watch};
 use tracing::warn;
-use vibecord_control::{AboutView, PluginView, Request, Response, Saved};
+use vibecord_control::{
+    AboutView, PluginView, Request, Response, Saved,
+    known::{loading_quotes, read_all},
+};
 use vibecord_proxy::{About, Control, Proxy, Updates};
 
 pub use self::window::{has_window, runtime_version};
@@ -120,8 +123,8 @@ fn handle(control: &Control, event: Event) -> Option<Value> {
         Event::SetAutomaticUpdates { enabled } => Request::SetAutomaticUpdates { enabled },
         Event::Update => Request::Update,
         Event::ReadAll => Request::Act {
-            plugin: "read-all".into(),
-            action: "read_all".into(),
+            plugin: read_all::ID.into(),
+            action: read_all::READ_ALL.into(),
         },
         Event::OpenConfig => return open_location(control, |about| about.config_file),
         Event::OpenData => return open_location(control, |about| about.data_dir),
@@ -241,7 +244,7 @@ fn call_time(call: &Value, now: i64) -> Option<String> {
 fn loading_quote(plugins: &[PluginView], seed: usize) -> Option<&str> {
     let plugin = plugins
         .iter()
-        .find(|p| p.id == "loading-quotes" && p.enabled && !p.faulted)?;
+        .find(|p| p.id == loading_quotes::ID && p.enabled && !p.faulted)?;
     let value = |key| {
         plugin
             .settings
@@ -250,8 +253,8 @@ fn loading_quote(plugins: &[PluginView], seed: usize) -> Option<&str> {
             .map(|s| &s.value)
     };
     let choices = vibecord_control::quotes(
-        value("preset_quotes")?.as_bool()?,
-        value("custom_quotes")?.as_str()?,
+        value(loading_quotes::PRESET_QUOTES)?.as_bool()?,
+        value(loading_quotes::CUSTOM_QUOTES)?.as_str()?,
     );
 
     choices.get(seed % choices.len().max(1)).copied()

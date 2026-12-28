@@ -20,6 +20,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 unicode-segmentation.workspace = true
+vibecord-control.workspace = true
 vibecord-plugin-api.workspace = true
 vibecord-surface.workspace = true
 

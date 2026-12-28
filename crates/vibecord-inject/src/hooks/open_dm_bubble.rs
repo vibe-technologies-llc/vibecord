@@ -7,6 +7,7 @@ use std::{
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+use vibecord_control::known::fix_discord;
 
 use super::{
     asm::{decode_at, decode_up_to},
@@ -38,8 +39,6 @@ const DMS_SOURCE: &[u8] = b"discord-desktop-guild-rail/src/rail/dms.rs";
 const LOOKUP_REACH: usize = 0x100;
 const LOOKUP_ARGUMENTS_WITHIN: usize = 4;
 const GUILDLESS_PLACES: RangeInclusive<u64> = 2..=4;
-const FIX_DISCORD: &str = "fix-discord";
-const HIDE_OPEN_DM_BUBBLE: &str = "hide_open_dm_bubble";
 
 static APPLY_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static LOOKUP_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -253,8 +252,10 @@ fn remember_place(place: *const u64) {
 }
 
 fn hides_open_dm_bubble() -> bool {
-    catch_unwind(|| plugin_switches::is_switched_on(FIX_DISCORD, HIDE_OPEN_DM_BUBBLE))
-        .unwrap_or(false)
+    catch_unwind(|| {
+        plugin_switches::is_switched_on(fix_discord::ID, fix_discord::HIDE_OPEN_DM_BUBBLE)
+    })
+    .unwrap_or(false)
 }
 
 extern "C" fn apply_detour(model: *mut c_void, place: *const u64, cx: *mut c_void) -> usize {

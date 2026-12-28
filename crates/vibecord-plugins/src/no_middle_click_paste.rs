@@ -1,7 +1,8 @@
+use vibecord_control::known::no_middle_click_paste;
 use vibecord_plugin_api::{Plugin, PluginMeta};
 
 static META: PluginMeta = PluginMeta {
-    id: "no-middle-click-paste",
+    id: no_middle_click_paste::ID,
     name: "No Middle Click Paste",
     description: "Keeps a middle click from pasting the text you last selected into the message \
                   box and other text boxes. Works through the in-client layer (the \

@@ -4,6 +4,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use vibecord_control::known::no_call_disconnect;
+
 use super::plugin_switches;
 use crate::{
     hook::{HookError, InlineHook},
@@ -12,7 +14,6 @@ use crate::{
     scan::Pattern,
 };
 
-const PLUGIN: &str = "no-call-disconnect";
 const TIMEOUT_MESSAGE: &[u8] = b"BOT_CALL_IDLE_DISCONNECT_2";
 const DECISION_CALL: &str = "48 89 e7 31 f6 e8 ? ? ? ? 48 83 f8 01 0f 85 ? ? ? ? 49 89 d6";
 const CALL_OFFSET: usize = 5;
@@ -77,7 +78,7 @@ fn timeout_decision(image: &MainImage) -> Located {
 }
 
 extern "C" fn idle_call(context: *const c_void, channel_filter: u64, channel: u64) -> IdleCall {
-    if catch_unwind(|| plugin_switches::is_on(PLUGIN)).unwrap_or(false) {
+    if catch_unwind(|| plugin_switches::is_on(no_call_disconnect::ID)).unwrap_or(false) {
         return IdleCall {
             present: 0,
             channel: 0,
@@ -94,7 +95,7 @@ pub struct NoCallDisconnect;
 
 impl Hook for NoCallDisconnect {
     fn id(&self) -> &'static str {
-        PLUGIN
+        no_call_disconnect::ID
     }
 
     fn summary(&self) -> &'static str {

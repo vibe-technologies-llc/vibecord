@@ -1,7 +1,8 @@
+use vibecord_control::known::loading_quotes;
 use vibecord_plugin_api::{Plugin, PluginMeta, SettingSpec};
 
 static META: PluginMeta = PluginMeta {
-    id: "loading-quotes",
+    id: loading_quotes::ID,
     name: "Loading Quotes",
     description: "Shows quotes of vibecord's and your own on the loading screen instead of \
                   Discord's lines and tips. Works through the in-client layer (the \
@@ -12,13 +13,21 @@ static META: PluginMeta = PluginMeta {
     message_commands: &[],
     chat_commands: &[],
     settings: &[
-        SettingSpec::bool("preset_quotes", "Include vibecord's own quotes.", true),
         SettingSpec::bool(
-            "discord_quotes",
+            loading_quotes::PRESET_QUOTES,
+            "Include vibecord's own quotes.",
+            true,
+        ),
+        SettingSpec::bool(
+            loading_quotes::DISCORD_QUOTES,
             "Keep Discord's own loading lines and tips in the mix.",
             false,
         ),
-        SettingSpec::text("custom_quotes", "Quotes of your own, separated by |.", ""),
+        SettingSpec::text(
+            loading_quotes::CUSTOM_QUOTES,
+            "Quotes of your own, separated by |.",
+            "",
+        ),
     ],
 };
 

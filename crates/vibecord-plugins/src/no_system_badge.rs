@@ -1,7 +1,8 @@
+use vibecord_control::known::no_system_badge;
 use vibecord_plugin_api::{Plugin, PluginMeta};
 
 static META: PluginMeta = PluginMeta {
-    id: "no-system-badge",
+    id: no_system_badge::ID,
     name: "No System Badge",
     description: "Keeps the unread count and dot off Discord's taskbar and dock icon. Works \
                   through the in-client layer (the system-badge hook).",

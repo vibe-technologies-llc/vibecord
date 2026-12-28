@@ -10,7 +10,7 @@ use std::{
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use tracing::warn;
-use vibecord_control::{Client, Request, Response};
+use vibecord_control::{Client, Request, Response, known::silent_typing};
 
 use super::{
     asm::{InlinePush, decode_at, decode_up_to, inline_push, offset_from, push_inline, read_word},
@@ -53,7 +53,6 @@ const CLICK_SLOT_AT: usize = 3;
 const BUTTON_NEW_CALL: usize = 1;
 const VARIANT_CALL: usize = 2;
 const CENTRING_CALLS: usize = 3;
-const SILENT_TYPING: &str = "silent-typing";
 const BUTTON_ID: &str = "vibecord-silent-typing";
 const LABEL_KEY: &str = "VIBECORD_SILENT_TYPING_BUTTON";
 const LABEL_TEXT: &str = "Silent Typing";
@@ -625,11 +624,11 @@ fn handler() -> *const usize {
 }
 
 fn flip_silent_typing(window: *mut c_void) {
-    let enabled = !plugin_switches::is_on(SILENT_TYPING);
+    let enabled = !plugin_switches::is_on(silent_typing::ID);
 
     let answer = Client::from_env(CONTROL_TIMEOUT).and_then(|mut client| {
         client.send(&Request::SetEnabled {
-            plugin: SILENT_TYPING.to_owned(),
+            plugin: silent_typing::ID.to_owned(),
             enabled,
         })
     });
@@ -699,7 +698,7 @@ pub fn back_button(out: *mut u8) -> bool {
 }
 
 fn build(button: &ComposerButton, out: *mut u8, frame: *const u8) -> bool {
-    let silent = plugin_switches::is_on(SILENT_TYPING);
+    let silent = plugin_switches::is_on(silent_typing::ID);
 
     let icon = if silent && svg_assets::serving() {
         IconPath {

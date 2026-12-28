@@ -1,5 +1,6 @@
 #[cfg(unix)]
 mod client;
+pub mod known;
 mod protocol;
 mod quotes;
 mod update;

@@ -12,7 +12,7 @@ use std::{
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use tracing::warn;
-use vibecord_control::Client;
+use vibecord_control::{Client, known::read_all};
 
 use super::{
     asm::{
@@ -64,8 +64,6 @@ const CALL_CLOBBERED: [Register; 9] = [
 ];
 const MODEL: Register = Register::RSI;
 const WINDOW: Register = Register::R8;
-const READ_ALL: &str = "read-all";
-const READ_ALL_ACTION: &str = "read_all";
 const BUTTON_ID: &str = "rail-vibecord-read-all";
 const LABEL_KEY: &str = "VIBECORD_RAIL_READ_ALL";
 const LABEL_TEXT: &str = "Read All";
@@ -580,7 +578,7 @@ fn is_home(button: &RailButton, model: *const u8, index: usize) -> bool {
 fn send_read_all() {
     let spawned = thread::Builder::new().name(ACTION_THREAD.into()).spawn(|| {
         if let Err(error) = Client::from_env(CONTROL_TIMEOUT)
-            .and_then(|mut client| client.act(READ_ALL, READ_ALL_ACTION))
+            .and_then(|mut client| client.act(read_all::ID, read_all::READ_ALL))
         {
             warn!(%error, "asking Read All to mark everything read failed");
         }
@@ -728,7 +726,7 @@ fn wanted(button: &RailButton, model: *const u8, index: usize) -> bool {
 
     ready
         && is_home(button, model, index)
-        && catch_unwind(|| plugin_switches::is_on(READ_ALL)).unwrap_or(false)
+        && catch_unwind(|| plugin_switches::is_on(read_all::ID)).unwrap_or(false)
 }
 
 #[allow(clippy::too_many_arguments)]

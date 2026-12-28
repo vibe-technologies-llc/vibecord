@@ -11,7 +11,10 @@ use std::{
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tracing::{info, warn};
-use vibecord_control::{MAX_LINE, PluginView, Request, Response};
+use vibecord_control::{
+    MAX_LINE, PluginView, Request, Response,
+    known::{call_timer, no_system_badge, platform_indicators},
+};
 use vibecord_proxy::Control;
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
@@ -421,7 +424,7 @@ impl Activity {
             self.plugins = plugins;
         }
 
-        let call = query(control, "call-timer", "call");
+        let call = query(control, call_timer::ID, call_timer::CALL);
         let time = call_time(&call, jiff::Timestamp::now().as_millisecond());
         let quote = startup
             .then(|| loading_quote(&self.plugins, std::process::id() as usize))
@@ -452,7 +455,11 @@ impl Activity {
                 }
             }
 
-            let devices = query(control, "platform-indicators", "recent-devices");
+            let devices = query(
+                control,
+                platform_indicators::ID,
+                platform_indicators::RECENT_DEVICES,
+            );
 
             if refresh || devices != self.devices {
                 send(view, &json!({ "devices": devices }))?;
@@ -460,7 +467,7 @@ impl Activity {
             }
         }
 
-        if self.enabled("no-system-badge")
+        if self.enabled(no_system_badge::ID)
             && !self.badge_error
             && let Err(error) = self.clear_badge(parent)
         {

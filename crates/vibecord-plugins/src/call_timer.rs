@@ -1,10 +1,9 @@
 use serde_json::{Value, json};
+use vibecord_control::known::call_timer;
 use vibecord_plugin_api::{
     ControlRefusal, Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Plugin,
     PluginMeta, PluginSettings, SendFlow, SettingSpec, Snowflake, Timestamp,
 };
-
-pub const CALL_QUESTION: &str = "call";
 
 const VOICE_STATE_UPDATE: &str = "VOICE_STATE_UPDATE";
 const READY: &str = "READY";
@@ -12,7 +11,7 @@ const RESUMED: &str = "RESUMED";
 const RECONNECT_GRACE_MILLIS: i64 = 60_000;
 
 static META: PluginMeta = PluginMeta {
-    id: "call-timer",
+    id: call_timer::ID,
     name: "Call Timer",
     description: "Shows how long you have been in the current call next to Voice Connected in \
                   the voice panel. Works through the in-client layer (the call-timer hook).",
@@ -165,7 +164,7 @@ impl Plugin for CallTimer {
         name: &str,
         _input: &Value,
     ) -> Result<Value, ControlRefusal> {
-        if name != CALL_QUESTION {
+        if name != call_timer::CALL {
             return Err(ControlRefusal::UnknownControl);
         }
 
@@ -239,7 +238,7 @@ mod tests {
 
     fn started(plugin: &mut CallTimer, session: &Session) -> Option<i64> {
         plugin
-            .on_control(at(session, 0), CALL_QUESTION, &Value::Null)
+            .on_control(at(session, 0), call_timer::CALL, &Value::Null)
             .ok()
             .and_then(|answer| answer.get("started_at").and_then(Value::as_i64))
     }

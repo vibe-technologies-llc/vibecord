@@ -14,7 +14,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
-use vibecord_control::Client;
+use vibecord_control::{Client, known::call_timer};
 
 use super::{
     asm::decode,
@@ -38,8 +38,6 @@ const STATUS_LOOKUP: &str = "48 8d 0d ? ? ? ? 4c 8b 3c c1 48 89 d7 ff 15 ? ? ? ?
 const LOOKUP_CALL_AT: usize = 0x3a;
 const MOST_STATUSES: usize = 16;
 const WORD: usize = size_of::<usize>();
-const CALL_TIMER: &str = "call-timer";
-const CALL_QUESTION: &str = "call";
 const MILLIS_PER_SECOND: i64 = 1000;
 const FRESH_FOR: Duration = Duration::from_secs(1);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
@@ -210,7 +208,7 @@ pub fn read_call(answer: &Value) -> Option<Call> {
 
 fn refresh() {
     let call = match Client::from_env(CONTROL_TIMEOUT)
-        .and_then(|mut client| client.query(CALL_TIMER, CALL_QUESTION))
+        .and_then(|mut client| client.query(call_timer::ID, call_timer::CALL))
     {
         Ok(answer) => read_call(&answer),
 
@@ -413,7 +411,7 @@ extern "C-unwind" fn row_detour(
 
     let tick = Tick::new(
         call,
-        plugin_switches::is_on_without_waiting(CALL_TIMER),
+        plugin_switches::is_on_without_waiting(call_timer::ID),
         now,
     );
 
@@ -443,7 +441,7 @@ extern "C-unwind" fn redraw_tick(tick: *const Tick, window: *mut c_void, _app: *
     let _ = catch_unwind(|| {
         let tick = unsafe { tick.read() };
         let (call, fetching) = call_snapshot();
-        let plugin_on = plugin_switches::is_on_without_waiting(CALL_TIMER);
+        let plugin_on = plugin_switches::is_on_without_waiting(call_timer::ID);
 
         let next = Tick::new(call, plugin_on, now_millis());
         let Some(frames) = frames::resolved() else {

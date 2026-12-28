@@ -5,6 +5,7 @@ use std::{
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+use vibecord_control::known::no_system_badge;
 
 use super::{
     asm::{decode, decode_at, decode_up_to, read_word},
@@ -23,7 +24,6 @@ const KIND_COPY_REACH: usize = 4;
 const DOT_TEST_REACH: usize = 24;
 const COUNT_KIND: u64 = 2;
 const DOT_KIND: u64 = 1;
-const NO_SYSTEM_BADGE: &str = "no-system-badge";
 
 static SUM_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
@@ -149,7 +149,7 @@ pub fn badge_sum(image: &MainImage) -> Option<BadgeSum> {
 }
 
 fn hides_the_badge() -> bool {
-    catch_unwind(|| plugin_switches::is_on(NO_SYSTEM_BADGE)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_on(no_system_badge::ID)).unwrap_or(false)
 }
 
 extern "C" fn sum_detour(units: *mut c_void) -> Badge {

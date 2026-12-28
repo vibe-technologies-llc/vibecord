@@ -4,6 +4,7 @@ use std::{
 };
 
 use iced_x86::Register;
+use vibecord_control::known::silent_typing;
 
 use super::{asm::first_call_of, download_trust::locations_naming, plugin_switches};
 use crate::{
@@ -12,7 +13,6 @@ use crate::{
     registry::Hook,
 };
 
-const PLUGIN: &str = "silent-typing";
 const TYPING_SOURCE: &[u8] = b"crates/client/src/ops/typing.rs";
 const KEPT_ARGUMENTS: [Register; 5] = [
     Register::RSI,
@@ -52,7 +52,7 @@ fn takes_six_arguments(image: &MainImage, function: usize) -> bool {
 }
 
 fn hides_own_typing() -> bool {
-    catch_unwind(|| plugin_switches::is_on_without_waiting(PLUGIN)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_on_without_waiting(silent_typing::ID)).unwrap_or(false)
 }
 
 extern "C" fn start_typing_detour(

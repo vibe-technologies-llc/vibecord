@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 
 use http::Method;
 use serde_json::{Value, json};
+use vibecord_control::known::read_all;
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, CommandReply, ControlRefusal, Dispatch, DispatchFlow, Effect,
     Fetch, Fetched, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, RequestHead, SendFlow,
@@ -11,7 +12,6 @@ use vibecord_plugin_api::{
 use crate::background;
 
 const COMMAND: &str = "read-all";
-pub const READ_ALL_ACTION: &str = "read_all";
 const ACK_BULK_ROUTE: &str = "/read-states/ack-bulk";
 const ACK_ROUTE: &[&str] = &["channels", "*", "messages", "*", "ack"];
 const CHUNK: usize = 100;
@@ -41,7 +41,7 @@ const CACHE_VERSIONS: &[(&str, EmptyVersion)] = &[
 ];
 
 static META: PluginMeta = PluginMeta {
-    id: "read-all",
+    id: read_all::ID,
     name: "Read All",
     description: "Adds /read-all and a Read All button under Home in the server list (in-client layer), which mark every unread channel and DM as read. Needs a Discord restart after turning it on, since it learns read states at login, and asks Discord for the whole login state instead of Phoenix's cached changes, so startup fetches more on accounts in many servers.",
     authors: &["vibecord"],
@@ -560,7 +560,7 @@ impl Plugin for ReadAll {
         name: &str,
         _input: &Value,
     ) -> Result<Value, ControlRefusal> {
-        if name != READ_ALL_ACTION {
+        if name != read_all::READ_ALL {
             return Err(ControlRefusal::UnknownControl);
         }
 
@@ -899,11 +899,11 @@ mod tests {
         let session = session();
         let mut plugin = ReadAll::default();
 
-        let before = plugin.on_control(context(&session), READ_ALL_ACTION, &Value::Null);
+        let before = plugin.on_control(context(&session), read_all::READ_ALL, &Value::Null);
 
         dispatch(&mut plugin, "READY", ready());
 
-        let answer = plugin.on_control(context(&session), READ_ALL_ACTION, &Value::Null);
+        let answer = plugin.on_control(context(&session), read_all::READ_ALL, &Value::Null);
         let fetches = sent(&mut plugin);
 
         assert_eq!(before, Ok(json!({ "queued": 0, "logged_in": false })));

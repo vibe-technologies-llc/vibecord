@@ -13,7 +13,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tracing::warn;
-use vibecord_control::Client;
+use vibecord_control::{Client, known::anonymise_file_names};
 
 use super::{
     asm::{decode, decode_up_to},
@@ -30,10 +30,6 @@ use crate::{
     scan::Pattern,
 };
 
-const PLUGIN: &str = "anonymise-file-names";
-const BY_DEFAULT: &str = "anonymise_by_default";
-const FILE_CONTROL: &str = "file";
-const MARKS_QUESTION: &str = "marks";
 const FILENAME_KEY: &[u8] = b"filename";
 const FILE_SIZE_KEY: &[u8] = b"file_size";
 const TILE_MEDIA: &[u8] = b"tile-media";
@@ -1052,9 +1048,9 @@ fn interned(file: FileKey) -> Option<&'static FileKey> {
 }
 
 fn by_default(marks: &Marks) -> bool {
-    marks
-        .by_default
-        .unwrap_or_else(|| plugin_switches::is_switched_on(PLUGIN, BY_DEFAULT))
+    marks.by_default.unwrap_or_else(|| {
+        plugin_switches::is_switched_on(anonymise_file_names::ID, anonymise_file_names::BY_DEFAULT)
+    })
 }
 
 fn anonymises(file: &FileKey) -> bool {
@@ -1068,7 +1064,7 @@ fn anonymises(file: &FileKey) -> bool {
 }
 
 fn parse_marks(answer: &Value) -> Option<(bool, Vec<Marked>)> {
-    let by_default = answer.get(BY_DEFAULT)?.as_bool()?;
+    let by_default = answer.get(anonymise_file_names::BY_DEFAULT)?.as_bool()?;
     let files = answer
         .get("files")?
         .as_array()?
@@ -1088,8 +1084,8 @@ fn parse_marks(answer: &Value) -> Option<(bool, Vec<Marked>)> {
 }
 
 fn fetch_marks() {
-    let answer =
-        Client::from_env(QUERY_TIMEOUT).and_then(|mut client| client.query(PLUGIN, MARKS_QUESTION));
+    let answer = Client::from_env(QUERY_TIMEOUT)
+        .and_then(|mut client| client.query(anonymise_file_names::ID, anonymise_file_names::MARKS));
     let mut marks = MARKS.lock();
 
     marks.fetched = Some(Instant::now());
@@ -1153,8 +1149,9 @@ fn switch(file: &FileKey) {
         "anonymise": anonymise,
     });
 
-    let answer = Client::from_env(CONTROL_TIMEOUT)
-        .and_then(|mut client| client.control(PLUGIN, FILE_CONTROL, input));
+    let answer = Client::from_env(CONTROL_TIMEOUT).and_then(|mut client| {
+        client.control(anonymise_file_names::ID, anonymise_file_names::FILE, input)
+    });
 
     match answer {
         Ok(answer) => match answer.get("anonymise").and_then(Value::as_bool) {
@@ -1197,7 +1194,7 @@ fn button_id(layout: &IdLayout, remove: *const u8) -> Option<[u8; ID_BYTES]> {
 }
 
 fn build(kit: &Kit, item: usize, remove: *const u8, out: *mut u8) -> bool {
-    if !plugin_switches::is_on(PLUGIN) {
+    if !plugin_switches::is_on(anonymise_file_names::ID) {
         return false;
     }
 

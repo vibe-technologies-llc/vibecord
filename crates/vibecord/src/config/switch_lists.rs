@@ -1,4 +1,5 @@
 use toml_edit::{Array, Item, TableLike, value};
+use vibecord_control::known::platform_indicators;
 
 use super::PLUGINS_KEY;
 
@@ -45,7 +46,7 @@ const GROUPS: [Group; 5] = [
         ],
     },
     Group {
-        plugin: "platform-indicators",
+        plugin: platform_indicators::ID,
         list: "places",
         switches: &[
             on("member_list", "member-list"),

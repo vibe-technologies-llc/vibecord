@@ -1,14 +1,13 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
+use vibecord_control::known::platform_indicators;
 use vibecord_plugin_api::{
     ControlRefusal, Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Options, Plugin,
     PluginMeta, PluginSettings, RequestHead, RestResponse, SendFlow, SettingSpec, Snowflake,
 };
 
 use crate::{bounded::Bounded, routes};
-
-pub const PLATFORMS_QUESTION: &str = "platforms";
 
 const READY: &str = "READY";
 const PRESENCE_EVENTS: [&str; 7] = [
@@ -39,7 +38,7 @@ const STATUS_MASK: u8 = 0b11;
 const DESKTOP: u8 = 0;
 
 static META: PluginMeta = PluginMeta {
-    id: "platform-indicators",
+    id: platform_indicators::ID,
     name: "Platform Indicators",
     description: "Shows which devices people are online from (desktop, mobile, web, console) as \
                   icons in their status colour next to their name, in the places picked \
@@ -316,7 +315,7 @@ impl Plugin for PlatformIndicators {
         name: &str,
         _input: &Value,
     ) -> Result<Value, ControlRefusal> {
-        if name == "recent-devices" {
+        if name == platform_indicators::RECENT_DEVICES {
             let devices = self.draws_on_messages().then(|| self.recent_devices());
 
             return Ok(devices.unwrap_or_default());
@@ -324,7 +323,7 @@ impl Plugin for PlatformIndicators {
 
         let mut words = name.split_whitespace();
 
-        if words.next() != Some(PLATFORMS_QUESTION) {
+        if words.next() != Some(platform_indicators::PLATFORMS) {
             return Err(ControlRefusal::UnknownControl);
         }
 

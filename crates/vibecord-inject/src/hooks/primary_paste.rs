@@ -4,6 +4,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use vibecord_control::known::no_middle_click_paste;
+
 use super::{asm::matches_at, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
@@ -19,7 +21,6 @@ const WORD: usize = size_of::<usize>();
 const DISPATCH: &str = "48 8d 15 ? ? ? ? be 01 00 00 00 4c 89 ff 4c 89 f1 49 89 d8 e8";
 const PROLOGUE: &str = "55 41 57 41 56 53 48 83 ec ? 48 89 cb 49 89 d6 89 f5 49 89 ff";
 const PROLOGUE_SEARCH: usize = 0x100;
-const NO_MIDDLE_CLICK_PASTE: &str = "no-middle-click-paste";
 
 static RELEASE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
@@ -69,7 +70,7 @@ pub fn middle_click_release(image: &MainImage) -> Located {
 }
 
 fn pastes_nothing() -> bool {
-    catch_unwind(|| plugin_switches::is_on(NO_MIDDLE_CLICK_PASTE)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_on(no_middle_click_paste::ID)).unwrap_or(false)
 }
 
 extern "C-unwind" fn release_detour(editor: usize, pressed: usize, window: usize, cx: usize) {

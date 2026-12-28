@@ -3591,6 +3591,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tracing",
  "unicode-segmentation",
+ "vibecord-control",
  "vibecord-plugin-api",
  "vibecord-surface",
 ]

@@ -14,7 +14,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
-use vibecord_control::{Client, ClientError};
+use vibecord_control::{Client, ClientError, known::who_reacted};
 
 use super::{
     asm::{WORD, decode, decode_at, decode_up_to, last_before, saved_registers_start},
@@ -34,8 +34,6 @@ use crate::{
     scan::Pattern,
 };
 
-const PLUGIN: &str = "who-reacted";
-const QUESTION: &str = "reactors";
 const ID_FORMAT: &[u8] = b"reaction-{}-{}reaction-skin-";
 const AVATAR_TYPE: &[u8] = b"mana_gpui::components::avatar::Avatar";
 const AVATAR_ANY_PROLOGUE: &str = "53 48 81 ec ? ? ? ? 48 89 fb";
@@ -759,7 +757,7 @@ pub fn parse_answer(answer: &Value) -> HashMap<u64, Answered> {
 }
 
 fn question(asked: &[u64]) -> String {
-    let mut question = QUESTION.to_owned();
+    let mut question = who_reacted::REACTORS.to_owned();
 
     for id in asked {
         question.push(' ');
@@ -776,7 +774,7 @@ fn ask(client: &mut Option<Client>, question: &str) -> Result<Value, ClientError
     };
     let connected = client.insert(connected);
 
-    let answer = connected.query(PLUGIN, question);
+    let answer = connected.query(who_reacted::ID, question);
 
     if answer.is_err() {
         *client = None;

@@ -1,7 +1,8 @@
+use vibecord_control::known::fix_discord;
 use vibecord_plugin_api::{Plugin, PluginMeta, SettingSpec};
 
 static META: PluginMeta = PluginMeta {
-    id: "fix-discord",
+    id: fix_discord::ID,
     name: "Fix Discord",
     description: "Fixes for Phoenix's own annoyances. Leaves the DM or group DM you have open out \
                   of the server rail's unread DM bubbles, so a message arriving in it no longer \
@@ -16,12 +17,12 @@ static META: PluginMeta = PluginMeta {
     chat_commands: &[],
     settings: &[
         SettingSpec::bool(
-            "hide_open_dm_bubble",
+            fix_discord::HIDE_OPEN_DM_BUBBLE,
             "Leave the DM you have open out of the rail's unread DM bubbles.",
             true,
         ),
         SettingSpec::bool(
-            "hide_pending_count",
+            fix_discord::HIDE_PENDING_COUNT,
             "Keep pending friend requests, message requests and Nitro offers out \
                           of the Home button's count.",
             true,
