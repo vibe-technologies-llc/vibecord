@@ -15,8 +15,3 @@ settings page, platform icons and reaction avatars.
   freshness, non-blocking `latest()`, redraw on change) and `fire()` for one-shot actions;
   `is_switched_on` honours `SettingView::shown`. **Done when** the hooks read feeds and no
   render waits on the socket.
-- [M] **Split the settings view.** `hooks/settings_view.rs` (about 2500 lines) mixes locating,
-  page building, translation helpers and layout. Direction: `locate`, `page` (the `Page`
-  builder), `messages`, and a pure, tested `page_model::layout`; the button kit moves from
-  `silent_typing_button.rs` into `widgets.rs`; a `ScopedCell<T>` replaces the two thread-local
-  frame guards. **Done when** the view's modules each hold one of those and its tests pass.
