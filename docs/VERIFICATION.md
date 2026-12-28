@@ -210,6 +210,9 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [S] **Orbolay Bridge with a real Orbolay.** With Orbolay running, join a voice channel in the
+  test server, have someone join, mute and leave, change channel, turn on Orbolay's voice chat and
+  restart Orbolay. **Done when** the overlay follows each step, with every name right.
 - [M] **The second half of the added settings.** Tested on wire shapes only. In the test server
   with a second account: a Show Me Your Name template with a friend nickname; Fake Nitro's masked
   links embedding, and a received fake emoji and sticker drawn as real ones; Silent Typing hiding

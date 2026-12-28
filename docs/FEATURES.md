@@ -162,9 +162,11 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Server Expressions Dump.** After
   Equicord's GuildPickerDumper: `/dump-expressions` downloads the server's emojis and stickers
   and writes them to disk. **Done when** the test server's expressions are on disk.
-- [M] **Orbolay Bridge.** After Equicord's OrbolayBridge: serve the Orbolay overlay's local
-  WebSocket from voice states, speaking events and messages. Mute and deafen sent back need
-  hooks. **Done when** Orbolay shows the test call's members and who speaks.
+- [M] **Orbolay Bridge: what the wire cannot do.** The bridge sends Orbolay the call's members and
+  chat. Left for hooks: who is speaking (it travels on the voice connection, which vibecord never
+  intercepts), and Orbolay's own buttons (`TOGGLE_MUTE`, `TOGGLE_DEAF`, `DISCONNECT`,
+  `STOP_STREAM`, `NAVIGATE`), which are ignored today. **Done when** Orbolay shows who speaks in
+  the test call and its mute button mutes, or each is ruled out here.
 - [S: blocked Effects that write files or start programs] **Open In mpv.** After Equicord's
   OpenInMpv: an Apps ▸ entry that opens the message's video attachment or embed in mpv. **Done
   when** a video attachment plays in mpv.
