@@ -101,7 +101,7 @@ authority and asks Windows to add its public certificate to the
 [current user's trusted roots](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certopensystemstorew).
 Other apps under your account may trust it too. Check the thumbprint printed by vibecord against any Windows
 prompt. The signing key stays in memory. The proxy accepts connections only from the Phoenix
-process it starts. Discord's files, shortcuts and the Windows proxy settings stay as they were.
+it starts and the processes that Phoenix starts from its own folder. Discord's files, shortcuts and the Windows proxy settings stay as they were.
 The authority expires after seven days. Restart through vibecord for longer sessions.
 
 Keep the terminal open. Quit Discord normally and approve removal if Windows asks. After a
@@ -129,11 +129,14 @@ The panel matches the dark theme. The `/vibecord` command and
 `%APPDATA%\vibecord\config.toml` also work with the panel disabled. Plugin data and the sync
 profile live under `%LOCALAPPDATA%\vibecord`. Plugin notifications are
 shown by Windows and printed in the terminal. The
-`vibecord hooks` command, automatic restarts and menu entries are Linux only.
-After a Phoenix update or restart, quit the client and start it through vibecord again.
+`vibecord hooks` command and menu entries are Linux only.
+When Phoenix restarts itself, for an update for example, vibecord stays with the new client, and starts it
+again if it came up without plugins. If the terminal says vibecord has stopped while Discord is open, quit Discord
+and start it through vibecord again.
 
 To run from source without installing, use `cargo run --locked -p vibecord -- run --temporary-trust`.
-To remove the installed CLI, run `cargo uninstall vibecord`. Your config and plugin data stay in place.
+To remove the installed CLI, run `vibecord uninstall`, which also removes the entry that lets it show
+notifications, then `cargo uninstall vibecord`. Your config and plugin data stay in place.
 
 ### Linux
 

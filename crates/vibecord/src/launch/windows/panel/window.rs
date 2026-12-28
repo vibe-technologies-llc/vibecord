@@ -9,6 +9,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use tokio::sync::watch;
 use tracing::{info, warn};
 use vibecord_control::{MAX_LINE, PluginView, Request, Response};
 use vibecord_proxy::Control;
@@ -115,6 +116,10 @@ fn find(pid: u32) -> windows::core::Result<Option<HWND>> {
     unsafe { EnumWindows(Some(candidate), LPARAM(&mut search as *mut Search as isize))? };
 
     Ok(search.found)
+}
+
+pub fn has_window(pid: u32) -> bool {
+    matches!(find(pid), Ok(Some(_)))
 }
 
 struct Apartment;
@@ -704,7 +709,7 @@ fn show(
 }
 
 pub(super) fn run(
-    pid: u32,
+    client: &watch::Receiver<Option<u32>>,
     folder: &Path,
     control: Control,
     stop: Receiver<()>,
@@ -715,7 +720,11 @@ pub(super) fn run(
     let mut env = None;
 
     while matches!(stop.try_recv(), Err(TryRecvError::Empty)) {
-        if let Some(parent) = find(pid)? {
+        let pid = *client.borrow();
+
+        if let Some(pid) = pid
+            && let Some(parent) = find(pid)?
+        {
             unsafe { SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(parent)) };
 
             if env.is_none() {
@@ -724,8 +733,10 @@ pub(super) fn run(
 
             if let Some(env) = &env
                 && belongs_to(parent, pid)
+                && let Err(error) = show(parent, pid, env, &control, &stop)
+                && belongs_to(parent, pid)
             {
-                show(parent, pid, env, &control, &stop)?;
+                return Err(error);
             }
         }
 

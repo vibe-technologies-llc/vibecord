@@ -1,16 +1,41 @@
+mod clients;
+mod follow;
+mod job;
 pub(super) mod panel;
 mod peer;
 mod trust;
 
-use std::{path::Path, process::ExitStatus};
+use std::{
+    path::Path,
+    process::ExitStatus,
+    time::{Duration, Instant},
+};
 
-use tokio::{process::Command, signal::windows};
+use tokio::{
+    process::{Child, Command},
+    signal::windows,
+    sync::watch,
+};
 use tracing::{info, warn};
 
+use self::{
+    clients::Clients,
+    follow::{Course, Route, Sighting, Step},
+};
 use super::{LaunchError, Session};
+use crate::{
+    config::PhoenixConfig,
+    phoenix::{self, Install},
+};
+
+const FOLLOW_POLL: Duration = Duration::from_millis(500);
 
 pub fn trusted_roots() -> std::io::Result<Vec<String>> {
     trust::Store::current_user_roots()?.vibecord_roots()
+}
+
+fn proxy_argument(port: u16) -> String {
+    format!("--proxy-server=http://127.0.0.1:{port}")
 }
 
 fn command<'a>(
@@ -20,9 +45,7 @@ fn command<'a>(
 ) -> Result<Command, LaunchError> {
     let mut command = Command::new(launcher);
 
-    command
-        .arg(format!("--proxy-server=http://127.0.0.1:{port}"))
-        .kill_on_drop(true);
+    command.arg(proxy_argument(port)).kill_on_drop(true);
 
     for arg in args {
         if arg.starts_with("--proxy-") || arg == "--no-proxy-server" {
@@ -33,6 +56,120 @@ fn command<'a>(
     }
 
     Ok(command)
+}
+
+struct Following<'a> {
+    clients: &'a Clients,
+    phoenix: &'a PhoenixConfig,
+    port: u16,
+    front: watch::Sender<Option<u32>>,
+}
+
+impl Following<'_> {
+    async fn until_the_last_exits(&self, child: &mut Child) -> Result<ExitStatus, LaunchError> {
+        let mut course = Course::default();
+
+        loop {
+            self.front.send_replace(child.id());
+
+            let status = child.wait().await.map_err(LaunchError::Wait)?;
+
+            self.front.send_replace(None);
+
+            match self.successor(&mut course).await? {
+                Some(replacement) => *child = replacement,
+                None => return Ok(status),
+            }
+        }
+    }
+
+    async fn successor(&self, course: &mut Course) -> Result<Option<Child>, LaunchError> {
+        loop {
+            let seen = self.clients.sightings();
+
+            self.forget_exited(&seen);
+
+            match course.step(Instant::now(), &seen) {
+                Step::Wait => {}
+                Step::Follow(client) => self.follow(client),
+                Step::End => return Ok(None),
+
+                Step::Replace => match self.replacement() {
+                    Some(install) => {
+                        course.replaced();
+                        return self.replace_with(&install).map(Some);
+                    }
+
+                    None => course.stop_replacing(),
+                },
+            }
+
+            tokio::time::sleep(FOLLOW_POLL).await;
+        }
+    }
+
+    fn forget_exited(&self, seen: &[Sighting]) {
+        self.front.send_if_modified(|front| {
+            let exited = front.is_some_and(|pid| seen.iter().all(|sighting| sighting.pid != pid));
+
+            if exited {
+                *front = None;
+            }
+
+            exited
+        });
+    }
+
+    fn follow(&self, client: Sighting) {
+        if self.front.send_replace(Some(client.pid)) == Some(client.pid) {
+            return;
+        }
+
+        if client.route == Route::Direct {
+            warn!(
+                pid = client.pid,
+                "Phoenix restarted itself without the proxy and runs without network plugins; quit it and start it through vibecord again"
+            );
+        } else {
+            info!(
+                pid = client.pid,
+                "Phoenix restarted itself; vibecord stays with it"
+            );
+        }
+    }
+
+    fn replacement(&self) -> Option<Install> {
+        match phoenix::locate(self.phoenix) {
+            Ok(install) if self.clients.can_follow(&install) => Some(install),
+
+            Ok(install) => {
+                warn!(launcher = %install.launcher.display(), "the newest Phoenix is not beside the one vibecord started");
+                None
+            }
+
+            Err(error) => {
+                warn!(%error, "the newest Phoenix was not found");
+                None
+            }
+        }
+    }
+
+    fn replace_with(&self, install: &Install) -> Result<Child, LaunchError> {
+        warn!(
+            version = %install.version_label(),
+            "Phoenix restarted itself without the proxy; starting it again with plugins"
+        );
+
+        let mut command = command(&install.launcher, self.port, self.phoenix.args.iter())?;
+
+        self.clients.stop();
+        self.clients
+            .start(&mut command)
+            .map_err(|source| LaunchError::Spawn {
+                path: install.launcher.clone(),
+                source,
+            })
+    }
 }
 
 pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchError> {
@@ -65,32 +202,38 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
 
     let store = trust::Store::current_user_roots().map_err(LaunchError::Trust)?;
     let mut root = store.add(&certificate).map_err(LaunchError::Trust)?;
-    let mut child = command.spawn().map_err(|source| LaunchError::Spawn {
-        path: install.launcher.clone(),
-        source,
-    })?;
+    let clients = Clients::of(install, port)?;
+    let mut child = clients
+        .start(&mut command)
+        .map_err(|source| LaunchError::Spawn {
+            path: install.launcher.clone(),
+            source,
+        })?;
 
-    let pid = child
-        .id()
-        .ok_or_else(|| LaunchError::Wait(std::io::Error::other("Phoenix exited before startup")))?;
+    info!(pid = child.id(), "Windows network plugins active");
 
-    info!(pid, "Windows network plugins active");
-
+    let (front, panel_client) = watch::channel(child.id());
     let _panel = config
         .inject
         .enabled
-        .then(|| panel::start(pid, paths, &proxy, updates));
+        .then(|| panel::start(panel_client, paths, &proxy, updates));
 
-    let serving = proxy.run_connect(move |address| {
-        peer::belongs_to(address, port, pid).unwrap_or_else(|error| {
+    let following = Following {
+        clients: &clients,
+        phoenix: &config.phoenix,
+        port,
+        front,
+    };
+    let serving = proxy.run_connect(|address| {
+        clients.admits(address).unwrap_or_else(|error| {
             warn!(%error, "could not verify the local proxy client");
             false
         })
     });
+
     let outcome = tokio::select! {
-        status = child.wait() => status.map_err(LaunchError::Wait),
+        status = following.until_the_last_exits(&mut child) => status,
         result = serving => {
-            let _ = child.kill().await;
             Err(result.err().map_or(LaunchError::ProxyStopped, LaunchError::Proxy))
         }
         _ = async {
@@ -101,10 +244,17 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
                 _ = shutdown.recv() => {}
             }
         } => {
+            clients.stop();
+
             let _ = child.start_kill();
+
             child.wait().await.map_err(LaunchError::Wait)
         }
     };
+
+    clients.stop();
+
+    let _ = child.start_kill();
 
     root.remove().map_err(LaunchError::RemoveTrust)?;
     info!("removed the temporary vibecord certificate");

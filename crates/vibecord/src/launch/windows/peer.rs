@@ -8,9 +8,9 @@ use windows_sys::Win32::{
     NetworkManagement::IpHelper::{GetTcpTable2, MIB_TCP_STATE_ESTAB, MIB_TCPROW2, MIB_TCPTABLE2},
 };
 
-pub(super) fn belongs_to(peer: SocketAddr, port: u16, pid: u32) -> io::Result<bool> {
+pub(super) fn owner(peer: SocketAddr, port: u16) -> io::Result<Option<u32>> {
     if peer.ip() != Ipv4Addr::LOCALHOST {
-        return Ok(false);
+        return Ok(None);
     }
 
     let mut buffer = vec![0u32; 1024];
@@ -43,14 +43,16 @@ pub(super) fn belongs_to(peer: SocketAddr, port: u16, pid: u32) -> io::Result<bo
                 };
                 let localhost = u32::from_ne_bytes(Ipv4Addr::LOCALHOST.octets());
 
-                return Ok(rows.iter().any(|row| {
-                    row.dwOwningPid == pid
-                        && row.dwState == MIB_TCP_STATE_ESTAB as u32
-                        && row.dwLocalAddr == localhost
-                        && row.dwRemoteAddr == localhost
-                        && u16::from_be(row.dwLocalPort as u16) == peer.port()
-                        && u16::from_be(row.dwRemotePort as u16) == port
-                }));
+                return Ok(rows
+                    .iter()
+                    .find(|row| {
+                        row.dwState == MIB_TCP_STATE_ESTAB as u32
+                            && row.dwLocalAddr == localhost
+                            && row.dwRemoteAddr == localhost
+                            && u16::from_be(row.dwLocalPort as u16) == peer.port()
+                            && u16::from_be(row.dwRemotePort as u16) == port
+                    })
+                    .map(|row| row.dwOwningPid));
             }
 
             other => return Err(io::Error::from_raw_os_error(other as i32)),
@@ -65,16 +67,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_client_must_own_this_loopback_connection() {
+    fn the_owner_of_exactly_this_loopback_connection_is_found() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
         let client = TcpStream::connect(address).unwrap();
         let (_server, peer) = listener.accept().unwrap();
-        let pid = std::process::id();
 
         assert_eq!(client.local_addr().unwrap(), peer);
-        assert!(belongs_to(peer, address.port(), pid).unwrap());
-        assert!(!belongs_to(peer, address.port(), pid + 1).unwrap());
-        assert!(!belongs_to(peer, 0, pid).unwrap());
+        assert_eq!(
+            owner(peer, address.port()).unwrap(),
+            Some(std::process::id())
+        );
+        assert_eq!(owner(peer, 0).unwrap(), None);
     }
 }

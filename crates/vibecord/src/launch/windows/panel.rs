@@ -12,18 +12,18 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::runtime::Handle;
+use tokio::{runtime::Handle, sync::watch};
 use tracing::warn;
 use vibecord_control::{AboutView, PluginView, Request, Response, Saved};
 use vibecord_proxy::{About, Control, Proxy, Updates};
 
-pub use self::window::runtime_version;
+pub use self::window::{has_window, runtime_version};
 use crate::{paths::Paths, sync::ProfileReport, update};
 
 const OPENER: &str = "explorer.exe";
 
 pub(super) fn start(
-    pid: u32,
+    client: watch::Receiver<Option<u32>>,
     paths: &Paths,
     proxy: &Proxy,
     updates: Arc<dyn Updates>,
@@ -47,7 +47,7 @@ pub(super) fn start(
         .spawn(move || {
             let _entered = runtime.enter();
 
-            if let Err(error) = window::run(pid, &folder, control, stop) {
+            if let Err(error) = window::run(&client, &folder, control, stop) {
                 warn!(%error, "in-client panel unavailable, network plugins will keep running");
             }
         });

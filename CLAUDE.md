@@ -40,8 +40,8 @@ panel laid over Phoenix; features that need Phoenix's renderer are Linux only. m
 
 `vibecord run --temporary-trust` shares steps 1 and 5 but preloads nothing. It makes an authority whose key stays in
 memory, trusts it in the current user's root store until Phoenix exits, and starts `Discord.exe` with
-`--proxy-server` pointing at the proxy, which then speaks `CONNECT` and admits only that process. The panel is a
-Win32 button and a WebView2 window the launcher owns. `.claude/rules/windows.md` has the design.
+`--proxy-server` pointing at the proxy, which then speaks `CONNECT` and admits only that Phoenix's
+processes. The panel is a Win32 button and a WebView2 window the launcher owns. `.claude/rules/windows.md` has the design.
 
 ## Crates
 

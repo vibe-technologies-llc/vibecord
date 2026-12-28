@@ -27,8 +27,30 @@ how Phoenix reaches the proxy, how it trusts it, and where settings are shown.
 - One vibecord runs at a time, held by a lock on `%LOCALAPPDATA%\vibecord\run.lock`
   (`Paths::lock`); `doctor` and `sync` read "Discord is open" from it (`Paths::in_use`).
 - Ctrl+C, Ctrl+Break, closing the terminal and shutting down stop Phoenix, so the root below is
-  removed on each of them. There is no following of updates or restarts, no hand-off, and no
-  `hooks` command (`docs/FEATURES.md`).
+  removed on each of them. There is no hand-off and no `hooks` command.
+
+## Phoenix's processes, restarts and updates (`clients.rs`, `job.rs`, `follow.rs`)
+
+- Phoenix is created suspended, put in a job object and only then resumed, so every process it
+  starts is in the job too. `Clients::members` gives each a `Role` by its resolved path, compared by
+  whole components: `Client` (the launcher's file in this or a sibling `phoenix-<version>`),
+  `Helper` (another program in one of those), `Updater` (elsewhere in the Discord directory) and
+  `Stranger` (anything else, such as a browser a link opened). Only `Client` and `Helper` count as
+  Phoenix's: they alone may use the proxy, and they alone are ever stopped. A client started
+  outside vibecord is not in the job, so neither applies to it.
+- The job allows breakaway, since without it a process that asks for it fails to start, and it has
+  no kill-on-close, which would take the browser along. `Clients` stops Phoenix's processes when
+  dropped, before the root is removed; a killed vibecord leaves Phoenix running, without a proxy.
+- When the client vibecord started exits, `follow::Course` decides from what is left in the job,
+  every 500 ms. No client: the run ends after 2 s, or after 30 s while a helper or updater still
+  runs. A client with a window: vibecord stays with it and the panel moves to its process. A
+  client that has had a window for 3 s and whose command line lacks this launch's
+  `--proxy-server` is replaced with the newest install, at most three times a run; after that, or
+  when the command line cannot be read, it is left alone.
+- vibecord's own update is installed after all of this, once no client is left.
+- How Phoenix's Windows updater restarts it has not been observed. A client started outside the job
+  is not followed: the run ends and the root goes, and that client works without vibecord unless it
+  kept the proxy argument.
 
 ## `install` and `uninstall` (`windows/install.rs`)
 
@@ -66,14 +88,17 @@ left anywhere to abuse it; `doctor` lists such leftovers by thumbprint.
 ## Reaching the proxy (`vibecord-proxy/src/connect.rs`, `launch/windows/peer.rs`)
 
 - `Proxy::run_connect(allow)` serves HTTP `CONNECT` instead of raw TLS. `allow` looks the peer up in
-  the TCP table and admits only connections owned by the Phoenix process vibecord started; when
-  that cannot be read, the connection is refused.
+  the TCP table and admits only connections owned by one of Phoenix's processes in the job (above).
+  It holds the process open while it checks and then looks the owner up again, so a reused process
+  id cannot pass; when anything cannot be read, the connection is refused.
 - An intercepted host on port 443 goes through the same `exchange::serve` as on Linux, and its SNI
   has to match the `CONNECT` host. Any other host is tunnelled untouched, on port 443 only, except
   the surface's `voice_hosts`, which keep whatever port Discord's voice gateway asked for.
 
 ## The panel (`launch/windows/panel*`)
 
+- The panel follows the client named by a `watch` channel; an error from a window whose client has
+  gone only closes that window's panel, and the next client gets a new one.
 - With `[inject] enabled = true` a thread owns a Win32 button and a WebView2 window, both owned by
   Phoenix's window. `sidebar.rs` finds User Settings through UI Automation and places the button
   under the **Phoenix** tab; without it the button sits in the title bar. A panel that fails only
@@ -92,7 +117,8 @@ left anywhere to abuse it; `doctor` lists such leftovers by thumbprint.
 
 `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc` checks this code from
 Linux, and `cargo xwin test --target x86_64-pc-windows-msvc` runs its tests under Wine (without the
-target it runs the Linux ones). `a_notice_is_only_ever_text` fails there, since Wine has no
-`Windows.Data.Xml.Dom.XmlDocument`. CI runs clippy and the tests on Windows
+target it runs the Linux ones). Two fail there for what Wine 11 lacks: `a_notice_is_only_ever_text`
+(`Windows.Data.Xml.Dom.XmlDocument`) and `a_process_tells_its_command_line`
+(`ProcessCommandLineInformation`). CI runs clippy and the tests on Windows
 itself, the two ignored `panel::` tests included; those need a desktop with WebView2:
 `cargo test --locked -p vibecord 'panel::' -- --include-ignored`.

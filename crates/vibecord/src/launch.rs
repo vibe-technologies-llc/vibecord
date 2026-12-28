@@ -99,6 +99,16 @@ pub enum LaunchError {
     )]
     RemoveTrust(#[source] io::Error),
     #[cfg(windows)]
+    #[error("resolving the Phoenix install at {path} failed")]
+    ResolveInstall {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[cfg(windows)]
+    #[error("creating the job object that keeps track of Phoenix failed")]
+    CreateJob(#[source] io::Error),
+    #[cfg(windows)]
     #[error("Phoenix already has a proxy argument. Remove it before starting through vibecord")]
     ConflictingProxy,
     #[error("starting {path} failed")]
