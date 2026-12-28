@@ -481,6 +481,14 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## vibecord application
 
+- [S] **Save Favorite GIFs' check.** The settings were read only from a blob built by the tests.
+  Run `/favorite-gifs`, then with `check`. **Done when** the count matches Phoenix's picker, the
+  links called dead do not open, and the ones that open are not called dead (some hosts may refuse
+  `HEAD`).
+- [S] **Voice Message Transcriber against a real server.** Set `endpoint` to a local server
+  (whisper.cpp's needs `--inference-path /v1/audio/transcriptions --convert`) and use Apps ▸
+  Transcribe on a voice message in the test server, once with one that takes over 20 s.
+  **Done when** both texts replace the loading message, shown only to the user.
 - [S] **Sync's state on the pages, and a plugin left out.** Tested with simulated machines. Against
   a real sync server: stop it, change a setting and reopen the vibecord page on Linux and the panel
   on Windows; then leave a plugin out on one of two machines, change it on both, and include it

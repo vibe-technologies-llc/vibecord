@@ -168,16 +168,12 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Open In mpv.** After Equicord's
   OpenInMpv: an Apps ▸ entry that opens the message's video attachment or embed in mpv. **Done
   when** a video attachment plays in mpv.
-- [M] **Save Favorite GIFs.** After Equicord's SaveFavoriteGIFs: read the favourite GIFs from
-  `users/@me/settings-proto/2`, check each still loads and export the list. **Done when** the
-  list is exported with dead links marked. Blocked in part on Effects that write files.
+- [S: blocked Effects that write files or start programs] **Save Favorite GIFs: export.** After
+  Equicord's SaveFavoriteGIFs: `/favorite-gifs` counts them and finds dead links; what is left is
+  writing the list to disk. **Done when** the list is exported with dead links marked.
 - [S: blocked Effects that write files or start programs] **Steam Status Sync.** After Equicord's
   SteamStatusSync: on the user's own status change, open `steam://friends/status/<status>`.
   **Done when** setting Do Not Disturb sets Steam to busy.
-- [L] **Voice Message Transcriber.** After Equicord's VoiceMessageTranscriber: an Apps ▸ entry
-  that downloads a voice message and transcribes it with a local Whisper model, which is a heavy
-  dependency to weigh (pure-Rust inference, model download). **Done when** a voice message
-  answers its text, or the entry is ruled out.
 - [L] **File Upload to other hosts.** After Equicord's FileUpload: answer Phoenix's upload `PUT`
   locally, send the file to Zipline, Nest, S3 or WebDAV, and replace the attachment in the send
   with the link. **Done when** a file sent with it lands on a test host and the message carries
