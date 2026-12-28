@@ -21,17 +21,18 @@ use super::{
         WORD, decode, decode_at, decode_up_to, function, last_before, only, read_word,
         saved_registers_start, slot_call,
     },
+    kits::{KitId, Kits},
     main_thread::{self, Job},
-    platform_badges::{avatar_builder, centre_setter},
-    profile_popout::{self, Place},
-    settings_view::{self, ViewKit},
+    platform_badges::{Places, avatar_builder},
+    profile_popout::{self, Place, Popout},
+    settings_view::ViewKit,
     silent_typing_button::{ClickVtable, ElementButton, element_button},
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, HookName, Need},
     scan::Pattern,
 };
 
@@ -130,7 +131,7 @@ pub struct PillBuilder {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Kit {
+pub struct Kit {
     ids: IdHash,
     id_original: usize,
     builder: PillBuilder,
@@ -139,7 +140,7 @@ struct Kit {
     avatar_any: usize,
     view: ViewKit,
     centre: Option<usize>,
-    popout: bool,
+    popout: Option<Popout>,
 }
 
 #[repr(C, align(16))]
@@ -272,7 +273,7 @@ type MakeFn = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
 type RestyleFn = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type ChildFn = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 
-static KIT: OnceLock<Option<Kit>> = OnceLock::new();
+static KIT: OnceLock<Kit> = OnceLock::new();
 static ID_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static BUILD_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -624,8 +625,20 @@ fn own_avatar_builder(image: &MainImage, avatar_any: usize) -> Option<usize> {
     only(found)
 }
 
-fn resolve(image: &MainImage) -> Option<Kit> {
-    let view = settings_view::kit().part("view")?;
+pub fn publish(kit: Kit) {
+    if let Some(popout) = kit.popout {
+        profile_popout::publish(popout);
+    }
+
+    let _ = KIT.set(kit);
+}
+
+pub fn resolve(
+    image: &MainImage,
+    view: ViewKit,
+    places: Option<Places>,
+    centre: Option<usize>,
+) -> Option<Kit> {
     let format = only(image.lea_references(&image.find_data(ID_FORMAT))).part("format")?;
 
     let ids = id_hash(&decode_up_to(image, format, HASH_BEFORE)?).part("ids")?;
@@ -647,20 +660,17 @@ fn resolve(image: &MainImage) -> Option<Kit> {
         id_original,
         builder,
         build,
-        avatar: own_avatar_builder(image, avatar_any).or_else(|| avatar_builder(image))?,
+        avatar: own_avatar_builder(image, avatar_any)
+            .or_else(|| places.and_then(|places| avatar_builder(image, places)))?,
         avatar_any,
         view,
-        popout: profile_popout::prepare(image),
-        centre: centre_setter(image),
+        popout: profile_popout::resolve(image),
+        centre,
     })
 }
 
-fn resolved(image: &MainImage) -> Option<Kit> {
-    *KIT.get_or_init(|| resolve(image))
-}
-
 fn kit() -> Option<&'static Kit> {
-    KIT.get()?.as_ref()
+    KIT.get()
 }
 
 fn is_plausible_message(id: u64) -> bool {
@@ -899,7 +909,7 @@ fn avatar_element(kit: &Kit, reactor: Reactor, message: u64, app: *mut c_void) -
     );
     function::<RestyleFn>(kit.avatar_any)(element.at(), avatar.at());
 
-    if kit.popout && clickable(element.at(), reactor.id, message, button.at()) {
+    if kit.popout.is_some() && clickable(element.at(), reactor.id, message, button.at()) {
         return button;
     }
 
@@ -1144,7 +1154,11 @@ pub struct ReactionIds;
 
 impl Hook for ReactionIds {
     fn id(&self) -> &'static str {
-        "reaction-pill-ids"
+        HookName::ReactionIds.id()
+    }
+
+    fn name(&self) -> Option<HookName> {
+        Some(HookName::ReactionIds)
     }
 
     fn summary(&self) -> &'static str {
@@ -1152,11 +1166,21 @@ impl Hook for ReactionIds {
          Reacted)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        resolved(image).map_or(Located::NotFound, |kit| Located::At(kit.ids.site))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::Reactions)]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.reactions
+            .map_or(Located::NotFound, |kit| Located::At(kit.ids.site))
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let Some(kit) = kit() else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
@@ -1175,18 +1199,32 @@ pub struct ReactionPills;
 
 impl Hook for ReactionPills {
     fn id(&self) -> &'static str {
-        "reaction-pill-views"
+        HookName::ReactionPills.id()
+    }
+
+    fn name(&self) -> Option<HookName> {
+        Some(HookName::ReactionPills)
     }
 
     fn summary(&self) -> &'static str {
         "ties each reaction pill's view to the message and emoji it draws (Who Reacted)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        resolved(image).map_or(Located::NotFound, |kit| Located::At(kit.builder.site))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::Reactions)]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.reactions
+            .map_or(Located::NotFound, |kit| Located::At(kit.builder.site))
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let Some(kit) = kit() else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
@@ -1213,16 +1251,27 @@ impl Hook for ReactionAvatars {
          reaction (Who Reacted)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        resolved(image).map_or(Located::NotFound, |kit| {
+    fn requires(&self) -> &'static [Need] {
+        &[
+            Need::Kit(KitId::Reactions),
+            Need::Hook(HookName::ReactionIds),
+            Need::Hook(HookName::ReactionPills),
+        ]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.reactions.map_or(Located::NotFound, |kit| {
             Located::At(kit.builder.closure.call)
         })
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        let ready = IDS_SEEN.load(Ordering::Acquire) && PILLS_SEEN.load(Ordering::Acquire);
-
-        if kit().is_none() || !ready {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        if kit().is_none() {
             return Err(HookError::Unresolved { ip: target as u64 });
         }
 

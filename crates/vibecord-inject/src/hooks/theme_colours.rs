@@ -1,5 +1,3 @@
-use std::sync::OnceLock;
-
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
 use super::asm::{WORD, decode_at, general_register, read_word};
@@ -26,8 +24,6 @@ const FIELD_AT: usize = 38;
 const FRAME_REACH: usize = 0x1000;
 const TAG_SHIFTED: u32 = 2;
 const LAST_TAG: u64 = 2;
-
-static THEME_NAMES: OnceLock<Option<ThemeNames>> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameTheme {
@@ -269,7 +265,7 @@ fn calibrated(image: &MainImage, names: Vec<(usize, &'static [u8])>) -> Option<T
     })
 }
 
-fn theme_names(image: &MainImage) -> Option<ThemeNames> {
+pub fn theme_names(image: &MainImage) -> Option<ThemeNames> {
     let mut found: Vec<ThemeNames> = entries_naming(image, ICON_TOKEN)
         .into_iter()
         .filter_map(|entry| calibrated(image, names_around(image, entry)))
@@ -285,11 +281,8 @@ fn theme_names(image: &MainImage) -> Option<ThemeNames> {
     }
 }
 
-pub fn field_offset(image: &MainImage, token: &[u8]) -> Option<usize> {
-    THEME_NAMES
-        .get_or_init(|| theme_names(image))
-        .as_ref()?
-        .field_of(token)
+pub fn field_offset(names: Option<&ThemeNames>, token: &[u8]) -> Option<usize> {
+    names?.field_of(token)
 }
 
 fn word_at(window: &[u8], at: usize) -> Option<usize> {
@@ -354,9 +347,9 @@ pub fn frame_theme_in(window: &[u8], base: usize, call: usize, icon: usize) -> O
     (agreed && reads_icon).then_some(frame)
 }
 
-pub fn resolve(image: &MainImage, call: usize) -> Option<ThemeFields> {
-    let icon = field_offset(image, ICON_TOKEN).part("icon")?;
-    let danger = field_offset(image, DANGER_TOKEN).part("danger")?;
+pub fn resolve(image: &MainImage, names: Option<&ThemeNames>, call: usize) -> Option<ThemeFields> {
+    let icon = field_offset(names, ICON_TOKEN).part("icon")?;
+    let danger = field_offset(names, DANGER_TOKEN).part("danger")?;
     let (base, window) = image.code_before(call, FRAME_REACH).part("base, window")?;
 
     let frame = frame_theme_in(window, base, call, icon).part("frame")?;

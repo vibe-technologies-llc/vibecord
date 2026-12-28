@@ -1,10 +1,15 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    any::Any,
+    fmt,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use iced_x86::{Decoder, DecoderOptions, Mnemonic};
 use tracing::{error, info, warn};
 
 use crate::{
     hook::{HookError, InlineHook},
+    hooks::kits::{KitId, Kits},
     image::{Located, MainImage},
     parts,
     status::{HookReport, HookState},
@@ -12,18 +17,103 @@ use crate::{
 
 const LONGEST_INSTRUCTION: usize = 15;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookName {
+    BodyPhoenixDev,
+    BodyPartyMode,
+    SectionArms,
+    GifPickerAnchor,
+    OpenPlace,
+    UploadTile,
+    ReactionIds,
+    ReactionPills,
+}
+
+impl HookName {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::BodyPhoenixDev => "settings-body-phoenix-dev",
+            Self::BodyPartyMode => "settings-body-party-mode",
+            Self::SectionArms => "settings-section-arms",
+            Self::GifPickerAnchor => "gif-picker-anchor",
+            Self::OpenPlace => "open-place",
+            Self::UploadTile => "upload-tile",
+            Self::ReactionIds => "reaction-pill-ids",
+            Self::ReactionPills => "reaction-pill-views",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    Kit(KitId),
+    Hook(HookName),
+    AnyHook(&'static [HookName]),
+}
+
+impl Need {
+    fn is_met(self, kits: &Kits, installed: &[HookName]) -> bool {
+        match self {
+            Self::Kit(kit) => kits.has(kit),
+            Self::Hook(name) => installed.contains(&name),
+            Self::AnyHook(names) => names.iter().any(|name| installed.contains(name)),
+        }
+    }
+}
+
+impl fmt::Display for Need {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Kit(kit) => kit.fmt(formatter),
+            Self::Hook(name) => formatter.write_str(name.id()),
+
+            Self::AnyHook(names) => {
+                let ids: Vec<&str> = names.iter().map(|name| name.id()).collect();
+
+                formatter.write_str(&ids.join(" or "))
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Found(Option<Box<dyn Any>>);
+
+impl Found {
+    pub fn keep<T: 'static>(&mut self, value: T) {
+        self.0 = Some(Box::new(value));
+    }
+
+    pub fn get<T: 'static>(&self) -> Option<&T> {
+        self.0.as_ref()?.downcast_ref()
+    }
+}
+
 pub trait Hook: Send + Sync {
     fn id(&self) -> &'static str;
 
     fn summary(&self) -> &'static str;
 
-    fn locate(&self, image: &MainImage) -> Located;
+    fn name(&self) -> Option<HookName> {
+        None
+    }
+
+    fn requires(&self) -> &'static [Need] {
+        &[]
+    }
+
+    fn locate(&self, image: &MainImage, kits: &Kits, found: &mut Found) -> Located;
 
     fn verify(&self, _target: *const u8) -> bool {
         true
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError>;
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError>;
 }
 
 #[derive(Default)]
@@ -55,11 +145,38 @@ fn is_inside_a_function(image: &MainImage, address: usize) -> bool {
     function.start != address && !is_call
 }
 
+fn waiting(needs: &[Need], kits: &Kits) -> String {
+    let named: Vec<String> = needs
+        .iter()
+        .map(|need| match need {
+            Need::Kit(kit) if kits.panicked(*kit) => format!("{kit} (its search panicked)"),
+            other => other.to_string(),
+        })
+        .collect();
+
+    format!("waits on {}", named.join(", "))
+}
+
 fn install_one(
     hook: &dyn Hook,
     image: &MainImage,
+    kits: &Kits,
+    installed: &[HookName],
 ) -> Option<(HookState, String, Option<InlineHook>)> {
-    Some(match hook.locate(image) {
+    let unmet: Vec<Need> = hook
+        .requires()
+        .iter()
+        .copied()
+        .filter(|need| !need.is_met(kits, installed))
+        .collect();
+
+    if !unmet.is_empty() {
+        return Some((HookState::NotFound, waiting(&unmet, kits), None));
+    }
+
+    let mut found = Found::default();
+
+    Some(match hook.locate(image, kits, &mut found) {
         Located::NotInThisBuild => return None,
         Located::NotFound => (HookState::NotFound, "its target was not found".into(), None),
         Located::Ambiguous => (
@@ -90,7 +207,7 @@ fn install_one(
                 ));
             }
 
-            match unsafe { hook.install(target) } {
+            match unsafe { hook.install(target, kits, &found) } {
                 Ok(installed) => (
                     HookState::Installed,
                     format!("hooked at {:#x} in the client", image.offset_of(address)),
@@ -102,15 +219,19 @@ fn install_one(
     })
 }
 
-pub fn install_all(image: &MainImage, hooks: &[Box<dyn Hook>]) -> Installed {
+pub fn install_all(image: &MainImage, kits: &Kits, hooks: &[Box<dyn Hook>]) -> Installed {
     let mut result = Installed::default();
+    let mut names = Vec::new();
+    let mut told = Vec::new();
 
     for hook in hooks {
         let id = hook.id();
 
         parts::take_lost();
 
-        let outcome = catch_unwind(AssertUnwindSafe(|| install_one(hook.as_ref(), image)));
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            install_one(hook.as_ref(), image, kits, &names)
+        }));
 
         let outcome = outcome.unwrap_or_else(|_| {
             error!(hook = id, "hook panicked while installing");
@@ -124,7 +245,25 @@ pub fn install_all(image: &MainImage, hooks: &[Box<dyn Hook>]) -> Installed {
             continue;
         };
 
-        let missing = parts::take_lost();
+        let mut missing = Vec::new();
+
+        for need in hook.requires() {
+            let Need::Kit(kit) = *need else {
+                continue;
+            };
+
+            if !kits.has(kit) || !told.contains(&kit) {
+                missing.extend(kits.lost(kit).cloned());
+                told.push(kit);
+            }
+        }
+
+        missing.extend(parts::take_lost());
+        missing.dedup();
+
+        if state.is_installed() {
+            names.extend(hook.name());
+        }
 
         match &state {
             HookState::Installed => info!(hook = id, %detail, ?missing, "hook installed"),
@@ -156,6 +295,7 @@ mod tests {
         id: &'static str,
         located: Located,
         verify: bool,
+        requires: &'static [Need],
     }
 
     impl Hook for FakeHook {
@@ -167,7 +307,11 @@ mod tests {
             "fake"
         }
 
-        fn locate(&self, _image: &MainImage) -> Located {
+        fn requires(&self) -> &'static [Need] {
+            self.requires
+        }
+
+        fn locate(&self, _image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
             self.located
         }
 
@@ -175,7 +319,12 @@ mod tests {
             self.verify
         }
 
-        unsafe fn install(&self, _target: *mut u8) -> Result<InlineHook, HookError> {
+        unsafe fn install(
+            &self,
+            _target: *mut u8,
+            _kits: &Kits,
+            _found: &Found,
+        ) -> Result<InlineHook, HookError> {
             panic!("the test never reaches a real install")
         }
     }
@@ -196,25 +345,29 @@ mod tests {
                 id: "missing",
                 located: Located::NotFound,
                 verify: true,
+                requires: &[],
             }),
             Box::new(FakeHook {
                 id: "ambiguous",
                 located: Located::Ambiguous,
                 verify: true,
+                requires: &[],
             }),
             Box::new(FakeHook {
                 id: "rejected",
                 located: Located::At(0x1500),
                 verify: false,
+                requires: &[],
             }),
             Box::new(FakeHook {
                 id: "another build's",
                 located: Located::NotInThisBuild,
                 verify: true,
+                requires: &[],
             }),
         ];
 
-        let installed = install_all(&image(), &hooks);
+        let installed = install_all(&image(), &Kits::default(), &hooks);
 
         assert_eq!(installed.count(), 0);
         assert_eq!(installed.reports.len(), 3);
@@ -265,19 +418,65 @@ mod tests {
                 "boom"
             }
 
-            fn locate(&self, _image: &MainImage) -> Located {
+            fn locate(&self, _image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
                 panic!("boom")
             }
 
-            unsafe fn install(&self, _target: *mut u8) -> Result<InlineHook, HookError> {
+            unsafe fn install(
+                &self,
+                _target: *mut u8,
+                _kits: &Kits,
+                _found: &Found,
+            ) -> Result<InlineHook, HookError> {
                 unreachable!()
             }
         }
 
         let hooks: Vec<Box<dyn Hook>> = vec![Box::new(Panicky)];
-        let installed = install_all(&image(), &hooks);
+        let installed = install_all(&image(), &Kits::default(), &hooks);
 
         assert_eq!(installed.reports[0].state, HookState::Panicked);
+    }
+
+    #[test]
+    fn a_hook_whose_kit_or_companion_is_missing_waits_on_it_and_the_rest_go_on() {
+        let hooks: Vec<Box<dyn Hook>> = vec![
+            Box::new(FakeHook {
+                id: "needs a kit",
+                located: Located::At(0x1500),
+                verify: true,
+                requires: &[Need::Kit(KitId::Markup)],
+            }),
+            Box::new(FakeHook {
+                id: "needs a companion",
+                located: Located::At(0x1500),
+                verify: true,
+                requires: &[Need::Hook(HookName::OpenPlace)],
+            }),
+            Box::new(FakeHook {
+                id: "independent",
+                located: Located::NotFound,
+                verify: true,
+                requires: &[],
+            }),
+        ];
+
+        let kits = Kits::with_a_panicked_search(KitId::Markup);
+        let installed = install_all(&image(), &kits, &hooks);
+        let details: Vec<&str> = installed
+            .reports
+            .iter()
+            .map(|report| report.detail.as_str())
+            .collect();
+
+        assert_eq!(
+            details,
+            [
+                "waits on the text toolbar's markup (its search panicked)",
+                "waits on open-place",
+                "its target was not found",
+            ]
+        );
     }
 
     #[test]

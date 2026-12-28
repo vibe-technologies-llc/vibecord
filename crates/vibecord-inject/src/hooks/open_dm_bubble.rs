@@ -3,7 +3,7 @@ use std::{
     ffi::c_void,
     ops::RangeInclusive,
     panic::catch_unwind,
-    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
@@ -12,12 +12,13 @@ use vibecord_control::known::fix_discord;
 use super::{
     asm::{decode_at, decode_up_to, direct_call_target, gpr},
     frames::called_through_slot,
+    kits::Kits,
     plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook, HookName, Need},
 };
 
 const PLACE_SOURCE: &[u8] = b"discord-desktop-shared/src/open_place.rs";
@@ -40,7 +41,6 @@ const GUILDLESS_PLACES: RangeInclusive<u64> = 2..=4;
 
 static APPLY_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static LOOKUP_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static PLACE_TRACKED: AtomicBool = AtomicBool::new(false);
 static OPEN_PRIVATE_CHANNEL: AtomicU64 = AtomicU64::new(0);
 
 type ApplyFn = extern "C" fn(*mut c_void, *const u64, *mut c_void) -> usize;
@@ -277,7 +277,11 @@ pub struct OpenPlace;
 
 impl Hook for OpenPlace {
     fn id(&self) -> &'static str {
-        "open-place"
+        HookName::OpenPlace.id()
+    }
+
+    fn name(&self) -> Option<HookName> {
+        Some(HookName::OpenPlace)
     }
 
     fn summary(&self) -> &'static str {
@@ -285,18 +289,21 @@ impl Hook for OpenPlace {
          Discord)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
         place_apply(image)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, apply_detour as *const u8, |trampoline| {
                 APPLY_ORIGINAL.store(trampoline as usize, Ordering::Release);
             })
         }?;
-
-        PLACE_TRACKED.store(true, Ordering::Release);
 
         Ok(installed)
     }
@@ -313,7 +320,11 @@ impl Hook for RailDmBubble {
         "leaves the open DM out of the server rail's unread DM bubbles (Fix Discord)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Hook(HookName::OpenPlace)]
+    }
+
+    fn locate(&self, image: &MainImage, _kits: &Kits, found: &mut Found) -> Located {
         let located = rail_dm_lookup(image);
 
         let Located::At(call) = located else {
@@ -323,15 +334,22 @@ impl Hook for RailDmBubble {
             return Located::NotFound;
         };
 
-        LOOKUP_ORIGINAL.store(lookup, Ordering::Release);
+        found.keep(lookup);
 
         located
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        if !PLACE_TRACKED.load(Ordering::Acquire) || LOOKUP_ORIGINAL.load(Ordering::Acquire) == 0 {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&lookup) = found.get::<usize>() else {
             return Err(HookError::Unresolved { ip: target as u64 });
-        }
+        };
+
+        LOOKUP_ORIGINAL.store(lookup, Ordering::Release);
 
         let installed = unsafe { InlineHook::redirect_call(target, lookup_detour as *const u8) }?;
 

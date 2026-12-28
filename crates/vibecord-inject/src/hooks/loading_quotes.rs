@@ -14,13 +14,14 @@ use vibecord_control::{known::loading_quotes, quotes};
 
 use super::{
     asm::{decode, decode_following, is_slot_call, last_before, read_word, saved_registers_start},
+    kits::Kits,
     plugin_switches,
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
     scan::Pattern,
 };
 
@@ -245,19 +246,32 @@ impl Hook for LoadingQuotes {
         "puts quotes of vibecord's and the user's own on the loading screen (Loading Quotes)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, found: &mut Found) -> Located {
         match resolve(image) {
             Some(line) => {
-                let _ = LINE.set(line);
+                let start = line.start;
 
-                Located::At(line.start)
+                found.keep(line);
+
+                Located::At(start)
             }
 
             None => Located::NotFound,
         }
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&line) = found.get::<LoadingLine>() else {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        };
+
+        let _ = LINE.set(line);
+
         let installed = unsafe {
             InlineHook::install_with(target, line_detour as *const u8, |trampoline| {
                 LINE_ORIGINAL.store(trampoline as usize, Ordering::Release);

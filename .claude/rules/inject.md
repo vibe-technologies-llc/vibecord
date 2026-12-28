@@ -43,8 +43,30 @@ skips it with a warning.
   call site without touching the shared callee, and `InlineHook::redirect_direct_call` repoints
 a `call rel32` at a stub within ±2 GB that jumps on to the detour.
 - `registry.rs`: runs every `Hook` with panic isolation and records a `HookReport`.
+- `hooks/kits.rs`: every search more than one hook or a detour needs (the kits), below.
 - `memo.rs`: the scan cache (below), `inject-cache.json` at `VIBECORD_INJECT_CACHE`.
 - `status.rs`: the JSON report the launcher clears before launch and the client writes; `doctor`/`hooks` read it.
+
+## Kits and install order
+
+`Kits::resolve` searches for every kit in one pass, before any hook installs, so no search reads
+code a hook has patched. Each search is contained on its own (`catch_unwind`), and the parts it
+lost stay with its kit. A kit is `None` when its search failed; nothing caches a failure.
+`Kits::publish` then puts the found ones where detours read them (`OnceLock<Kit>` statics,
+`settings_view::install_kit`), the only writes outside an install.
+
+`Hook::requires()` names what a hook cannot work without: a kit (`Need::Kit(KitId)`), an earlier
+hook that has to have installed (`Need::Hook(HookName)`), or one of several (`Need::AnyHook`).
+The registry checks them before `locate`; an unmet one is reported with what the hook waits on,
+and every other hook goes on. Only a hook that can be waited on has a `HookName`, and
+`a_hook_only_waits_on_hooks_listed_before_it` keeps `builtin()` in an order that satisfies them.
+A kit's lost parts are listed under the first hook that requires it, or under each hook waiting
+on it.
+
+`locate` writes nothing global: it answers from the image and the kits, and hands what only its
+own `install` needs through `Found`. The first copy of the member list's and of the message
+header's platform hooks require the platform icon kit; the other copies answer `NotInThisBuild`
+without it.
 
 ## Loading contract
 
@@ -188,8 +210,8 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
 - `settings-sidebar-entry` patches the visibility closure (byte pattern, unique; `0xa79227a` in
   2.0.101652). For a
   candidate page it asks the original closure about every candidate whose body hook installed,
-  records the borrowed page, and reports it visible. It refuses to install when no body hook
-  installed, so a borrowed page can never show Phoenix's body under vibecord's name.
+  records the borrowed page, and reports it visible. It requires one of the body hooks, so a
+  borrowed page can never show Phoenix's body under vibecord's name.
 - **The vibecord section** (`settings-section-arms`, `settings-section`). The page enum has 31
   values; its `Debug` names sit space-separated in the binary (`Profiles Account DataPrivacy
   Privacy Devices Mfa AccountStanding FamilyCenter … PartyMode Keybinds Language PhoenixSwitch
@@ -892,8 +914,8 @@ decoded on to its tail `jmp [slot]`, with no other branch between, and the closu
 `esi` to 3 there (`mov esi, 3` in 2.0.101652 at `0xcd615f4`, `push 3; pop rsi` in 2.0.101321)
 must all jump through one slot, which holds `open` (`0xf8cc6bb`; the sticker closure right after
 it sets 2). `open` must save `xmm0` and `xmm1` before its first call, and that call and the first
-call in `send` (`0xf8cc48b`) must go through the same GOT slot, the handler lookup. The keep-open hook refuses
-to install unless the anchor did. A reopened picker starts fresh, on Favorites with the plugin on
+call in `send` (`0xf8cc48b`) must go through the same GOT slot, the handler lookup. The keep-open hook requires
+the anchor. A reopened picker starts fresh, on Favorites with the plugin on
 (`gif-picker-favourites`), so a search or category is not kept. Seen live (December 2026, test
 server): a favourite GIF sent from the picker landed and the picker was open again on Favorites;
 Escape went back to the tiles and closed it as usual.
@@ -1052,8 +1074,8 @@ any other, whose code before its first call copies `rdi`, `rsi` and `rdx` into c
 registers and loads the place's tag from `[rsi]`. 2.0.101321's apply had `sub rsp, imm32` and
 `mov ecx, [rsi]; add ecx, -3`; 2.0.101652's has `sub rsp, 0x68` and `mov rsi, [rsi]; …; sub rax,
 2`. The detour keeps the first field of a place without a guild as the open private channel (0
-for any other place) and calls the original. `rail-dm-bubble` refuses to install unless
-`open-place` did.
+for any other place) and calls the original. `rail-dm-bubble` requires
+`open-place`.
 
 ## The Home button's count (`hooks/home_badge.rs`)
 
@@ -1509,8 +1531,8 @@ format's `lea`:
   message, the key and the `&App`, then calls the original. Keyed by address, an entry is
   overwritten whenever an `Rc` is made at a reused address, and a kept closure's address
   cannot be reused while it lives.
-- `reaction-avatars` hooks the closure's `call` (`install_with`; it refuses to install unless
-  the other two did). For data it remembers with reactors known, it renders the pill into a
+- `reaction-avatars` hooks the closure's `call` (`install_with`; it requires the
+  other two). For data it remembers with reactors known, it renders the pill into a
   scratch and writes a flex row (`items_center`) of the pill and one cell per avatar: the first
   cell against the pill (the pill carries the bar's 4 px gap after it), the others 0.25 rem
   apart, and 0.25 rem after the last so the next pill keeps its gap. Everything else calls the
@@ -1748,8 +1770,8 @@ it, so vibecord's handler data is a leaked `FileKey` with a static vtable of siz
   the scratch; `child` multiplies by an element size, copies at least twice, all within the
   scratch. In 2.0.101652 the actions function is `0xf6459c4`, the redirected call `0xf645f4d`,
   `make` `0xf45ff0e`, `on_click` `0xf45ff49` and `child` `0x119cc753`, with the same id layout
-  and the same 0x58-byte button and 0x2C8-byte bar. It refuses to install unless
-  `upload-tile` did. While Anonymise File Names is on, the detour builds a button with the remove
+  and the same 0x58-byte button and 0x2C8-byte bar. It requires
+  `upload-tile`. While Anonymise File Names is on, the detour builds a button with the remove
   button's id renamed `vibecord-file-name`, `TextLock` (617) and "Keep File Name" for a file to
   be anonymised or `Text` (615) and "Anonymise File Name" for one that keeps its name, pushes it
   into the bar and then the remove button, so it sits just before it. A click sends `control`

@@ -19,13 +19,13 @@ use vibecord_control::{Client, known::call_timer};
 use super::{
     asm::{decode, gpr},
     frames::{self, FrameCallback, called_through_slot},
+    kits::{KitId, Kits},
     plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
@@ -332,22 +332,34 @@ impl Hook for CallTimer {
         "adds how long the call has lasted to Voice Connected in the voice panel (Call Timer)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, found: &mut Found) -> Located {
         match resolve(image) {
             Some(status) => {
-                let _ = STATUS.set(status);
+                let call = status.call;
 
-                Located::At(status.call)
+                found.keep(status);
+
+                Located::At(call)
             }
 
             None => Located::NotFound,
         }
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        if STATUS.get().is_none_or(|status| status.lookup == 0) {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&status) = found
+            .get::<StatusLookup>()
+            .filter(|status| status.lookup != 0)
+        else {
             return Err(HookError::Unresolved { ip: target as u64 });
-        }
+        };
+
+        let _ = STATUS.set(status);
 
         let installed = unsafe { InlineHook::redirect_call(target, lookup_detour as *const u8) }?;
 
@@ -618,11 +630,11 @@ impl Hook for Redraw {
         "refreshes the voice status row when the displayed call time changes"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        if frames::resolve(image).part("frame queue").is_none() {
-            return Located::NotFound;
-        }
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::Frames)]
+    }
 
+    fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
         let sites: Vec<usize> = ROW_PARTS
             .iter()
             .flat_map(|part| image.lea_references(&image.find_data(part)))
@@ -645,7 +657,12 @@ impl Hook for Redraw {
         }
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, row_detour as *const u8, |trampoline| {
                 ROW_ORIGINAL.store(trampoline as usize, Ordering::Release);

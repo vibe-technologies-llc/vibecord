@@ -9,13 +9,13 @@ use parking_lot::Mutex;
 
 use super::{
     asm::{first_call_of, last_before, read_word},
+    kits::{KitId, Kits},
     settings_view,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
@@ -237,6 +237,10 @@ fn spawning_opener(image: &MainImage) -> Located {
     pick_opener(&candidates)
 }
 
+pub fn publish(opener: UrlOpener) {
+    *OPENER.lock() = Some(opener);
+}
+
 pub fn located_opener() -> Option<UrlOpener> {
     *OPENER.lock()
 }
@@ -323,35 +327,24 @@ impl Hook for PageLinks {
         "follows the vibecord page's own links on the main thread and redraws the page"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let refresh = match window_refresh(image) {
-            Located::At(refresh) => refresh,
-
-            other => {
-                None::<usize>.part("Window::refresh");
-
-                return other;
-            }
-        };
-
-        settings_view::install_refresh(refresh);
-
-        match url_opener(image) {
-            Ok(opener) => {
-                *OPENER.lock() = Some(opener);
-
-                Located::At(opener.entry())
-            }
-
-            Err(missing) => {
-                None::<UrlOpener>.part("the link opener");
-
-                missing
-            }
-        }
+    fn requires(&self) -> &'static [Need] {
+        &[
+            Need::Kit(KitId::WindowRefresh),
+            Need::Kit(KitId::LinkOpener),
+        ]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.link_opener
+            .map_or(Located::NotFound, |opener| Located::At(opener.entry()))
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let detour = match located_opener() {
             Some(UrlOpener::Routed { .. }) => routed_detour as *const u8,
             Some(UrlOpener::Spawning { .. }) => spawning_detour as *const u8,

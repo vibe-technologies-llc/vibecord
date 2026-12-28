@@ -8,6 +8,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
     asm::{decode, read_word, slot_call},
+    kits::{KitId, Kits},
     link_trust::trusts_everything,
     page_links::located_opener,
     plugin_switches,
@@ -15,8 +16,7 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
@@ -154,21 +154,32 @@ impl Hook for MaskedLinkAlert {
         "opens a masked link at once instead of the Leaving Discord dialog (Always Trust)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        if located_opener().part("the link opener").is_none() {
-            return Located::NotFound;
-        }
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::LinkOpener)]
+    }
 
+    fn locate(&self, image: &MainImage, _kits: &Kits, found: &mut Found) -> Located {
         let Some(site) = alert_site(image) else {
             return Located::NotFound;
         };
 
-        URL_AT.store(site.url_at, Ordering::Release);
+        found.keep(site.url_at);
 
         Located::At(site.closure)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&url_at) = found.get::<usize>() else {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        };
+
+        URL_AT.store(url_at, Ordering::Release);
+
         let installed = unsafe {
             InlineHook::install_with(target, alert_detour as *const u8, |trampoline| {
                 ORIGINAL.store(trampoline as usize, Ordering::Release);

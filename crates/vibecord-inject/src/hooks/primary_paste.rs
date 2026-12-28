@@ -6,11 +6,11 @@ use std::{
 
 use vibecord_control::known::no_middle_click_paste;
 
-use super::{asm::matches_at, plugin_switches};
+use super::{asm::matches_at, kits::Kits, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
     scan::Pattern,
 };
 
@@ -97,11 +97,16 @@ impl Hook for PrimaryPaste {
          Paste)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
         middle_click_release(image)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, release_detour as *const u8, |trampoline| {
                 RELEASE_ORIGINAL.store(trampoline as usize, Ordering::Release);

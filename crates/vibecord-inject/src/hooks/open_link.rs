@@ -9,11 +9,11 @@ use iced_x86::Register;
 use tracing::{info, warn};
 use vibecord_control::Client;
 
-use super::{asm::first_call_of, message_menu, settings_view};
+use super::{asm::first_call_of, kits::Kits, message_menu, settings_view};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
 };
 
 const OPENER_ANCHOR: &[u8] = b"the OpenURI portal didn't open a link";
@@ -136,11 +136,16 @@ impl Hook for OpenLink {
         "lets plugins rewrite a link before Phoenix opens it (Open In App)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
         opener(image)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, open_detour as *const u8, |trampoline| {
                 OPEN_ORIGINAL.store(trampoline as usize, Ordering::Release);

@@ -17,6 +17,7 @@ use vibecord_control::{Client, known::anonymise_file_names};
 
 use super::{
     asm::{self, decode, decode_up_to, function, gpr, is_slot_call, only, slot_call, until_return},
+    kits::{KitId, Kits},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_view::{self, MessageDefault, message_hash, static_default},
@@ -25,7 +26,7 @@ use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, HookName, Need},
     scan::Pattern,
 };
 
@@ -119,7 +120,7 @@ struct Chain {
 }
 
 #[derive(Clone, Debug)]
-struct Kit {
+pub struct Kit {
     tile: usize,
     layout: UploadLayout,
     id: IdLayout,
@@ -208,10 +209,9 @@ static CLICK_VTABLE: ClickVtable = ClickVtable {
     call: clicked,
 };
 static ID_NAME: &str = "vibecord-file-name";
-static KIT: OnceLock<Option<Kit>> = OnceLock::new();
+static KIT: OnceLock<Kit> = OnceLock::new();
 static TILE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static CHILD_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static TILE_TRACKED: AtomicBool = AtomicBool::new(false);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 static MARKS: Mutex<Marks> = Mutex::new(Marks {
     fetched: None,
@@ -946,7 +946,11 @@ fn actions_chain(image: &MainImage, tile_body: &[Instruction]) -> Option<Chain> 
     only(found)
 }
 
-fn resolve(image: &MainImage) -> Option<Kit> {
+pub fn publish(kit: Kit) {
+    let _ = KIT.set(kit);
+}
+
+pub fn resolve(image: &MainImage) -> Option<Kit> {
     let layout = upload_layout(image).part("layout")?;
     let (tile, body) = tile_function(image, &layout).part("tile, body")?;
     let chain = actions_chain(image, &body).part("chain")?;
@@ -986,10 +990,6 @@ fn resolve(image: &MainImage) -> Option<Kit> {
         anonymised_icon: icon_index(names, ANONYMISED_ICON)?,
         own_name_icon: icon_index(names, OWN_NAME_ICON)?,
     })
-}
-
-fn kit(image: &MainImage) -> Option<&'static Kit> {
-    KIT.get_or_init(|| resolve(image)).as_ref()
 }
 
 fn read_word(address: usize) -> usize {
@@ -1248,7 +1248,7 @@ extern "C-unwind" fn child_detour(out: *mut u8, bar: *mut u8, remove: *mut u8) -
     let original = function::<ChildFn>(CHILD_ORIGINAL.load(Ordering::Acquire));
     let item = CURRENT_TILE.with(Cell::get);
 
-    if let Some(Some(kit)) = KIT.get()
+    if let Some(kit) = KIT.get()
         && item != 0
     {
         let mut button = Scratch::new();
@@ -1272,7 +1272,11 @@ pub struct UploadTile;
 
 impl Hook for UploadTile {
     fn id(&self) -> &'static str {
-        "upload-tile"
+        HookName::UploadTile.id()
+    }
+
+    fn name(&self) -> Option<HookName> {
+        Some(HookName::UploadTile)
     }
 
     fn summary(&self) -> &'static str {
@@ -1280,18 +1284,27 @@ impl Hook for UploadTile {
          File Names)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        kit(image).map_or(Located::NotFound, |kit| Located::At(kit.tile))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::FileName)]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.file_name
+            .as_ref()
+            .map_or(Located::NotFound, |kit| Located::At(kit.tile))
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, tile_detour as *const u8, |trampoline| {
                 TILE_ORIGINAL.store(trampoline as usize, Ordering::Release);
             })
         }?;
-
-        TILE_TRACKED.store(true, Ordering::Release);
 
         Ok(installed)
     }
@@ -1309,18 +1322,25 @@ impl Hook for FileNameToggle {
          (Anonymise File Names)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        kit(image).map_or(Located::NotFound, |kit| Located::At(kit.calls.child_site))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::FileName), Need::Hook(HookName::UploadTile)]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        let Some(Some(kit)) = KIT.get() else {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.file_name
+            .as_ref()
+            .map_or(Located::NotFound, |kit| Located::At(kit.calls.child_site))
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(kit) = KIT.get() else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
-
-        if !TILE_TRACKED.load(Ordering::Acquire) {
-            return Err(HookError::Unresolved { ip: target as u64 });
-        }
 
         CHILD_ORIGINAL.store(kit.calls.child, Ordering::Release);
 

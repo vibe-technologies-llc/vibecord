@@ -17,18 +17,18 @@ use super::{
         InlinePush, decode_at, decode_up_to, function, inline_push, is_slot_call, offset_from,
         push_inline, slot_call_target,
     },
+    kits::{KitId, Kits},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
-    settings_page::settings_pages,
     settings_view::{self, MessageDefault, message_hash, static_default},
     svg_assets,
-    theme_colours::{self, ThemeFields},
+    theme_colours::{self, ThemeFields, ThemeNames},
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
@@ -568,7 +568,12 @@ pub fn composer_at(image: &MainImage, site: usize) -> Option<(usize, InlinePush)
         .then_some((children, push))
 }
 
-pub fn resolve(image: &MainImage) -> Option<ComposerButton> {
+pub fn publish(button: ComposerButton) {
+    let _ = SCALE.set(button.kit.scale_call);
+    let _ = BUTTON.set(button);
+}
+
+pub fn resolve(image: &MainImage, theme_names: Option<&ThemeNames>) -> Option<ComposerButton> {
     let (children, push) =
         agreed(image, ATTACH_KEY, |site| composer_at(image, site)).part("children, push")?;
     let children_call = decode_at(image, children, 6)
@@ -598,7 +603,7 @@ pub fn resolve(image: &MainImage) -> Option<ComposerButton> {
         kit,
         icon,
         back_icon: icon_index(names, BACK_ICON),
-        theme: theme_colours::resolve(image, children),
+        theme: theme_colours::resolve(image, theme_names, children),
     })
 }
 
@@ -900,26 +905,21 @@ impl Hook for SilentTypingButton {
         "puts a Silent Typing switch among the message box's buttons (Silent Typing)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let view = settings_pages(image).and_then(|pages| pages.view);
-
-        if let Some(view) = view {
-            settings_view::install_kit(view);
-        }
-
-        match resolve(image).filter(|_| view.is_some()) {
-            Some(button) => {
-                let _ = SCALE.set(button.kit.scale_call);
-                let _ = BUTTON.set(button);
-
-                Located::At(button.children)
-            }
-
-            None => Located::NotFound,
-        }
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::View), Need::Kit(KitId::ComposerButton)]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.composer_button
+            .map_or(Located::NotFound, |button| Located::At(button.children))
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let Some(button) = BUTTON.get() else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };

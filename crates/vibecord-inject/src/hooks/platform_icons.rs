@@ -10,21 +10,21 @@ use super::{
         GPRS, behind_thunk, decode, decode_up_to, function, gpr, is_stack_read, read_word,
         slot_call, until_return,
     },
-    frames,
+    kits::{KitId, Kits},
     platforms::{
         PLATFORM_COUNT, Place, STATUS_COUNT, drawn_in_chat, owner_of, platforms_of,
         refresh_in_background, remember_colours, shows, status_colour, statuses,
         watch_chat_in_background,
     },
     settings_icon::{icon_index, icon_names},
-    silent_typing_button::button_kit,
-    theme_colours,
+    silent_typing_button::ButtonKit,
+    theme_colours::{self, ThemeNames},
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::{self, Part},
-    registry::Hook,
+    registry::{Found, Hook, Need},
 };
 
 const ROW_ID: &[u8] = b"member-row-";
@@ -128,7 +128,7 @@ pub struct MessageSite {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Kit {
+pub struct Kit {
     icons: [Option<u16>; PLATFORM_COUNT],
     colours: [Option<usize>; STATUS_COUNT],
     sites: [Option<Site>; SITES],
@@ -150,7 +150,7 @@ type SpacingFn = extern "C-unwind" fn(u64) -> f32;
 type GapFn = extern "C-unwind" fn(u64, f32) -> u64;
 type ContainerFn = extern "C-unwind" fn(u64, u64, u64, u64) -> u64;
 
-static KIT: OnceLock<Option<Kit>> = OnceLock::new();
+static KIT: OnceLock<Kit> = OnceLock::new();
 
 impl SpecLayout {
     fn filled(&self, size: f32, colour: u32, icon: u16) -> Spec {
@@ -988,7 +988,15 @@ fn filled<T: Copy, const N: usize>(found: Vec<T>) -> Option<[Option<T>; N]> {
     Some(kept)
 }
 
-fn resolve(image: &MainImage) -> Option<Kit> {
+pub fn publish(kit: Kit) {
+    let _ = KIT.set(kit);
+}
+
+pub fn resolve(
+    image: &MainImage,
+    button: Option<ButtonKit>,
+    theme_names: Option<&ThemeNames>,
+) -> Option<Kit> {
     let names = icon_names(image).part("names")?;
     let crown = icon_index(names, CROWN_ICON).part("crown")?;
 
@@ -997,21 +1005,17 @@ fn resolve(image: &MainImage) -> Option<Kit> {
         filled(message_sites(image, site.crown.new)).unwrap_or_default()
     });
 
-    let row = button_kit().zip(sites[0]).and_then(|(button, site)| {
+    let row = button.zip(sites[0]).and_then(|(button, site)| {
         row_setters(image, &site, [button.centring[0], button.centring[1]])
     });
 
     Some(Kit {
         row,
         icons: PLATFORM_ICONS.map(|name| icon_index(names, name)),
-        colours: STATUS_TOKENS.map(|token| theme_colours::field_offset(image, token)),
+        colours: STATUS_TOKENS.map(|token| theme_colours::field_offset(theme_names, token)),
         sites,
         messages,
     })
-}
-
-fn resolved(image: &MainImage) -> Option<Kit> {
-    *KIT.get_or_init(|| resolve(image))
 }
 
 impl UiScale {
@@ -1029,9 +1033,8 @@ impl CrownCalls {
     }
 }
 
-pub fn ui_scale(image: &MainImage) -> Option<UiScale> {
-    resolved(image)?
-        .sites
+pub fn ui_scale(kit: &Kit) -> Option<UiScale> {
+    kit.sites
         .iter()
         .flatten()
         .next()
@@ -1149,7 +1152,7 @@ extern "C-unwind" fn crown_detour(
     returned_to: usize,
     frame: *const u8,
 ) -> u64 {
-    let Some(Some(kit)) = KIT.get() else {
+    let Some(kit) = KIT.get() else {
         return node;
     };
     let Some(site) = site_of(kit, returned_to) else {
@@ -1187,7 +1190,7 @@ extern "C-unwind" fn container_detour(
 ) -> u64 {
     let mut arguments = [first, second, third, fourth];
 
-    let Some(Some(kit)) = KIT.get() else {
+    let Some(kit) = KIT.get() else {
         return third;
     };
     let Some(site) = kit
@@ -1259,14 +1262,27 @@ impl<const INDEX: usize> Hook for PlatformIcons<INDEX> {
         }
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        resolved(image)
+    fn requires(&self) -> &'static [Need] {
+        if INDEX == 0 {
+            &[Need::Kit(KitId::PlatformIcons)]
+        } else {
+            &[]
+        }
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.platform_icons
             .and_then(|kit| kit.sites[INDEX])
             .map_or(missing_place(INDEX), |site| Located::At(site.call))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        if !matches!(KIT.get(), Some(Some(kit)) if kit.sites[INDEX].is_some()) {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        if !matches!(KIT.get(), Some(kit) if kit.sites[INDEX].is_some()) {
             return Err(HookError::Unresolved { ip: target as u64 });
         }
 
@@ -1299,16 +1315,27 @@ impl<const INDEX: usize> Hook for MessagePlatforms<INDEX> {
         }
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let _ = frames::resolve(image);
+    fn requires(&self) -> &'static [Need] {
+        if INDEX == 0 {
+            &[Need::Kit(KitId::PlatformIcons)]
+        } else {
+            &[]
+        }
+    }
 
-        resolved(image)
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.platform_icons
             .and_then(|kit| kit.messages[INDEX])
             .map_or(missing_place(INDEX), |site| Located::At(site.call))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        if !matches!(KIT.get(), Some(Some(kit)) if kit.messages[INDEX].is_some()) {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        if !matches!(KIT.get(), Some(kit) if kit.messages[INDEX].is_some()) {
             return Err(HookError::Unresolved { ip: target as u64 });
         }
 

@@ -20,17 +20,17 @@ use super::{
         inline_push, offset_from, push_inline, slot_call_target,
     },
     frames::remember_main_window,
+    kits::{KitId, Kits},
     plugin_switches,
     rail_focus::{self, RailFocus},
     settings_icon::{icon_index, icon_names},
-    settings_page::settings_pages,
     settings_view::{self, MessageDefault, message_hash, static_default},
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
 };
 
 const HOME_FACE: &[u8] = b"home-face";
@@ -770,27 +770,38 @@ impl Hook for ReadAllButton {
         "puts a Read All button under Home in the server list (Read All)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let view = settings_pages(image)
-            .and_then(|pages| pages.view)
-            .filter(|view| view.flex.is_some());
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::View)]
+    }
 
-        if let Some(view) = view {
-            settings_view::install_kit(view);
-        }
+    fn locate(&self, image: &MainImage, kits: &Kits, found: &mut Found) -> Located {
+        let view = kits.view.filter(|view| view.flex.is_some());
 
         match resolve(image).filter(|_| view.is_some()) {
             Some(button) => {
-                let _ = BUTTON.set(button);
+                let rail_item = button.rail_item;
 
-                Located::At(button.rail_item)
+                found.keep(button);
+
+                Located::At(rail_item)
             }
 
             None => Located::NotFound,
         }
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&button) = found.get::<RailButton>() else {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        };
+
+        let _ = BUTTON.set(button);
+
         let installed = unsafe {
             InlineHook::install_with(target, rail_item_detour as *const u8, |trampoline| {
                 RAIL_ITEM_ORIGINAL.store(trampoline as usize, Ordering::Release);

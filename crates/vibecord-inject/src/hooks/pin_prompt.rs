@@ -13,13 +13,14 @@ use vibecord_control::known::bypass_pin_prompt;
 
 use super::{
     asm::{call_target, decode_at, last_before, only, saved_registers_start},
+    kits::{KitId, Kits},
     plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
@@ -44,7 +45,7 @@ pub struct PinKit {
     pub drop_state: StateDrop,
 }
 
-static KIT: OnceLock<Option<PinKit>> = OnceLock::new();
+static KIT: OnceLock<PinKit> = OnceLock::new();
 static DIALOG_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type DialogFn = extern "C-unwind" fn(*mut c_void, *mut c_void, usize, *mut c_void, *mut c_void);
@@ -165,6 +166,10 @@ pub fn drop_of_third_argument(
     })
 }
 
+pub fn publish(kit: PinKit) {
+    let _ = KIT.set(kit);
+}
+
 pub fn resolve(image: &MainImage) -> Option<PinKit> {
     let dialog = only(function_starts(image, DIALOG_SOURCE, ThirdArgument::Word)).part("dialog")?;
     let shared = only(function_starts(image, SHARED_SOURCE, ThirdArgument::Flag)).part("shared")?;
@@ -231,7 +236,7 @@ extern "C-unwind" fn dialog_detour(
     cx: *mut c_void,
 ) {
     if bypassing()
-        && let Some(Some(kit)) = KIT.get()
+        && let Some(kit) = KIT.get()
     {
         let pin: SharedFn = unsafe { std::mem::transmute::<usize, SharedFn>(kit.shared) };
 
@@ -258,12 +263,21 @@ impl Hook for PinPrompt {
         "pins and unpins from the message menu without the confirmation dialog (Bypass Pin Prompt)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        KIT.get_or_init(|| resolve(image))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::PinPrompt)]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.pin_prompt
             .map_or(Located::NotFound, |kit| Located::At(kit.dialog))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, dialog_detour as *const u8, |trampoline| {
                 DIALOG_ORIGINAL.store(trampoline as usize, Ordering::Release);

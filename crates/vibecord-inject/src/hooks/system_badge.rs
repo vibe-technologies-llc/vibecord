@@ -9,12 +9,13 @@ use vibecord_control::known::no_system_badge;
 
 use super::{
     asm::{decode, decode_at, decode_up_to, is_slot_call, read_word},
+    kits::Kits,
     plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
 };
 
 const COUNT_VISIBLE: &[u8] = b"count-visible";
@@ -168,22 +169,29 @@ impl Hook for SystemBadge {
         "keeps the unread badge off the taskbar icon (No System Badge)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, found: &mut Found) -> Located {
         match badge_sum(image) {
-            Some(found) => {
-                SUM_ORIGINAL.store(found.sum, Ordering::Release);
+            Some(badge) => {
+                found.keep(badge.sum);
 
-                Located::At(found.call)
+                Located::At(badge.call)
             }
 
             None => Located::NotFound,
         }
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        if SUM_ORIGINAL.load(Ordering::Acquire) == 0 {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&sum) = found.get::<usize>() else {
             return Err(HookError::Unresolved { ip: target as u64 });
-        }
+        };
+
+        SUM_ORIGINAL.store(sum, Ordering::Release);
 
         let installed = unsafe { InlineHook::redirect_call(target, sum_detour as *const u8) }?;
 

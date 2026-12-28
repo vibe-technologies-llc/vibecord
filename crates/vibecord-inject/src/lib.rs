@@ -26,7 +26,7 @@ pub use crate::{
     hook::{HookError, InlineHook, Trampoline},
     image::{ImageError, Located, MainImage},
     memo::CACHE_PATH_ENV,
-    registry::{Hook, Installed},
+    registry::Installed,
     scan::{FindResult, Pattern, PatternError},
     status::{HookReport, HookState, InjectReport, STATUS_PATH_ENV},
     stored::StoredImageError,
@@ -102,7 +102,11 @@ fn install_into(image: &MainImage) -> Installed {
 
     image.prepare();
 
-    registry::install_all(image, &hooks)
+    let kits = hooks::kits::Kits::resolve(image);
+
+    kits.publish();
+
+    registry::install_all(image, &kits, &hooks)
 }
 
 fn report_on(image: &MainImage, installed: &Installed) -> InjectReport {

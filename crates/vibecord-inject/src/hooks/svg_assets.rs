@@ -8,13 +8,14 @@ use std::{
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
-use super::asm::{
-    KEPT_REGISTERS, function, general_register, slot_call_target, writes_its_first_operand,
+use super::{
+    asm::{KEPT_REGISTERS, function, general_register, slot_call_target, writes_its_first_operand},
+    kits::Kits,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
 };
 
 const ZERO_SIZE_MESSAGE: &[u8] = b"can't render at a zero size";
@@ -240,19 +241,32 @@ impl Hook for SvgAssets {
         "lets GPUI draw vibecord's own icons (the crossed keyboard of Silent Typing)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, found: &mut Found) -> Located {
         match resolve(image) {
             Some(render) => {
-                let _ = RENDER.set(render);
+                let at = render.render;
 
-                Located::At(render.render)
+                found.keep(render);
+
+                Located::At(at)
             }
 
             None => Located::NotFound,
         }
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&render) = found.get::<SvgRender>() else {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        };
+
+        let _ = RENDER.set(render);
+
         let installed = unsafe {
             InlineHook::install_with(target, render_detour as *const u8, |trampoline| {
                 RENDER_ORIGINAL.store(trampoline as usize, Ordering::Release);

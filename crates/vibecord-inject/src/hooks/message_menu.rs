@@ -13,6 +13,7 @@ use vibecord_control::{Client, MenuEntry, MenuIcon, Request};
 
 use super::{
     asm::{WORD, call_target, decode, decode_up_to, function, is_slot_call, slot_call_target},
+    kits::{KitId, Kits},
     settings_icon::{icon_index, icon_names},
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };
@@ -20,7 +21,7 @@ use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::{Part, lose},
-    registry::Hook,
+    registry::{Found, Hook, Need},
 };
 
 const SEARCH_KEY: &[u8] = b"SEARCH_WITH_GOOGLE";
@@ -167,7 +168,7 @@ struct Clicked {
     target: Target,
 }
 
-static KIT: OnceLock<Option<MenuKit>> = OnceLock::new();
+static KIT: OnceLock<MenuKit> = OnceLock::new();
 static CLICKED: Mutex<(u64, VecDeque<Clicked>)> = Mutex::new((0, VecDeque::new()));
 type KnownEntries = HashMap<u64, (Instant, Vec<MenuEntry>)>;
 
@@ -473,6 +474,10 @@ fn takes_an_icon(between: &[Instruction]) -> bool {
         .any(|instruction| immediate_into(instruction, Register::EDX).is_some())
 }
 
+pub fn publish(kit: MenuKit) {
+    let _ = KIT.set(kit);
+}
+
 pub fn resolve(image: &MainImage) -> Option<MenuKit> {
     let search_keys = image.find_data(SEARCH_KEY);
 
@@ -747,7 +752,7 @@ extern "C-unwind" fn build_section_detour(
     source: *mut u8,
     frame: *mut u8,
 ) -> *mut u8 {
-    let Some(Some(kit)) = KIT.get() else {
+    let Some(kit) = KIT.get() else {
         return out;
     };
 
@@ -810,13 +815,22 @@ impl Hook for MessageMenu {
          (Message Logger, Translate)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        KIT.get_or_init(|| resolve(image))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::MessageMenu)]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.message_menu
             .map_or(Located::NotFound, |kit| Located::At(kit.site))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        if !matches!(KIT.get(), Some(Some(_))) {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        if KIT.get().is_none() {
             return Err(HookError::Unresolved { ip: target as u64 });
         }
 

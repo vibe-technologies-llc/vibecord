@@ -7,11 +7,11 @@ use std::{
 
 use vibecord_control::known::fix_discord;
 
-use super::plugin_switches;
+use super::{kits::Kits, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
     scan::Pattern,
 };
 
@@ -95,11 +95,16 @@ impl Hook for HomeBadge {
          button's count (Fix Discord)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
         home_badge(image)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, badge_detour as *const u8, |trampoline| {
                 BADGE_ORIGINAL.store(trampoline as usize, Ordering::Release);

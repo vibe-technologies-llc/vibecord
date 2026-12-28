@@ -9,11 +9,14 @@ use std::{
 
 use tracing::debug;
 
-use super::task_layout::{CLOSED, COMPLETED, TASK_WORDS, TaskLayout, VTABLE_WORDS};
+use super::{
+    kits::Kits,
+    task_layout::{CLOSED, COMPLETED, TASK_WORDS, TaskLayout, VTABLE_WORDS},
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
     scan::Pattern,
 };
 
@@ -150,13 +153,13 @@ impl Hook for MainThread {
         "lets vibecord's background threads run work on Phoenix's main thread (chat icon refresh)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, found: &mut Found) -> Located {
         let Some(layout) = TaskLayout::resolve(image) else {
             return Located::NotFound;
         };
 
         debug!(?layout, "the client's tasks are laid out");
-        TASK.get_or_init(|| Task::laid_out(layout));
+        found.keep(layout);
 
         match DISPATCH.parse::<Pattern>() {
             Ok(pattern) => image.locate(&pattern),
@@ -164,7 +167,18 @@ impl Hook for MainThread {
         }
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&layout) = found.get::<TaskLayout>() else {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        };
+
+        TASK.get_or_init(|| Task::laid_out(layout));
+
         unsafe {
             InlineHook::install_with(target, dispatch_detour as *const u8, |trampoline| {
                 ORIGINAL.store(trampoline as usize, Ordering::Release);

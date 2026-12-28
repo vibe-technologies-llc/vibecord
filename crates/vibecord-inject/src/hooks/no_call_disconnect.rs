@@ -6,11 +6,11 @@ use std::{
 
 use vibecord_control::known::no_call_disconnect;
 
-use super::plugin_switches;
+use super::{kits::Kits, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
     scan::Pattern,
 };
 
@@ -102,11 +102,16 @@ impl Hook for NoCallDisconnect {
         "keeps solo calls connected past the idle timeout"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
         timeout_decision(image)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let site = target as usize;
         let code = unsafe { std::slice::from_raw_parts(target, CALL_LEN) };
 

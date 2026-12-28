@@ -1,21 +1,19 @@
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use iced_x86::{Instruction, Mnemonic};
 use parking_lot::Mutex;
 
 use super::{
     asm::{decode_at, direct_call_target},
+    kits::{KitId, Kits},
     page_model::Role,
-    settings_page::{role_of, settings_pages},
+    settings_page::role_of,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
@@ -40,7 +38,6 @@ struct IconTable {
 
 unsafe impl Send for IconTable {}
 
-static ICONS: OnceLock<RoleIcons> = OnceLock::new();
 static TABLE: Mutex<Option<IconTable>> = Mutex::new(None);
 static BADGE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
@@ -183,21 +180,31 @@ impl Hook for SettingsIcon {
         "gives vibecord's rows in the settings sidebar their icons (puzzle piece, palette, info)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let found = settings_pages(image)
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::SettingsPages)]
+    }
+
+    fn locate(&self, image: &MainImage, kits: &Kits, found: &mut Found) -> Located {
+        let table = kits
+            .settings_pages
             .zip(icon_names(image).part("the icon names"))
             .and_then(|(pages, names)| {
-                let _ = ICONS.set(ROLES.map(|role| icon_index(names, role.icon())));
+                found.keep::<RoleIcons>(ROLES.map(|role| icon_index(names, role.icon())));
 
                 icon_table(image, pages.title, names).part("the pages' icon table")
             });
 
-        found.map_or(Located::NotFound, Located::At)
+        table.map_or(Located::NotFound, Located::At)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        let icons = *ICONS
-            .get()
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let icons = *found
+            .get::<RoleIcons>()
             .ok_or(HookError::Unresolved { ip: target as u64 })?;
 
         let installed = unsafe { InlineHook::keep_data(target, TABLE_PAGES * ICON_BYTES) }?;
@@ -272,7 +279,7 @@ impl Hook for SettingsBadge {
         "keeps Party Mode's confetti badge off the vibecord row that borrows its page"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, found: &mut Found) -> Located {
         let Some(call) = badge_call(image) else {
             return Located::NotFound;
         };
@@ -280,12 +287,23 @@ impl Hook for SettingsBadge {
             return Located::NotFound;
         };
 
-        BADGE_ORIGINAL.store(lookup, Ordering::Release);
+        found.keep(lookup);
 
         Located::At(call)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&lookup) = found.get::<usize>() else {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        };
+
+        BADGE_ORIGINAL.store(lookup, Ordering::Release);
+
         unsafe { InlineHook::redirect_call(target, badge_detour as *const u8) }
     }
 }

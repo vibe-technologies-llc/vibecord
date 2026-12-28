@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 
 use super::{
     asm::{self, decode_following, read_word},
+    kits::{KitId, Kits},
     page_model::Role,
     settings_icon,
     settings_view::{self, ViewKit},
@@ -23,7 +24,7 @@ use crate::{
     image::{Located, MainImage},
     parts::Part,
     patch::ExecBuffer,
-    registry::Hook,
+    registry::{Found, Hook, HookName, Need},
 };
 
 const TITLE_ANCHOR_KEY: &[u8] = b"DESKTOP_PHOENIX_DEV";
@@ -177,7 +178,7 @@ struct SectionState {
     decided: Option<Instant>,
 }
 
-static RESOLVED: OnceLock<Option<SettingsPages>> = OnceLock::new();
+static RESOLVED: OnceLock<SettingsPages> = OnceLock::new();
 static TITLE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static VISIBLE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static BORROWED: AtomicU16 = AtomicU16::new(NO_PAGE);
@@ -189,12 +190,12 @@ static OPENED_PAGE: AtomicU8 = AtomicU8::new(u8::MAX);
 static SLOTS: [AtomicU8; SECTION_ROWS] = [const { AtomicU8::new(u8::MAX) }; SECTION_ROWS];
 static SECTION_ON: AtomicBool = AtomicBool::new(false);
 
-pub fn settings_pages(image: &MainImage) -> Option<SettingsPages> {
-    *RESOLVED.get_or_init(|| resolve(image))
+pub fn publish(pages: SettingsPages) {
+    let _ = RESOLVED.set(pages);
 }
 
 fn resolved() -> Option<SettingsPages> {
-    RESOLVED.get().copied().flatten()
+    RESOLVED.get().copied()
 }
 
 pub fn borrowed_page() -> Option<u8> {
@@ -218,7 +219,7 @@ pub fn role_of(page: u8) -> Option<Role> {
     (borrowed_page() == Some(page)).then_some(Role::Combined)
 }
 
-fn resolve(image: &MainImage) -> Option<SettingsPages> {
+pub fn resolve(image: &MainImage) -> Option<SettingsPages> {
     let (title, translate) = resolve_title(image).part("title, translate")?;
     let table = dispatch_table(image).part("dispatch table");
 
@@ -932,11 +933,21 @@ impl Hook for SettingsTitle {
         "names the settings page vibecord borrows \"vibecord\""
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        settings_pages(image).map_or(Located::NotFound, |pages| Located::At(pages.title))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::SettingsPages)]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.settings_pages
+            .map_or(Located::NotFound, |pages| Located::At(pages.title))
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, title_detour as *const u8, |trampoline| {
                 TITLE_ORIGINAL.store(trampoline as usize, Ordering::Release);
@@ -949,7 +960,11 @@ pub struct SettingsBody<const INDEX: usize>;
 
 impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
     fn id(&self) -> &'static str {
-        ["settings-body-phoenix-dev", "settings-body-party-mode"][INDEX]
+        [HookName::BodyPhoenixDev, HookName::BodyPartyMode][INDEX].id()
+    }
+
+    fn name(&self) -> Option<HookName> {
+        Some([HookName::BodyPhoenixDev, HookName::BodyPartyMode][INDEX])
     }
 
     fn summary(&self) -> &'static str {
@@ -959,8 +974,12 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
         ][INDEX]
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let Some(pages) = settings_pages(image).filter(|pages| pages.view.is_some()) else {
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::SettingsPages), Need::Kit(KitId::View)]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        let Some(pages) = kits.settings_pages else {
             return Located::NotFound;
         };
 
@@ -973,14 +992,15 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
         })
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        let Some((candidate, view)) =
-            resolved().and_then(|pages| Some((pages.candidates[INDEX]?, pages.view?)))
-        else {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(candidate) = resolved().and_then(|pages| pages.candidates[INDEX]) else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
-
-        settings_view::install_kit(view);
 
         BODY_ORIGINAL[INDEX].store(candidate.provider.getter, Ordering::Release);
 
@@ -997,7 +1017,11 @@ pub struct SettingsSectionArms;
 
 impl Hook for SettingsSectionArms {
     fn id(&self) -> &'static str {
-        "settings-section-arms"
+        HookName::SectionArms.id()
+    }
+
+    fn name(&self) -> Option<HookName> {
+        Some(HookName::SectionArms)
     }
 
     fn summary(&self) -> &'static str {
@@ -1005,17 +1029,28 @@ impl Hook for SettingsSectionArms {
          whichever pages the section borrows"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let found = settings_pages(image)
-            .filter(|pages| {
-                BODY_READY[PLUGINS_BODY].load(Ordering::Acquire) && slot_preference(pages).is_some()
-            })
+    fn requires(&self) -> &'static [Need] {
+        &[
+            Need::Kit(KitId::SettingsPages),
+            Need::Hook(HookName::BodyPhoenixDev),
+        ]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        let found = kits
+            .settings_pages
+            .filter(|pages| slot_preference(pages).is_some())
             .and_then(|pages| pages.dispatch);
 
         found.map_or(Located::NotFound, Located::At)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let unresolved = HookError::Unresolved { ip: target as u64 };
         let table = target as usize;
 
@@ -1086,15 +1121,25 @@ impl Hook for SettingsSection {
          and About, moving Staff Only below it when Phoenix shows staff pages"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let found = settings_pages(image)
-            .filter(|_| ARMS.lock().is_some())
-            .and_then(|pages| pages.sections);
+    fn requires(&self) -> &'static [Need] {
+        &[
+            Need::Kit(KitId::SettingsPages),
+            Need::Hook(HookName::SectionArms),
+        ]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        let found = kits.settings_pages.and_then(|pages| pages.sections);
 
         found.map_or(Located::NotFound, |sections| Located::At(sections.first))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let unresolved = HookError::Unresolved { ip: target as u64 };
 
         let Some(pages) = resolved() else {
@@ -1140,20 +1185,26 @@ impl Hook for SettingsSidebarEntry {
         "shows the vibecord page in the settings sidebar"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let ready = BODY_READY.iter().any(|ready| ready.load(Ordering::Acquire));
+    fn requires(&self) -> &'static [Need] {
+        &[
+            Need::Kit(KitId::SettingsPages),
+            Need::AnyHook(&[HookName::BodyPhoenixDev, HookName::BodyPartyMode]),
+        ]
+    }
 
-        if settings_pages(image).is_none() || !ready {
-            return Located::NotFound;
-        }
-
+    fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
         match VISIBILITY_FILTER.parse() {
             Ok(pattern) => image.locate(&pattern),
             Err(_) => Located::NotFound,
         }
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, visible_detour as *const u8, |trampoline| {
                 VISIBLE_ORIGINAL.store(trampoline as usize, Ordering::Release);
@@ -1173,16 +1224,25 @@ impl Hook for SettingsSearch {
         "filters the vibecord page by the settings search"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        let ready = BODY_READY.iter().any(|ready| ready.load(Ordering::Acquire));
+    fn requires(&self) -> &'static [Need] {
+        &[
+            Need::Kit(KitId::View),
+            Need::AnyHook(&[HookName::BodyPhoenixDev, HookName::BodyPartyMode]),
+        ]
+    }
 
-        settings_pages(image)
-            .filter(|_| ready)
-            .and_then(|pages| pages.view?.search)
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.view
+            .and_then(|view| view.search)
             .map_or(Located::NotFound, |search| Located::At(search.function))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         unsafe { settings_view::install_search(target) }
     }
 }

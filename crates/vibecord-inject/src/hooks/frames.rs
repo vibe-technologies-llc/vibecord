@@ -38,6 +38,7 @@ type Alloc = extern "C-unwind" fn(usize, usize) -> *mut u8;
 type Grow = extern "C-unwind" fn(*mut CallbackVec);
 pub type WindowFn = extern "C-unwind" fn(*mut c_void);
 
+#[derive(Clone, Copy)]
 pub struct Frames {
     queue: usize,
     platform: usize,
@@ -97,7 +98,7 @@ impl Drop for QueueBorrow {
     }
 }
 
-static FRAMES: OnceLock<Option<Frames>> = OnceLock::new();
+static FRAMES: OnceLock<Frames> = OnceLock::new();
 static MAIN_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static REFRESH_ONCE: FrameCallback<u8> = FrameCallback::new(refresh_once);
 
@@ -109,12 +110,12 @@ pub fn called_through_slot(image: &MainImage, call: usize) -> Option<usize> {
     read_word(image, slot)
 }
 
-pub fn resolve(image: &MainImage) -> Option<&'static Frames> {
-    FRAMES.get_or_init(|| Frames::resolve(image)).as_ref()
+pub fn publish(frames: Frames) {
+    let _ = FRAMES.set(frames);
 }
 
 pub fn resolved() -> Option<&'static Frames> {
-    FRAMES.get()?.as_ref()
+    FRAMES.get()
 }
 
 pub fn remember_main_window(window: *mut c_void) {
@@ -138,7 +139,7 @@ extern "C-unwind" fn refresh_once(_: *const u8, window: *mut c_void, _app: *mut 
 }
 
 impl Frames {
-    fn resolve(image: &MainImage) -> Option<Self> {
+    pub fn resolve(image: &MainImage) -> Option<Self> {
         let shape = ENQUEUE_FRAME.parse::<Pattern>().ok()?;
         let Located::At(site) = image.locate(&shape) else {
             return None;

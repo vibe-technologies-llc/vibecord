@@ -12,19 +12,20 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
     asm::{decode, decode_up_to, function, gpr, is_stack_read, read_word, slot_call, until_return},
-    platform_icons::{PLATFORM_ICONS, UiScale, crown_call, stored_by, ui_scale},
+    kits::{KitId, Kits},
+    platform_icons::{PLATFORM_ICONS, UiScale, crown_call, stored_by},
     platforms::{
         PLATFORM_COUNT, Place, platforms_of, refresh_in_background, shows, status_colour, statuses,
     },
     settings_icon::{icon_index, icon_names},
-    settings_view::{self, ViewKit},
-    silent_typing_button::{ButtonKit, button_kit},
+    settings_view::ViewKit,
+    silent_typing_button::ButtonKit,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
@@ -103,19 +104,19 @@ pub struct CardNameSite {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Places {
+pub struct Places {
     sites: [Option<ChildSite>; CHILD_SITES],
     profile: Option<ProfileSite>,
     card_name: Option<CardNameSite>,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Kit {
+pub struct Kit {
     view: ViewKit,
     button: ButtonKit,
     svg_into_any: usize,
     scale: Option<UiScale>,
-    centre: Option<usize>,
+    pub centre: Option<usize>,
     icons: [Option<u16>; PLATFORM_COUNT],
     sites: [Option<ChildSite>; CHILD_SITES],
     profile: Option<ProfileSite>,
@@ -142,8 +143,7 @@ type ColourFn = extern "C-unwind" fn(*mut u8, *mut u8, u32) -> *mut u8;
 type ProfileFn = extern "C-unwind" fn(*mut u8, *mut u8, usize, usize, usize, usize) -> *mut u8;
 type ElementFn = extern "C-unwind" fn(*mut u8, *mut u8, usize, usize) -> *mut u8;
 
-static PLACES: OnceLock<Option<Places>> = OnceLock::new();
-static KIT: OnceLock<Option<Kit>> = OnceLock::new();
+static KIT: OnceLock<Kit> = OnceLock::new();
 static PROFILE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static CARD_NAME_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
@@ -581,8 +581,11 @@ fn items_centre(image: &MainImage, button: &ButtonKit, view: &ViewKit) -> Option
         .copied()
 }
 
-fn resolve_places(image: &MainImage) -> Option<Places> {
-    let view = settings_view::kit().part("view")?;
+pub fn publish(kit: Kit) {
+    let _ = KIT.set(kit);
+}
+
+pub fn resolve_places(image: &MainImage, view: ViewKit) -> Option<Places> {
     let convert = first_slot_target(image, view.picks.child).part("convert")?;
 
     Some(Places {
@@ -592,21 +595,22 @@ fn resolve_places(image: &MainImage) -> Option<Places> {
     })
 }
 
-fn places(image: &MainImage) -> Option<Places> {
-    *PLACES.get_or_init(|| resolve_places(image))
-}
-
-fn resolve(image: &MainImage) -> Option<Kit> {
-    let places = places(image).part("places")?;
-    let view = settings_view::kit().part("view")?;
+pub fn resolve(
+    image: &MainImage,
+    places: Option<Places>,
+    view: ViewKit,
+    button: Option<ButtonKit>,
+    scale: Option<UiScale>,
+) -> Option<Kit> {
+    let places = places.part("places")?;
     let names = icon_names(image).part("names")?;
-    let button = button_kit().part("button")?;
+    let button = button.part("button")?;
 
     Some(Kit {
         view,
         button,
         svg_into_any: first_slot_target(image, button.child)?,
-        scale: ui_scale(image),
+        scale,
         centre: items_centre(image, &button, &view),
         icons: PLATFORM_ICONS.map(|name| icon_index(names, name)),
         sites: places.sites,
@@ -615,12 +619,8 @@ fn resolve(image: &MainImage) -> Option<Kit> {
     })
 }
 
-fn resolved(image: &MainImage) -> Option<Kit> {
-    *KIT.get_or_init(|| resolve(image))
-}
-
-pub fn avatar_builder(image: &MainImage) -> Option<usize> {
-    let slot = places(image)?
+pub fn avatar_builder(image: &MainImage, places: Places) -> Option<usize> {
+    let slot = places
         .sites
         .iter()
         .flatten()
@@ -630,12 +630,8 @@ pub fn avatar_builder(image: &MainImage) -> Option<usize> {
     read_word(image, slot).filter(|target| image.is_code(*target))
 }
 
-pub fn centre_setter(image: &MainImage) -> Option<usize> {
-    resolved(image)?.centre
-}
-
 fn kit() -> Option<&'static Kit> {
-    KIT.get()?.as_ref()
+    KIT.get()
 }
 
 fn icon_element(kit: &Kit, icon: u16, colour: u32, out: *mut u8) {
@@ -872,13 +868,22 @@ impl<const INDEX: usize> Hook for ListPlatforms<INDEX> {
         ][INDEX]
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        resolved(image)
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::PlatformBadges)]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.platform_badges
             .and_then(|kit| kit.sites[INDEX])
             .map_or(Located::NotFound, |site| Located::At(site.call))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let Some(site) = kit().and_then(|kit| kit.sites[INDEX]) else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
@@ -906,13 +911,22 @@ impl Hook for ProfilePlatforms {
          (Platform Indicators)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        resolved(image)
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::PlatformBadges)]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.platform_badges
             .and_then(|kit| kit.profile)
             .map_or(Located::NotFound, |site| Located::At(site.builder))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         if kit().and_then(|kit| kit.profile).is_none() {
             return Err(HookError::Unresolved { ip: target as u64 });
         }
@@ -941,13 +955,22 @@ impl Hook for ActiveNowPlatforms {
          Indicators)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        resolved(image)
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::PlatformBadges)]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.platform_badges
             .and_then(|kit| kit.card_name)
             .map_or(Located::NotFound, |site| Located::At(site.call))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let Some(site) = kit().and_then(|kit| kit.card_name) else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };

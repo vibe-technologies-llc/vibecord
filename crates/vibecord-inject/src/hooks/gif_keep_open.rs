@@ -1,10 +1,7 @@
 use std::{
     ffi::c_void,
     panic::catch_unwind,
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
@@ -12,13 +9,14 @@ use vibecord_control::known::better_gif_picker;
 
 use super::{
     asm::{decode_at, read_word},
+    kits::{KitId, Kits},
     plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, HookName, Need},
     scan::Pattern,
 };
 
@@ -57,7 +55,6 @@ type SendFn = extern "C-unwind" fn(
     *mut c_void,
 ) -> usize;
 
-static KIT: OnceLock<Option<KeepOpenKit>> = OnceLock::new();
 static OPEN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static SEND_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static ANCHOR: AtomicU64 = AtomicU64::new(0);
@@ -182,10 +179,6 @@ pub fn resolve(image: &MainImage) -> Option<KeepOpenKit> {
         .then_some(KeepOpenKit { open, send })
 }
 
-fn kit(image: &MainImage) -> Option<KeepOpenKit> {
-    *KIT.get_or_init(|| resolve(image))
-}
-
 pub fn pack(x: f32, y: f32) -> u64 {
     (u64::from(x.to_bits()) << 32) | u64::from(y.to_bits())
 }
@@ -255,7 +248,11 @@ pub struct GifPickerAnchor;
 
 impl Hook for GifPickerAnchor {
     fn id(&self) -> &'static str {
-        "gif-picker-anchor"
+        HookName::GifPickerAnchor.id()
+    }
+
+    fn name(&self) -> Option<HookName> {
+        Some(HookName::GifPickerAnchor)
     }
 
     fn summary(&self) -> &'static str {
@@ -263,11 +260,21 @@ impl Hook for GifPickerAnchor {
          send (Better GIF Picker's keep_open)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        kit(image).map_or(Located::NotFound, |kit| Located::At(kit.open))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::GifKeepOpen)]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.gif_keep_open
+            .map_or(Located::NotFound, |kit| Located::At(kit.open))
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, open_detour as *const u8, |trampoline| {
                 OPEN_ORIGINAL.store(trampoline as usize, Ordering::Release);
@@ -287,15 +294,24 @@ impl Hook for GifPickerKeepOpen {
         "opens the GIF picker again after a GIF from it is sent (Better GIF Picker's keep_open)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        kit(image).map_or(Located::NotFound, |kit| Located::At(kit.send))
+    fn requires(&self) -> &'static [Need] {
+        &[
+            Need::Kit(KitId::GifKeepOpen),
+            Need::Hook(HookName::GifPickerAnchor),
+        ]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
-        if OPEN_ORIGINAL.load(Ordering::Acquire) == 0 {
-            return Err(HookError::Unresolved { ip: target as u64 });
-        }
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.gif_keep_open
+            .map_or(Located::NotFound, |kit| Located::At(kit.send))
+    }
 
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, send_detour as *const u8, |trampoline| {
                 SEND_ORIGINAL.store(trampoline as usize, Ordering::Release);

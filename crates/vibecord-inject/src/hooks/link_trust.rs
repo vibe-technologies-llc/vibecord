@@ -10,12 +10,13 @@ use vibecord_control::known::always_trust;
 
 use super::{
     asm::{direct_call_target, first_call_of},
+    kits::Kits,
     plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
 };
 
 const TRUSTED_KEY: &[u8] = b"libdiscord.masked_link.trusted";
@@ -103,11 +104,16 @@ impl Hook for LinkTrust {
         "treats every link's site as trusted, so no warning comes first (Always Trust)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
         trust_check(image)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, trust_detour as *const u8, |trampoline| {
                 TRUST_ORIGINAL.store(trampoline as usize, Ordering::Release);

@@ -16,13 +16,14 @@ use super::{
         byte_store, decode, decode_at, last_before, only_after_dedup, register_copy,
         unindexed_displacement,
     },
+    kits::{KitId, Kits},
     plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
@@ -101,7 +102,7 @@ struct TileRead {
     len: Option<usize>,
 }
 
-static KIT: OnceLock<Option<PickerKit>> = OnceLock::new();
+static KIT: OnceLock<PickerKit> = OnceLock::new();
 static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type RenderFn = extern "C-unwind" fn(*mut c_void, *mut u8, *mut c_void, *mut c_void) -> usize;
@@ -439,6 +440,10 @@ fn select_tile(image: &MainImage, view: usize) -> Option<Selection> {
     only_after_dedup(found)
 }
 
+pub fn publish(kit: PickerKit) {
+    let _ = KIT.set(kit);
+}
+
 pub fn resolve(image: &MainImage) -> Option<PickerKit> {
     let kind = tile_kind_offset(image).part("kind")?;
     let (render, view) = picker_render(image).part("render, view")?;
@@ -497,7 +502,7 @@ extern "C-unwind" fn render_detour(
     window: *mut c_void,
     cx: *mut c_void,
 ) -> usize {
-    if let Some(Some(kit)) = KIT.get()
+    if let Some(kit) = KIT.get()
         && let Some(index) = unsafe { favourites_to_open(kit, picker) }
         && opens_on_favourites()
     {
@@ -525,12 +530,21 @@ impl Hook for GifFavourites {
          (Better GIF Picker)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        KIT.get_or_init(|| resolve(image))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::GifPicker)]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.gif_picker
             .map_or(Located::NotFound, |kit| Located::At(kit.render))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, render_detour as *const u8, |trampoline| {
                 RENDER_ORIGINAL.store(trampoline as usize, Ordering::Release);

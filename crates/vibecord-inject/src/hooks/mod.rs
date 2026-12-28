@@ -9,6 +9,7 @@ mod gif_favourites;
 mod gif_host_favourites;
 mod gif_keep_open;
 mod home_badge;
+pub mod kits;
 mod link_trust;
 mod loading_quotes;
 mod main_thread;
@@ -101,4 +102,41 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(reaction_avatars::ReactionPills),
         Box::new(reaction_avatars::ReactionAvatars),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::Need;
+
+    #[test]
+    fn a_hook_only_waits_on_hooks_listed_before_it() {
+        let mut earlier = Vec::new();
+
+        for hook in builtin() {
+            for need in hook.requires() {
+                let waited_on = match need {
+                    Need::Kit(_) => &[][..],
+                    Need::Hook(name) => std::slice::from_ref(name),
+                    Need::AnyHook(names) => names,
+                };
+
+                for name in waited_on {
+                    assert!(
+                        earlier.contains(name),
+                        "{} waits on {}, which does not come before it",
+                        hook.id(),
+                        name.id()
+                    );
+                }
+            }
+
+            if let Some(name) = hook.name() {
+                assert_eq!(name.id(), hook.id());
+                assert!(!earlier.contains(&name), "{} is listed twice", name.id());
+
+                earlier.push(name);
+            }
+        }
+    }
 }

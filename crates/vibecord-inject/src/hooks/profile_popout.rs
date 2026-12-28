@@ -64,7 +64,7 @@ struct HandleLayout {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Popout {
+pub struct Popout {
     queue: usize,
     workspace_of: usize,
     handle: HandleLayout,
@@ -100,7 +100,7 @@ static SOURCES: [StaticStr; 1] = [StaticStr {
     ptr: SOURCE.as_ptr(),
     len: SOURCE.len(),
 }];
-static POPOUT: OnceLock<Option<Popout>> = OnceLock::new();
+static POPOUT: OnceLock<Popout> = OnceLock::new();
 
 fn instructions(image: &MainImage, at: usize, len: usize) -> Vec<Instruction> {
     image
@@ -710,7 +710,7 @@ fn queue_chain(image: &MainImage) -> Option<Chain> {
     }
 }
 
-fn resolve(image: &MainImage) -> Option<Popout> {
+pub fn resolve(image: &MainImage) -> Option<Popout> {
     let chain = queue_chain(image).part("chain")?;
 
     let state = state_len(image, &chain).part("state")?;
@@ -735,12 +735,12 @@ fn resolve(image: &MainImage) -> Option<Popout> {
     })
 }
 
-pub fn prepare(image: &MainImage) -> bool {
-    POPOUT.get_or_init(|| resolve(image)).is_some()
+pub fn publish(popout: Popout) {
+    let _ = POPOUT.set(popout);
 }
 
 pub fn available() -> bool {
-    matches!(POPOUT.get(), Some(Some(_)))
+    POPOUT.get().is_some()
 }
 
 fn optional(id: Option<u64>) -> [usize; 2] {
@@ -786,7 +786,7 @@ fn mouse_position(window: *mut c_void, popout: &Popout) -> (f32, f32) {
 }
 
 pub fn open(window: *mut c_void, app: *mut c_void, user: u64, place: Place) -> bool {
-    let Some(Some(popout)) = POPOUT.get() else {
+    let Some(popout) = POPOUT.get() else {
         return false;
     };
 

@@ -12,13 +12,14 @@ use parking_lot::Mutex;
 use super::{
     asm::{self, WORD, byte_store, only_after_dedup, register_copy},
     gif_favourites::{self, MOST_TILES, SWITCH_LEN, read_at},
+    kits::{KitId, Kits},
     plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
 };
 
 const FRONT_LOADER_ID: &[u8] = b"gif-picker-front-loader";
@@ -106,7 +107,7 @@ struct Seen {
 #[repr(C, align(16))]
 struct Event([u8; EVENT_LEN]);
 
-static KIT: OnceLock<Option<HostKit>> = OnceLock::new();
+static KIT: OnceLock<HostKit> = OnceLock::new();
 static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static VISIT: Mutex<Visit> = Mutex::new(Visit::to(NO_PICKER));
 
@@ -414,6 +415,10 @@ fn renders_the_same_picker(image: &MainImage, render: usize, handler: &Handler) 
         && reads(&code, &copies_of(Register::RSI, &code), handler.entity)
 }
 
+pub fn publish(kit: HostKit) {
+    let _ = KIT.set(kit);
+}
+
 pub fn resolve(image: &MainImage) -> Option<HostKit> {
     let kind = gif_favourites::tile_kind_offset(image).part("kind")?;
     let render = host_render(image).part("render")?;
@@ -496,7 +501,7 @@ unsafe fn open_favourites(kit: &HostKit, picker: *mut u8, context: *mut c_void) 
 }
 
 extern "C-unwind" fn render_detour(picker: *mut u8, context: *mut c_void) -> usize {
-    if let Some(Some(kit)) = KIT.get() {
+    if let Some(kit) = KIT.get() {
         unsafe { open_favourites(kit, picker, context) };
     }
 
@@ -517,12 +522,21 @@ impl Hook for GifHostFavourites {
         "the same for the newer GIF picker Phoenix has had since 2.0.101966 (Better GIF Picker)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        KIT.get_or_init(|| resolve(image))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::GifHostPicker)]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.gif_host_picker
             .map_or(Located::NotFound, |kit| Located::At(kit.render))
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, render_detour as *const u8, |trampoline| {
                 RENDER_ORIGINAL.store(trampoline as usize, Ordering::Release);

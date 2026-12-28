@@ -6,11 +6,11 @@ use std::{
 use iced_x86::Register;
 use vibecord_control::known::silent_typing;
 
-use super::{asm::first_call_of, plugin_switches};
+use super::{asm::first_call_of, kits::Kits, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    registry::Hook,
+    registry::{Found, Hook},
 };
 
 const TYPING_SOURCE: &[u8] = b"crates/client/src/ops/typing.rs";
@@ -85,11 +85,16 @@ impl Hook for OwnTyping {
          (Silent Typing)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
+    fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
         start_typing(image)
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, start_typing_detour as *const u8, |trampoline| {
                 ORIGINAL.store(trampoline as usize, Ordering::Release);

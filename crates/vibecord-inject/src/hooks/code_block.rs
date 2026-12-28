@@ -1,22 +1,21 @@
 use std::{
     panic::catch_unwind,
-    sync::{
-        OnceLock,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use vibecord_control::known::code_block_button;
 
 use super::{
     asm::{matches_at, read_word},
-    frames, plugin_switches,
+    frames,
+    kits::{KitId, Kits},
+    plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
     parts::Part,
-    registry::Hook,
+    registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
@@ -38,7 +37,6 @@ const MARKERS: [&[u8]; 6] = [b"**", b"*", b"__", b"~~", b"`", b"||"];
 const CODE: u8 = 4;
 const NO_EDIT: usize = usize::MAX;
 
-static MARKUP: OnceLock<Option<Markup>> = OnceLock::new();
 static TOGGLE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static STATE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
@@ -55,7 +53,7 @@ type ToggleFn = extern "C-unwind" fn(*mut Edit, *const u8, usize, usize, usize, 
 type StateFn = extern "C-unwind" fn(*const u8, usize, usize, usize, u8) -> bool;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Markup {
+pub struct Markup {
     toggle: usize,
     state: Located,
 }
@@ -254,7 +252,7 @@ fn state_function(
     }
 }
 
-fn resolve(image: &MainImage) -> Option<Markup> {
+pub fn resolve(image: &MainImage) -> Option<Markup> {
     let (Ok(toggle), Ok(tail), Ok(head)) = (
         TOGGLE.parse::<Pattern>(),
         STATE_TAIL.parse::<Pattern>(),
@@ -279,10 +277,6 @@ fn resolve(image: &MainImage) -> Option<Markup> {
         toggle: start,
         state: state_function(image, markers, markers_site, &tail, &head),
     })
-}
-
-fn markup(image: &MainImage) -> Option<Markup> {
-    *MARKUP.get_or_init(|| resolve(image))
 }
 
 fn write_edit(out: *mut Edit, fenced: &fence::Fenced) -> bool {
@@ -393,15 +387,21 @@ impl Hook for CodeBlockToggle {
          Button)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        if frames::resolve(image).is_none() {
-            return Located::NotFound;
-        }
-
-        markup(image).map_or(Located::NotFound, |markup| Located::At(markup.toggle))
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::Frames), Need::Kit(KitId::Markup)]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.markup
+            .map_or(Located::NotFound, |markup| Located::At(markup.toggle))
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, toggle_detour as *const u8, |trampoline| {
                 TOGGLE_ORIGINAL.store(trampoline as usize, Ordering::Release);
@@ -425,11 +425,20 @@ impl Hook for CodeBlockState {
         "shows the text toolbar's code button pressed on a fenced selection (Code Block Button)"
     }
 
-    fn locate(&self, image: &MainImage) -> Located {
-        markup(image).map_or(Located::NotFound, |markup| markup.state)
+    fn requires(&self) -> &'static [Need] {
+        &[Need::Kit(KitId::Markup)]
     }
 
-    unsafe fn install(&self, target: *mut u8) -> Result<InlineHook, HookError> {
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.markup.map_or(Located::NotFound, |markup| markup.state)
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, state_detour as *const u8, |trampoline| {
                 STATE_ORIGINAL.store(trampoline as usize, Ordering::Release);
