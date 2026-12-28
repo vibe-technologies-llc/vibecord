@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -41,7 +42,7 @@ pub fn save(directory: &Path, plugin: &str, state: &Value) -> io::Result<()> {
     fs::rename(&staging, &destination)
 }
 
-fn load(directory: &Path, plugin: &str) -> Option<Value> {
+pub fn load(directory: &Path, plugin: &str) -> Option<Value> {
     let path = state_file(directory, plugin);
 
     let text = match fs::read_to_string(&path) {
@@ -116,11 +117,61 @@ fn coalesce(batch: Vec<Queued>) -> Vec<Queued> {
         .collect()
 }
 
+struct Writer {
+    directory: PathBuf,
+    told_unsaved: HashSet<&'static str>,
+}
+
+impl Writer {
+    fn new(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            told_unsaved: HashSet::new(),
+        }
+    }
+
+    async fn save(&mut self, plugin: &'static str, state: Value) -> Option<Notice> {
+        let directory = self.directory.clone();
+        let saved = tokio::task::spawn_blocking(move || save(&directory, plugin, &state)).await;
+
+        let cause = match saved {
+            Ok(Ok(())) => {
+                debug!(plugin, "saved plugin state");
+                return None;
+            }
+
+            Ok(Err(error)) => {
+                warn!(plugin, %error, "saving plugin state failed");
+                error.to_string()
+            }
+
+            Err(error) => {
+                warn!(plugin, %error, "saving plugin state stopped");
+                error.to_string()
+            }
+        };
+
+        self.told_unsaved
+            .insert(plugin)
+            .then(|| unsaved_notice(plugin, &cause))
+    }
+}
+
+fn unsaved_notice(plugin: &str, cause: &str) -> Notice {
+    Notice::new(
+        "Plugin data was not saved",
+        format!(
+            "{plugin} could not save its data, so it may be gone after Discord restarts: {cause}"
+        ),
+    )
+}
+
 pub fn start(directory: PathBuf) -> Arc<EffectQueue> {
     let (sender, mut receiver) = mpsc::unbounded_channel::<Queued>();
 
     tokio::spawn(async move {
         let mut notifier = Notifier::default();
+        let mut writer = Writer::new(directory);
 
         while let Some(first) = receiver.recv().await {
             let mut batch = vec![first];
@@ -132,15 +183,8 @@ pub fn start(directory: PathBuf) -> Arc<EffectQueue> {
             for (plugin, effect) in coalesce(batch) {
                 match effect {
                     Effect::Save(state) => {
-                        let directory = directory.clone();
-                        let saved =
-                            tokio::task::spawn_blocking(move || save(&directory, plugin, &state))
-                                .await;
-
-                        match saved {
-                            Ok(Ok(())) => debug!(plugin, "saved plugin state"),
-                            Ok(Err(error)) => warn!(plugin, %error, "saving plugin state failed"),
-                            Err(error) => warn!(plugin, %error, "saving plugin state stopped"),
+                        if let Some(notice) = writer.save(plugin, state).await {
+                            notifier.show(plugin, &notice).await;
                         }
                     }
 
@@ -195,6 +239,33 @@ mod tests {
                 ("a", Effect::Save(json!(3))),
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_save_into_a_read_only_directory_gives_one_notice_per_plugin() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = scratch();
+
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
+
+        let mut writer = Writer::new(directory.clone());
+
+        let first = writer.save("tags", json!(1)).await;
+        let again = writer.save("tags", json!(2)).await;
+        let other = writer.save("notes", json!(3)).await;
+
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
+
+        let notice = first.unwrap();
+
+        assert!(notice.body.starts_with("tags could not save"));
+        assert!(notice.body.contains("denied"));
+        assert_eq!(again, None);
+        assert!(other.is_some());
     }
 
     #[test]

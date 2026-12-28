@@ -186,7 +186,16 @@ pub struct PluginView {
     #[serde(default)]
     pub required: bool,
     pub faulted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault: Option<FaultView>,
     pub settings: Vec<SettingView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct FaultView {
+    pub hook: String,
+    pub message: String,
+    pub can_restart: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -351,6 +360,7 @@ mod tests {
                 enabled: true,
                 required: false,
                 faulted: false,
+                fault: None,
                 settings: vec![SettingView {
                     key: "mode".to_owned(),
                     description: "How".to_owned(),

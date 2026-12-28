@@ -62,7 +62,10 @@ left anywhere to abuse it; `doctor` lists such leftovers by thumbprint.
   warns: network plugins keep running.
 - The page is bundled in the binary, may navigate nowhere and has a `default-src 'none'` policy. It
   sends only the typed `Event`s in `panel.rs`, which reach the same `Control` as the Linux socket
-  (`control.md`); a new page feature adds an `Event`, never a raw `Request`.
+  (`control.md`); a new page feature adds an `Event`, never a raw `Request`. `open_config` and
+  `open_data` carry no path: `panel.rs` takes it from `About` and hands it to `explorer.exe`.
+  A setting that differs from its default has a **Default** button, and a crashed plugin shows
+  what failed, with **Start again** while it can be.
 - `panel.js` lists the plugins that need the Linux renderer in `linux`, and the ones whose Windows
   form differs in `descriptions`. A plugin with a new in-client part goes into one of them.
 

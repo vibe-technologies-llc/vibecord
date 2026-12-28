@@ -45,7 +45,7 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   description says.
 - **Headers vs bodies:** `on_request_headers` edits the `HeaderMap` of every request it wants (including WebSocket
   upgrades) without buffering anything; prefer it over `on_request` whenever the body is irrelevant.
-- **Panics are contained:** the host catches them, disables that plugin for the session and keeps traffic flowing.
+- **Panics are contained:** the host catches them, disables that plugin until the user starts it again or Discord restarts, and keeps traffic flowing.
 - **Session:** `HookContext::session` is a read-only `Session` (the account, its `gateway_session` id, guild ownership of channels and emoji) that the host updates from `READY`, guild, channel,
   emoji, sticker, relationship and user events before plugins run, so it reflects the real account even when a plugin
   rewrites those events for the client (Fake Nitro's premium spoof relies on this).

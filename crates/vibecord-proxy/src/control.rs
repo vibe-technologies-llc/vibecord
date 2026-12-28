@@ -7,8 +7,8 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::{debug, warn};
 use vibecord_control::{
-    AboutView, ChoiceOption, MenuEntry, MenuIcon, PluginView, Refusal, Request, Response, Saved,
-    SettingKindView, SettingView, UpdateView,
+    AboutView, ChoiceOption, FaultView, MenuEntry, MenuIcon, PluginView, Refusal, Request,
+    Response, Saved, SettingKindView, SettingView, UpdateView,
 };
 use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
@@ -361,7 +361,9 @@ fn refusal(error: ControlError) -> Refusal {
             key: source.key().to_owned(),
             detail,
         },
-        ControlError::Off { id } | ControlError::FaultedOnSetting { id } => Refusal::PluginOff {
+        ControlError::Off { id }
+        | ControlError::StaysOff { id }
+        | ControlError::FaultedOnSetting { id } => Refusal::PluginOff {
             plugin: id.to_owned(),
         },
         ControlError::Control {
@@ -391,6 +393,11 @@ fn view(state: &PluginState) -> PluginView {
         enabled: state.enabled,
         required: state.meta.required,
         faulted: state.faulted,
+        fault: state.fault.as_ref().map(|fault| FaultView {
+            hook: fault.hook.to_owned(),
+            message: fault.message.clone(),
+            can_restart: fault.can_restart,
+        }),
         settings: state
             .meta
             .settings

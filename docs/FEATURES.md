@@ -441,31 +441,10 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   Themes `nitro_first` (which colours win); Greet Sticker Picker `greet_mode` (send the sticker as
   a normal message); Show Connections `show_github_orgs`. **Done when** each holds.
 
-## Settings pages and commands
+## Command line, logs and updates
 
 From the convenience audit of December 2026, as are the sections up to **Platforms**: read from
 the code, not reported by the user.
-
-- [M] **Turn a crashed plugin on again without a restart.** A panic sets `faulted` in
-  `PluginHost` for the rest of the session. `/vibecord` says it "stays off until Discord
-  restarts", the in-client page and the Windows panel say it stopped, and none can start it again
-  or say what failed. Direction: keep the hook and panic message in the slot and show them, and
-  a **Start again** that builds a fresh plugin from its constructor, configures and restores it
-  as at launch, since the panicked one may be half changed; a second fault holds until the next
-  launch. **Done when** a plugin made to panic once runs again from the settings page, and the
-  page names the hook that failed.
-- [S] **Windows panel: defaults and files.** The panel shows neither a setting's default nor a
-  way back to it, though `SettingKindView` carries it, and never links `config.toml` or the data
-  directory, though its `About` holds both paths. The Linux page does all three. Direction: a
-  **Default** button where the value differs (`panel.js`), and a typed `Event` for each of the two
-  paths. **Done when** a changed text setting returns to its default in one click and both open.
-- [S] **Say so when plugin data cannot be saved.** `effects.rs` only logs a failed `Effect::Save`,
-  so `/tag-add` answers that the tag is saved and it is gone after a relaunch; a setting that
-  cannot be saved does say it holds for the session only. Direction: one notice per plugin and
-  launch naming the plugin and the cause. **Done when** saving a tag with a read-only plugin
-  directory gives one notice.
-
-## Command line, logs and updates
 
 - [S] **`vibecord plugins` shows the values in use.** `list_plugins` (`main.rs`) prints each
   setting's kind and description, never its value, and only ever all 84 plugins. Direction: print

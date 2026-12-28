@@ -64,7 +64,8 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    writes `Effect::Save` documents through a `.json.tmp` sibling and a rename, and sends
    `Effect::Notify` to `org.freedesktop.Notifications` over the session bus (zbus). It takes
    whatever is queued at once and writes only the newest `Save` of each plugin in it (`coalesce`),
-   so a burst of edits costs one write. Notices go out in order; with no session bus it warns
+   so a burst of edits costs one write. A failed save gives one notice per plugin and launch,
+   naming the plugin and the cause. Notices go out in order; with no session bus it warns
    once and drops them. Then `restore_all` hands each plugin its saved
    document; one that is unreadable or not JSON only warns. When `[inject]` is on and a client binary is
    found, delete the old `inject-status.json` so a stale report is never read as this launch's.

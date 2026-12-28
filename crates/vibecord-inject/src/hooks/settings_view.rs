@@ -1039,6 +1039,16 @@ pub fn message_hash(key: &str) -> u64 {
     })
 }
 
+fn description_key(plugin: &PluginView, part: &str, description: &str) -> String {
+    let key = message_key(&plugin.id, part);
+
+    if !plugin.faulted {
+        return key;
+    }
+
+    format!("{key}_{:016X}", message_hash(description))
+}
+
 pub fn message_key(plugin: &str, part: &str) -> String {
     let id: String = plugin
         .chars()
@@ -1067,30 +1077,33 @@ struct RowSpec {
 impl RowSpec {
     fn plugin(plugin: &PluginView) -> Self {
         let linked = links_ready();
+        let description = page_model::card_description(plugin, linked);
 
         Self {
             cache_key: format!("card/{}", plugin.id),
             switch_id: format!("vibecord-switch-{}", plugin.id),
             name_key: message_key(&plugin.id, "NAME"),
             name: plugin.name.clone(),
-            description_key: message_key(&plugin.id, "CARD_DESCRIPTION"),
-            description: page_model::card_description(plugin, linked),
+            description_key: description_key(plugin, "CARD_DESCRIPTION", &description),
+            description,
             links: vec![(SETTINGS_ARGUMENT, PageLink::Plugin(plugin.id.clone()).url())],
         }
     }
 
     fn opened(plugin: &PluginView) -> Self {
+        let description = page_model::open_description(
+            plugin,
+            links_ready() && !back_row_available(),
+            text_fields_ready(),
+        );
+
         Self {
             cache_key: format!("open/{}", plugin.id),
             switch_id: format!("vibecord-switch-{}", plugin.id),
             name_key: message_key(&plugin.id, "NAME"),
             name: plugin.name.clone(),
-            description_key: message_key(&plugin.id, "OPEN_DESCRIPTION"),
-            description: page_model::open_description(
-                plugin,
-                links_ready() && !back_row_available(),
-                text_fields_ready(),
-            ),
+            description_key: description_key(plugin, "OPEN_DESCRIPTION", &description),
+            description,
             links: vec![(BACK_ARGUMENT, PageLink::Plugins.url())],
         }
     }
@@ -2448,7 +2461,7 @@ fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *
 fn draw_plain(page: &mut Page, plugins: &[PluginView], query: &str) {
     for listed in listed(plugins, query) {
         page.add_row(
-            listed.plugin.enabled,
+            page_model::switched_on(listed.plugin),
             plugin_row(listed.index, listed.plugin),
             &TOGGLE_VTABLE,
         );
@@ -2458,7 +2471,11 @@ fn draw_plain(page: &mut Page, plugins: &[PluginView], query: &str) {
 
 fn draw_opened(page: &mut Page, heading: Heading, index: usize, plugin: &PluginView) {
     page.add_heading_with_back(heading, &settings_heading(plugin));
-    page.add_row(plugin.enabled, opened_row(index, plugin), &TOGGLE_VTABLE);
+    page.add_row(
+        page_model::switched_on(plugin),
+        opened_row(index, plugin),
+        &TOGGLE_VTABLE,
+    );
 
     for setting in plugin.settings.iter().filter(|setting| setting.shown) {
         page.add_setting(plugin, setting);
@@ -2507,7 +2524,7 @@ fn draw_grid(page: &mut Page, plugins: &[PluginView]) {
     let Some((flex, into_element)) = grid else {
         for listed in &shown {
             page.add_row(
-                listed.plugin.enabled,
+                page_model::switched_on(listed.plugin),
                 plugin_row(listed.index, listed.plugin),
                 &TOGGLE_VTABLE,
             );
@@ -2525,7 +2542,7 @@ fn draw_grid(page: &mut Page, plugins: &[PluginView]) {
         let cells: Vec<GridCell> = pair
             .iter()
             .map(|listed| GridCell {
-                checked: listed.plugin.enabled,
+                checked: page_model::switched_on(listed.plugin),
                 text: plugin_row(listed.index, listed.plugin),
             })
             .collect();
@@ -2548,7 +2565,7 @@ fn draw_search(
 
     for listed in &shown {
         page.add_row(
-            listed.plugin.enabled,
+            page_model::switched_on(listed.plugin),
             plugin_row(listed.index, listed.plugin),
             &TOGGLE_VTABLE,
         );
@@ -2743,6 +2760,7 @@ mod tests {
             enabled,
             required: false,
             faulted: false,
+            fault: None,
             settings: vec![
                 setting(
                     "log_deletes",
@@ -2881,6 +2899,7 @@ mod tests {
             enabled,
             required: false,
             faulted: false,
+            fault: None,
             settings: Vec::new(),
         }
     }

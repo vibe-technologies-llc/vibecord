@@ -39,8 +39,8 @@ pub use self::{
     etf::{EtfError, EtfKeys, decode_etf, encode_etf},
     gateway::{GatewayEncoding, GatewayPlan, PassthroughReason},
     host::{
-        BackgroundWork, ControlError, EffectSink, HostedPlugin, Inbound, NoEffects, Outbound,
-        PluginHost, PluginState,
+        BackgroundWork, ControlError, EffectSink, FaultState, HostedPlugin, Inbound, NoEffects,
+        Outbound, PluginHost, PluginState,
     },
     upstream::{Resolver, Upstream},
 };

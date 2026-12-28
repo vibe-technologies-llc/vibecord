@@ -12,7 +12,12 @@ use crate::{Shared, fetch::Fetcher, host::BackgroundWork};
 pub(crate) const QUEUE_DEPTH: usize = 64;
 const CONCURRENT_REQUESTS: usize = 4;
 
-async fn fetch(shared: Arc<Shared>, plugin: &'static str, mut fetches: Vec<Fetch>) {
+async fn fetch(
+    shared: Arc<Shared>,
+    plugin: &'static str,
+    generation: u64,
+    mut fetches: Vec<Fetch>,
+) {
     if fetches.len() > MAX_FETCHES_PER_ROUND {
         warn!(
             plugin,
@@ -26,7 +31,9 @@ async fn fetch(shared: Arc<Shared>, plugin: &'static str, mut fetches: Vec<Fetch
     let fetched = Fetcher::new(Arc::clone(&shared), plugin, session)
         .run_all(fetches)
         .await;
-    let dispatches = shared.plugins.background_fetched(plugin, &fetched);
+    let dispatches = shared
+        .plugins
+        .background_fetched(plugin, generation, &fetched);
 
     debug!(
         plugin,
@@ -45,14 +52,18 @@ pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<Backgr
 
     while let Some(work) = requests.recv().await {
         match work {
-            BackgroundWork::Fetch { plugin, fetches } => {
+            BackgroundWork::Fetch {
+                plugin,
+                generation,
+                fetches,
+            } => {
                 let Ok(slot) = Arc::clone(&slots).acquire_owned().await else {
                     break;
                 };
                 let shared = Arc::clone(&shared);
 
                 tokio::spawn(async move {
-                    fetch(shared, plugin, fetches).await;
+                    fetch(shared, plugin, generation, fetches).await;
                     drop(slot);
                 });
             }
@@ -68,13 +79,14 @@ pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<Backgr
 
             BackgroundWork::Timer {
                 plugin,
+                generation,
                 after_millis,
             } => {
                 let shared = Arc::clone(&shared);
 
                 tokio::spawn(async move {
                     sleep(Duration::from_millis(after_millis)).await;
-                    shared.plugins.timer_fired(plugin);
+                    shared.plugins.timer_fired(plugin, generation);
                 });
             }
         }

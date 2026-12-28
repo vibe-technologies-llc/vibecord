@@ -6,8 +6,8 @@ paths:
 # The plugin host
 
 `PluginHost` owns every plugin in `vibecord_plugins::builtin()` order as a `HostedPlugin`, each in
-a `Slot` with its own `Mutex`, its current `PluginSettings`, an `enabled` and a `faulted` flag,
-plus the shared `Session` behind an `RwLock`. A slot is active when enabled and not faulted; only
+a `Slot` with its own `Mutex`, its current `PluginSettings`, an `enabled` flag, an optional `Fault` and a generation,
+plus the shared `Session` behind an `RwLock`. A slot is active when enabled and without a fault; only
 active slots are asked `wants_*` or run hooks.
 
 - **Runtime control.** `plugins()` / `plugin(id)` report `PluginState`; `set_enabled` flips the
@@ -51,8 +51,17 @@ active slots are asked `wants_*` or run hooks.
   same way).
   `restore(id, saved)` hands a plugin its saved document.
 - **Panic isolation.** `Slot::call` runs every hook, `configure` and `wants_*` included, under
-  `catch_unwind`. A panic marks the slot faulted, logs it, returns the hook's fallback (forward,
-  unchanged, `false`) and skips the plugin for the rest of the session. Traffic never stops.
+  `catch_unwind`. A panic records a `Fault` (the hook, and the payload's text when it is a `str` or
+  `String`, cut to 200 characters), logs it, returns the hook's fallback (forward, unchanged,
+  `false`) and skips the plugin. Traffic never stops.
+- **Starting again.** `set_enabled(id, true)` on a faulted plugin builds a fresh one with the
+  `set_rebuilder` pair (a constructor by id and the saved document by id, both from the CLI, so the
+  host knows no paths), configures it with the slot's current settings and restores it as at launch,
+  all under the slot's plugin mutex. The crashed plugin is dropped with whatever it had queued. It
+  works once per launch: without a rebuilder, after a second fault or when the fresh one faults,
+  it fails with `ControlError::StaysOff` (`PluginState::fault` says so as `can_restart`). Each
+  restart raises the slot's generation, which background fetches and timers carry, so results asked
+  for by the old plugin never reach the new one.
 - **Gating.** Each entry point first asks `wanting(..)` which plugins want the event; with none,
   nothing is parsed, buffered or re-serialised.
 - **Inbound.** `inbound` peeks at `op`/`t`/`s` with borrowed `RawValue`s. A dispatch that neither

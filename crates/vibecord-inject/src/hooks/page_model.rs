@@ -1,6 +1,7 @@
 use serde_json::Value;
 use vibecord_control::{
-    AboutView, ChoiceOption, PluginView, SettingKindView, SettingView, UpdateStage, setting_label,
+    AboutView, ChoiceOption, FaultView, PluginView, SettingKindView, SettingView, UpdateStage,
+    setting_label,
 };
 
 pub const LINK_ORIGIN: &str = "https://vibecord.invalid/";
@@ -27,6 +28,8 @@ const TEXT_SHOWN_CHARACTERS: usize = 48;
 const TEXT_FIELD_NOTE: &str =
     "Type a new value in the field below; it is saved a second after you stop typing.";
 const FAULTED_NOTE: &str = "Stopped after a fault this session.";
+const RESTART_NOTE: &str = "Switch it on to start it again.";
+const STAYS_OFF_NOTE: &str = "It stays off until Discord restarts.";
 const REQUIRED_NOTE: &str = "Always on.";
 const INJECT_DESCRIPTION: &str = "Draws this page and vibecord's other hooks inside Discord. A change applies at the next launch; once it is off, this page stays away until enabled is set back to true under [inject] in config.toml.";
 
@@ -175,12 +178,34 @@ fn described(plugin: &PluginView) -> String {
     let description = rich_escape(&plugin.description);
 
     if plugin.faulted {
-        format!("{FAULTED_NOTE} {description}")
+        format!("{} {description}", fault_note(plugin.fault.as_ref()))
     } else if plugin.required {
         format!("{REQUIRED_NOTE} {description}")
     } else {
         description
     }
+}
+
+fn fault_note(fault: Option<&FaultView>) -> String {
+    let Some(fault) = fault else {
+        return FAULTED_NOTE.to_owned();
+    };
+
+    let crash = format!("Stopped after a crash in {}", rich_escape(&fault.hook));
+    let next = if fault.can_restart {
+        RESTART_NOTE
+    } else {
+        STAYS_OFF_NOTE
+    };
+
+    match fault.message.as_str() {
+        "" => format!("{crash}. {next}"),
+        message => format!("{crash}: {}. {next}", rich_escape(message)),
+    }
+}
+
+pub fn switched_on(plugin: &PluginView) -> bool {
+    plugin.enabled && !plugin.faulted
 }
 
 pub fn card_description(plugin: &PluginView, linked: bool) -> String {
@@ -482,6 +507,7 @@ mod tests {
             enabled: true,
             required: false,
             faulted: false,
+            fault: None,
             settings: settings
                 .iter()
                 .map(|(key, kind)| SettingView {
@@ -697,6 +723,17 @@ mod tests {
             "vibecord · 1 of 2 plugins on · Message Logger stopped after a fault"
         );
         assert!(card_description(&plugins[0], false).starts_with(FAULTED_NOTE));
+        assert!(!switched_on(&plugins[0]));
+
+        plugins[0].fault = Some(FaultView {
+            hook: "on_dispatch".into(),
+            message: "no {entry}".into(),
+            can_restart: true,
+        });
+
+        assert!(card_description(&plugins[0], false).starts_with(
+            "Stopped after a crash in on_dispatch: no (entry). Switch it on to start it again."
+        ));
 
         plugins[1].required = true;
 

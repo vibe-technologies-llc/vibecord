@@ -9,10 +9,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use parking_lot::Mutex;
 use serde_json::json;
-use vibecord_control::{AboutView, Refusal, Request, Response, Saved};
+use vibecord_control::{AboutView, FaultView, Refusal, Request, Response, Saved};
 #[cfg(unix)]
 use vibecord_control::{Client, SettingKindView};
-use vibecord_plugin_api::{Plugin, PluginSettings, SettingValue};
+use vibecord_plugin_api::{Plugin, PluginMeta, PluginSettings, SettingValue};
 use vibecord_proxy::{
     About, CertificateAuthority, HostedPlugin, NoUpdates, PluginHost, Proxy, Resolver,
     SettingsChange, SettingsStore, StoreError, Upstream,
@@ -733,4 +733,79 @@ async fn replaces_a_stale_socket_but_not_a_file() {
             .is_err()
     );
     assert_eq!(std::fs::read(&file).unwrap(), b"keep me");
+}
+
+struct BreaksOnce {
+    broken: bool,
+}
+
+static BREAKS_ONCE: PluginMeta = PluginMeta {
+    id: "breaks-once",
+    name: "Breaks Once",
+    description: "",
+    authors: &[],
+    enabled_by_default: true,
+    required: false,
+    settings: &[],
+    message_commands: &[],
+    chat_commands: &[],
+};
+
+impl Plugin for BreaksOnce {
+    fn meta(&self) -> &'static PluginMeta {
+        &BREAKS_ONCE
+    }
+
+    fn configure(&mut self, _settings: &PluginSettings) {
+        assert!(!self.broken, "cannot start");
+    }
+}
+
+#[tokio::test]
+async fn a_crashed_plugin_names_its_hook_and_starts_again_without_a_config_write() {
+    let store = RecordingStore::default();
+    let surface = Surface::default();
+    let authority = CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap();
+    let plugins = PluginHost::new(vec![hosted(Box::new(BreaksOnce { broken: true }), true)]);
+
+    plugins.set_rebuilder(
+        |_| Some(Box::new(BreaksOnce { broken: false }) as Box<dyn Plugin>),
+        |_| None,
+    );
+
+    let proxy = Proxy::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        authority,
+        Upstream::public(Resolver::System),
+        plugins,
+        Box::new(store.clone()),
+        surface,
+    )
+    .await
+    .unwrap();
+    let control = proxy.control(about(), Arc::new(NoUpdates));
+
+    let Response::Plugins { plugins } = control.request(Request::List) else {
+        panic!("missing plugin list");
+    };
+    let restarted = control.request(Request::SetEnabled {
+        plugin: "breaks-once".to_owned(),
+        enabled: true,
+    });
+
+    assert!(plugins[0].faulted);
+    assert_eq!(
+        plugins[0].fault,
+        Some(FaultView {
+            hook: "configure".to_owned(),
+            message: "cannot start".to_owned(),
+            can_restart: true,
+        })
+    );
+    assert!(matches!(
+        restarted,
+        Response::Changed { ref plugin, saved: Saved::ToConfig }
+            if !plugin.faulted && plugin.fault.is_none()
+    ));
+    assert_eq!(*store.saved.lock(), []);
 }

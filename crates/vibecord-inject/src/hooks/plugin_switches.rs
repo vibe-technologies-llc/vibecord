@@ -206,6 +206,7 @@ mod tests {
             enabled,
             required: false,
             faulted,
+            fault: None,
             settings: Vec::new(),
         }
     }

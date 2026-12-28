@@ -1,6 +1,8 @@
 mod window;
 
 use std::{
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::{
         Arc,
         mpsc::{self, Sender},
@@ -17,6 +19,8 @@ use vibecord_proxy::{About, Control, Proxy, Updates};
 
 pub use self::window::runtime_version;
 use crate::{paths::Paths, update};
+
+const OPENER: &str = "explorer.exe";
 
 pub(super) fn start(
     pid: u32,
@@ -76,6 +80,35 @@ enum Event {
     },
     Update,
     ReadAll,
+    OpenConfig,
+    OpenData,
+}
+
+fn open_path(path: &Path) -> Option<Value> {
+    let opened = Command::new(OPENER)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+
+    match opened {
+        Ok(_) => None,
+
+        Err(error) => {
+            warn!(%error, path = %path.display(), "opening a path from the panel failed");
+
+            Some(json!({ "notice": format!("Could not open {}. {error}", path.display()) }))
+        }
+    }
+}
+
+fn open_location(control: &Control, location: fn(AboutView) -> PathBuf) -> Option<Value> {
+    let Response::About { about } = control.request(Request::About) else {
+        return None;
+    };
+
+    open_path(&location(about))
 }
 
 fn handle(control: &Control, event: Event) -> Option<Value> {
@@ -89,6 +122,8 @@ fn handle(control: &Control, event: Event) -> Option<Value> {
             plugin: "read-all".into(),
             action: "read_all".into(),
         },
+        Event::OpenConfig => return open_location(control, |about| about.config_file),
+        Event::OpenData => return open_location(control, |about| about.data_dir),
         Event::Ready | Event::Close => return None,
     };
 
@@ -268,6 +303,15 @@ mod tests {
         ));
         assert!(matches!(asked, Ok(Event::Update)));
         assert!(serde_json::from_str::<Event>(r#"{"op":"set_automatic_updates"}"#).is_err());
+    }
+
+    #[test]
+    fn the_panel_opens_paths_without_naming_them() {
+        let config = serde_json::from_str::<Event>(r#"{"op":"open_config"}"#);
+        let data = serde_json::from_str::<Event>(r#"{"op":"open_data"}"#);
+
+        assert!(matches!(config, Ok(Event::OpenConfig)));
+        assert!(matches!(data, Ok(Event::OpenData)));
     }
 
     #[test]

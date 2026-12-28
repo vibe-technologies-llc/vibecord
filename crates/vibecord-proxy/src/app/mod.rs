@@ -426,10 +426,13 @@ impl App {
             Action::Open { plugin } => (plugin, None),
 
             Action::SetEnabled { plugin, enabled } => {
+                let crashed = enabled && host.plugin(&plugin).is_ok_and(|state| state.faulted);
                 let notice = match self.set_enabled(host, &plugin, enabled) {
                     Ok((_, saved)) => Some(notice(
                         saved,
-                        if enabled {
+                        if crashed {
+                            "Started again."
+                        } else if enabled {
                             "Turned on. It acts on traffic from now; what the client only receives at login needs a Discord restart."
                         } else {
                             "Turned off."
@@ -545,7 +548,16 @@ impl App {
         plugin: &str,
         enabled: bool,
     ) -> Result<(PluginState, Result<(), StoreError>), ControlError> {
+        let restarts_as_configured = enabled
+            && host
+                .plugin(plugin)
+                .is_ok_and(|state| state.enabled && state.faulted);
         let state = host.set_enabled(plugin, enabled)?;
+
+        if restarts_as_configured {
+            return Ok((state, Ok(())));
+        }
+
         let saved = self.persist(SettingsChange::Enabled {
             plugin: state.meta.id,
             enabled,

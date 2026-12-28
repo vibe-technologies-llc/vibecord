@@ -40,13 +40,28 @@ function toggle(name, checked, onChange) {
 
 function state(plugin) {
   if (linux.has(plugin.id)) return element('span', 'Linux only', 'tag')
-  if (plugin.faulted) return element('span', 'Stopped', 'tag')
+  if (plugin.faulted) {
+    if (!plugin.fault?.can_restart) return element('span', 'Stopped', 'tag')
+    const again = element('button', 'Start again')
+    again.onclick = () => send('set_enabled', { plugin: plugin.id, enabled: true })
+    return again
+  }
   if (plugin.required) return element('span', 'Required', 'tag')
   return toggle(plugin.name, plugin.enabled, enabled => send('set_enabled', { plugin: plugin.id, enabled }))
 }
 
 function describe(plugin) {
   return descriptions[plugin.id] || plugin.description
+}
+
+function crash({ hook, message, can_restart }) {
+  const next = can_restart ? '' : ' It stays off until Discord restarts.'
+  return 'Stopped after a crash in ' + hook + (message ? ': ' + message : '') + '.' + next
+}
+
+function differs(value, fallback) {
+  const comparable = item => JSON.stringify(Array.isArray(item) ? [...item].sort() : item)
+  return comparable(value) !== comparable(fallback)
 }
 
 function browse() {
@@ -124,6 +139,12 @@ function settingRow(plugin, spec) {
     }
     row.append(apply)
   }
+  if (differs(value, kind.default)) {
+    const reset = element('button', 'Default')
+    reset.setAttribute('aria-label', 'Default ' + label)
+    reset.onclick = () => save(kind.default)
+    row.append(reset)
+  }
   return row
 }
 
@@ -150,6 +171,7 @@ function render() {
   const header = element('div', undefined, 'row')
   header.append(element('p', describe(plugin)), state(plugin))
   const rows = [element('h2', plugin.name), header]
+  if (plugin.fault) rows.push(element('p', crash(plugin.fault)))
   if (plugin.id === 'platform-indicators' && plugin.enabled) {
     const people = element('div')
     people.id = 'people'
@@ -225,6 +247,8 @@ $('#back').onclick = () => {
 $('#inject').onchange = event => send('set_inject', { enabled: event.target.checked })
 $('#automatic').onchange = event => send('set_automatic_updates', { enabled: event.target.checked })
 $('#update').onclick = () => send('update')
+$('#open-config').onclick = () => send('open_config')
+$('#open-data').onclick = () => send('open_data')
 $('#read').onclick = () => {
   if (Date.now() < confirmUntil) {
     confirmUntil = 0

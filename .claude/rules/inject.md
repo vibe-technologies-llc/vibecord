@@ -357,8 +357,10 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
      Under it, when this copy updates itself, the **Automatic updates** switch, whose description is
      the updater's stage with **Check now** or **Update now** (`update.md`).
   3. A **Plugins** heading over a two-column grid of the plugins' switch rows, sorted by name.
-     A plugin with settings ends its description with a **Settings** link; a faulted one starts
-     with "Stopped after a fault this session."
+     A plugin with settings ends its description with a **Settings** link. A faulted one starts
+     with the hook and message it crashed in and how to get it back, and its switch draws off, so
+     switching it on starts it again (`plugin-host.md`); its description key carries a hash of the
+     text, so the client does not draw a cached one.
 - Clicking **Settings** opens that plugin's own view: a back arrow and the `<Name> settings`
   heading on one row, its switch row (whose description links **Back to all plugins** only when
   the arrow cannot be drawn, and names the `text` settings still

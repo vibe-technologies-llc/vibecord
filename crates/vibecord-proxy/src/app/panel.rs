@@ -1,10 +1,12 @@
+use std::borrow::Cow;
+
 use serde_json::{Value, json};
 use vibecord_control::setting_label;
 use vibecord_plugin_api::{
     Editor, PluginSettings, SettingKind, SettingSpec, SettingValue, Snowflake,
 };
 
-use crate::PluginState;
+use crate::{FaultState, PluginState};
 
 const PREFIX: &str = "vibecord";
 const MAX_ROWS: usize = 5;
@@ -369,13 +371,36 @@ fn status_mark(state: &PluginState) -> &'static str {
     }
 }
 
-fn status_word(state: &PluginState) -> &'static str {
-    match (state.faulted, state.enabled) {
-        (true, _) => "stopped after a crash; it stays off until Discord restarts",
-        (false, true) if state.meta.required => "always on",
-        (false, true) => "on",
-        (false, false) => "off",
+fn status_word(state: &PluginState) -> Cow<'static, str> {
+    if let Some(fault) = &state.fault {
+        return Cow::Owned(crash_line(fault));
     }
+
+    Cow::Borrowed(match state.enabled {
+        true if state.meta.required => "always on",
+        true => "on",
+        false => "off",
+    })
+}
+
+fn crash_line(fault: &FaultState) -> String {
+    let message = fault
+        .message
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('`', "ˋ");
+    let mut line = format!("stopped after a crash in {}", fault.hook);
+
+    if !message.is_empty() {
+        line.push_str(&format!(": `{message}`"));
+    }
+
+    if !fault.can_restart {
+        line.push_str("; it stays off until Discord restarts");
+    }
+
+    line
 }
 
 fn setting_line(spec: &SettingSpec, settings: &PluginSettings) -> String {
@@ -441,21 +466,25 @@ fn actions(state: &PluginState, page: usize) -> Value {
     let id = state.meta.id;
     let mut buttons = Vec::new();
 
-    if !state.enabled {
-        buttons.push(button(
-            format!("{PREFIX}:enable:{id}:on"),
-            "Turn on",
-            SUCCESS,
-        ));
-    } else if !state.meta.required {
-        buttons.push(button(
-            format!("{PREFIX}:enable:{id}:off"),
-            "Turn off",
-            DANGER,
-        ));
+    let start = match &state.fault {
+        Some(fault) => fault.can_restart.then_some("Start again"),
+        None => (!state.enabled).then_some("Turn on"),
+    };
+
+    if let Some(label) = start {
+        buttons.push(button(format!("{PREFIX}:enable:{id}:on"), label, SUCCESS));
     }
 
-    match edit_pages(state) {
+    let turn_off = (state.enabled && !state.meta.required)
+        .then(|| button(format!("{PREFIX}:enable:{id}:off"), "Turn off", DANGER));
+    let pages = edit_pages(state);
+    let others = buttons.len() + pages + 1;
+
+    if others < BUTTONS_PER_ROW {
+        buttons.extend(turn_off);
+    }
+
+    match pages {
         0 => {}
         1 => buttons.push(button(
             format!("{PREFIX}:edit:{id}"),
@@ -593,11 +622,44 @@ mod tests {
         ],
     };
 
+    fn crashed(can_restart: bool) -> PluginState {
+        PluginState {
+            faulted: true,
+            fault: Some(FaultState {
+                hook: "on_dispatch",
+                message: "bad\n`input`".to_owned(),
+                can_restart,
+            }),
+            ..state(true)
+        }
+    }
+
+    #[test]
+    fn a_crash_is_named_and_offers_a_start_again_only_once() {
+        let first = plugin(&crashed(true), &[crashed(true)], None);
+        let second = plugin(&crashed(false), &[crashed(false)], None);
+
+        assert!(
+            first
+                .content
+                .contains("**Status:** stopped after a crash in on_dispatch: `bad ˋinputˋ`\n")
+        );
+        assert!(first.components[1].to_string().contains("Start again"));
+        assert!(
+            second
+                .content
+                .contains("it stays off until Discord restarts")
+        );
+        assert!(!second.components[1].to_string().contains("Start again"));
+        assert!(second.components[1].to_string().contains("Turn off"));
+    }
+
     fn state(enabled: bool) -> PluginState {
         PluginState {
             meta: &META,
             enabled,
             faulted: false,
+            fault: None,
             settings: PluginSettings::defaults(META.settings),
         }
     }
@@ -883,6 +945,7 @@ mod tests {
             meta: &WORDY,
             enabled: true,
             faulted: false,
+            fault: None,
             settings: PluginSettings::defaults(WORDY.settings),
         };
         let states = [wordy.clone()];

@@ -242,6 +242,7 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
     let plugins = PluginHost::with_effects(hosted, effects::start(paths.plugin_state.clone()));
 
     plugins.set_file_store(paths.plugin_state.clone());
+    set_rebuilder(&plugins, surface.clone(), paths.plugin_state.clone());
     effects::restore_all(&plugins, &paths.plugin_state);
 
     let enabled: Vec<&str> = plugins.enabled().map(|meta| meta.id).collect();
@@ -310,6 +311,17 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
     }
 
     outcome
+}
+
+fn set_rebuilder(plugins: &PluginHost, surface: Surface, plugin_state: PathBuf) {
+    plugins.set_rebuilder(
+        move |id| {
+            vibecord_plugins::builtin(&surface)
+                .into_iter()
+                .find(|plugin| plugin.meta().id == id)
+        },
+        move |id| effects::load(&plugin_state, id),
+    );
 }
 
 fn settings_syncer(

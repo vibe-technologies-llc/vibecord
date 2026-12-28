@@ -144,6 +144,10 @@ warning.
 
 ## The panel (`panel.rs`)
 
+A crashed plugin's status names the hook and panic message. It offers **Start again** (the
+`enable:<id>:on` button) while `can_restart`, and otherwise says it stays off until Discord
+restarts. **Turn off** is left out when the action row would pass five buttons.
+
 Rendering is pure: `overview` and `plugin` build the content and at most five action rows; a
 `custom_id` is `vibecord:<verb>[:plugin[:key]]` and `Action::parse` reads it back, so the panel
 keeps no state of its own.

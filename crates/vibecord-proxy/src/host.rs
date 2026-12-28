@@ -1,4 +1,5 @@
 use std::{
+    any::Any,
     borrow::Cow,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
@@ -13,7 +14,7 @@ use parking_lot::{Mutex, RwLock};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use tokio::sync::mpsc;
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 use vibecord_plugin_api::{
     ChatInvocation, CommandReply, ControlRefusal, Dispatch, DispatchFlow, Effect, Fetch, Fetched,
     GatewayCommand, HookContext, Invocation, MessageCommand, MessageInvocation, Opcode, Plugin,
@@ -42,7 +43,40 @@ pub struct PluginState {
     pub meta: &'static PluginMeta,
     pub enabled: bool,
     pub faulted: bool,
+    pub fault: Option<FaultState>,
     pub settings: PluginSettings,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FaultState {
+    pub hook: &'static str,
+    pub message: String,
+    pub can_restart: bool,
+}
+
+struct Fault {
+    hook: &'static str,
+    message: String,
+}
+
+const FAULT_MESSAGE_LIMIT: usize = 200;
+
+fn panic_message(payload: &(dyn Any + Send)) -> String {
+    let text = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or_default();
+
+    text.chars().take(FAULT_MESSAGE_LIMIT).collect()
+}
+
+type BuildPlugin = dyn Fn(&str) -> Option<Box<dyn Plugin>> + Send + Sync;
+type SavedDocument = dyn Fn(&str) -> Option<Value> + Send + Sync;
+
+struct Rebuilder {
+    build: Box<BuildPlugin>,
+    saved: Box<SavedDocument>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -59,6 +93,8 @@ pub enum ControlError {
     },
     #[error("plugin `{id}` is off or stopped after a fault")]
     Off { id: &'static str },
+    #[error("plugin `{id}` crashed and stays off until Discord restarts")]
+    StaysOff { id: &'static str },
     #[error("plugin `{id}` stopped after a fault while taking the setting, so it was not kept")]
     FaultedOnSetting { id: &'static str },
     #[error("plugin `{plugin}` refused its in-client control `{control}`")]
@@ -90,6 +126,7 @@ impl EffectSink for NoEffects {
 pub enum BackgroundWork {
     Fetch {
         plugin: &'static str,
+        generation: u64,
         fetches: Vec<Fetch>,
     },
     Gateway {
@@ -98,6 +135,7 @@ pub enum BackgroundWork {
     },
     Timer {
         plugin: &'static str,
+        generation: u64,
         after_millis: u64,
     },
 }
@@ -111,19 +149,35 @@ struct Slot {
     plugin: Mutex<Box<dyn Plugin>>,
     settings: Mutex<PluginSettings>,
     enabled: AtomicBool,
-    faulted: AtomicBool,
+    fault: Mutex<Option<Fault>>,
+    generation: AtomicU64,
 }
 
 impl Slot {
     fn is_active(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed) && !self.faulted.load(Ordering::Relaxed)
+        self.enabled.load(Ordering::Relaxed) && !self.is_faulted()
     }
 
-    fn state(&self) -> PluginState {
+    fn is_faulted(&self) -> bool {
+        self.fault.lock().is_some()
+    }
+
+    fn may_restart(&self) -> bool {
+        self.generation.load(Ordering::Relaxed) == FIRST_GENERATION
+    }
+
+    fn state(&self, rebuildable: bool) -> PluginState {
+        let fault = self.fault.lock().as_ref().map(|fault| FaultState {
+            hook: fault.hook,
+            message: fault.message.clone(),
+            can_restart: rebuildable && self.may_restart(),
+        });
+
         PluginState {
             meta: self.meta,
             enabled: self.enabled.load(Ordering::Relaxed),
-            faulted: self.faulted.load(Ordering::Relaxed),
+            faulted: fault.is_some(),
+            fault,
             settings: self.settings.lock().clone(),
         }
     }
@@ -148,14 +202,44 @@ impl Slot {
         fallback: T,
         body: impl FnOnce(&mut dyn Plugin) -> T,
     ) -> T {
-        if self.faulted.load(Ordering::Relaxed) {
+        if self.is_faulted() {
             return fallback;
         }
 
         let mut plugin = self.plugin.lock();
 
+        self.run(plugin.as_mut(), hook, fallback, body)
+    }
+
+    fn call_generation<T>(
+        &self,
+        generation: u64,
+        hook: &'static str,
+        fallback: T,
+        body: impl FnOnce(&mut dyn Plugin) -> T,
+    ) -> T {
+        let mut plugin = self.plugin.lock();
+
+        if self.generation.load(Ordering::Relaxed) != generation {
+            return fallback;
+        }
+
+        self.run(plugin.as_mut(), hook, fallback, body)
+    }
+
+    fn run<T>(
+        &self,
+        plugin: &mut dyn Plugin,
+        hook: &'static str,
+        fallback: T,
+        body: impl FnOnce(&mut dyn Plugin) -> T,
+    ) -> T {
+        if self.is_faulted() {
+            return fallback;
+        }
+
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            let value = body(plugin.as_mut());
+            let value = body(&mut *plugin);
             let effects = plugin.take_effects();
 
             (value, effects)
@@ -167,6 +251,7 @@ impl Slot {
                     match effect {
                         Effect::Fetch(fetches) => self.to_background(BackgroundWork::Fetch {
                             plugin: self.meta.id,
+                            generation: self.generation.load(Ordering::Relaxed),
                             fetches,
                         }),
                         Effect::Gateway(command) => self.to_background(BackgroundWork::Gateway {
@@ -177,6 +262,7 @@ impl Slot {
                         Effect::Timer { after_millis } => {
                             self.to_background(BackgroundWork::Timer {
                                 plugin: self.meta.id,
+                                generation: self.generation.load(Ordering::Relaxed),
                                 after_millis,
                             })
                         }
@@ -188,15 +274,79 @@ impl Slot {
                 value
             }
 
-            Err(_) => {
-                self.faulted.store(true, Ordering::Relaxed);
-                error!(
-                    plugin = self.meta.id,
-                    hook, "plugin panicked and has been disabled for this session"
-                );
+            Err(payload) => {
+                self.record_fault(hook, payload.as_ref());
                 fallback
             }
         }
+    }
+
+    fn record_fault(&self, hook: &'static str, payload: &(dyn Any + Send)) {
+        let message = panic_message(payload);
+
+        error!(
+            plugin = self.meta.id,
+            hook, message, "plugin panicked and has been disabled"
+        );
+        *self.fault.lock() = Some(Fault { hook, message });
+    }
+
+    fn start_again(&self, rebuilder: &Rebuilder) -> Result<(), ControlError> {
+        let stays_off = ControlError::StaysOff { id: self.meta.id };
+
+        let mut plugin = self.plugin.lock();
+
+        if !self.is_faulted() {
+            return Ok(());
+        }
+
+        if !self.may_restart() {
+            return Err(stays_off);
+        }
+
+        let fresh = match catch_unwind(AssertUnwindSafe(|| (rebuilder.build)(self.meta.id))) {
+            Ok(Some(fresh)) => fresh,
+            Ok(None) => return Err(stays_off),
+
+            Err(payload) => {
+                self.generation.fetch_add(1, Ordering::Relaxed);
+                self.record_fault("new", payload.as_ref());
+
+                return Err(stays_off);
+            }
+        };
+
+        let old = std::mem::replace(&mut *plugin, fresh);
+
+        if catch_unwind(AssertUnwindSafe(move || drop(old))).is_err() {
+            warn!(
+                plugin = self.meta.id,
+                "dropping the crashed plugin panicked"
+            );
+        }
+
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        *self.fault.lock() = None;
+
+        let settings = self.settings.lock().clone();
+
+        self.run(plugin.as_mut(), "configure", (), |plugin| {
+            plugin.configure(&settings)
+        });
+
+        if let Some(saved) = (rebuilder.saved)(self.meta.id) {
+            self.run(plugin.as_mut(), "restore", (), |plugin| {
+                plugin.restore(&saved)
+            });
+        }
+
+        if self.is_faulted() {
+            return Err(stays_off);
+        }
+
+        info!(plugin = self.meta.id, "started a crashed plugin again");
+
+        Ok(())
     }
 }
 
@@ -225,11 +375,13 @@ struct Envelope<'a> {
 }
 
 const NO_SEQUENCE: u64 = 0;
+const FIRST_GENERATION: u64 = 0;
 
 pub struct PluginHost {
     slots: Vec<Slot>,
     background: BackgroundRoute,
     files: std::sync::OnceLock<PathBuf>,
+    rebuilder: std::sync::OnceLock<Rebuilder>,
     session: RwLock<Session>,
     last_sequence: AtomicU64,
 }
@@ -256,7 +408,8 @@ impl PluginHost {
                         plugin: Mutex::new(plugin),
                         settings: Mutex::new(settings.clone()),
                         enabled: AtomicBool::new(enabled),
-                        faulted: AtomicBool::new(false),
+                        fault: Mutex::new(None),
+                        generation: AtomicU64::new(FIRST_GENERATION),
                     };
 
                     slot.call("configure", (), |plugin| plugin.configure(&settings));
@@ -269,6 +422,7 @@ impl PluginHost {
             slots,
             background,
             files: std::sync::OnceLock::new(),
+            rebuilder: std::sync::OnceLock::new(),
             session: RwLock::new(Session::default()),
             last_sequence: AtomicU64::new(NO_SEQUENCE),
         }
@@ -290,11 +444,28 @@ impl PluginHost {
     }
 
     pub fn plugins(&self) -> Vec<PluginState> {
-        self.slots.iter().map(Slot::state).collect()
+        self.slots.iter().map(|slot| self.state_of(slot)).collect()
     }
 
     pub fn plugin(&self, id: &str) -> Result<PluginState, ControlError> {
-        self.slot(id).map(Slot::state)
+        self.slot(id).map(|slot| self.state_of(slot))
+    }
+
+    fn state_of(&self, slot: &Slot) -> PluginState {
+        slot.state(self.rebuilder.get().is_some())
+    }
+
+    pub fn set_rebuilder(
+        &self,
+        build: impl Fn(&str) -> Option<Box<dyn Plugin>> + Send + Sync + 'static,
+        saved: impl Fn(&str) -> Option<Value> + Send + Sync + 'static,
+    ) -> bool {
+        self.rebuilder
+            .set(Rebuilder {
+                build: Box::new(build),
+                saved: Box::new(saved),
+            })
+            .is_ok()
     }
 
     fn active(&self, id: &str) -> Option<&Slot> {
@@ -323,9 +494,17 @@ impl PluginHost {
             return Err(ControlError::Required { id: slot.meta.id });
         }
 
+        if enabled && slot.is_faulted() {
+            let Some(rebuilder) = self.rebuilder.get() else {
+                return Err(ControlError::StaysOff { id: slot.meta.id });
+            };
+
+            slot.start_again(rebuilder)?;
+        }
+
         slot.enabled.store(enabled, Ordering::Relaxed);
 
-        Ok(slot.state())
+        Ok(self.state_of(slot))
     }
 
     pub fn update_setting(
@@ -335,7 +514,7 @@ impl PluginHost {
         value: &Value,
     ) -> Result<(PluginState, SettingValue), ControlError> {
         let slot = self.slot(id)?;
-        let was_faulted = slot.faulted.load(Ordering::Relaxed);
+        let was_faulted = slot.is_faulted();
 
         let (previous, settings, stored) = {
             let mut settings = slot.settings.lock();
@@ -354,13 +533,13 @@ impl PluginHost {
 
         slot.call("configure", (), |plugin| plugin.configure(&settings));
 
-        if !was_faulted && slot.faulted.load(Ordering::Relaxed) {
+        if !was_faulted && slot.is_faulted() {
             *slot.settings.lock() = previous;
 
             return Err(ControlError::FaultedOnSetting { id: slot.meta.id });
         }
 
-        Ok((slot.state(), stored))
+        Ok((self.state_of(slot), stored))
     }
 
     pub fn message_commands(&self) -> Vec<(&'static PluginMeta, &'static MessageCommand)> {
@@ -460,26 +639,34 @@ impl PluginHost {
         self.background.set(route).is_ok()
     }
 
-    pub fn timer_fired(&self, plugin: &str) {
+    pub fn timer_fired(&self, plugin: &str, generation: u64) {
         let Some(slot) = self.active(plugin) else {
             return;
         };
         let session = self.session();
         let context = HookContext::new(&session);
 
-        slot.call("on_timer", (), |plugin| plugin.on_timer(context));
+        slot.call_generation(generation, "on_timer", (), |plugin| {
+            plugin.on_timer(context)
+        });
     }
 
-    pub fn background_fetched(&self, plugin: &str, fetched: &[Fetched]) -> Vec<Dispatch> {
+    pub fn background_fetched(
+        &self,
+        plugin: &str,
+        generation: u64,
+        fetched: &[Fetched],
+    ) -> Vec<Dispatch> {
         let Some(slot) = self.active(plugin) else {
             return Vec::new();
         };
         let session = self.session();
         let context = HookContext::new(&session);
 
-        let dispatches = slot.call("on_background_fetched", Vec::new(), |plugin| {
-            plugin.on_background_fetched(context, fetched)
-        });
+        let dispatches =
+            slot.call_generation(generation, "on_background_fetched", Vec::new(), |plugin| {
+                plugin.on_background_fetched(context, fetched)
+            });
 
         self.pass_after(plugin, dispatches)
     }
@@ -978,6 +1165,135 @@ mod tests {
         }
     }
 
+    static FLAKY: PluginMeta = PluginMeta {
+        id: "flaky",
+        name: "Flaky",
+        description: "",
+        authors: &[],
+        enabled_by_default: true,
+        required: false,
+        settings: &[vibecord_plugin_api::SettingSpec::integer(
+            "level", "Level.", 1, 0, 10,
+        )],
+        message_commands: &[],
+        chat_commands: &[],
+    };
+
+    #[derive(Default)]
+    struct Flaky {
+        level: i64,
+        restored: i64,
+        calls: u64,
+    }
+
+    impl Plugin for Flaky {
+        fn meta(&self) -> &'static PluginMeta {
+            &FLAKY
+        }
+
+        fn configure(&mut self, settings: &PluginSettings) {
+            self.level = settings.integer("level");
+        }
+
+        fn restore(&mut self, saved: &Value) {
+            self.restored = saved.as_i64().unwrap_or_default();
+        }
+
+        fn wants_dispatch(&self, _name: &str) -> bool {
+            true
+        }
+
+        fn on_dispatch(&mut self, _context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
+            assert!(event.name != "BOOM", "{}", "é".repeat(300));
+
+            event.data = json!([self.level, self.restored, self.calls]);
+            DispatchFlow::Forward
+        }
+
+        fn on_timer(&mut self, _context: HookContext<'_>) {
+            self.calls += 1;
+        }
+    }
+
+    fn flaky() -> PluginHost {
+        let host = host(vec![Box::new(Flaky::default())]);
+
+        assert!(host.set_rebuilder(
+            |id| (id == "flaky").then(|| Box::new(Flaky::default()) as Box<dyn Plugin>),
+            |_| Some(json!(7)),
+        ));
+
+        host
+    }
+
+    fn dispatched(host: &PluginHost, name: &str) -> Option<Value> {
+        let text = json!({ "op": 0, "t": name, "s": 1, "d": null }).to_string();
+
+        match host.inbound(&text) {
+            Inbound::Unchanged => None,
+
+            Inbound::Rewritten(events) => {
+                Some(serde_json::from_str::<Value>(&events[0]).unwrap()["d"].take())
+            }
+        }
+    }
+
+    #[test]
+    fn a_crashed_plugin_starts_again_once_with_its_settings_and_saved_state() {
+        let host = flaky();
+
+        host.update_setting("flaky", "level", &json!(4)).unwrap();
+        dispatched(&host, "BOOM");
+
+        let crashed = host.plugin("flaky").unwrap();
+        let fault = crashed.fault.unwrap();
+
+        assert!(crashed.faulted);
+        assert_eq!(fault.hook, "on_dispatch");
+        assert_eq!(fault.message, "é".repeat(FAULT_MESSAGE_LIMIT));
+        assert!(fault.can_restart);
+
+        let again = host.set_enabled("flaky", true).unwrap();
+
+        assert!(!again.faulted);
+        assert_eq!(again.fault, None);
+        assert_eq!(dispatched(&host, "FINE"), Some(json!([4, 7, 0])));
+
+        dispatched(&host, "BOOM");
+
+        assert!(!host.plugin("flaky").unwrap().fault.unwrap().can_restart);
+        assert_eq!(
+            host.set_enabled("flaky", true).unwrap_err(),
+            ControlError::StaysOff { id: "flaky" }
+        );
+        assert!(!host.set_enabled("flaky", false).unwrap().enabled);
+    }
+
+    #[test]
+    fn work_queued_before_a_restart_does_not_reach_the_new_plugin() {
+        let host = flaky();
+
+        dispatched(&host, "BOOM");
+        host.set_enabled("flaky", true).unwrap();
+        host.timer_fired("flaky", FIRST_GENERATION);
+
+        assert_eq!(dispatched(&host, "FINE"), Some(json!([1, 7, 0])));
+
+        host.timer_fired("flaky", FIRST_GENERATION + 1);
+
+        assert_eq!(dispatched(&host, "FINE"), Some(json!([1, 7, 1])));
+    }
+
+    #[test]
+    fn without_a_way_to_rebuild_a_crashed_plugin_stays_off() {
+        let host = host(vec![Box::new(Flaky::default())]);
+
+        dispatched(&host, "BOOM");
+
+        assert!(!host.plugin("flaky").unwrap().fault.unwrap().can_restart);
+        assert!(host.set_enabled("flaky", true).is_err());
+    }
+
     fn host(plugins: Vec<Box<dyn Plugin>>) -> PluginHost {
         PluginHost::new(
             plugins
@@ -1380,7 +1696,7 @@ mod tests {
         };
 
         let reply = host.run_chat_command("producing", &invocation).unwrap();
-        let pushed = host.background_fetched("producing", &[]);
+        let pushed = host.background_fetched("producing", FIRST_GENERATION, &[]);
 
         assert_eq!(
             reply.dispatches[0].data["stamps"],
@@ -1396,7 +1712,7 @@ mod tests {
         host.set_enabled("stamping", false).unwrap();
 
         assert_eq!(
-            host.background_fetched("producing", &[])[0].data["stamps"],
+            host.background_fetched("producing", FIRST_GENERATION, &[])[0].data["stamps"],
             json!([])
         );
     }
