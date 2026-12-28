@@ -32,6 +32,12 @@ const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const SEE_OTHER: u16 = 303;
 const MAX_KEY_LENGTH: usize = 128;
 
+fn limit_of(fetch: &Fetch) -> Duration {
+    fetch
+        .timeout
+        .map_or(FETCH_TIMEOUT, |limit| limit.min(FETCH_TIMEOUT))
+}
+
 pub(crate) fn target_query(message: Snowflake) -> String {
     format!("around={message}&limit={TARGET_WINDOW}")
 }
@@ -383,7 +389,7 @@ impl Fetcher {
         let follows = matches!(fetch.target, FetchTarget::Web { .. }) && fetch.follow_redirects;
 
         timeout(
-            FETCH_TIMEOUT,
+            limit_of(fetch),
             self.follow(fetch, destination, headers, follows),
         )
         .await
@@ -550,6 +556,17 @@ mod tests {
             host: host.into(),
             path_and_query: path_and_query.into(),
         }
+    }
+
+    #[test]
+    fn a_fetch_may_shorten_its_time_limit_but_not_lengthen_it() {
+        let fetch = Fetch::web(Method::GET, "https://example.org");
+        let short = fetch.clone().within(Duration::from_secs(4));
+        let long = fetch.clone().within(Duration::from_secs(90));
+
+        assert_eq!(limit_of(&fetch), FETCH_TIMEOUT);
+        assert_eq!(limit_of(&short), Duration::from_secs(4));
+        assert_eq!(limit_of(&long), FETCH_TIMEOUT);
     }
 
     #[test]

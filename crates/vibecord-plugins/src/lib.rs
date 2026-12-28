@@ -2,6 +2,7 @@ mod activity_types;
 mod always_trust;
 mod anonymise_file_names;
 mod auto_dnd_while_playing;
+mod auto_translate;
 mod automod_context;
 mod avatar;
 mod background;
@@ -151,11 +152,12 @@ use vibecord_surface::Surface;
 
 pub use self::{
     always_trust::AlwaysTrust, anonymise_file_names::AnonymiseFileNames,
-    auto_dnd_while_playing::AutoDndWhilePlaying, automod_context::AutomodContext,
-    base64_decoder::Base64Decoder, better_forwards::BetterForwards,
-    better_gif_picker::BetterGifPicker, better_sessions::BetterSessions,
-    block_keywords::BlockKeywords, blur_nsfw::BlurNsfw, bypass_pin_prompt::BypassPinPrompt,
-    call_timer::CallTimer, clean_channel_names::CleanChannelNames, clear_urls::ClearUrls,
+    auto_dnd_while_playing::AutoDndWhilePlaying, auto_translate::AutoTranslate,
+    automod_context::AutomodContext, base64_decoder::Base64Decoder,
+    better_forwards::BetterForwards, better_gif_picker::BetterGifPicker,
+    better_sessions::BetterSessions, block_keywords::BlockKeywords, blur_nsfw::BlurNsfw,
+    bypass_pin_prompt::BypassPinPrompt, call_timer::CallTimer,
+    clean_channel_names::CleanChannelNames, clear_urls::ClearUrls,
     client_side_block::ClientSideBlock, code_block_button::CodeBlockButton,
     content_warning::ContentWarning, copy_emoji_markdown::CopyEmojiMarkdown,
     copy_profile_colors::CopyProfileColors, copy_status_urls::CopyStatusUrls,
@@ -227,6 +229,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ViewRaw::default()),
         Box::new(UnitConverter::default()),
         Box::new(Translate::default()),
+        Box::new(AutoTranslate::default()),
         Box::new(MediaLinks::new(surface)),
         Box::new(OriginalImages::new(surface)),
         Box::new(RelationshipNotifier::default()),

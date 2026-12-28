@@ -90,7 +90,7 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("zu", "Zulu"),
 ];
 
-pub(super) fn name(code: &str) -> &str {
+pub fn name(code: &str) -> &str {
     let lower = code.trim().to_ascii_lowercase().replace('_', "-");
 
     LANGUAGES
@@ -99,7 +99,7 @@ pub(super) fn name(code: &str) -> &str {
         .map_or(code, |(_, name)| name)
 }
 
-pub(super) fn base(code: &str) -> String {
+pub fn base(code: &str) -> String {
     let lower = code.trim().to_ascii_lowercase().replace('_', "-");
     let primary = lower.split('-').next().unwrap_or_default();
 

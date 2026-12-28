@@ -1,14 +1,14 @@
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    CommandReply, FetchError, FetchResponse, FetchTarget, HookContext, Invocation,
-    MessageInvocation, Plugin, RawBody, RestResponse, Session, Snowflake,
+    CommandReply, Fetch, FetchError, FetchResponse, FetchTarget, HookContext, Invocation,
+    MessageInvocation, Plugin, RawBody, RequestFlow, RestRequest, RestResponse, Session, Snowflake,
 };
 
-use super::*;
+use super::{service::FORM_TYPE, *};
 use crate::{
     message_logger::MessageLogger,
-    testing::{configured, context, head},
+    testing::{configured, context, head, request},
 };
 
 const ME: u64 = 7;
@@ -419,5 +419,163 @@ fn a_translation_stays_under_a_message_whose_earlier_versions_are_shown() {
     assert_eq!(
         update.data["content"],
         format!("{with_history}\n> Hello world. How are you?\n-# Translated from German")
+    );
+}
+
+fn send(plugin: &mut Translate, content: &str) -> (RestRequest, RequestFlow) {
+    let session = session();
+    let mut send = request(
+        Method::POST,
+        "/api/v9/channels/1/messages",
+        json!({ "content": content }),
+    );
+
+    let flow = plugin.on_request(context(&session), &mut send);
+
+    (send, flow)
+}
+
+fn delivered(overrides: Value, content: &str, status: u16, answer: &Value) -> Value {
+    let session = session();
+    let mut plugin = configured(Translate::default(), overrides);
+
+    let (mut send, flow) = send(&mut plugin, content);
+    let RequestFlow::Fetch(mut fetches) = flow else {
+        panic!("expected a translation request, got {flow:?}");
+    };
+
+    let flow = plugin.on_request_fetched(
+        context(&session),
+        &mut send,
+        &[answered(fetches.remove(0), status, answer)],
+    );
+
+    assert_eq!(flow, RequestFlow::Forward);
+
+    send.body.unwrap()["content"].clone()
+}
+
+#[test]
+fn a_send_goes_out_translated_with_links_and_mentions_kept() {
+    let settings = json!({ "auto_translate": true, "send_target_language": "de" });
+    let german = json!([[["Hallo [[0]], schau [[1]]", "x", null]], null, "en"]);
+
+    assert_eq!(
+        delivered(
+            settings,
+            "Hello <@5>, look https://example.org/a",
+            200,
+            &german
+        ),
+        json!("Hallo <@5>, schau https://example.org/a")
+    );
+}
+
+#[test]
+fn the_original_goes_out_when_the_answer_is_no_use() {
+    let settings = json!({ "auto_translate": true, "send_target_language": "de" });
+    let german = json!([[["Hallo", "x", null]], null, "de"]);
+    let lost = json!([[["Hallo dort", "x", null]], null, "en"]);
+
+    assert_eq!(
+        delivered(settings.clone(), "Hallo", 200, &german),
+        json!("Hallo")
+    );
+    assert_eq!(
+        delivered(settings.clone(), "Hello", 500, &json!({})),
+        json!("Hello")
+    );
+    assert_eq!(
+        delivered(settings, "Hello <@5>", 200, &lost),
+        json!("Hello <@5>")
+    );
+}
+
+#[test]
+fn only_prose_sends_are_translated_and_within_four_seconds() {
+    let mut on = configured(Translate::default(), json!({ "auto_translate": true }));
+    let off = configured(Translate::default(), json!({}));
+    let listing = head(Method::POST, "/api/v9/channels/1/messages");
+
+    assert!(on.wants_request(&listing));
+    assert!(!off.wants_request(&listing));
+
+    for content in ["!play", "```rs\nlet x;\n```", "<@5> :)", ""] {
+        assert_eq!(send(&mut on, content).1, RequestFlow::Forward, "{content}");
+    }
+
+    let RequestFlow::Fetch(fetches) = send(&mut on, "Bonjour").1 else {
+        panic!("expected a translation request");
+    };
+
+    assert_eq!(fetches[0].timeout, Some(std::time::Duration::from_secs(4)));
+}
+
+#[test]
+fn deepl_is_asked_with_the_key_at_the_host_the_key_names() {
+    let settings = |key: &str| json!({ "service": "deepl", "deepl_key": key, "source_language": "de", "target_language": "en" });
+    let asked = |key: &str| {
+        let session = session();
+        let mut plugin = configured(Translate::default(), settings(key));
+        let original = message(SOMEONE, "Hallo");
+
+        plugin
+            .on_message_command(context(&session), &invocation(TRANSLATE, Some(&original)))
+            .fetches
+            .remove(0)
+    };
+    let free = asked("secret:fx");
+
+    assert_eq!(
+        free.target,
+        FetchTarget::Web {
+            url: "https://api-free.deepl.com/v2/translate".into()
+        }
+    );
+    assert_eq!(
+        free.headers,
+        [(
+            "authorization".to_owned(),
+            "DeepL-Auth-Key secret:fx".to_owned()
+        )]
+    );
+    assert_eq!(
+        free.body,
+        Some(json!({ "text": ["Hallo"], "target_lang": "EN-US", "source_lang": "DE" }))
+    );
+    assert_eq!(
+        asked("secret").target,
+        FetchTarget::Web {
+            url: "https://api.deepl.com/v2/translate".into()
+        }
+    );
+}
+
+#[test]
+fn deepl_answers_are_shown_and_a_missing_key_says_so() {
+    let session = session();
+    let mut keyed = configured(
+        Translate::default(),
+        json!({ "service": "deepl", "deepl_key": "k:fx" }),
+    );
+    let mut bare = configured(Translate::default(), json!({ "service": "deepl" }));
+    let original = message(SOMEONE, "Hallo Welt");
+    let answer =
+        json!({ "translations": [{ "detected_source_language": "DE", "text": "Hello world" }] });
+
+    let reply = translate(&mut keyed, context(&session), &original, &answer);
+    let refused =
+        bare.on_message_command(context(&session), &invocation(TRANSLATE, Some(&original)));
+
+    assert_eq!(
+        drawn(&mut keyed, context(&session), &reply)["content"],
+        json!("Hallo Welt\n> Hello world\n-# Translated from German")
+    );
+    assert!(refused.fetches.is_empty());
+    assert!(
+        drawn(&mut bare, context(&session), &refused)["content"]
+            .as_str()
+            .unwrap()
+            .contains("needs an API key")
     );
 }

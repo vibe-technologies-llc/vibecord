@@ -246,7 +246,9 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Message Tags**: saves messages under a name and sends them with `/tag`, with placeholders.
 - **More Kaomoji**: `/smug`, `/happy` and friends, like `/shrug`.
 - **Fake Nitro**: sends emojis and stickers you cannot use as links.
-- **Translate**: shows a translation under a message, from its context menu, through Google Translate.
+- **Translate**: shows a translation under a message, from its context menu, and can translate what you
+  send, through Google Translate or DeepL.
+- **Auto Translate**: translates others' messages as they arrive, through Google Translate or DeepL.
 - **Unit Converter**: converts lengths, weights, temperatures and volumes in a message.
 - **Valid Reply**: loads the message a reply points to when Discord left it out.
 - **Valid User**: loads mentioned users the client has never seen.
@@ -361,7 +363,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 ### Outside services
 
 Everything stays between Phoenix and Discord except where a plugin says otherwise, and those
-plugins are off until you turn them on: Translate (Google Translate), ReviewDB, DeArrow, Music Rich
+plugins are off until you turn them on: Translate and Auto Translate (Google Translate or DeepL), ReviewDB, DeArrow, Music Rich
 Presence (Last.fm or ListenBrainz), GIF Provider Switcher (Tenor or Giphy), USRBG, GitHub Repos
 (api.github.com), Show Connections when its GitHub organisations are turned on (api.github.com), Song Link (api.song.link) and Petpet (its frames from GitHub). Clear URLs, on by default, fetches its rule list from GitHub once per
 launch unless its `rules_url` is emptied.

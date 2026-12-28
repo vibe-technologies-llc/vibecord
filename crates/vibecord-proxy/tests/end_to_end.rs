@@ -1000,10 +1000,12 @@ async fn vibecord_app_is_listed_and_answers_over_the_gateway() {
             "vibecord",
             "Edit History",
             "Remove From Log",
+            "Hide From Loggers",
             "View Raw",
             "View JSON",
             "Fetch It",
             "message-log",
+            "message-log-clear",
             "view-raw-channel",
             "view-raw-server"
         ]

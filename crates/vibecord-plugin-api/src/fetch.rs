@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use http::Method;
 use serde_json::Value;
 
@@ -26,6 +28,7 @@ pub struct Fetch {
     pub store: Option<String>,
     pub headers: Vec<(String, String)>,
     pub follow_redirects: bool,
+    pub timeout: Option<Duration>,
 }
 
 impl Fetch {
@@ -41,6 +44,7 @@ impl Fetch {
             store: None,
             headers: Vec::new(),
             follow_redirects: true,
+            timeout: None,
         }
     }
 
@@ -54,6 +58,7 @@ impl Fetch {
             store: None,
             headers: Vec::new(),
             follow_redirects: true,
+            timeout: None,
         }
     }
 
@@ -67,6 +72,7 @@ impl Fetch {
             store: None,
             headers: Vec::new(),
             follow_redirects: true,
+            timeout: None,
         }
     }
 
@@ -97,6 +103,11 @@ impl Fetch {
 
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.push((name.into(), value.into()));
+        self
+    }
+
+    pub fn within(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
         self
     }
 
