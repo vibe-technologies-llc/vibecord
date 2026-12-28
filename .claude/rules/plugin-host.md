@@ -81,8 +81,12 @@ active slots are asked `wants_*` or run hooks.
   session observes it first (so plugins see the real account, even when an earlier plugin
   rewrites what the client sees), then each interested plugin runs in order; `Replace` feeds its
   events through the remaining plugins and they keep the original sequence number.
-- **Outbound.** `outbound` forces `compress: false` in IDENTIFY, because the bridge owns
-  compression, then runs command hooks in order; the first `SendFlow::Drop` swallows the command.
+- **Outbound.** `outbound` handles client-sent commands and `outbound_from_plugin` handles
+  commands plugins send through `Effect::Gateway`, sharing one implementation. For a client
+  command, every active plugin whose `wants_command(op)` is true gets `on_client_command` (under
+  `Slot::call`) before `compress: false` is forced in IDENTIFY and before the first `on_command`
+  runs; `outbound_from_plugin` skips `on_client_command`. Command hooks then run in order, and the
+  first `SendFlow::Drop` swallows the command.
 - **Requests answered after fetching.** `request` returns a `RequestStep`: `Forward`,
   `Respond`, or `Fetch { plugin, fetches }` when a plugin's `on_request` asked for requests.
   The exchange runs them and calls `request_fetched(plugin, ..)`, which hands the results to

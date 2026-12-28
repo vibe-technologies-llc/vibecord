@@ -1,6 +1,16 @@
 use serde_json::Value;
 use vibecord_plugin_api::{Effect, GatewayCommand, Opcode};
 
+pub fn from_command(command: &GatewayCommand) -> Option<&Value> {
+    let presence = if command.op == Opcode::IDENTIFY {
+        command.data.get("presence")?
+    } else {
+        &command.data
+    };
+
+    presence.is_object().then_some(presence)
+}
+
 pub fn of_command(command: &mut GatewayCommand) -> Option<&mut Value> {
     if command.op == Opcode::IDENTIFY {
         command.data.get_mut("presence")

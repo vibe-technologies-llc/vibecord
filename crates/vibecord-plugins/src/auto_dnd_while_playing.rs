@@ -4,6 +4,8 @@ use vibecord_plugin_api::{
     SettingSpec,
 };
 
+use crate::presence;
+
 const PLAYING: u64 = 0;
 const ONLINE: &str = "online";
 const LEAVE_ALONE: &str = "leave_alone";
@@ -46,6 +48,7 @@ static META: PluginMeta = PluginMeta {
 pub struct AutoDndWhilePlaying {
     status: String,
     leave_alone: Vec<String>,
+    playing: bool,
 }
 
 impl Default for AutoDndWhilePlaying {
@@ -53,6 +56,7 @@ impl Default for AutoDndWhilePlaying {
         Self {
             status: "dnd".to_owned(),
             leave_alone: vec!["invisible".to_owned()],
+            playing: false,
         }
     }
 }
@@ -80,14 +84,19 @@ impl Plugin for AutoDndWhilePlaying {
         op == Opcode::IDENTIFY || op == Opcode::PRESENCE_UPDATE
     }
 
-    fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
-        let presence = if command.op == Opcode::IDENTIFY {
-            command.data.get_mut("presence")
-        } else {
-            Some(&mut command.data)
-        };
+    fn on_client_command(&mut self, command: &GatewayCommand) {
+        if let Some(presence) = presence::from_command(command) {
+            self.playing = is_playing(presence);
+        }
+    }
 
-        let Some(presence) = presence.filter(|presence| is_playing(presence)) else {
+    fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
+        if !self.playing {
+            return SendFlow::Forward;
+        }
+
+        let Some(presence) = presence::of_command(command).filter(|presence| presence.is_object())
+        else {
             return SendFlow::Forward;
         };
 
@@ -111,7 +120,17 @@ mod tests {
     use super::*;
     use crate::testing::{configured, context};
 
-    fn send(plugin: &mut AutoDndWhilePlaying, op: Opcode, data: Value) -> Value {
+    fn send_client(plugin: &mut AutoDndWhilePlaying, op: Opcode, data: Value) -> Value {
+        let session = Session::default();
+        let mut command = GatewayCommand { op, data };
+
+        plugin.on_client_command(&command);
+        plugin.on_command(context(&session), &mut command);
+
+        command.data
+    }
+
+    fn send_rewritten(plugin: &mut AutoDndWhilePlaying, op: Opcode, data: Value) -> Value {
         let session = Session::default();
         let mut command = GatewayCommand { op, data };
 
@@ -124,20 +143,24 @@ mod tests {
         json!({ "status": status, "since": 0, "afk": false, "activities": [{ "type": kind, "name": "Game" }] })
     }
 
+    fn empty_presence(status: &str) -> Value {
+        json!({ "status": status, "since": 0, "afk": false, "activities": [] })
+    }
+
     #[test]
     fn playing_shows_the_chosen_status_and_stopping_does_not() {
         let mut plugin = configured(AutoDndWhilePlaying::default(), json!({}));
 
         assert_eq!(
-            send(&mut plugin, Opcode::PRESENCE_UPDATE, presence("online", 0))["status"],
+            send_client(&mut plugin, Opcode::PRESENCE_UPDATE, presence("online", 0))["status"],
             json!("dnd")
         );
         assert_eq!(
-            send(&mut plugin, Opcode::PRESENCE_UPDATE, presence("online", 2))["status"],
+            send_client(&mut plugin, Opcode::PRESENCE_UPDATE, presence("online", 2))["status"],
             json!("online")
         );
         assert_eq!(
-            send(
+            send_client(
                 &mut plugin,
                 Opcode::PRESENCE_UPDATE,
                 presence("invisible", 0)
@@ -145,7 +168,7 @@ mod tests {
             json!("invisible")
         );
         assert_eq!(
-            send(
+            send_client(
                 &mut plugin,
                 Opcode::IDENTIFY,
                 json!({ "token": "t", "presence": presence("idle", 0) })
@@ -159,12 +182,59 @@ mod tests {
         );
 
         assert_eq!(
-            send(&mut idle, Opcode::PRESENCE_UPDATE, presence("invisible", 0))["status"],
+            send_client(&mut idle, Opcode::PRESENCE_UPDATE, presence("invisible", 0))["status"],
             json!("idle")
         );
         assert_eq!(
-            send(&mut idle, Opcode::PRESENCE_UPDATE, presence("dnd", 0))["status"],
+            send_client(&mut idle, Opcode::PRESENCE_UPDATE, presence("dnd", 0))["status"],
             json!("dnd")
+        );
+    }
+
+    #[test]
+    fn plugin_edits_and_resends_do_not_change_the_client_verdict() {
+        let mut plugin = configured(AutoDndWhilePlaying::default(), json!({}));
+
+        assert_eq!(
+            send_rewritten(&mut plugin, Opcode::PRESENCE_UPDATE, presence("online", 0))["status"],
+            json!("online")
+        );
+
+        assert_eq!(
+            send_client(&mut plugin, Opcode::PRESENCE_UPDATE, presence("online", 0))["status"],
+            json!("dnd")
+        );
+        assert_eq!(
+            send_rewritten(
+                &mut plugin,
+                Opcode::PRESENCE_UPDATE,
+                empty_presence("online")
+            )["status"],
+            json!("dnd")
+        );
+
+        send_client(&mut plugin, Opcode::IDENTIFY, json!({ "token": "t" }));
+
+        assert_eq!(
+            send_rewritten(
+                &mut plugin,
+                Opcode::PRESENCE_UPDATE,
+                empty_presence("online")
+            )["status"],
+            json!("dnd")
+        );
+
+        assert_eq!(
+            send_client(
+                &mut plugin,
+                Opcode::PRESENCE_UPDATE,
+                empty_presence("online")
+            )["status"],
+            json!("online")
+        );
+        assert_eq!(
+            send_rewritten(&mut plugin, Opcode::PRESENCE_UPDATE, presence("online", 0))["status"],
+            json!("online")
         );
     }
 }

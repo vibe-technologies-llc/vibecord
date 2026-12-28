@@ -420,6 +420,12 @@ pub enum Outbound {
     Drop,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommandOrigin {
+    Client,
+    Plugin,
+}
+
 #[derive(Deserialize)]
 struct Envelope<'a> {
     op: u8,
@@ -934,6 +940,14 @@ impl PluginHost {
     }
 
     pub fn outbound(&self, text: &str) -> Outbound {
+        self.outbound_command(text, CommandOrigin::Client)
+    }
+
+    pub fn outbound_from_plugin(&self, text: &str) -> Outbound {
+        self.outbound_command(text, CommandOrigin::Plugin)
+    }
+
+    fn outbound_command(&self, text: &str, origin: CommandOrigin) -> Outbound {
         let Ok(Value::Object(mut payload)) = serde_json::from_str::<Value>(text) else {
             return Outbound::Unchanged;
         };
@@ -952,6 +966,18 @@ impl PluginHost {
             data: payload.remove("d").unwrap_or(Value::Null),
         };
 
+        let interested: Vec<&Slot> = self
+            .wanting("wants_command", |plugin| plugin.wants_command(op))
+            .collect();
+
+        if origin == CommandOrigin::Client {
+            for slot in &interested {
+                slot.call("on_client_command", (), |plugin| {
+                    plugin.on_client_command(&command)
+                });
+            }
+        }
+
         let mut changed = false;
 
         if op == Opcode::IDENTIFY
@@ -961,17 +987,19 @@ impl PluginHost {
             changed = true;
         }
 
-        let session = self.session.read();
-        let context = HookContext::new(&session);
+        if !interested.is_empty() {
+            let session = self.session.read();
+            let context = HookContext::new(&session);
 
-        for slot in self.wanting("wants_command", |plugin| plugin.wants_command(op)) {
-            changed = true;
+            for slot in interested {
+                changed = true;
 
-            if slot.call("on_command", SendFlow::Forward, |plugin| {
-                plugin.on_command(context, &mut command)
-            }) == SendFlow::Drop
-            {
-                return Outbound::Drop;
+                if slot.call("on_command", SendFlow::Forward, |plugin| {
+                    plugin.on_command(context, &mut command)
+                }) == SendFlow::Drop
+                {
+                    return Outbound::Drop;
+                }
             }
         }
 
@@ -1619,6 +1647,82 @@ mod tests {
             json!(false)
         );
         assert_eq!(host.outbound(r#"{"op":1,"d":5}"#), Outbound::Unchanged);
+    }
+
+    #[test]
+    fn auto_dnd_judges_only_client_sent_presences_across_presence_plugins() {
+        let host = host(vec![
+            Box::new(vibecord_plugins::IgnoreActivities::default()),
+            Box::new(vibecord_plugins::CustomRpc::default()),
+            Box::new(vibecord_plugins::AutoDndWhilePlaying::default()),
+        ]);
+
+        host.update_setting("ignore-activities", "hidden_kinds", &json!(["playing"]))
+            .unwrap();
+        host.update_setting("custom-rpc", "name", &json!("Editing"))
+            .unwrap();
+        host.update_setting("custom-rpc", "activity_type", &json!("playing"))
+            .unwrap();
+
+        let unwrap_frame = |result: Outbound| match result {
+            Outbound::Rewritten(text) => serde_json::from_str::<Value>(&text).unwrap(),
+            other => panic!("expected a rewrite, got {other:?}"),
+        };
+
+        let with_game = json!({
+            "op": 3,
+            "d": {
+                "status": "online",
+                "since": 0,
+                "afk": false,
+                "activities": [{ "type": 0, "name": "Hades" }]
+            }
+        })
+        .to_string();
+
+        let hidden_game = unwrap_frame(host.outbound(&with_game));
+        let activities = hidden_game["d"]["activities"].as_array().unwrap();
+
+        assert_eq!(hidden_game["d"]["status"], json!("dnd"));
+        assert!(
+            !activities
+                .iter()
+                .any(|activity| activity["name"] == "Hades")
+        );
+        assert!(
+            activities
+                .iter()
+                .any(|activity| activity["name"] == "Editing")
+        );
+
+        let plugin_without_game = json!({
+            "op": 3,
+            "d": {
+                "status": "online",
+                "since": 0,
+                "afk": false,
+                "activities": []
+            }
+        })
+        .to_string();
+
+        let resent_while_playing = unwrap_frame(host.outbound_from_plugin(&plugin_without_game));
+
+        assert_eq!(resent_while_playing["d"]["status"], json!("dnd"));
+
+        let without_game = unwrap_frame(host.outbound(&plugin_without_game));
+        let activities = without_game["d"]["activities"].as_array().unwrap();
+
+        assert_eq!(without_game["d"]["status"], json!("online"));
+        assert!(
+            activities
+                .iter()
+                .any(|activity| activity["name"] == "Editing")
+        );
+
+        let resent_with_game = unwrap_frame(host.outbound_from_plugin(&with_game));
+
+        assert_eq!(resent_with_game["d"]["status"], json!("online"));
     }
 
     #[test]

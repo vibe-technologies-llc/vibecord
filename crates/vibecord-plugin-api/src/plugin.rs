@@ -95,6 +95,8 @@ pub trait Plugin: Send + 'static {
         false
     }
 
+    fn on_client_command(&mut self, _command: &GatewayCommand) {}
+
     fn on_command(&mut self, _context: HookContext<'_>, _command: &mut GatewayCommand) -> SendFlow {
         SendFlow::Forward
     }

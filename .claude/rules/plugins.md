@@ -13,7 +13,7 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
 
 - **Gate before hooking.** Every hook has a `wants_*` companion (`wants_dispatch(name)`, `wants_command(op)`,
   `wants_request_headers(head)`, `wants_request(head)`, `wants_response(head)`). The host only parses, buffers or re-serialises traffic some plugin
-  wants, so a `wants_*` that returns `true` too broadly costs every user bandwidth and latency.
+  wants, so a `wants_*` that returns `true` too broadly costs every user bandwidth and latency. `wants_command(op)` also gates `on_client_command`, which sees a gateway command exactly as the client sent it before any plugin's `on_command` runs, and never runs for commands sent through `Effect::Gateway`.
 - **Hooks are synchronous and must not block or do I/O.** The host holds the plugin's mutex while calling it.
 - **Dispatch results:** `DispatchFlow::Forward`, `Drop`, or `Replace(events)`. Replacements flow through the remaining
   plugins. Dispatches a command reply pushes flow through every other plugin; those from
@@ -116,8 +116,8 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   notification, `Effect::Save(Value)` replaces the plugin's saved document, and
   `Effect::Fetch(fetches)` runs requests in the background from any hook (a dispatch, a
   response), handing the results to `on_background_fetched`, which returns dispatches to push to
-  the client (`app.md`), and `Effect::Gateway(command)` sends a gateway command to Discord as
-  if the client had, through every plugin's `on_command` (the sender's own included). At launch the host
+  the client (`app.md`), and `Effect::Gateway(command)` sends a gateway command to Discord through
+  every plugin's `on_command` (the sender's own included), skipping `on_client_command`. At launch the host
   calls `restore` with the document saved last, after `configure`. At launch that is before the proxy routes
   background work, so a fetch, gateway command or timer queued from `restore` is dropped; arm them
   from a later hook (Scheduled Messages uses READY and the heartbeat). The document carries its own

@@ -231,8 +231,15 @@ mod tests {
 
         hear(&mut voice_status, voice("1", json!("9")));
 
-        let presence = json!({ "status": "online", "activities": [{ "type": 0, "name": "Game" }] });
-        let presence = command(&mut voice_status, presence);
+        let client = GatewayCommand {
+            op: Opcode::PRESENCE_UPDATE,
+            data: json!({ "status": "online", "activities": [{ "type": 0, "name": "Game" }] }),
+        };
+
+        voice_status.on_client_command(&client);
+        playing.on_client_command(&client);
+
+        let presence = command(&mut voice_status, client.data);
         let presence = command(&mut playing, presence);
 
         assert_eq!(presence["status"], json!("dnd"));

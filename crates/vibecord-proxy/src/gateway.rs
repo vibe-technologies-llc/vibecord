@@ -312,7 +312,7 @@ where
     U: AsyncRead + AsyncWrite + Unpin,
 {
     let text = json!({ "op": command.op.0, "d": command.data }).to_string();
-    let text = match shared.plugins.outbound(&text) {
+    let text = match shared.plugins.outbound_from_plugin(&text) {
         Outbound::Unchanged => text,
         Outbound::Rewritten(rewritten) => rewritten,
         Outbound::Drop => return Ok(()),
