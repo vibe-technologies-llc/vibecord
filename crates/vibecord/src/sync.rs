@@ -560,6 +560,7 @@ pub struct Syncer {
 struct DocumentMerge {
     merged: Documents,
     base: BTreeMap<String, String>,
+    unsent_base: BTreeMap<String, String>,
     write: Vec<(String, Value)>,
 }
 
@@ -604,6 +605,7 @@ fn merge_documents(
     let mut merge = DocumentMerge {
         merged: Documents::new(),
         base: BTreeMap::new(),
+        unsent_base: BTreeMap::new(),
         write: Vec::new(),
     };
     let plugins: BTreeSet<&String> = local.keys().chain(remote.keys()).collect();
@@ -632,19 +634,22 @@ fn merge_documents(
 
         match (take_theirs, ours, theirs) {
             (true, _, Some(theirs)) => {
+                let held = our_hash != their_hash && !may_write;
+                let agreed = if held {
+                    before.cloned()
+                } else {
+                    their_hash.clone()
+                };
+
                 merge.merged.insert(plugin.clone(), theirs.clone());
 
-                if our_hash == their_hash {
-                    merge
-                        .base
-                        .insert(plugin.clone(), their_hash.unwrap_or_default());
-                } else if may_write {
-                    merge
-                        .base
-                        .insert(plugin.clone(), their_hash.unwrap_or_default());
+                if let Some(agreed) = agreed {
+                    merge.base.insert(plugin.clone(), agreed.clone());
+                    merge.unsent_base.insert(plugin.clone(), agreed);
+                }
+
+                if our_hash != their_hash && may_write {
                     merge.write.push((plugin.clone(), theirs.document.clone()));
-                } else if let Some(before) = before {
-                    merge.base.insert(plugin.clone(), before.clone());
                 }
             }
 
@@ -653,6 +658,10 @@ fn merge_documents(
                 merge
                     .base
                     .insert(plugin.clone(), our_hash.unwrap_or_default());
+
+                if let Some(agreed) = their_hash.or_else(|| before.cloned()) {
+                    merge.unsent_base.insert(plugin.clone(), agreed);
+                }
             }
 
             _ => {}
@@ -884,8 +893,8 @@ impl Syncer {
                     .await?;
 
                 if answer.status == 409 {
-                    profile.base = merged;
-                    profile.documents_base = documents.base;
+                    profile.base = shared;
+                    profile.documents_base = documents.unsent_base;
                     self.save_synced(profile.clone(), &BTreeSet::new())?;
                     continue;
                 }
@@ -1713,6 +1722,69 @@ mod tests {
                     machine.syncer.sync(true).await.unwrap();
                 }
             }
+        }
+
+        async fn relay_saving_first(server: &str, other: Syncer) -> String {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let upstream = server.trim_start_matches("http://").to_owned();
+            let mut other = Some(other);
+
+            tokio::spawn(async move {
+                while let Ok((mut client, _)) = listener.accept().await {
+                    let mut method = [0; 3];
+
+                    client.peek(&mut method).await.unwrap();
+
+                    if &method == b"PUT"
+                        && let Some(other) = other.take()
+                    {
+                        other.sync(true).await.unwrap();
+                    }
+
+                    let mut server = TcpStream::connect(&upstream).await.unwrap();
+
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                }
+            });
+
+            format!("http://{address}")
+        }
+
+        #[tokio::test]
+        async fn changes_survive_another_machine_saving_first() {
+            let trio = trio().await;
+
+            trio.first.limit(4);
+            trio.first.note("old");
+            trio.round().await;
+
+            trio.first.enable("always");
+            trio.second.limit(9);
+            trio.second.enable("plain");
+            trio.second.note("unsent");
+
+            let path = trio.second.syncer.profile_path.clone();
+            let mut profile = load_profile(&path).unwrap().unwrap();
+
+            profile.server = relay_saving_first(&trio.url, trio.first.syncer).await;
+            save_profile(&path, &profile).unwrap();
+            trio.second.syncer.sync(true).await.unwrap();
+
+            let envelope = trio.app.store.settings(USER).unwrap().envelope.unwrap();
+            let shared = open(&trio.key, USER, &envelope).unwrap();
+            let expected = snapshot(json!({
+                "always": { "enabled": true },
+                "plain": { "enabled": true, "limit": 9 },
+            }));
+
+            assert_eq!(shared.plugins, expected);
+            assert_eq!(shared.documents["plain"].document["note"], "unsent");
+            assert_eq!(trio.second.values(), expected);
+            assert_eq!(trio.second.noted(), "unsent");
+            assert!(!trio.second.syncer.local_differs().unwrap());
+
+            fs::remove_dir_all(&trio.root).unwrap();
         }
 
         #[tokio::test]

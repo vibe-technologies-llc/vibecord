@@ -84,7 +84,9 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
   push; a remote document they would take stays out of `documents_base`, so the next launch takes
   it.
 - A push sends the merged snapshot with `if_revision`; the server answers 409 when another
-  machine saved first, and the sync starts over from a fresh read, three times at most.
+  machine saved first, and the sync starts over from a fresh read, three times at most. What the
+  failed attempt read becomes the base, never what it merged, so changes that were not sent still
+  count as this machine's.
 
 ## Plugins left out
 
