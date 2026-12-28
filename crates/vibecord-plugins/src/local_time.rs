@@ -19,7 +19,8 @@ const MAX_ZONE_CHARS: usize = 64;
 const FORGET: &[&str] = &["none", "off", "clear"];
 const EARLIEST_OFFSET_MINUTES: i32 = -12 * 60;
 const LATEST_OFFSET_MINUTES: i32 = 14 * 60;
-const UNKNOWN_ZONE: &str = "Give a UTC offset such as `+02:00` or `UTC-5`, or a name such as `Europe/Berlin` (names need the system's time zone data, which Windows does not have).";
+const UNKNOWN_ZONE: &str =
+    "Give a UTC offset such as `+02:00` or `UTC-5`, or a name such as `Europe/Berlin`.";
 
 static META: PluginMeta = PluginMeta {
     id: "local-time",

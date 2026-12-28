@@ -47,7 +47,7 @@ iced-x86 = {
 jiff = {
     version = "1.1.1",
     default-features = false,
-    features = ["std", "tz-system", "tzdb-zoneinfo"]
+    features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"]
 }
 libc = "0.2.192"
 memchr = "2.8.4"
