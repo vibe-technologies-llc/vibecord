@@ -192,6 +192,20 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [M] **The second half of the added settings.** Tested on wire shapes only. In the test server
+  with a second account: a Show Me Your Name template with a friend nickname; Fake Nitro's masked
+  links embedding, and a received fake emoji and sticker drawn as real ones; Silent Typing hiding
+  others where set and showing them after a send; Message Link Embeds' allow list and compact
+  preview; a reaction's time in **Apps ▸ Who Reacted**, and no avatars in a read-only channel.
+  **Done when** each looks as its setting says.
+- [M] **Presence settings as others see them.** Activity Editor on a game, Status While In Voice on
+  joining and leaving a call (Auto DND must win while playing), and Music Rich Presence's member
+  list field and logos, watched from a second account. **Done when** each shows there and the own
+  status comes back.
+- [S] **Questify's and Better Sessions' new settings.** Questify's notice filters, ignored ids and
+  timer on a real listing, and the profile badge, whose id `quest_completed` is a guess. Better
+  Sessions' periodic check needs a new login on the user's account, so ask first. **Done when**
+  each holds, or the badge id is corrected.
 - [M] **The message notice plugins.** Tested on wire shapes only. With a second account in the test
   server: Message Notifier names the server and channel, `/keyword-log` jumps to the match, Ping
   Notifications fires for a role mention, and Bypass Do Not Disturb fires only while the status set
@@ -245,7 +259,7 @@ They run with a test window and local plugin host without touching Discord or th
 - [S] **Sed Edit and Plus Reacts in the real client.** Both answer the send with a 204, and what
   Phoenix does with its pending copy of the message is unknown. In the test channel send
   `s/teh/the/` after a message holding `teh`, and `++` with an emoji picked and with `:fire:`
-  typed (Plus Reacts reads only the unicode emoji, so a literal shortcode is sent as typed).
+  typed (Plus Reacts reads both).
   **Done when** the edit and the reaction land, nothing is posted or left pending or failed, and
   if a 204 leaves something the answer is changed and `vibecord doctor` or `surface.md` says so.
 - [S] **Polish Wording, Write Upper Case, Signature and Google That in the real client.** Tested on

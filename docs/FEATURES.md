@@ -183,16 +183,10 @@ that sends anything to a third party names the host in its description.
   display name, bio, pronouns and colours in saved state, `/profile-load` applies them with
   `PATCH users/@me` and `PATCH users/@me/profile`. **Done when** a saved set comes back after
   editing the profile.
-- [S] **Reaction Timestamps.** After Equicord's ReactionTimestamps: Who Reacted remembers when it
-  saw each `MESSAGE_REACTION_ADD` and shows the time in its Apps ▸ answer. **Done when** a
-  reaction added while running shows its time.
 - [L] **Rich Presence from other services.** After Equicord's RichPresence: Music Rich
   Presence's pattern (background polls, then op 3) for AudioBookShelf, osu!, stats.fm,
   Jellyfin, Plex and Navidrome, one service per entry when started. **Done when** each service
   shows its activity or is ruled out here.
-- [M] **Activity Editor.** After Equicord's RPCEditor: rewrite activities of listed
-  `application_id`s in IDENTIFY and op 3 (type, name, details, state, images), after Ignore
-  Activities. **Done when** a game's activity shows the edited type and name.
 - [M] **Save Favorite GIFs.** After Equicord's SaveFavoriteGIFs: read the favourite GIFs from
   `users/@me/settings-proto/2`, check each still loads and export the list. **Done when** the
   list is exported with dead links marked. Blocked in part on Effects that write files.
@@ -202,9 +196,6 @@ that sends anything to a third party names the host in its description.
 - [S] **Show Song Name.** After Equicord's ShowSongName: set `status_display_type` to details on
   others' Spotify activities in presence events. Whether Phoenix honours it is unknown; check
   first. **Done when** the member list shows the song name, or the entry is ruled out.
-- [S] **Status While In Voice.** After Equicord's StatusWhileActive: like Auto DND While
-  Playing, keyed on the user's own voice state, setting a chosen status while in a call. **Done
-  when** joining voice sets the status and leaving restores it.
 - [S: blocked Effects that write files or start programs] **Steam Status Sync.** After Equicord's
   SteamStatusSync: on the user's own status change, open `steam://friends/status/<status>`.
   **Done when** setting Do Not Disturb sets Steam to busy.
@@ -238,35 +229,6 @@ that sends anything to a third party names the host in its description.
 Equicord settings of plugins vibecord already has, from the same comparison. Parts that only
 Phoenix's drawing could do are named at the end of an entry as hook work and left for later.
 
-- [M] **Fake Nitro: links and received fakes.** From Equicord's FakeNitro: masked
-  `[name](url)` links for emojis and stickers with a `hyperlink_text`, a `sticker_size`, skip the
-  embed permission check, and turn received fake-emoji and sticker links back into emojis and
-  stickers in others' messages. Hook work: stream quality bypass. **Done when** a sent fake emoji
-  goes as a masked link and a received one shows as an emoji.
-- [M] **Silent Typing: hide others' typing.** From Equicord's SilentTyping: drop `TYPING_START`
-  of others, everywhere or per server and channel lists, show typing again for a few seconds
-  after a send, and always show it in the voice channel's chat. Hook work: per-place hiding
-  (chat box, member list, DM list). **Done when** others' typing is hidden where set.
-- [S] **Show Me Your Name: name template.** From Equicord's ShowMeYourName: an order template
-  including friend nicknames, a separator, dropping duplicate names, and friend nicknames only in
-  DMs. Hook work: mentions, typing, member list, voice, reactions and profile placement, colours.
-  **Done when** a template with a friend nickname shows it.
-- [S] **Music Rich Presence: display choices.** From Equicord's MusicRichPresence: hide while any
-  other activity shows, which field the member list shows (`status_display_type`), what to do
-  without art, the service's logo as the small image, the album cover on or off, and buttons on
-  or off. **Done when** each changes the activity as set.
-- [S] **Questify: notice filters and ignored quests.** From Equicord's Questify: reward and task
-  filters for notices apart from the listing's, quests ignored by id, stripping the quest badge
-  from profiles, and a fetch interval in place of the message-driven one. Hook work: the account
-  panel, friends and member list promos. **Done when** each holds on a listing.
-- [S] **Message Link Embeds: allow list and AutoMod style.** From Equicord's MessageLinkEmbeds:
-  `ignored_ids` as an allow list, and a compact AutoMod-style embed. Hook work: the background
-  colour. **Done when** both hold.
-- [S] **Better Sessions: periodic checks.** From Equicord's BetterSessions: check for new sessions
-  every N minutes, not only at READY. **Done when** a new session gives a notice without a
-  relaunch.
-- [S] **Who Reacted: limits and read-only channels.** From Equicord's WhoReacted: how many
-  reactions and reactors to fetch, and leaving read-only channels alone. **Done when** both hold.
 
 - [S: blocked decision] **Silent Messages: one send.** From Equicord's SilentMessageToggle: turn
   off after one send. The switch is the plugin's own, already remembered in the config, and a
@@ -278,8 +240,11 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 - [M] **Hook work left from the settings.** What the wire could not do of settings already added:
   No Reply Mention's shift inverting and DM toggle, One Ping Per DM always playing the sound,
   Platform Indicators' coloured mobile icon and console icon, Relationship Notifier's in-app
-  notice bar, Message Logger's edit diffs and collapsed deletions, and No Blocked Messages
-  silencing notices from blocked people. **Done when** each is built or ruled out.
+  notice bar, Message Logger's edit diffs and collapsed deletions, No Blocked Messages
+  silencing notices from blocked people, Fake Nitro's stream quality bypass, Silent Typing hiding
+  others per place (chat box, member list, DM list), Show Me Your Name outside messages (mentions,
+  typing, member list, voice, reactions, profiles, colours), Questify's account panel, friends and
+  member list promos, and Message Link Embeds' background colour. **Done when** each is built or ruled out.
 - [S: blocked decision] **Message Logger: export and import the log.** From Equicord's
   MessageLoggerEnhanced. It waits on whether a plugin may write files of the user's.
   Recommendation: export into `vibecord/` in the downloads directory, never overwriting.
