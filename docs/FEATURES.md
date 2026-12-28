@@ -446,19 +446,6 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 From the convenience audit of December 2026, as are the sections up to **Platforms**: read from
 the code, not reported by the user.
 
-- [S] **`vibecord plugins` shows the values in use.** `list_plugins` (`main.rs`) prints each
-  setting's kind and description, never its value, and only ever all 84 plugins. Direction: print
-  the value from `Config::settings_for`, marking those that differ from the default, take plugin
-  ids to show only those, and add `--enabled`. Print Music Rich Presence's `api_key` only as set
-  or empty, since the output is likely to be pasted into a report. **Done when** `vibecord plugins
-  message-logger` prints that plugin alone, with the values the next launch uses.
-- [M] **Change settings from the command line.** Without the client, a plugin can only be turned
-  on by editing `config.toml` by hand. Direction: `vibecord plugins enable|disable <id>` and
-  `set|reset <id> <key> [value]`, checked against the plugin's specs and written by
-  `ConfigFileSettings`; on Linux through the control socket while vibecord runs, so the change
-  also applies at once. The invariant in `CLAUDE.md` on who writes the config gains this caller.
-  **Done when** each works with Discord open and closed, comments in the file survive, and a
-  wrong value is refused with the setting's range or options.
 - [M] **A log file.** Logging goes to stderr only (`main.rs`). A launch from the menu leaves it in
   the session's journal, where one exists, which nothing tells the user; on Windows it is gone
   with the terminal. Direction: also write a size-bounded file in the data directory, the last

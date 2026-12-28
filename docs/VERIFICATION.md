@@ -445,6 +445,10 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Launching
 
+- [S] **`vibecord plugins set` and `reset` while Discord runs.** Tested over a control socket served
+  by a test. With Discord running through vibecord, set and reset one setting and turn a plugin off
+  and on. **Done when** the page and the plugin's behaviour follow at once and `config.toml` keeps
+  its comments.
 - [S] **Starting at login through vibecord.** With the installed copy, Phoenix's start-at-login
   entry was seen pointed at vibecord within a second of Phoenix rewriting it, the switch still
   read on, and turning it off deleted the file (`.claude/rules/launch.md`). Logging in with it on
