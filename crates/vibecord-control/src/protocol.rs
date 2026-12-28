@@ -5,6 +5,7 @@ use serde_json::Value;
 
 pub const SOCKET_ENV: &str = "VIBECORD_CONTROL_SOCKET";
 pub const MAX_LINE: usize = 64 * 1024;
+pub const MAX_RESPONSE: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]

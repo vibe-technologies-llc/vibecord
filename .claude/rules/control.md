@@ -66,8 +66,10 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   (running a command of a plugin that is off or faulted, or one it does not declare; also a
   `control` for a plugin that is off), `unknown_control { plugin, control }` and
   `invalid_control_input { plugin, control }` (the plugin's `ControlRefusal`),
-  `malformed_request`, `request_too_long` (lines are capped at `MAX_LINE`,
-  64 KiB, and the connection closes after an over-long one).
+  `malformed_request`, `request_too_long` (requests are capped at `MAX_LINE`,
+  64 KiB, and the connection closes after an over-long one). Responses have their own cap,
+  `MAX_RESPONSE` (4 MiB), checked by the client: `plugins` with every built-in passed 64 KiB in
+  December 2026.
 
 The wire types are the contract between two binaries built from the same tree (the CLI and the
 shim, kept in step by the fingerprint check), so the protocol has no version field. `Client` is

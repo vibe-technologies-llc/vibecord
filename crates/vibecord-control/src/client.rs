@@ -8,7 +8,7 @@ use std::{
 use serde_json::Value;
 
 use crate::protocol::{
-    AboutView, MAX_LINE, MenuEntry, PluginView, Request, Response, SOCKET_ENV, Saved,
+    AboutView, MAX_RESPONSE, MenuEntry, PluginView, Request, Response, SOCKET_ENV, Saved,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -86,7 +86,7 @@ impl Client {
         self.line.clear();
 
         let read = (&mut self.reader)
-            .take(MAX_LINE as u64 + 1)
+            .take(MAX_RESPONSE as u64 + 1)
             .read_line(&mut self.line)
             .map_err(ClientError::Read)?;
 
@@ -95,8 +95,10 @@ impl Client {
         }
 
         if !self.line.ends_with('\n') {
-            return Err(if read > MAX_LINE {
-                ClientError::ResponseTooLong { limit: MAX_LINE }
+            return Err(if read > MAX_RESPONSE {
+                ClientError::ResponseTooLong {
+                    limit: MAX_RESPONSE,
+                }
             } else {
                 ClientError::Closed
             });
