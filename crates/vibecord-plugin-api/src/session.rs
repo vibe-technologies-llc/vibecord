@@ -40,6 +40,7 @@ pub struct Session {
     pub premium: PremiumType,
     pub user_flags: u64,
     pub blocked_users: HashSet<Snowflake>,
+    pub ignored_users: HashSet<Snowflake>,
     pub channel_guilds: HashMap<Snowflake, Snowflake>,
     pub emoji_guilds: HashMap<Snowflake, Snowflake>,
     pub sticker_guilds: HashMap<Snowflake, Snowflake>,
@@ -106,6 +107,7 @@ impl Session {
             "RELATIONSHIP_REMOVE" => {
                 if let Some(user) = Snowflake::field(data, "id") {
                     self.blocked_users.remove(&user);
+                    self.ignored_users.remove(&user);
                 }
             }
 
@@ -159,6 +161,12 @@ impl Session {
             self.blocked_users.insert(user);
         } else {
             self.blocked_users.remove(&user);
+        }
+
+        if relationship.get("user_ignored").and_then(Value::as_bool) == Some(true) {
+            self.ignored_users.insert(user);
+        } else {
+            self.ignored_users.remove(&user);
         }
     }
 
@@ -237,7 +245,7 @@ mod tests {
                 "user": { "id": "10", "premium_type": 0, "flags": 64 },
                 "relationships": [
                     { "id": "20", "type": 2 },
-                    { "id": "21", "type": 1 }
+                    { "id": "21", "type": 1, "user_ignored": true }
                 ],
                 "guilds": [{
                     "id": "100",
@@ -261,6 +269,8 @@ mod tests {
         assert_eq!(session.user_flags, 64);
         assert!(session.blocked_users.contains(&Snowflake(20)));
         assert!(!session.blocked_users.contains(&Snowflake(21)));
+        assert!(session.ignored_users.contains(&Snowflake(21)));
+        assert!(!session.ignored_users.contains(&Snowflake(20)));
         assert_eq!(
             session.guild_of_channel(Snowflake(1001)),
             Some(Snowflake(100))

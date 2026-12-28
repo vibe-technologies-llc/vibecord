@@ -208,7 +208,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(PlusReacts::default()),
         Box::new(SilentTyping),
         Box::new(MessageLogger::new(surface)),
-        Box::new(NoBlockedMessages),
+        Box::new(NoBlockedMessages::default()),
         Box::new(BlockKeywords::default()),
         Box::new(ClientSideBlock::default()),
         Box::new(ContentWarning::default()),
