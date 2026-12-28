@@ -425,6 +425,10 @@ mod tests {
         );
         plugin.load(NOW);
 
+        assert!(plugin.take_effects().is_empty());
+
+        plugin.load(Timestamp::from_unix_millis(NOW.unix_millis + 60_000));
+
         assert_eq!(plugin.take_effects().len(), 1);
         assert!(Etag::parse("12345678901234567890123").is_none());
         assert_eq!(Etag::parse("00ff").map(Etag::text).as_deref(), Some("00ff"));

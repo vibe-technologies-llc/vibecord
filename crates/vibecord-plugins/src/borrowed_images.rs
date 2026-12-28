@@ -76,14 +76,15 @@ impl<T> Listing<T> {
             .filter(|response| response.body.len() <= MAX_LISTING_BYTES)
             .and_then(|response| parse(&response.body));
 
-        self.loading_since = None;
-
         if parsed.is_some() {
             self.entries = parsed;
         }
 
         if self.entries.is_some() {
+            self.loading_since = None;
             self.loaded_at = Some(now);
+        } else {
+            self.loading_since = Some(now);
         }
     }
 }
@@ -185,6 +186,8 @@ mod tests {
         listing.settle(NOW, &answered(fetch.clone(), 200, &huge), parse);
 
         assert_eq!(listing.entries(), None);
+        assert_eq!(listing.due(after(1)), None);
+        assert!(listing.due(after(60_000)).is_some());
 
         listing.point_at("https://b.example/list");
         listing.settle(NOW, &answered(fetch, 200, b"old"), parse);
