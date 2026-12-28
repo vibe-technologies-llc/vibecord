@@ -260,13 +260,6 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 From the convenience audit of December 2026, as are the sections up to **Platforms**: read from
 the code, not reported by the user.
 
-- [S] **Sync's state on the settings pages.** A failed sync only reaches the log (`at_launch` and
-  `push_if_changed` in `sync.rs`), and no settings page mentions sync, so a revoked token or a dead
-  server goes unnoticed until `vibecord sync status` is run, which does not name the last failure
-  either. Direction: keep the last failure and its time beside the profile, show it in `status`,
-  and give `AboutView` an optional sync line for the Linux page and the Windows panel. **Done when**
-  stopping the server and changing a setting shows the failure in both places, and it clears
-  after the next sync.
 - [L] **List and sign out single devices.** The server's `TokenRecord` holds a hash, the account and
   a time, so a lost machine can be shut out only with `logout --forget`, which deletes the
   settings and every sign-in. An offline `logout` leaves its token behind, and its advice to log
@@ -282,12 +275,6 @@ the code, not reported by the user.
   merge base. A lost device keeps what it already read and its token, so pair it with **List and
   sign out single devices**. **Done when** a second machine syncs again after entering the new passphrase, with no
   setting lost.
-- [M] **Keep a plugin out of sync.** `file_snapshot` takes every `[plugins.*]` table, so a plugin
-  wanted on one machine only is turned on everywhere. Direction: a per-machine list, itself never
-  synced, of plugins whose settings and saved document are neither sent nor taken; their entries
-  in the shared copy stay as they are for the other machines, as entries this build cannot write
-  do. `vibecord sync status` names them. **Done when** a plugin left out on one machine keeps its
-  own state there while two others still share theirs.
 
 ## Convenience in built-ins
 

@@ -433,6 +433,11 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## vibecord application
 
+- [S] **Sync's state on the pages, and a plugin left out.** Tested with simulated machines. Against
+  a real sync server: stop it, change a setting and reopen the vibecord page on Linux and the panel
+  on Windows; then leave a plugin out on one of two machines, change it on both, and include it
+  again. **Done when** both pages show the failure and clear it after the next sync, and each
+  machine keeps the settings it should.
 - [M] **The first half of the added settings, in the real client.** Each is tested on made-up
   payloads only: Anonymise File Names' `consistent`, `date_format` and `spoiler_all`, Blur NSFW's
   `everywhere` and `skip_channels`, Ignore Activities by application id and as an allow list, No
