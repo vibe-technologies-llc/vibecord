@@ -4,7 +4,7 @@ use std::{
     process,
 };
 
-use crate::paths::Paths;
+use crate::{effects, paths::Paths};
 
 const BINARY_FILE: &str = "vibecord.exe";
 const STAGING_FILE: &str = "vibecord.new.exe";
@@ -33,6 +33,12 @@ pub enum InstallError {
         #[source]
         source: io::Error,
     },
+    #[error("removing vibecord's registration for notifications at {key} failed")]
+    ForgetNotices {
+        key: &'static str,
+        #[source]
+        source: io::Error,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,11 +59,12 @@ impl Installed {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Uninstalled {
     pub removed: Vec<PathBuf>,
+    pub unregistered: Option<&'static str>,
 }
 
 impl Uninstalled {
     pub fn is_empty(&self) -> bool {
-        self.removed.is_empty()
+        self.removed.is_empty() && self.unregistered.is_none()
     }
 }
 
@@ -135,13 +142,24 @@ fn uninstall_from(directory: &Path, discarded: &Path) -> Result<Uninstalled, Ins
 
     Ok(Uninstalled {
         removed: removed.then_some(binary).into_iter().collect(),
+        unregistered: None,
     })
 }
 
 pub fn uninstall(paths: &Paths) -> Result<Uninstalled, InstallError> {
     let discarded = env::temp_dir().join(format!("vibecord-removed-{}.exe", process::id()));
 
-    uninstall_from(&paths.install_directory, &discarded)
+    let files = uninstall_from(&paths.install_directory, &discarded)?;
+    let forgotten =
+        effects::forget_registration().map_err(|source| InstallError::ForgetNotices {
+            key: effects::NOTICE_KEY,
+            source,
+        })?;
+
+    Ok(Uninstalled {
+        unregistered: forgotten.then_some(effects::NOTICE_KEY),
+        ..files
+    })
 }
 
 #[cfg(test)]

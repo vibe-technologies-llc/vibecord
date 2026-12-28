@@ -76,15 +76,11 @@ mod desktop;
 use self::desktop::Notifier;
 
 #[cfg(windows)]
-#[derive(Default)]
-struct Notifier {}
-
+mod toast;
 #[cfg(windows)]
-impl Notifier {
-    async fn show(&mut self, plugin: &str, notice: &Notice) {
-        eprintln!("[{plugin}] {} — {}", notice.title, notice.body);
-    }
-}
+use self::toast::Notifier;
+#[cfg(windows)]
+pub use self::toast::{NOTICE_KEY, forget_registration};
 
 #[cfg(unix)]
 pub async fn notify(title: &str, body: &str) {

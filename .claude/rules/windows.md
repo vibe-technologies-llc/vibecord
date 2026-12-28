@@ -1,5 +1,6 @@
 ---
 paths:
+  - crates/vibecord/src/effects/toast.rs
   - crates/vibecord/src/launch.rs
   - crates/vibecord/src/launch/windows.rs
   - crates/vibecord/src/launch/windows/**
@@ -35,7 +36,24 @@ how Phoenix reaches the proxy, how it trusts it, and where settings are shown.
 (`update.md`). A running executable cannot be overwritten but can be renamed, so the old one is
 moved aside first and deleted by the next install; `uninstall` moves it to the temporary directory. No
 shortcut is written, since starting needs the consent flag. `cargo xtask install` still goes
-through `cargo install` and gives a copy that does not update itself.
+through `cargo install` and gives a copy that does not update itself. `uninstall` also removes the
+notification registration below.
+
+## Notices (`effects/toast.rs`)
+
+`Effect::Notify` is printed to the terminal and shown as a toast. A desktop program needs an
+application id for one, and vibecord writes no shortcut to carry it, so before the first toast of a
+launch it registers `HKCU\Software\Classes\AppUserModelId\Vibecord.Vibecord` with a `DisplayName`
+and nothing else. Microsoft documents the key, under `HKEY_LOCAL_MACHINE`, in "Send a local toast
+notification from other types of unpackaged apps" (`send-local-toast-other-apps.md`, since taken out
+of `MicrosoftDocs/windows-dev-docs`), and its Windows App SDK writes the same key under
+`HKEY_CURRENT_USER` (`dev/AppNotifications/AppNotificationUtility.cpp`). There is no
+`CustomActivator`, so a click has nothing of vibecord's to start.
+
+Titles and bodies are other people's text. They go in as XML text nodes of a fixed template, never
+formatted into it, after control characters are replaced and long text is cut. Toasts are shown in
+order by a thread of their own behind a bounded queue, so a stuck notification service never holds
+up saving plugin data; one that fails only warns.
 
 ## Trust (`launch/windows/trust.rs`)
 
@@ -73,6 +91,8 @@ left anywhere to abuse it; `doctor` lists such leftovers by thumbprint.
 ## Checking
 
 `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc` checks this code from
-Linux, and `cargo xwin test` runs its tests under Wine. CI runs clippy and the tests on Windows
+Linux, and `cargo xwin test --target x86_64-pc-windows-msvc` runs its tests under Wine (without the
+target it runs the Linux ones). `a_notice_is_only_ever_text` fails there, since Wine has no
+`Windows.Data.Xml.Dom.XmlDocument`. CI runs clippy and the tests on Windows
 itself, the two ignored `panel::` tests included; those need a desktop with WebView2:
 `cargo test --locked -p vibecord 'panel::' -- --include-ignored`.

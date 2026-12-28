@@ -394,6 +394,11 @@ async fn main() -> ExitCode {
                     println!("restored      {}", path.display());
                 }
 
+                #[cfg(windows)]
+                if let Some(key) = uninstalled.unregistered {
+                    println!("removed       HKEY_CURRENT_USER\\{key}");
+                }
+
                 if let Some(path) = update::remove_builds() {
                     println!("removed       {}", path.display());
                 }

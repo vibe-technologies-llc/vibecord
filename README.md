@@ -127,7 +127,8 @@ name for its settings. Press Escape to go back or close the panel.
 
 The panel matches the dark theme. The `/vibecord` command and
 `%APPDATA%\vibecord\config.toml` also work with the panel disabled. Plugin data and the sync
-profile live under `%LOCALAPPDATA%\vibecord`. Notifications go to the terminal. The
+profile live under `%LOCALAPPDATA%\vibecord`. Plugin notifications are
+shown by Windows and printed in the terminal. The
 `vibecord hooks` command, automatic restarts and menu entries are Linux only.
 After a Phoenix update or restart, quit the client and start it through vibecord again.
 
