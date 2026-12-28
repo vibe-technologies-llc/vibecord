@@ -21,7 +21,6 @@ use vibecord_plugin_api::{
 
 use crate::Shared;
 
-pub(crate) const MAX_FETCHES_PER_ROUND: usize = 8;
 const TARGET_WINDOW: u8 = 3;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const FETCH_BODY_LIMIT: usize = 16 * 1024 * 1024;

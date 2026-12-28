@@ -57,6 +57,10 @@ impl<K: Clone + Eq + Hash, T> Bounded<K, T> {
         self.entries.contains_key(id)
     }
 
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.order.iter()
+    }
+
     pub fn values(&self) -> impl Iterator<Item = &T> {
         self.order.iter().filter_map(|id| self.entries.get(id))
     }

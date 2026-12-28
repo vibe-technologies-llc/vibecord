@@ -25,13 +25,14 @@ use tokio::{
 use tokio_rustls::LazyConfigAcceptor;
 use tracing::{debug, warn};
 use vibecord_plugin_api::{
-    RequestHead, RestRequest, RestResponse, Snowflake, SyntheticResponse, Timestamp,
+    MAX_FETCHES_PER_ROUND, RequestHead, RestRequest, RestResponse, Snowflake, SyntheticResponse,
+    Timestamp,
 };
 
 use crate::{
     App, GatewayPlan, Interaction, PassthroughReason, ProxyError, Shared,
     app::Answer,
-    fetch::{self, DiscordSession, Fetcher, MAX_FETCHES_PER_ROUND, session_headers},
+    fetch::{self, DiscordSession, Fetcher, session_headers},
     gateway,
     host::RequestStep,
 };

@@ -123,7 +123,20 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   headers or must refuse a redirect.
 - **Requests in flight** are remembered with the time they were asked for and forgotten after
   `background::in_flight`'s minute, so a request the host dropped (queue full, proxy restarting)
-  is asked again rather than never.
+  is asked again rather than never. A plugin that looks something up per id keeps a
+  `background::Lookups<K, V, A>`: `ask(key, now, &mut budget)` says whether to fetch (refusing
+  a spent budget, a remembered result and a request still in flight, and taking one from the
+  budget), `ask_about` also keeps what `asked` needs to read the answer, and `settle(key,
+  &Fetched)` forgets the request and returns `Settled::Retry` (no answer, 429 or 5xx),
+  `Found(json)` or `Refused` (any other answer that is not successful JSON). What the JSON means,
+  and whether an answer nobody asked for counts (`asked(..)?` first), is the plugin's to decide;
+  `remember` stores the result, bounded by `Lookups::new`'s count (0 for a plugin that keeps the
+  answer elsewhere).
+- **Messages pushed again** once a lookup lands are kept as last seen in a bounded
+  `background::Waiting<T>`: `updates` pushes redrawn copies as `MESSAGE_UPDATE` and leaves what
+  was seen alone, `advance` lets each message be left, updated in place or forgotten.
+- **One `Effect::Fetch`** holds at most `MAX_FETCHES_PER_ROUND` (from the plugin API) requests;
+  the host drops the rest, so queue them through `background::queue`.
 - **Time:** `HookContext::now` is the moment the host called the hook; tests use
   `testing::NOW`. `Timestamp::markdown` renders Discord's `<t:…>` markup, which the client shows
   in the user's own time zone.
@@ -155,8 +168,11 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
     address) and ignores late replies to what it asked before (match the fetch's address, or tag
     fetches with a generation it bumps). A plugin that edits the presence re-sends the client's
     last one through `presence::LastPresence` when a change alters what it adds or removes.
-- **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `reconfigure(&mut plugin, json!({..}))` (a settings change mid-session), `request(..)`, `head(..)`, `context(..)`, `NOW`, and `fetches(&mut plugin)` / `saved(&mut plugin)`
-  for the fetches and the last saved document a hook queued.
+- **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `reconfigure(&mut plugin, json!({..}))` (a settings change mid-session), `request(..)`, `head(..)`, `context(..)`, `NOW`, and, for what a hook queued,
+  `fetches`, `saved` (the last saved document), `notices`, `gateway` and `timers`, each taking
+  `&mut plugin`. A test that needs several kinds from one hook, or the number of effects, takes
+  `queued(&mut plugin)` (`Queued::of` for effects already in hand). Tests never match `Effect`
+  themselves.
   `lib.rs` tests check that ids are unique kebab-case, that every plugin accepts its defaults,
   and that settings are consistent (unique keys, unique option values, conditions naming an
   earlier setting of the right kind, message command names of at most 32 characters).

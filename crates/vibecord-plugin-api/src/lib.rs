@@ -14,7 +14,9 @@ pub use command::{
     MessageCommand, MessageInvocation,
 };
 pub use effect::{Effect, Notice};
-pub use fetch::{Fetch, FetchError, FetchResponse, FetchTarget, Fetched, RawBody};
+pub use fetch::{
+    Fetch, FetchError, FetchResponse, FetchTarget, Fetched, MAX_FETCHES_PER_ROUND, RawBody,
+};
 pub use gateway::{Dispatch, GatewayCommand, Opcode};
 pub use plugin::{
     ControlRefusal, DispatchFlow, HookContext, Plugin, PluginMeta, RequestFlow, SendFlow,

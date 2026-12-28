@@ -218,7 +218,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
 
     use super::*;
-    use crate::testing::{NOW, configured, context, fetches};
+    use crate::testing::{NOW, configured, context, fetches, queued};
 
     const JUST_NOW: &str = "2025-12-10T20:50:00.000000+00:00";
 
@@ -383,11 +383,9 @@ mod tests {
                 .is_empty()
         );
 
-        let effects = plugin.take_effects();
+        let effects = queued(&mut plugin);
 
-        assert!(matches!(
-            effects.as_slice(),
-            [Effect::Notify(notice)] if notice.body.contains("Fresh")
-        ));
+        assert_eq!(effects.count, 1);
+        assert!(effects.notices[0].body.contains("Fresh"));
     }
 }

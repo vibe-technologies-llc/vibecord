@@ -172,7 +172,7 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{context, head};
+    use crate::testing::{context, head, saved};
 
     fn message() -> Value {
         json!({
@@ -226,18 +226,7 @@ mod tests {
 
         toggle(&mut plugin, &message());
 
-        let saved = plugin
-            .take_effects()
-            .into_iter()
-            .rev()
-            .find_map(|effect| match effect {
-                Effect::Save(document) => Some(document),
-                Effect::Notify(_)
-                | Effect::Fetch(_)
-                | Effect::Gateway(_)
-                | Effect::Timer { .. } => None,
-            })
-            .unwrap();
+        let saved = saved(&mut plugin).unwrap();
         let mut relaunched = HideAttachments::default();
 
         relaunched.restore(&saved);

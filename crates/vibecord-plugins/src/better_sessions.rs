@@ -335,7 +335,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, Session, Snowflake};
 
     use super::*;
-    use crate::testing::{configured, context};
+    use crate::testing::{configured, context, notices, queued, saved};
 
     fn sessions(ids: &[&str]) -> Value {
         json!({
@@ -358,19 +358,6 @@ mod tests {
         }]
     }
 
-    fn notices(effects: &[Effect]) -> Vec<&str> {
-        effects
-            .iter()
-            .filter_map(|effect| match effect {
-                Effect::Notify(notice) => Some(notice.body.as_str()),
-
-                Effect::Save(_) | Effect::Fetch(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
-                    None
-                }
-            })
-            .collect()
-    }
-
     fn chat<'a>(command: &'a str, options: &'a [(String, Value)]) -> ChatInvocation<'a> {
         ChatInvocation {
             command,
@@ -390,14 +377,14 @@ mod tests {
 
         plugin.on_dispatch(context(&session), &mut ready);
 
-        assert!(matches!(
-            plugin.take_effects().as_slice(),
-            [Effect::Fetch(fetches)] if fetches[0] == fetch_sessions()
-        ));
+        let sent = queued(&mut plugin);
+
+        assert_eq!(sent.count, 1);
+        assert_eq!(sent.fetches[0], fetch_sessions());
 
         plugin.on_background_fetched(context(&session), &answered(&sessions(&["aaaa1111zz"])));
 
-        assert!(notices(&plugin.take_effects()).is_empty());
+        assert!(notices(&mut plugin).is_empty());
 
         let mut later = configured(BetterSessions::default(), json!({}));
 
@@ -408,7 +395,7 @@ mod tests {
         );
 
         assert_eq!(
-            notices(&later.take_effects()),
+            queued(&mut later).notice_bodies(),
             vec![
                 "Discord Client on Linux from Prague, Czechia. Run /sessions to see every session."
             ]
@@ -467,9 +454,9 @@ mod tests {
 
         assert!(ambiguous.content.starts_with("More than one session"));
         assert_eq!(named.content, "Named `aaaa1111` **Phone**.");
-        assert!(matches!(
-            plugin.take_effects().last(),
-            Some(Effect::Save(saved)) if saved["names"]["aaaa1111zz"] == json!("Phone")
-        ));
+        assert_eq!(
+            saved(&mut plugin).unwrap()["names"]["aaaa1111zz"],
+            json!("Phone")
+        );
     }
 }

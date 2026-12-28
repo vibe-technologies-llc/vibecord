@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use http::Method;
 use serde_json::{Value, json};
@@ -7,7 +7,11 @@ use vibecord_plugin_api::{
     PluginSettings, RequestHead, RestResponse, SettingSpec, Snowflake, Timestamp,
 };
 
-use crate::{background, bounded::Bounded, encoding::percent_encode, routes, youtube};
+use crate::{
+    background::{self, Lookups, Settled, Waiting},
+    encoding::percent_encode,
+    routes, youtube,
+};
 
 const DEFAULT_BRANDING_URL: &str = "https://sponsor.ajay.app/api/branding";
 const DEFAULT_THUMBNAIL_URL: &str = "https://dearrow-thumb.ajay.app/api/v1/getThumbnail";
@@ -68,9 +72,8 @@ pub struct Dearrow {
     in_history: bool,
     branding_url: String,
     thumbnail_url: String,
-    messages: Bounded<Snowflake, Value>,
-    brandings: Bounded<String, Option<Branding>>,
-    requested: HashMap<String, Timestamp>,
+    messages: Waiting,
+    brandings: Lookups<String, Option<Branding>>,
     effects: Vec<Effect>,
 }
 
@@ -82,9 +85,8 @@ impl Default for Dearrow {
             in_history: true,
             branding_url: DEFAULT_BRANDING_URL.to_owned(),
             thumbnail_url: DEFAULT_THUMBNAIL_URL.to_owned(),
-            messages: Bounded::new(REMEMBERED_MESSAGES),
-            brandings: Bounded::new(REMEMBERED_VIDEOS),
-            requested: HashMap::new(),
+            messages: Waiting::new(REMEMBERED_MESSAGES),
+            brandings: Lookups::new(REMEMBERED_VIDEOS),
             effects: Vec::new(),
         }
     }
@@ -180,7 +182,7 @@ impl Dearrow {
             let Some(id) = video_id(embed) else {
                 continue;
             };
-            let Some(Some(branding)) = self.brandings.get(&id) else {
+            let Some(Some(branding)) = self.brandings.known(&id) else {
                 continue;
             };
 
@@ -219,40 +221,27 @@ impl Dearrow {
         let videos = video_ids(message);
 
         if videos.is_empty() {
-            self.messages.remove(&id);
+            self.messages.remove(id);
             return Vec::new();
         }
 
         let mut stored = message.clone();
 
-        if let Some(known) = self.messages.get(&id)
-            && let (Some(stored), Some(known)) = (stored.as_object_mut(), known.as_object())
+        if let Some(known) = self.messages.get(id)
+            && let (Some(stored), Some(known)) = (stored.as_object_mut(), known.message.as_object())
         {
             for (key, value) in known {
                 stored.entry(key.clone()).or_insert_with(|| value.clone());
             }
         }
 
-        self.messages.insert(id, stored);
+        self.messages.insert(id, stored, ());
         self.apply(message);
 
         let mut fetches = Vec::new();
 
-        self.requested
-            .retain(|_, since| background::in_flight(*since, now));
-
         for video in videos {
-            if *budget == 0 {
-                break;
-            }
-
-            let waiting = self
-                .requested
-                .get(&video)
-                .is_some_and(|since| background::in_flight(*since, now));
-
-            if !self.brandings.contains(&video) && !waiting {
-                self.requested.insert(video.clone(), now);
+            if self.brandings.ask(video.clone(), now, budget) {
                 fetches.push(
                     Fetch::web(
                         Method::GET,
@@ -260,7 +249,6 @@ impl Dearrow {
                     )
                     .tagged(video),
                 );
-                *budget -= 1;
             }
         }
 
@@ -270,17 +258,19 @@ impl Dearrow {
     fn resolve(&mut self, fetched: &Fetched) -> Option<String> {
         let video = fetched.fetch.tag.clone();
 
-        if self.requested.remove(&video).is_none() || background::retry_later(fetched) {
-            return None;
-        }
+        self.brandings.asked(&video)?;
 
-        let branding = fetched
-            .success_json()
+        let answer = match self.brandings.settle(&video, fetched) {
+            Settled::Retry => return None,
+            Settled::Found(answer) => Some(answer),
+            Settled::Refused => None,
+        };
+        let branding = answer
             .map(|answer| Self::branding(&answer))
             .filter(|branding| branding.title.is_some() || branding.thumbnail_time.is_some());
         let found = branding.is_some();
 
-        self.brandings.insert(video.clone(), branding);
+        self.brandings.remember(video.clone(), branding);
 
         found.then_some(video)
     }
@@ -303,7 +293,6 @@ impl Plugin for Dearrow {
         if branding_url != self.branding_url {
             self.branding_url = branding_url.to_owned();
             self.brandings.clear();
-            self.requested.clear();
         }
 
         self.thumbnail_url = settings.address("thumbnail_url").to_owned();
@@ -364,16 +353,15 @@ impl Plugin for Dearrow {
             return Vec::new();
         }
 
-        self.messages
-            .values()
-            .filter(|message| video_ids(message).iter().any(|id| found.contains(id)))
-            .filter_map(|message| {
-                let mut updated = message.clone();
+        self.messages.updates(|seen| {
+            if !video_ids(&seen.message).iter().any(|id| found.contains(id)) {
+                return None;
+            }
 
-                self.apply(&mut updated)
-                    .then(|| Dispatch::new("MESSAGE_UPDATE", None, updated))
-            })
-            .collect()
+            let mut updated = seen.message.clone();
+
+            self.apply(&mut updated).then_some(updated)
+        })
     }
 }
 

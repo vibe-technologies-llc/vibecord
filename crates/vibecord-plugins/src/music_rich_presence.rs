@@ -775,7 +775,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, Session};
 
     use super::*;
-    use crate::testing::{NOW, configured, context, reconfigure};
+    use crate::testing::{NOW, configured, context, queued, reconfigure};
 
     fn plugin() -> MusicRichPresence {
         configured(
@@ -796,18 +796,10 @@ mod tests {
     }
 
     fn effects(plugin: &mut MusicRichPresence) -> (Vec<Fetch>, Vec<Value>) {
-        let mut fetches = Vec::new();
-        let mut presences = Vec::new();
+        let queued = queued(plugin);
+        let presences = queued.gateway.into_iter().map(|sent| sent.data).collect();
 
-        for effect in plugin.take_effects() {
-            match effect {
-                Effect::Fetch(more) => fetches.extend(more),
-                Effect::Gateway(command) => presences.push(command.data),
-                Effect::Notify(_) | Effect::Save(_) | Effect::Timer { .. } => {}
-            }
-        }
-
-        (fetches, presences)
+        (queued.fetches, presences)
     }
 
     fn answered(fetch: &Fetch, body: Value) -> Fetched {

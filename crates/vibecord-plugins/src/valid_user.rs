@@ -1,5 +1,3 @@
-use std::collections::{HashMap, hash_map::Entry};
-
 use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
@@ -7,7 +5,11 @@ use vibecord_plugin_api::{
     RestResponse, Snowflake, Timestamp,
 };
 
-use crate::{background, bounded::Bounded, routes};
+use crate::{
+    background::{self, Lookups, Redraw, Settled, Waiting},
+    bounded::Bounded,
+    routes,
+};
 
 const REMEMBERED_USERS: usize = 5000;
 const REMEMBERED_MESSAGES: usize = 500;
@@ -124,9 +126,8 @@ fn add_mentions(message: &mut Value, users: &[Value]) {
 
 pub struct ValidUser {
     seen: Bounded<Snowflake, ()>,
-    fetched: Bounded<Snowflake, Option<Value>>,
-    waiting: Bounded<Snowflake, Value>,
-    requested: HashMap<Snowflake, Timestamp>,
+    lookups: Lookups<Snowflake, Option<Value>>,
+    waiting: Waiting,
     effects: Vec<Effect>,
 }
 
@@ -134,30 +135,33 @@ impl Default for ValidUser {
     fn default() -> Self {
         Self {
             seen: Bounded::new(REMEMBERED_USERS),
-            fetched: Bounded::new(REMEMBERED_USERS),
-            waiting: Bounded::new(REMEMBERED_MESSAGES),
-            requested: HashMap::new(),
+            lookups: Lookups::new(REMEMBERED_USERS),
+            waiting: Waiting::new(REMEMBERED_MESSAGES),
             effects: Vec::new(),
         }
     }
 }
 
+fn unseen(
+    seen: &Bounded<Snowflake, ()>,
+    message: &Value,
+    own: Option<Snowflake>,
+) -> Vec<Snowflake> {
+    let carried = carried(message);
+
+    mentioned(message)
+        .into_iter()
+        .filter(|id| Some(*id) != own && !carried.contains(id) && !seen.contains(id))
+        .collect()
+}
+
+fn known_users(lookups: &Lookups<Snowflake, Option<Value>>, ids: &[Snowflake]) -> Vec<Value> {
+    ids.iter()
+        .filter_map(|id| lookups.known(id).cloned().flatten())
+        .collect()
+}
+
 impl ValidUser {
-    fn missing(&self, message: &Value, own: Option<Snowflake>) -> Vec<Snowflake> {
-        let carried = carried(message);
-
-        mentioned(message)
-            .into_iter()
-            .filter(|id| Some(*id) != own && !carried.contains(id) && !self.seen.contains(id))
-            .collect()
-    }
-
-    fn known_users(&self, ids: &[Snowflake]) -> Vec<Value> {
-        ids.iter()
-            .filter_map(|id| self.fetched.get(id).cloned().flatten())
-            .collect()
-    }
-
     fn look_at(
         &mut self,
         message: &mut Value,
@@ -169,7 +173,7 @@ impl ValidUser {
             return Vec::new();
         }
 
-        let missing = self.missing(message, own);
+        let missing = unseen(&self.seen, message, own);
 
         for id in carried(message) {
             self.seen.insert(id, ());
@@ -178,32 +182,23 @@ impl ValidUser {
         let unresolved: Vec<Snowflake> = missing
             .iter()
             .copied()
-            .filter(|id| !self.fetched.contains(id))
+            .filter(|id| !self.lookups.is_known(id))
             .collect();
 
-        add_mentions(message, &self.known_users(&missing));
+        add_mentions(message, &known_users(&self.lookups, &missing));
 
         if unresolved.is_empty() {
             return Vec::new();
         }
 
         if let Some(id) = Snowflake::field(message, "id") {
-            self.waiting.insert(id, message.clone());
+            self.waiting.insert(id, message.clone(), ());
         }
-
-        self.requested
-            .retain(|_, since| background::in_flight(*since, now));
 
         let mut fetches = Vec::new();
 
         for id in unresolved.into_iter().take(MAX_FETCHES_PER_MESSAGE) {
-            if *budget == 0 {
-                break;
-            }
-
-            if let Entry::Vacant(slot) = self.requested.entry(id) {
-                *budget -= 1;
-                slot.insert(now);
+            if self.lookups.ask(id, now, budget) {
                 fetches.push(
                     Fetch::discord(Method::GET, format!("/users/{id}")).tagged(id.to_string()),
                 );
@@ -216,17 +211,14 @@ impl ValidUser {
     fn resolve(&mut self, fetched: &Fetched) -> Option<Snowflake> {
         let id: Snowflake = fetched.fetch.tag.parse().ok()?;
 
-        self.requested.remove(&id);
+        let user = match self.lookups.settle(&id, fetched) {
+            Settled::Retry => return None,
+            Settled::Found(user) => Some(user),
+            Settled::Refused => None,
+        };
+        let user = user.filter(|user| Snowflake::field(user, "id") == Some(id));
 
-        if background::retry_later(fetched) {
-            return None;
-        }
-
-        let user = fetched
-            .success_json()
-            .filter(|user| Snowflake::field(user, "id") == Some(id));
-
-        self.fetched.insert(id, user);
+        self.lookups.remember(id, user);
 
         Some(id)
     }
@@ -296,42 +288,29 @@ impl Plugin for ValidUser {
             .collect();
         let own = context.session.user_id;
 
-        let touched: Vec<Snowflake> = self
-            .waiting
-            .values()
-            .filter(|message| {
-                self.missing(message, own)
-                    .iter()
-                    .any(|id| settled.contains(id))
-            })
-            .filter_map(|message| Snowflake::field(message, "id"))
-            .collect();
+        self.waiting.advance(|waiting| {
+            let missing = unseen(&self.seen, &waiting.message, own);
 
-        touched
-            .into_iter()
-            .filter_map(|id| {
-                let mut message = self.waiting.get(&id)?.clone();
+            if !missing.iter().any(|id| settled.contains(id)) {
+                return Redraw::Leave;
+            }
 
-                let missing = self.missing(&message, own);
-                let users = self.known_users(&missing);
-
-                if missing.iter().all(|id| self.fetched.contains(id)) {
-                    self.waiting.remove(&id);
-                }
-
-                if users.is_empty() {
-                    return None;
-                }
+            let users = known_users(&self.lookups, &missing);
+            let complete = missing.iter().all(|id| self.lookups.is_known(id));
+            let updated = (!users.is_empty()).then(|| {
+                let mut message = waiting.message.clone();
 
                 add_mentions(&mut message, &users);
 
-                if let Some(waiting) = self.waiting.get_mut(&id) {
-                    *waiting = message.clone();
-                }
+                message
+            });
 
-                Some(Dispatch::new("MESSAGE_UPDATE", None, message))
-            })
-            .collect()
+            match updated {
+                _ if complete => Redraw::Finish(updated),
+                Some(message) => Redraw::Keep(message),
+                None => Redraw::Leave,
+            }
+        })
     }
 }
 

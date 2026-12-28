@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
@@ -7,7 +5,10 @@ use vibecord_plugin_api::{
     RestResponse, Snowflake, Timestamp,
 };
 
-use crate::{background, bounded::Bounded, routes};
+use crate::{
+    background::{self, Lookups, Redraw, Settled, Waiting},
+    routes,
+};
 
 const REPLY: u64 = 19;
 const DEFAULT_REFERENCE: u64 = 0;
@@ -86,18 +87,16 @@ impl Resolution {
 }
 
 pub struct ValidReply {
-    waiting: Bounded<Snowflake, (Reference, Value)>,
-    resolved: Bounded<Snowflake, Resolution>,
-    requested: HashMap<Snowflake, Timestamp>,
+    waiting: Waiting<Reference>,
+    lookups: Lookups<Snowflake, Resolution>,
     effects: Vec<Effect>,
 }
 
 impl Default for ValidReply {
     fn default() -> Self {
         Self {
-            waiting: Bounded::new(REMEMBERED),
-            resolved: Bounded::new(REMEMBERED),
-            requested: HashMap::new(),
+            waiting: Waiting::new(REMEMBERED),
+            lookups: Lookups::new(REMEMBERED),
             effects: Vec::new(),
         }
     }
@@ -109,7 +108,7 @@ impl ValidReply {
             return Vec::new();
         };
 
-        if let Some(resolution) = self.resolved.get(&reference.message) {
+        if let Some(resolution) = self.lookups.known(&reference.message) {
             resolution.fill(message);
             return Vec::new();
         }
@@ -118,16 +117,11 @@ impl ValidReply {
             return Vec::new();
         };
 
-        self.waiting.insert(id, (reference, message.clone()));
-        self.requested
-            .retain(|_, since| background::in_flight(*since, now));
+        self.waiting.insert(id, message.clone(), reference);
 
-        if *budget == 0 || self.requested.contains_key(&reference.message) {
+        if !self.lookups.ask(reference.message, now, budget) {
             return Vec::new();
         }
-
-        *budget -= 1;
-        self.requested.insert(reference.message, now);
 
         vec![reference.fetch()]
     }
@@ -135,22 +129,18 @@ impl ValidReply {
     fn resolve(&mut self, fetched: &Fetched) -> Option<Snowflake> {
         let referenced: Snowflake = fetched.fetch.tag.parse().ok()?;
 
-        self.requested.remove(&referenced);
+        let resolution = match self.lookups.settle(&referenced, fetched) {
+            Settled::Retry => return None,
 
-        if background::retry_later(fetched) {
-            return None;
-        }
-
-        let page = fetched.success_json();
-        let resolution = match page {
-            Some(Value::Array(messages)) => messages
+            Settled::Found(Value::Array(messages)) => messages
                 .into_iter()
                 .find(|message| Snowflake::field(message, "id") == Some(referenced))
                 .map_or(Resolution::Deleted, Resolution::Found),
-            _ => Resolution::Unavailable,
+
+            Settled::Found(_) | Settled::Refused => Resolution::Unavailable,
         };
 
-        self.resolved.insert(referenced, resolution);
+        self.lookups.remember(referenced, resolution);
 
         Some(referenced)
     }
@@ -212,30 +202,27 @@ impl Plugin for ValidReply {
             .filter_map(|item| self.resolve(item))
             .collect();
 
-        let answered: Vec<Snowflake> = self
-            .waiting
-            .values()
-            .filter(|(reference, _)| settled.contains(&reference.message))
-            .filter_map(|(_, message)| Snowflake::field(message, "id"))
-            .collect();
+        self.waiting.advance(|seen| {
+            let referenced = seen.about.message;
 
-        answered
-            .into_iter()
-            .filter_map(|id| {
-                let (reference, mut message) = self.waiting.get(&id)?.clone();
-                let resolution = self.resolved.get(&reference.message)?;
+            if !settled.contains(&referenced) {
+                return Redraw::Leave;
+            }
 
-                self.waiting.remove(&id);
+            match self.lookups.known(&referenced) {
+                None => Redraw::Leave,
 
-                if *resolution == Resolution::Unavailable {
-                    return None;
+                Some(Resolution::Unavailable) => Redraw::Finish(None),
+
+                Some(resolution) => {
+                    let mut message = seen.message.clone();
+
+                    resolution.fill(&mut message);
+
+                    Redraw::Finish(Some(message))
                 }
-
-                resolution.fill(&mut message);
-
-                Some(Dispatch::new("MESSAGE_UPDATE", None, message))
-            })
-            .collect()
+            }
+        })
     }
 }
 

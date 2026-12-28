@@ -1,6 +1,8 @@
 use http::Method;
 use serde_json::Value;
 
+pub const MAX_FETCHES_PER_ROUND: usize = 8;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchTarget {
     Discord { route: String },

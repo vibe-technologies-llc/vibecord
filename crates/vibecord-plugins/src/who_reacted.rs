@@ -1,14 +1,17 @@
-use std::collections::HashMap;
-
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Invocation,
-    MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings, RequestHead,
-    RestResponse, Session, SettingSpec, Snowflake, Timestamp, percent_decode,
+    MAX_FETCHES_PER_ROUND, MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings,
+    RequestHead, RestResponse, Session, SettingSpec, Snowflake, Timestamp, percent_decode,
 };
 
-use crate::{background, bounded::Bounded, encoding::percent_encode, routes};
+use crate::{
+    background::{self, Lookups, Settled},
+    bounded::Bounded,
+    encoding::percent_encode,
+    routes,
+};
 
 pub const REACTORS_QUESTION: &str = "reactors";
 
@@ -19,7 +22,6 @@ const TAG_PREFIX: &str = "reaction:";
 const AVATAR_TAG_PREFIX: &str = "avatars:";
 const SHOWN_REACTORS: usize = 6;
 const TRACKED_MESSAGES: usize = 2000;
-const FETCHES_PER_QUESTION: usize = 8;
 const ASKED_AT_MOST: usize = 100;
 const NORMAL_REACTION: u64 = 0;
 const UNAVAILABLE: &str =
@@ -213,7 +215,7 @@ impl Tracked {
 pub struct WhoReacted {
     avatars: bool,
     tracked: Bounded<Snowflake, Tracked>,
-    requested: HashMap<(Snowflake, String), Timestamp>,
+    lookups: Lookups<(Snowflake, String), ()>,
     effects: Vec<Effect>,
 }
 
@@ -222,7 +224,7 @@ impl Default for WhoReacted {
         Self {
             avatars: true,
             tracked: Bounded::new(TRACKED_MESSAGES),
-            requested: HashMap::new(),
+            lookups: Lookups::new(0),
             effects: Vec::new(),
         }
     }
@@ -409,9 +411,7 @@ impl WhoReacted {
             .take(ASKED_AT_MOST)
             .collect();
 
-        self.requested
-            .retain(|_, since| background::in_flight(*since, now));
-
+        let mut budget = MAX_FETCHES_PER_ROUND;
         let mut fetches = Vec::new();
         let mut messages = Vec::new();
 
@@ -423,7 +423,7 @@ impl WhoReacted {
             for pill in tracked.pills.iter().filter(|pill| pill.needs_fetch()) {
                 let request = (message, pill.emoji.key.clone());
 
-                if fetches.len() == FETCHES_PER_QUESTION || self.requested.contains_key(&request) {
+                if !self.lookups.ask(request, now, &mut budget) {
                     continue;
                 }
 
@@ -437,7 +437,6 @@ impl WhoReacted {
                     )
                     .tagged(format!("{AVATAR_TAG_PREFIX}{message}:{}", pill.emoji.key)),
                 );
-                self.requested.insert(request, now);
             }
 
             let guild = session
@@ -470,16 +469,12 @@ impl WhoReacted {
             return;
         };
 
-        self.requested.remove(&(message, key.to_owned()));
-
-        if background::retry_later(fetched) {
-            return;
-        }
-
-        let reactors: Vec<Reactor> = fetched
-            .response()
-            .filter(|response| response.is_success())
-            .and_then(|response| response.json())
+        let listed = match self.lookups.settle(&(message, key.to_owned()), fetched) {
+            Settled::Retry => return,
+            Settled::Found(listed) => Some(listed),
+            Settled::Refused => None,
+        };
+        let reactors: Vec<Reactor> = listed
             .as_ref()
             .and_then(Value::as_array)
             .into_iter()
@@ -696,7 +691,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
 
     use super::*;
-    use crate::testing::{configured, context, head};
+    use crate::testing::{configured, context, fetches, head};
 
     fn message() -> Value {
         json!({
@@ -810,17 +805,6 @@ mod tests {
         let session = Session::default();
 
         plugin.on_query(context(&session), question).unwrap()
-    }
-
-    fn fetches(plugin: &mut WhoReacted) -> Vec<Fetch> {
-        plugin
-            .take_effects()
-            .into_iter()
-            .flat_map(|effect| match effect {
-                Effect::Fetch(fetches) => fetches,
-                _ => Vec::new(),
-            })
-            .collect()
     }
 
     #[test]

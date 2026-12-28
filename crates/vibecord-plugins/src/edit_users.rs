@@ -258,7 +258,7 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{context, head};
+    use crate::testing::{context, head, queued};
 
     fn command(plugin: &mut EditUsers, name: &str, options: &[(String, Value)]) -> String {
         let session = Session::default();
@@ -340,10 +340,10 @@ mod tests {
     fn names_are_saved_listed_and_cleared() {
         let mut plugin = renamed();
 
-        assert!(matches!(
-            plugin.take_effects().as_slice(),
-            [Effect::Save(saved)] if saved["names"]["7"] == json!("Mum")
-        ));
+        let effects = queued(&mut plugin);
+
+        assert_eq!(effects.count, 1);
+        assert_eq!(effects.saves[0]["names"]["7"], json!("Mum"));
         assert_eq!(
             command(&mut plugin, EDITED_USERS, &[]),
             "**Renamed people**\n`7` **Mum**"

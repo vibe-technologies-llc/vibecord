@@ -1,7 +1,9 @@
 use vibecord_plugin_api::{ChatInvocation, Fetch, FetchResponse, FetchTarget, Session};
 
 use super::{model::*, settings::STATUS_COMMAND, *};
-use crate::testing::{NOW, configured, context, fetches, head, reconfigure};
+use crate::testing::{
+    NOW, Queued, configured, context, fetches, head, notices, queued, reconfigure, saved, timers,
+};
 
 const ACCOUNT: u64 = 42;
 
@@ -50,17 +52,6 @@ fn names(body: &Value) -> Vec<&str> {
         .unwrap()
         .iter()
         .map(|quest| quest["config"]["messages"]["quest_name"].as_str().unwrap())
-        .collect()
-}
-
-fn notices(plugin: &mut Questify) -> Vec<Notice> {
-    plugin
-        .take_effects()
-        .into_iter()
-        .filter_map(|effect| match effect {
-            Effect::Notify(notice) => Some(notice),
-            _ => None,
-        })
         .collect()
 }
 
@@ -191,14 +182,7 @@ fn remembers_seen_quests_across_launches() {
         listing(vec![quest(1, "Old", COLLECTIBLE, "PLAY_ON_DESKTOP")]),
     );
 
-    let saved = plugin
-        .take_effects()
-        .into_iter()
-        .find_map(|effect| match effect {
-            Effect::Save(document) => Some(document),
-            _ => None,
-        })
-        .unwrap();
+    let saved = saved(&mut plugin).unwrap();
     let mut relaunched = Questify::default();
 
     relaunched.restore(&saved);
@@ -231,9 +215,9 @@ fn looks_for_quests_in_the_background_once_per_interval() {
     plugin.on_dispatch(later(0), &mut message);
     plugin.on_dispatch(later(5), &mut message);
 
-    let sent = plugin.take_effects();
+    let sent = queued(&mut plugin);
 
-    assert!(matches!(&sent[..], [Effect::Fetch(batch)] if batch.len() == 1));
+    assert_eq!((sent.count, sent.fetches.len()), (1, 1));
 
     plugin.on_dispatch(later(10), &mut message);
 
@@ -336,13 +320,7 @@ fn web_url(fetch: &Fetch) -> &str {
 }
 
 fn effect_after(plugin: &mut Questify) -> Option<u64> {
-    plugin
-        .take_effects()
-        .into_iter()
-        .find_map(|effect| match effect {
-            Effect::Timer { after_millis } => Some(after_millis),
-            _ => None,
-        })
+    timers(plugin).first().copied()
 }
 
 #[test]
@@ -1121,13 +1099,10 @@ fn an_interrupted_video_completion_resumes_from_saved_state() {
 
     respond(&mut plugin, listing(vec![value.clone()]));
 
-    let effects = plugin.take_effects();
-    let saved = effects
-        .iter()
-        .find_map(|effect| match effect {
-            Effect::Save(document) => Some(document.clone()),
-            _ => None,
-        })
+    let saved = queued(&mut plugin)
+        .saves
+        .into_iter()
+        .next()
         .expect("the active completion is saved");
 
     assert_eq!(saved["version"], json!(2));
@@ -1175,17 +1150,11 @@ fn a_quick_video_completion_walks_progress_to_the_target() {
     let mut completed = false;
 
     for _ in 0..200 {
-        let effects = plugin.take_effects();
-        let mut timers = Vec::new();
-        let mut sent = Vec::new();
-
-        for effect in effects {
-            match effect {
-                Effect::Fetch(batch) => sent.extend(batch),
-                Effect::Timer { after_millis } => timers.push(after_millis),
-                _ => {}
-            }
-        }
+        let Queued {
+            fetches: sent,
+            timers,
+            ..
+        } = queued(&mut plugin);
 
         for fetch in sent {
             assert_eq!(discord_route(&fetch), "/quests/1/video-progress");
@@ -1348,14 +1317,7 @@ fn an_expired_resume_state_is_dropped() {
 
     respond(&mut plugin, listing(vec![value.clone()]));
 
-    let saved = plugin
-        .take_effects()
-        .into_iter()
-        .find_map(|effect| match effect {
-            Effect::Save(document) => Some(document),
-            _ => None,
-        })
-        .unwrap();
+    let saved = saved(&mut plugin).unwrap();
     let mut expired = saved.clone();
 
     expired["resume"][ACCOUNT.to_string()]["timestamp"] =

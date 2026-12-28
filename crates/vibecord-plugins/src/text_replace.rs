@@ -352,7 +352,7 @@ mod tests {
     use vibecord_plugin_api::{Session, Snowflake};
 
     use super::*;
-    use crate::testing::{context, request};
+    use crate::testing::{context, request, saved};
 
     fn run(plugin: &mut TextReplace, command: &str, options: Vec<(&str, Value)>) -> String {
         let session = Session::default();
@@ -464,18 +464,7 @@ mod tests {
         );
         assert!(run(&mut plugin, REMOVE, vec![(NUMBER, json!(5))]).starts_with("There is no rule"));
 
-        let saved = plugin
-            .take_effects()
-            .into_iter()
-            .rev()
-            .find_map(|effect| match effect {
-                Effect::Save(document) => Some(document),
-                Effect::Notify(_)
-                | Effect::Fetch(_)
-                | Effect::Gateway(_)
-                | Effect::Timer { .. } => None,
-            })
-            .unwrap();
+        let saved = saved(&mut plugin).unwrap();
         let mut relaunched = TextReplace::default();
 
         relaunched.restore(&saved);

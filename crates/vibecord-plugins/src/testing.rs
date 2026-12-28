@@ -1,8 +1,8 @@
 use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
-    Effect, Fetch, HookContext, Plugin, PluginSettings, RequestHead, RestRequest, Session,
-    Timestamp,
+    Effect, Fetch, GatewayCommand, HookContext, Notice, Plugin, PluginSettings, RequestHead,
+    RestRequest, Session, Timestamp,
 };
 
 pub const NOW: Timestamp = Timestamp::from_unix_millis(1_765_400_000_000);
@@ -40,24 +40,67 @@ pub fn reconfigure(plugin: &mut impl Plugin, overrides: Value) {
     plugin.configure(&settings);
 }
 
+#[derive(Debug, Default)]
+pub struct Queued {
+    pub count: usize,
+    pub fetches: Vec<Fetch>,
+    pub notices: Vec<Notice>,
+    pub saves: Vec<Value>,
+    pub gateway: Vec<GatewayCommand>,
+    pub timers: Vec<u64>,
+}
+
+impl Queued {
+    pub fn of(effects: impl IntoIterator<Item = Effect>) -> Self {
+        let mut queued = Self::default();
+
+        for effect in effects {
+            queued.count += 1;
+
+            match effect {
+                Effect::Fetch(fetches) => queued.fetches.extend(fetches),
+                Effect::Notify(notice) => queued.notices.push(notice),
+                Effect::Save(document) => queued.saves.push(document),
+                Effect::Gateway(command) => queued.gateway.push(command),
+                Effect::Timer { after_millis } => queued.timers.push(after_millis),
+            }
+        }
+
+        queued
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn notice_bodies(&self) -> Vec<&str> {
+        self.notices
+            .iter()
+            .map(|notice| notice.body.as_str())
+            .collect()
+    }
+}
+
+pub fn queued(plugin: &mut impl Plugin) -> Queued {
+    Queued::of(plugin.take_effects())
+}
+
 pub fn fetches(plugin: &mut impl Plugin) -> Vec<Fetch> {
-    plugin
-        .take_effects()
-        .into_iter()
-        .flat_map(|effect| match effect {
-            Effect::Fetch(fetches) => fetches,
-            _ => Vec::new(),
-        })
-        .collect()
+    queued(plugin).fetches
 }
 
 pub fn saved(plugin: &mut impl Plugin) -> Option<Value> {
-    plugin
-        .take_effects()
-        .into_iter()
-        .rev()
-        .find_map(|effect| match effect {
-            Effect::Save(document) => Some(document),
-            _ => None,
-        })
+    queued(plugin).saves.pop()
+}
+
+pub fn notices(plugin: &mut impl Plugin) -> Vec<Notice> {
+    queued(plugin).notices
+}
+
+pub fn gateway(plugin: &mut impl Plugin) -> Vec<GatewayCommand> {
+    queued(plugin).gateway
+}
+
+pub fn timers(plugin: &mut impl Plugin) -> Vec<u64> {
+    queued(plugin).timers
 }

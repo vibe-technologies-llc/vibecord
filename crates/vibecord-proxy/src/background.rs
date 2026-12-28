@@ -5,13 +5,9 @@ use tokio::{
     time::sleep,
 };
 use tracing::{debug, warn};
-use vibecord_plugin_api::Fetch;
+use vibecord_plugin_api::{Fetch, MAX_FETCHES_PER_ROUND};
 
-use crate::{
-    Shared,
-    fetch::{Fetcher, MAX_FETCHES_PER_ROUND},
-    host::BackgroundWork,
-};
+use crate::{Shared, fetch::Fetcher, host::BackgroundWork};
 
 pub(crate) const QUEUE_DEPTH: usize = 64;
 const CONCURRENT_REQUESTS: usize = 4;

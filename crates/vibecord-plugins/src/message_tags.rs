@@ -350,7 +350,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session, Snowflake};
 
     use super::*;
-    use crate::testing::context;
+    use crate::testing::{context, saved};
 
     fn invocation<'a>(command: &'a str, options: &'a [(String, Value)]) -> ChatInvocation<'a> {
         ChatInvocation {
@@ -439,18 +439,7 @@ mod tests {
             "Deleted the tag `faq`."
         );
 
-        let saved = plugin
-            .take_effects()
-            .into_iter()
-            .rev()
-            .find_map(|effect| match effect {
-                Effect::Save(document) => Some(document),
-                Effect::Notify(_)
-                | Effect::Fetch(_)
-                | Effect::Gateway(_)
-                | Effect::Timer { .. } => None,
-            })
-            .unwrap();
+        let saved = saved(&mut plugin).unwrap();
         let mut relaunched = MessageTags::default();
 
         relaunched.restore(&saved);

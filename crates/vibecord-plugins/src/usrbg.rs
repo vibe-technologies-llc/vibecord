@@ -298,7 +298,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
 
     use super::*;
-    use crate::testing::{NOW, configured, context, head};
+    use crate::testing::{NOW, configured, context, fetches, head};
 
     const BANNER: &str = "75737262670000000000000000000a12";
 
@@ -313,17 +313,7 @@ mod tests {
 
         plugin.on_dispatch(context(&session), &mut ready);
 
-        let fetches: Vec<Fetch> = plugin
-            .take_effects()
-            .into_iter()
-            .flat_map(|effect| match effect {
-                Effect::Fetch(fetches) => fetches,
-
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
-                    Vec::new()
-                }
-            })
-            .collect();
+        let fetches = fetches(&mut plugin);
 
         assert_eq!(
             fetches[0].target,

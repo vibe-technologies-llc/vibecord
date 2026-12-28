@@ -566,7 +566,7 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{configured, context};
+    use crate::testing::{Queued, configured, context, queued};
 
     fn session() -> Session {
         Session {
@@ -596,39 +596,16 @@ mod tests {
         })
     }
 
-    fn dispatch(plugin: &mut RelationshipNotifier, name: &str, data: Value) -> Vec<Effect> {
+    fn dispatch(plugin: &mut RelationshipNotifier, name: &str, data: Value) -> Queued {
         let session = session();
         let mut event = Dispatch::new(name, Some(1), data);
 
         plugin.on_dispatch(context(&session), &mut event);
-        plugin.take_effects()
+        queued(plugin)
     }
 
-    fn notices(effects: &[Effect]) -> Vec<&str> {
-        effects
-            .iter()
-            .filter_map(|effect| match effect {
-                Effect::Notify(notice) => Some(notice.body.as_str()),
-
-                Effect::Save(_) | Effect::Fetch(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
-                    None
-                }
-            })
-            .collect()
-    }
-
-    fn snapshot(effects: &[Effect]) -> Value {
-        effects
-            .iter()
-            .rev()
-            .find_map(|effect| match effect {
-                Effect::Save(state) => Some(state.clone()),
-                Effect::Notify(_)
-                | Effect::Fetch(_)
-                | Effect::Gateway(_)
-                | Effect::Timer { .. } => None,
-            })
-            .unwrap()
+    fn snapshot(effects: &Queued) -> Value {
+        effects.saves.last().cloned().unwrap()
     }
 
     fn running() -> RelationshipNotifier {
@@ -644,7 +621,7 @@ mod tests {
 
         let effects = dispatch(&mut plugin, "READY", ready());
 
-        assert!(notices(&effects).is_empty());
+        assert!(effects.notice_bodies().is_empty());
         assert_eq!(
             snapshot(&effects),
             json!({
@@ -689,18 +666,24 @@ mod tests {
             json!({ "channel_id": "200", "user": { "id": "1" } }),
         );
 
-        assert_eq!(notices(&unfriended), vec!["Alice removed you as a friend."]);
         assert_eq!(
-            notices(&cancelled),
+            unfriended.notice_bodies(),
+            vec!["Alice removed you as a friend."]
+        );
+        assert_eq!(
+            cancelled.notice_bodies(),
             vec!["carol cancelled their friend request."]
         );
         assert_eq!(
-            notices(&declined),
+            declined.notice_bodies(),
             vec!["dave declined your friend request."]
         );
-        assert_eq!(notices(&kicked), vec!["You are no longer in Rustaceans."]);
+        assert_eq!(
+            kicked.notice_bodies(),
+            vec!["You are no longer in Rustaceans."]
+        );
         assert!(outage.is_empty());
-        assert_eq!(notices(&removed), vec!["You were removed from Trip."]);
+        assert_eq!(removed.notice_bodies(), vec!["You were removed from Trip."]);
 
         let session = session();
         let mut leave = RestRequest {
@@ -718,7 +701,7 @@ mod tests {
             json!({ "id": "20", "type": 1 }),
         );
 
-        assert!(notices(&mine).is_empty());
+        assert!(mine.notice_bodies().is_empty());
         assert_eq!(snapshot(&mine)["accounts"]["1"]["friends"], json!({}));
     }
 
@@ -743,7 +726,7 @@ mod tests {
         let effects = dispatch(&mut plugin, "READY", later);
 
         assert_eq!(
-            notices(&effects),
+            effects.notice_bodies(),
             vec![
                 "While Discord was closed: Alice is no longer your friend.",
                 "While Discord was closed: You are no longer in Gamers.",
@@ -775,12 +758,12 @@ mod tests {
             json!({ "id": "202", "type": 3 }),
         );
 
-        assert!(notices(&effects).is_empty());
+        assert!(effects.notice_bodies().is_empty());
         assert_eq!(
             snapshot(&effects)["accounts"]["1"]["groups"],
             json!({ "200": "Trip", "202": "Band", "203": "Club" })
         );
-        assert_eq!(notices(&left), vec!["You were removed from Band."]);
+        assert_eq!(left.notice_bodies(), vec!["You were removed from Band."]);
     }
 
     #[test]
@@ -807,9 +790,9 @@ mod tests {
 
         assert!(previewed.is_empty());
         assert!(updated.is_empty());
-        assert!(notices(&closed).is_empty());
-        assert!(notices(&renamed).is_empty() && !renamed.is_empty());
-        assert_eq!(notices(&kicked), vec!["You are no longer in Crabs."]);
+        assert!(closed.notice_bodies().is_empty());
+        assert!(renamed.notice_bodies().is_empty() && !renamed.is_empty());
+        assert_eq!(kicked.notice_bodies(), vec!["You are no longer in Crabs."]);
     }
 
     #[test]
@@ -822,20 +805,14 @@ mod tests {
         dispatch(&mut plugin, "READY", ready());
 
         assert!(
-            notices(&dispatch(
-                &mut plugin,
-                "RELATIONSHIP_REMOVE",
-                json!({ "id": "10" })
-            ))
-            .is_empty()
+            dispatch(&mut plugin, "RELATIONSHIP_REMOVE", json!({ "id": "10" }))
+                .notice_bodies()
+                .is_empty()
         );
         assert!(
-            notices(&dispatch(
-                &mut plugin,
-                "GUILD_DELETE",
-                json!({ "id": "100" })
-            ))
-            .is_empty()
+            dispatch(&mut plugin, "GUILD_DELETE", json!({ "id": "100" }))
+                .notice_bodies()
+                .is_empty()
         );
 
         let saved = snapshot(&dispatch(
@@ -846,7 +823,11 @@ mod tests {
 
         plugin.restore(&saved);
 
-        assert!(notices(&dispatch(&mut plugin, "READY", json!({ "guilds": [] }))).is_empty());
+        assert!(
+            dispatch(&mut plugin, "READY", json!({ "guilds": [] }))
+                .notice_bodies()
+                .is_empty()
+        );
         assert!(!plugin.wants_request(&crate::testing::head(Method::GET, "/api/v9/channels/5")));
     }
 }

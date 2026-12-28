@@ -34,6 +34,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::testing::Queued;
 
     #[test]
     fn the_last_presence_is_sent_again_as_an_update() {
@@ -48,9 +49,10 @@ mod tests {
 
         last.remember(of_command(&mut identify).unwrap());
 
-        let Some(Effect::Gateway(command)) = last.resend() else {
-            panic!("expected a presence update");
-        };
+        let command = Queued::of(last.resend())
+            .gateway
+            .pop()
+            .expect("a presence update");
 
         assert_eq!(command.op, Opcode::PRESENCE_UPDATE);
         assert_eq!(

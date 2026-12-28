@@ -231,7 +231,7 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{NOW, configured, context, reconfigure};
+    use crate::testing::{NOW, configured, context, gateway, reconfigure};
 
     fn presence_update(plugin: &mut CustomRpc, data: Value) -> Value {
         let session = Session::default();
@@ -374,10 +374,7 @@ mod tests {
 
         reconfigure(&mut plugin, json!({ "name": "Rust", "details": "Writing" }));
 
-        assert!(matches!(
-            plugin.take_effects().as_slice(),
-            [Effect::Gateway(_)]
-        ));
+        assert_eq!(gateway(&mut plugin).len(), 1);
         assert_eq!(at(&mut plugin, 5_000), json!(NOW.unix_millis));
 
         reconfigure(&mut plugin, json!({ "name": "Zig" }));

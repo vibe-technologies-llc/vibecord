@@ -119,7 +119,7 @@ mod tests {
     use vibecord_plugin_api::Session;
 
     use super::*;
-    use crate::testing::{configured, context, reconfigure};
+    use crate::testing::{configured, context, queued, reconfigure};
 
     fn activities() -> Value {
         json!([
@@ -209,12 +209,14 @@ mod tests {
 
         reconfigure(&mut plugin, json!({ "hidden_kinds": ["playing"] }));
 
-        let effects = plugin.take_effects();
-        let [Effect::Gateway(resent)] = effects.as_slice() else {
-            panic!("expected one presence update, got {effects:?}");
-        };
+        let effects = queued(&mut plugin);
 
-        assert_eq!(resent.data["activities"], activities());
+        assert_eq!(
+            (effects.count, effects.gateway.len()),
+            (1, 1),
+            "expected one presence update, got {effects:?}"
+        );
+        assert_eq!(effects.gateway[0].data["activities"], activities());
 
         reconfigure(&mut plugin, json!({ "hidden_kinds": ["playing"] }));
 

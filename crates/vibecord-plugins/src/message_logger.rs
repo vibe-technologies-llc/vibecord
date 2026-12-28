@@ -1353,7 +1353,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, Session};
 
     use super::*;
-    use crate::testing::{NOW, configured, context, head, saved};
+    use crate::testing::{NOW, configured, context, fetches, head, saved};
 
     const STAMP: &str = "<t:1765400000:R>";
 
@@ -2233,17 +2233,7 @@ mod tests {
 
         plugin.on_dispatch(context(&session), &mut photo);
 
-        let downloads: Vec<vibecord_plugin_api::Fetch> = plugin
-            .take_effects()
-            .into_iter()
-            .flat_map(|effect| match effect {
-                Effect::Fetch(fetches) => fetches,
-
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
-                    Vec::new()
-                }
-            })
-            .collect();
+        let downloads = fetches(&mut plugin);
 
         assert_eq!(plugin.intercept_hosts().len(), 2);
         assert_eq!(downloads[0].store.as_deref(), Some("77"));
@@ -2292,17 +2282,7 @@ mod tests {
 
         invoke(&mut relaunched, REMOVE_FROM_LOG, 1);
 
-        let removals: Vec<vibecord_plugin_api::Fetch> = relaunched
-            .take_effects()
-            .into_iter()
-            .flat_map(|effect| match effect {
-                Effect::Fetch(fetches) => fetches,
-
-                Effect::Notify(_) | Effect::Save(_) | Effect::Gateway(_) | Effect::Timer { .. } => {
-                    Vec::new()
-                }
-            })
-            .collect();
+        let removals = fetches(&mut relaunched);
 
         assert_eq!(
             removals,
