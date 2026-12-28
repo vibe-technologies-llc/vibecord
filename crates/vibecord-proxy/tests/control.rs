@@ -124,7 +124,7 @@ async fn proxy(store: RecordingStore) -> Proxy {
     let authority = CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap();
 
     let plugins = PluginHost::new(vec![
-        hosted(Box::new(vibecord_plugins::SilentTyping), true),
+        hosted(Box::new(vibecord_plugins::SilentTyping::default()), true),
         hosted(Box::new(vibecord_plugins::MessageLogger::default()), false),
         hosted(
             Box::new(vibecord_plugins::AutoDndWhilePlaying::default()),

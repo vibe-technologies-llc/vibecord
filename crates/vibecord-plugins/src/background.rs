@@ -41,6 +41,48 @@ pub fn retry_delay(fetched: &Fetched) -> i64 {
         .clamp(SHORTEST_RETRY_MILLIS, LONGEST_RETRY_MILLIS)
 }
 
+const TICK_MILLIS: i64 = 60_000;
+
+#[derive(Default)]
+pub struct Ticker {
+    due: Option<Timestamp>,
+    seen: Option<Timestamp>,
+}
+
+impl Ticker {
+    pub fn start(&mut self, now: Timestamp, effects: &mut Vec<Effect>) {
+        self.seen = Some(now);
+
+        if self
+            .due
+            .is_some_and(|due| now.unix_millis - due.unix_millis <= TICK_MILLIS)
+        {
+            return;
+        }
+
+        self.due = Some(Timestamp::from_unix_millis(now.unix_millis + TICK_MILLIS));
+        effects.push(Effect::Timer {
+            after_millis: TICK_MILLIS.unsigned_abs(),
+        });
+    }
+
+    pub fn resume(&mut self, effects: &mut Vec<Effect>) {
+        if let Some(seen) = self.seen {
+            self.start(seen, effects);
+        }
+    }
+
+    pub fn fired(&mut self, now: Timestamp) -> bool {
+        let fired = self.due.is_some_and(|due| now >= due);
+
+        if fired {
+            self.due = None;
+        }
+
+        fired
+    }
+}
+
 pub fn in_flight(since: Timestamp, now: Timestamp) -> bool {
     (now.unix_millis - since.unix_millis).abs() < IN_FLIGHT_MILLIS
 }

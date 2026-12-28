@@ -1,3 +1,4 @@
+mod activity_editor;
 mod activity_types;
 mod always_trust;
 mod anonymise_file_names;
@@ -49,7 +50,6 @@ mod github;
 mod github_repos;
 mod google_that;
 mod greet_sticker_picker;
-mod guild_state;
 mod hide_attachments;
 mod hide_client_mods;
 mod hide_messages;
@@ -129,6 +129,7 @@ mod silent_typing;
 mod song_link;
 mod split_large_messages;
 mod spotify_share_commands;
+mod status_while_in_voice;
 mod sticker_blocker;
 mod target;
 mod terms;
@@ -160,9 +161,9 @@ use vibecord_plugin_api::Plugin;
 use vibecord_surface::Surface;
 
 pub use self::{
-    always_trust::AlwaysTrust, anonymise_file_names::AnonymiseFileNames,
-    auto_dnd_while_playing::AutoDndWhilePlaying, auto_translate::AutoTranslate,
-    automod_context::AutomodContext, base64_decoder::Base64Decoder,
+    activity_editor::ActivityEditor, always_trust::AlwaysTrust,
+    anonymise_file_names::AnonymiseFileNames, auto_dnd_while_playing::AutoDndWhilePlaying,
+    auto_translate::AutoTranslate, automod_context::AutomodContext, base64_decoder::Base64Decoder,
     better_forwards::BetterForwards, better_gif_picker::BetterGifPicker,
     better_sessions::BetterSessions, block_keywords::BlockKeywords, blur_nsfw::BlurNsfw,
     bypass_dnd::BypassDnd, bypass_pin_prompt::BypassPinPrompt, call_timer::CallTimer,
@@ -203,9 +204,9 @@ pub use self::{
     server_info::ServerInfo, show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
     signature::Signature, silence_users::SilenceUsers, silent_messages::SilentMessages,
     silent_typing::SilentTyping, song_link::SongLink, split_large_messages::SplitLargeMessages,
-    spotify_share_commands::SpotifyShareCommands, sticker_blocker::StickerBlocker,
-    text_replace::TextReplace, translate::Translate, unindent::Unindent,
-    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
+    spotify_share_commands::SpotifyShareCommands, status_while_in_voice::StatusWhileInVoice,
+    sticker_blocker::StickerBlocker, text_replace::TextReplace, translate::Translate,
+    unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
     user_messages_pronouns::UserMessagesPronouns, usrbg::Usrbg, valid_reply::ValidReply,
     valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw,
     voice_channel_log::VoiceChannelLog, voice_chat_utilities::VoiceChatUtilities,
@@ -221,7 +222,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(HideClientMods::default()),
         Box::new(SedEdit::default()),
         Box::new(PlusReacts::default()),
-        Box::new(SilentTyping),
+        Box::new(SilentTyping::default()),
         Box::new(MessageLogger::new(surface)),
         Box::new(NoBlockedMessages::default()),
         Box::new(BlockKeywords::default()),
@@ -265,6 +266,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(MessageTags::default()),
         Box::new(ILoveSpam),
         Box::new(IgnoreActivities::default()),
+        Box::new(ActivityEditor::default()),
         Box::new(CustomRpc::default()),
         Box::new(SpotifyShareCommands::default()),
         Box::new(ServerInfo),
@@ -293,6 +295,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(CopyUserUrls::new(surface)),
         Box::new(AutomodContext::new(surface)),
         Box::new(GreetStickerPicker::default()),
+        Box::new(StatusWhileInVoice::default()),
         Box::new(AutoDndWhilePlaying::default()),
         Box::new(EditUsers::default()),
         Box::new(Petpet::new(surface)),

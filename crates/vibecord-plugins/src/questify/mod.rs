@@ -20,9 +20,12 @@ use self::{
     completion::CompletionState,
     filters::Filters,
     model::Quest,
-    settings::{FETCH_MINUTES, HIDE_PROMOS, META, NOTIFY_HIDDEN, NOTIFY_NEW},
+    settings::{
+        FETCH_MINUTES, HIDE_PROFILE_BADGE, HIDE_PROMOS, META, NOTIFY_HIDDEN, NOTIFY_NEW,
+        TIMER_MINUTES,
+    },
 };
-use crate::background;
+use crate::background::{self, Ticker};
 
 const SAVED_VERSION: u64 = 2;
 
@@ -44,6 +47,10 @@ const MILLIS_PER_MINUTE: i64 = 60_000;
 
 const MAX_NOTICES: usize = 5;
 
+const PROFILE: [&str; 3] = ["users", "*", "profile"];
+
+const QUEST_BADGE: &str = "quest_completed";
+
 pub struct Questify {
     hide_promos: bool,
     filters: Filters,
@@ -52,6 +59,9 @@ pub struct Questify {
     fetch_every: Option<i64>,
     seen: BTreeMap<Snowflake, BTreeSet<Snowflake>>,
     last_fetch: Option<Timestamp>,
+    timer_every: Option<i64>,
+    ticker: Ticker,
+    hide_profile_badge: bool,
     effects: Vec<Effect>,
     completion: CompletionState,
     dirty: bool,
@@ -67,6 +77,9 @@ impl Default for Questify {
             fetch_every: None,
             seen: BTreeMap::new(),
             last_fetch: None,
+            timer_every: None,
+            ticker: Ticker::default(),
+            hide_profile_badge: false,
             effects: Vec::new(),
             completion: CompletionState::default(),
             dirty: false,
@@ -107,6 +120,7 @@ impl Questify {
                 .map(|quest| Quest(quest))
                 .filter(|quest| quest.id().is_some_and(|id| !known.contains(&id)))
                 .filter(|quest| self.notify_hidden || !self.filters.hides(quest, now))
+                .filter(|quest| !self.filters.keeps_from_notices(quest))
                 .map(|quest| quest.notice())
                 .collect();
 
@@ -160,8 +174,17 @@ impl Questify {
         self.completion.clear_dirty();
     }
 
-    fn fetch_due(&self, now: Timestamp) -> bool {
-        let Some(every) = self.fetch_every else {
+    fn fetch_listing(&mut self, now: Timestamp) {
+        self.last_fetch = Some(now);
+
+        background::queue(
+            &mut self.effects,
+            vec![Fetch::discord(Method::GET, "/quests/@me").tagged(FETCH_TAG)],
+        );
+    }
+
+    fn fetch_due(&self, every: Option<i64>, now: Timestamp) -> bool {
+        let Some(every) = every else {
             return false;
         };
 
@@ -183,6 +206,16 @@ impl Plugin for Questify {
         self.notify_new = settings.bool(NOTIFY_NEW);
         self.notify_hidden = settings.bool(NOTIFY_HIDDEN);
         self.fetch_every = (minutes > 0).then(|| minutes * MILLIS_PER_MINUTE);
+
+        let timed = settings.integer(TIMER_MINUTES);
+
+        self.timer_every = (timed > 0).then(|| timed * MILLIS_PER_MINUTE);
+        self.hide_profile_badge = settings.bool(HIDE_PROFILE_BADGE);
+
+        if self.timer_every.is_some() {
+            self.ticker.resume(&mut self.effects);
+        }
+
         self.configure_completion(settings);
     }
 
@@ -233,7 +266,9 @@ impl Plugin for Questify {
     }
 
     fn wants_response(&self, head: &RequestHead) -> bool {
-        head.matches(&Method::GET, &MINE) || head.matches(&Method::GET, &CONNECTIONS)
+        head.matches(&Method::GET, &MINE)
+            || head.matches(&Method::GET, &CONNECTIONS)
+            || (self.hide_profile_badge && head.matches(&Method::GET, &PROFILE))
     }
 
     fn on_response(
@@ -249,6 +284,14 @@ impl Plugin for Questify {
         let Some(listing) = response.body.as_mut() else {
             return;
         };
+
+        if head.matches(&Method::GET, &PROFILE) {
+            if let Some(badges) = listing.get_mut("badges").and_then(Value::as_array_mut) {
+                badges.retain(|badge| badge.get("id").and_then(Value::as_str) != Some(QUEST_BADGE));
+            }
+
+            return;
+        }
 
         if head.matches(&Method::GET, &CONNECTIONS) {
             self.learn_consoles(listing, context.now);
@@ -277,19 +320,18 @@ impl Plugin for Questify {
 
     fn wants_dispatch(&self, name: &str) -> bool {
         self.completion_wants_dispatch(name)
+            || (self.timer_every.is_some() && name == "READY")
             || (self.fetch_every.is_some() && name == FETCH_TRIGGER)
     }
 
     fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
         self.completion_on_dispatch(context, event);
 
-        if context.session.user_id.is_some() && self.fetch_due(context.now) {
-            self.last_fetch = Some(context.now);
-
-            background::queue(
-                &mut self.effects,
-                vec![Fetch::discord(Method::GET, "/quests/@me").tagged(FETCH_TAG)],
-            );
+        if self.timer_every.is_some() {
+            self.ticker.start(context.now, &mut self.effects);
+        } else if context.session.user_id.is_some() && self.fetch_due(self.fetch_every, context.now)
+        {
+            self.fetch_listing(context.now);
         }
 
         DispatchFlow::Forward
@@ -332,6 +374,14 @@ impl Plugin for Questify {
     }
 
     fn on_timer(&mut self, context: HookContext<'_>) {
+        if self.ticker.fired(context.now) && self.timer_every.is_some() {
+            if context.session.user_id.is_some() && self.fetch_due(self.timer_every, context.now) {
+                self.fetch_listing(context.now);
+            }
+
+            self.ticker.start(context.now, &mut self.effects);
+        }
+
         self.completion_on_timer(context);
     }
 }

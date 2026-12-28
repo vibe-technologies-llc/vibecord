@@ -572,7 +572,10 @@ async fn bind_proxy(
             Box::new(vibecord_plugins::MessageLogger::default()),
             json!({}),
         ),
-        enabled(Box::new(vibecord_plugins::SilentTyping), json!({})),
+        enabled(
+            Box::new(vibecord_plugins::SilentTyping::default()),
+            json!({}),
+        ),
         enabled(
             Box::new(vibecord_plugins::HideClientMods::default()),
             json!({}),

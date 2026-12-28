@@ -19,6 +19,26 @@ const MBID_LENGTH: usize = 36;
 const DEFAULT_APPLICATION: &str = "1108588077900898414";
 const TRACKS_TAG: &str = "tracks";
 const ART_TAG: &str = "art";
+const LOGO_TAG: &str = "logo";
+const LAST_FM_LOGO: &str =
+    "https://www.last.fm/static/images/lastfm_avatar_twitter.52a5d69a85ac.png";
+const LISTENBRAINZ_LOGO: &str = "https://listenbrainz.org/static/img/ListenBrainz_logo_no_text.png";
+const HIDE_WITH_OTHER: &str = "hide_with_other_activity";
+const STATUS_DISPLAY: &str = "status_display";
+const WITHOUT_ART: &str = "without_art";
+const SERVICE_LOGO: &str = "service_logo";
+const SHOW_ALBUM_COVER: &str = "show_album_cover";
+const SHOW_BUTTONS: &str = "show_buttons";
+const CUSTOM_STATUS: u64 = 4;
+const DISPLAY_OPTIONS: Options = &[
+    ("name", "Its name"),
+    ("artist", "The artist"),
+    ("song", "The song"),
+];
+const DISPLAY_CODES: [u64; 3] = [0, 1, 2];
+const WITHOUT_ART_SHOW: &str = "show";
+const WITHOUT_ART_LOGO: &str = "logo";
+const WITHOUT_ART_HIDE: &str = "hide";
 const GENERATION_MARK: char = '#';
 const POLL_MILLIS: i64 = 30_000;
 const MAX_FIELD_CHARS: usize = 128;
@@ -72,22 +92,52 @@ static META: PluginMeta = PluginMeta {
             "listening",
             ACTIVITY_TYPES,
         ),
+        SettingSpec::choice(
+            STATUS_DISPLAY,
+            "What the member list shows as your activity.",
+            "name",
+            DISPLAY_OPTIONS,
+        ),
+        SettingSpec::bool(SHOW_ALBUM_COVER, "Show the album cover.", true),
+        SettingSpec::choice(
+            WITHOUT_ART,
+            "What to do when there is no cover to show.",
+            WITHOUT_ART_SHOW,
+            &[
+                (WITHOUT_ART_SHOW, "Show it without a picture"),
+                (WITHOUT_ART_LOGO, "Use the service's logo"),
+                (WITHOUT_ART_HIDE, "Hide the activity"),
+            ],
+        ),
+        SettingSpec::bool(
+            SERVICE_LOGO,
+            "Show the service's logo as the small picture.",
+            false,
+        ),
+        SettingSpec::bool(SHOW_BUTTONS, "Add the buttons below to the activity.", true),
         SettingSpec::bool(
             "share_song",
             "Add a button to the song's page on the service.",
             true,
-        ),
+        )
+        .requires(&[Condition::On(SHOW_BUTTONS)]),
         SettingSpec::bool(
             "share_username",
             "Add a button to your profile on the service.",
             false,
-        ),
+        )
+        .requires(&[Condition::On(SHOW_BUTTONS)]),
         SettingSpec::bool(
             "hide_with_spotify",
             "Hide it while Spotify shows as your activity.",
             true,
         ),
         SettingSpec::bool("hide_with_game", "Hide it while you play a game.", false),
+        SettingSpec::bool(
+            HIDE_WITH_OTHER,
+            "Hide it while any other activity shows (your custom status does not count).",
+            false,
+        ),
         SettingSpec::text(
             "application_id",
             "The Discord application the activity belongs to (Vencord's music application by default).",
@@ -144,6 +194,11 @@ struct Choices {
     share_username: bool,
     hide_with_spotify: bool,
     hide_with_game: bool,
+    hide_with_other: bool,
+    status_display: u64,
+    without_art: String,
+    service_logo: bool,
+    album_cover: bool,
     application_id: String,
     service_url: String,
     listenbrainz_url: String,
@@ -157,6 +212,8 @@ pub struct MusicRichPresence {
     base: Option<Map<String, Value>>,
     track: Option<Track>,
     art: Option<(String, String)>,
+    logo: Option<String>,
+    logo_since: Option<Timestamp>,
     last_poll: Option<Timestamp>,
     polling_since: Option<Timestamp>,
     cover: Option<String>,
@@ -296,6 +353,16 @@ fn front_cover(answer: &Value) -> Option<String> {
     secure.starts_with("https://").then_some(secure)
 }
 
+fn uploaded_asset(fetched: &Fetched) -> Option<(String, String)> {
+    let answer = fetched.success_json()?;
+    let first = answer.as_array()?.first()?;
+
+    Some((
+        first.get("url")?.as_str()?.to_owned(),
+        format!("mp:{}", first.get("external_asset_path")?.as_str()?),
+    ))
+}
+
 fn is_spotify(activity: &Value) -> bool {
     let party = activity
         .get("party")
@@ -341,6 +408,8 @@ impl MusicRichPresence {
             .map_or(&[][..], Vec::as_slice);
         let hidden = others.iter().any(|activity| {
             (self.choices.hide_with_spotify && is_spotify(activity))
+                || (self.choices.hide_with_other
+                    && activity.get("type").and_then(Value::as_u64) != Some(CUSTOM_STATUS))
                 || (self.choices.hide_with_game
                     && activity.get("type").and_then(Value::as_u64) == Some(PLAYING))
         });
@@ -358,12 +427,32 @@ impl MusicRichPresence {
             "state": clipped(&track.artist),
         });
 
-        let mut assets = Map::new();
+        if self.choices.status_display != 0 {
+            activity["status_display_type"] = json!(self.choices.status_display);
+        }
 
-        if let Some((url, asset)) = &self.art
-            && self.image().as_ref() == Some(url)
-        {
+        let mut assets = Map::new();
+        let cover = self
+            .art
+            .as_ref()
+            .filter(|(url, _)| self.image().as_ref() == Some(url))
+            .map(|(_, asset)| asset);
+        let large = match cover {
+            Some(asset) => Some(asset),
+            None if self.choices.without_art == WITHOUT_ART_HIDE => return None,
+            None if self.choices.without_art == WITHOUT_ART_LOGO => self.logo.as_ref(),
+            None => None,
+        };
+
+        if let Some(asset) = large {
             assets.insert("large_image".into(), json!(asset));
+        }
+
+        if self.choices.service_logo
+            && cover.is_some()
+            && let Some(logo) = &self.logo
+        {
+            assets.insert("small_image".into(), json!(logo));
         }
 
         if !track.album.is_empty() {
@@ -527,6 +616,10 @@ impl MusicRichPresence {
     }
 
     fn image(&self) -> Option<String> {
+        if !self.choices.album_cover {
+            return None;
+        }
+
         self.cover
             .clone()
             .or_else(|| self.track.as_ref()?.image.clone())
@@ -559,6 +652,38 @@ impl MusicRichPresence {
         true
     }
 
+    fn asset_request(&self, image: &str, tag: &str) -> Fetch {
+        Fetch::discord(
+            Method::POST,
+            format!(
+                "/applications/{}/external-assets",
+                self.choices.application_id
+            ),
+        )
+        .json(json!({ "urls": [image] }))
+        .tagged(self.tag(tag))
+    }
+
+    fn look_up_logo(&mut self, now: Timestamp) {
+        let wanted = self.choices.service_logo || self.choices.without_art == WITHOUT_ART_LOGO;
+        let looking = self
+            .logo_since
+            .is_some_and(|since| background::in_flight(since, now));
+
+        if !wanted || looking || self.logo.is_some() || self.track.is_none() {
+            return;
+        }
+
+        let url = match self.choices.service {
+            Service::LastFm => LAST_FM_LOGO,
+            Service::ListenBrainz => LISTENBRAINZ_LOGO,
+        };
+        let fetch = self.asset_request(url, LOGO_TAG);
+
+        self.logo_since = Some(now);
+        background::queue(&mut self.effects, vec![fetch]);
+    }
+
     fn on_tracks(&mut self, fetched: &Fetched, now: Timestamp) {
         self.polling_since = None;
 
@@ -573,6 +698,7 @@ impl MusicRichPresence {
 
         if track == self.track {
             self.look_up_covers(now);
+            self.look_up_logo(now);
             return;
         }
 
@@ -580,6 +706,7 @@ impl MusicRichPresence {
         self.cover = None;
         self.covers_since = None;
         self.covers_done = false;
+        self.look_up_logo(now);
 
         if !self.look_up_covers(now) {
             self.show_with_art();
@@ -623,15 +750,7 @@ impl MusicRichPresence {
 
         match needs_art {
             Some(image) => {
-                let fetch = Fetch::discord(
-                    Method::POST,
-                    format!(
-                        "/applications/{}/external-assets",
-                        self.choices.application_id
-                    ),
-                )
-                .json(json!({ "urls": [image] }))
-                .tagged(self.tag(ART_TAG));
+                let fetch = self.asset_request(&image, ART_TAG);
 
                 background::queue(&mut self.effects, vec![fetch]);
             }
@@ -640,15 +759,17 @@ impl MusicRichPresence {
         }
     }
 
-    fn on_art(&mut self, fetched: &Fetched) {
-        let asset = fetched.success_json().and_then(|answer| {
-            let first = answer.as_array()?.first()?.clone();
+    fn on_logo(&mut self, fetched: &Fetched) {
+        self.logo_since = None;
 
-            Some((
-                first.get("url")?.as_str()?.to_owned(),
-                format!("mp:{}", first.get("external_asset_path")?.as_str()?),
-            ))
-        });
+        if let Some((_, asset)) = uploaded_asset(fetched) {
+            self.logo = Some(asset);
+            self.send_presence();
+        }
+    }
+
+    fn on_art(&mut self, fetched: &Fetched) {
+        let asset = uploaded_asset(fetched);
 
         if asset.is_some() {
             self.art = asset;
@@ -681,6 +802,11 @@ impl Plugin for MusicRichPresence {
             share_username: settings.bool("share_username"),
             hide_with_spotify: settings.bool("hide_with_spotify"),
             hide_with_game: settings.bool("hide_with_game"),
+            hide_with_other: settings.bool(HIDE_WITH_OTHER),
+            status_display: DISPLAY_CODES[settings.choice_index(STATUS_DISPLAY)],
+            without_art: settings.text(WITHOUT_ART).to_owned(),
+            service_logo: settings.bool(SERVICE_LOGO),
+            album_cover: settings.bool(SHOW_ALBUM_COVER),
             application_id: text("application_id"),
             service_url: address("service_url").to_owned(),
             listenbrainz_url: address("listenbrainz_url").trim_end_matches('/').to_owned(),
@@ -692,6 +818,8 @@ impl Plugin for MusicRichPresence {
         self.generation += 1;
         self.track = None;
         self.cover = None;
+        self.logo = None;
+        self.logo_since = None;
         self.covers_since = None;
         self.covers_done = false;
         self.last_poll = None;
@@ -760,6 +888,7 @@ impl Plugin for MusicRichPresence {
             match tag {
                 TRACKS_TAG => self.on_tracks(item, context.now),
                 ART_TAG => self.on_art(item),
+                LOGO_TAG => self.on_logo(item),
                 _ => {}
             }
         }
@@ -838,6 +967,112 @@ mod tests {
 
     fn later(seconds: i64) -> Timestamp {
         Timestamp::from_unix_millis(NOW.unix_millis + seconds * 1000)
+    }
+
+    fn showing(overrides: Value, image: &str, base: Value) -> Option<Value> {
+        let mut settings = json!({ "username": "listener", "api_key": "k3y" });
+
+        if let (Some(settings), Some(overrides)) = (settings.as_object_mut(), overrides.as_object())
+        {
+            settings.extend(overrides.clone());
+        }
+
+        let mut plugin = configured(MusicRichPresence::default(), settings);
+
+        command(
+            &mut plugin,
+            Opcode::PRESENCE_UPDATE,
+            json!({ "status": "online", "activities": base.clone() }),
+            NOW,
+        );
+        command(&mut plugin, Opcode::HEARTBEAT, json!(1), NOW);
+
+        let (polls, _) = effects(&mut plugin);
+        let answer = answered(&polls[0], playing(image));
+
+        background(&mut plugin, &[answer]);
+
+        let (uploads, _) = effects(&mut plugin);
+        let answers: Vec<Fetched> = uploads
+            .iter()
+            .map(|upload| {
+                let logo = upload.tag.starts_with(LOGO_TAG);
+                let url = if logo { LAST_FM_LOGO } else { image };
+                let path = if logo { "logo" } else { "cover" };
+
+                answered(upload, json!([{ "url": url, "external_asset_path": path }]))
+            })
+            .collect();
+
+        background(&mut plugin, &answers);
+
+        command(
+            &mut plugin,
+            Opcode::PRESENCE_UPDATE,
+            json!({ "status": "online", "activities": base }),
+            NOW,
+        )["activities"]
+            .as_array()
+            .and_then(|activities| {
+                activities
+                    .iter()
+                    .find(|activity| activity["name"] == "some music")
+            })
+            .cloned()
+    }
+
+    const COVER: &str = "https://lastfm.example/cover.png";
+
+    #[test]
+    fn the_defaults_show_the_cover_and_song_button_only() {
+        let activity = showing(json!({}), COVER, json!([])).unwrap();
+
+        assert_eq!(activity["assets"]["large_image"], json!("mp:cover"));
+        assert!(activity["assets"].get("small_image").is_none());
+        assert!(activity.get("status_display_type").is_none());
+        assert_eq!(activity["buttons"], json!(["View Song"]));
+    }
+
+    #[test]
+    fn the_member_list_field_logo_cover_and_buttons_follow_the_settings() {
+        let song = showing(json!({ "status_display": "song" }), COVER, json!([])).unwrap();
+        let logo = showing(json!({ "service_logo": true }), COVER, json!([])).unwrap();
+        let bare = showing(
+            json!({ "show_album_cover": false, "show_buttons": false }),
+            COVER,
+            json!([]),
+        )
+        .unwrap();
+
+        assert_eq!(song["status_display_type"], json!(2));
+        assert_eq!(logo["assets"]["small_image"], json!("mp:logo"));
+        assert!(bare["assets"].get("large_image").is_none());
+        assert!(bare.get("buttons").is_none());
+    }
+
+    #[test]
+    fn a_missing_cover_is_shown_replaced_or_hides_it() {
+        let shown = showing(json!({}), "", json!([])).unwrap();
+        let logo = showing(json!({ "without_art": "logo" }), "", json!([])).unwrap();
+        let hidden = showing(json!({ "without_art": "hide" }), "", json!([]));
+
+        assert!(shown["assets"].get("large_image").is_none());
+        assert_eq!(logo["assets"]["large_image"], json!("mp:logo"));
+        assert_eq!(hidden, None);
+    }
+
+    #[test]
+    fn another_activity_hides_it_only_when_asked() {
+        let custom = json!([{ "type": 4, "name": "Custom Status" }]);
+        let watching = json!([{ "type": 3, "name": "Films" }]);
+        let hides = json!({ "hide_with_other_activity": true });
+        let kept = showing(json!({}), COVER, watching.clone()).unwrap();
+
+        let alone = showing(hides.clone(), COVER, custom).unwrap();
+
+        assert_eq!(kept["name"], json!("some music"));
+        assert_eq!(alone["name"], json!("some music"));
+        assert_eq!(showing(hides, COVER, watching), None);
     }
 
     #[test]

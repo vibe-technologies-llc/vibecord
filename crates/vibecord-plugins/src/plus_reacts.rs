@@ -119,6 +119,13 @@ fn reaction_of(text: &str) -> Option<String> {
         return emoji::parse_tag(tag).map(|emoji| format!("{}:{}", emoji.name, emoji.id));
     }
 
+    if let Some(shortcode) = text
+        .strip_prefix(':')
+        .and_then(|rest| rest.strip_suffix(':'))
+    {
+        return emojis::get_by_shortcode(shortcode).map(|emoji| emoji.as_str().to_owned());
+    }
+
     is_one_unicode_emoji(text).then(|| text.to_owned())
 }
 
@@ -387,7 +394,7 @@ mod tests {
             "🔥",
             "+1",
             "+🔥 nice",
-            "+:fire:",
+            "+:blobcat_of_mine:",
             "+",
             "++<:bad>",
             "nice +🔥",
@@ -433,5 +440,12 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn literal_shortcodes_resolve_and_custom_names_do_not() {
+        assert_eq!(plus_reaction("++:fire:"), Some((2, "🔥".to_owned())));
+        assert_eq!(plus_reaction("+:blobcat_of_mine:"), None);
+        assert_eq!(plus_reaction("+::"), None);
     }
 }

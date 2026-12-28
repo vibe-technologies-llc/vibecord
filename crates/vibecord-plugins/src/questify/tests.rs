@@ -1718,3 +1718,118 @@ fn the_clients_own_connections_answer_is_read() {
     assert_eq!(routes(&fetches(&mut plugin)), ["/quests/1/heartbeat"]);
     assert_eq!(answer.body, Some(json!([{ "type": "xbox" }])));
 }
+
+fn seen_then(plugin: &mut Questify, quests: Vec<Value>) -> Vec<String> {
+    respond(plugin, listing(Vec::new()));
+    queued(plugin);
+    respond(plugin, listing(quests));
+
+    notices(plugin)
+        .into_iter()
+        .map(|notice| notice.body)
+        .collect()
+}
+
+#[test]
+fn notice_filters_are_apart_from_the_listing_filters() {
+    let quests = || {
+        vec![
+            quest(1, "Orbs", ORBS, WATCH_VIDEO),
+            quest(2, "Code", REWARD_CODE, WATCH_VIDEO),
+        ]
+    };
+    let mut plain = Questify::default();
+    let mut rewards = configured(Questify::default(), json!({ "notice_rewards": ["orbs"] }));
+    let mut tasks = configured(Questify::default(), json!({ "notice_tasks": ["play"] }));
+
+    assert_eq!(seen_then(&mut plain, quests()).len(), 2);
+    assert_eq!(seen_then(&mut rewards, quests()).len(), 1);
+    assert!(seen_then(&mut tasks, quests()).is_empty());
+    assert_eq!(
+        names(&respond(&mut tasks, listing(quests()))),
+        ["Orbs", "Code"]
+    );
+}
+
+#[test]
+fn ignored_quests_are_neither_listed_nor_told_about() {
+    let quests = || {
+        vec![
+            quest(1, "Kept", ORBS, WATCH_VIDEO),
+            quest(2, "Ignored", ORBS, WATCH_VIDEO),
+        ]
+    };
+    let mut plain = Questify::default();
+    let mut ignoring = configured(
+        Questify::default(),
+        json!({ "ignored_quests": "2", "notify_hidden": true }),
+    );
+
+    assert_eq!(
+        names(&respond(&mut plain, listing(quests()))),
+        ["Kept", "Ignored"]
+    );
+    assert_eq!(names(&respond(&mut ignoring, listing(quests()))), ["Kept"]);
+
+    let mut fresh = configured(
+        Questify::default(),
+        json!({ "ignored_quests": "2", "notify_hidden": true }),
+    );
+
+    assert_eq!(seen_then(&mut fresh, quests()).len(), 1);
+}
+
+#[test]
+fn the_quest_badge_leaves_profiles_only_when_asked() {
+    let session = session();
+    let profile = head(Method::GET, "/api/v9/users/7/profile");
+    let body = json!({ "badges": [{ "id": "quest_completed" }, { "id": "other" }] });
+    let mut plugin = configured(Questify::default(), json!({ "hide_profile_badge": true }));
+    let mut response = RestResponse {
+        status: 200,
+        body: Some(body),
+    };
+
+    assert!(!Questify::default().wants_response(&profile));
+    assert!(plugin.wants_response(&profile));
+
+    plugin.on_response(context(&session), &profile, &mut response);
+
+    assert_eq!(response.body.unwrap()["badges"], json!([{ "id": "other" }]));
+}
+
+#[test]
+fn a_timer_replaces_the_message_driven_fetch() {
+    let session = session();
+    let at = |seconds: i64| HookContext {
+        session: &session,
+        now: Timestamp::from_unix_millis(NOW.unix_millis + seconds * 1000),
+    };
+    let mut plugin = configured(Questify::default(), json!({ "timer_minutes": 2 }));
+    let mut ready = Dispatch::new("READY", None, json!({}));
+    let mut message = Dispatch::new("MESSAGE_CREATE", None, json!({}));
+
+    plugin.on_dispatch(at(0), &mut ready);
+
+    assert_eq!(timers(&mut plugin), [60_000]);
+
+    plugin.on_dispatch(at(1), &mut message);
+
+    assert!(queued(&mut plugin).is_empty());
+
+    plugin.on_timer(at(60));
+
+    let first = queued(&mut plugin);
+
+    assert_eq!((first.fetches.len(), first.timers.len()), (1, 1));
+
+    reconfigure(&mut plugin, json!({ "timer_minutes": 3 }));
+
+    assert!(timers(&mut plugin).is_empty());
+
+    plugin.on_timer(at(121));
+
+    let second = queued(&mut plugin);
+
+    assert_eq!((second.fetches.len(), second.timers.len()), (0, 1));
+}

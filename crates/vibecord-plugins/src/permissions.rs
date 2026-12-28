@@ -1,4 +1,6 @@
-use serde_json::Value;
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
 use vibecord_plugin_api::Snowflake;
 
 const ROLE_OVERWRITE: u64 = 0;
@@ -60,6 +62,24 @@ pub const PERMISSION_NAMES: &[(u32, &str)] = &[
 ];
 pub const ADMINISTRATOR: u64 = 1 << 3;
 pub const MANAGE_CHANNELS: u64 = 1 << 4;
+pub const SEND_MESSAGES: u64 = 1 << 11;
+pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
+pub const MEMBERSHIP_DISPATCHES: &[&str] = &[
+    "GUILD_UPDATE",
+    "GUILD_ROLE_CREATE",
+    "GUILD_ROLE_UPDATE",
+    "GUILD_ROLE_DELETE",
+    "GUILD_MEMBER_UPDATE",
+];
+pub const CHANNEL_DISPATCHES: &[&str] = &[
+    "READY",
+    "GUILD_CREATE",
+    "CHANNEL_CREATE",
+    "CHANNEL_UPDATE",
+    "CHANNEL_DELETE",
+    "THREAD_CREATE",
+];
+const THREAD_TYPES: &[u64] = &[10, 11, 12];
 
 pub fn every_permission() -> u64 {
     PERMISSION_NAMES
@@ -151,4 +171,257 @@ pub fn channel_permissions(
     }
 
     permissions
+}
+
+#[derive(Default)]
+struct Guild {
+    info: Value,
+    own_roles: Option<Vec<Snowflake>>,
+}
+
+#[derive(Default)]
+pub struct Memberships {
+    guilds: HashMap<Snowflake, Guild>,
+}
+
+fn property<'a>(guild: &'a Value, key: &str) -> Option<&'a Value> {
+    guild.get(key).or_else(|| guild.get("properties")?.get(key))
+}
+
+pub fn roles_of(member: &Value) -> Vec<Snowflake> {
+    member
+        .get("roles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Snowflake::from_json)
+        .collect()
+}
+
+fn own_roles<'a>(
+    own: Snowflake,
+    members: impl IntoIterator<Item = &'a Value>,
+) -> Option<Vec<Snowflake>> {
+    members
+        .into_iter()
+        .find(|member| {
+            Snowflake::field(member, "user_id").or_else(|| {
+                member
+                    .get("user")
+                    .and_then(|user| Snowflake::field(user, "id"))
+            }) == Some(own)
+        })
+        .map(roles_of)
+}
+
+impl Memberships {
+    pub fn clear(&mut self) {
+        self.guilds.clear();
+    }
+
+    pub fn learn_guild(&mut self, own: Snowflake, guild: &Value, merged: Option<&Value>) {
+        let Some(id) = Snowflake::field(guild, "id") else {
+            return;
+        };
+        let known = self.guilds.entry(id).or_default();
+
+        if !known.info.is_object() {
+            known.info = json!({});
+        }
+
+        for key in ["owner_id", "roles"] {
+            if let Some(value) = property(guild, key) {
+                known.info[key] = value.clone();
+            }
+        }
+
+        let members = [guild.get("members"), merged]
+            .into_iter()
+            .filter_map(|list| list?.as_array())
+            .flatten();
+
+        if let Some(roles) = own_roles(own, members) {
+            known.own_roles = Some(roles);
+        }
+    }
+
+    pub fn change(&mut self, own: Snowflake, name: &str, data: &Value) {
+        match name {
+            "GUILD_UPDATE" => self.learn_guild(own, data, None),
+            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.change_role(data, false),
+            "GUILD_ROLE_DELETE" => self.change_role(data, true),
+
+            "GUILD_MEMBER_UPDATE" => {
+                let is_self = data
+                    .get("user")
+                    .and_then(|user| Snowflake::field(user, "id"))
+                    == Some(own);
+
+                if is_self
+                    && let Some(guild) =
+                        Snowflake::field(data, "guild_id").and_then(|id| self.guilds.get_mut(&id))
+                {
+                    guild.own_roles = Some(roles_of(data));
+                }
+            }
+
+            _ => {}
+        }
+    }
+
+    fn change_role(&mut self, data: &Value, deleted: bool) {
+        let Some(guild) =
+            Snowflake::field(data, "guild_id").and_then(|id| self.guilds.get_mut(&id))
+        else {
+            return;
+        };
+        let Some(role) = Snowflake::field(data, "role_id").or_else(|| {
+            data.get("role")
+                .and_then(|role| Snowflake::field(role, "id"))
+        }) else {
+            return;
+        };
+        let Some(roles) = guild.info.get_mut("roles").and_then(Value::as_array_mut) else {
+            return;
+        };
+
+        roles.retain(|known| Snowflake::field(known, "id") != Some(role));
+
+        if !deleted && let Some(role) = data.get("role") {
+            roles.push(role.clone());
+        }
+    }
+
+    pub fn in_channel(&self, own: Snowflake, guild: Snowflake, channel: &Value) -> Option<u64> {
+        let known = self.guilds.get(&guild)?;
+
+        if Snowflake::field(&known.info, "owner_id") == Some(own) {
+            return Some(every_permission());
+        }
+
+        known.info.get("roles")?;
+
+        let member = Member {
+            id: own,
+            roles: known.own_roles.clone()?,
+        };
+        let base = server_permissions(&known.info, guild, &member);
+
+        Some(channel_permissions(base, channel, guild, &member))
+    }
+}
+
+struct Channel {
+    guild: Snowflake,
+    value: Value,
+}
+
+#[derive(Default)]
+pub struct ChannelAccess {
+    memberships: Memberships,
+    channels: HashMap<Snowflake, Channel>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Access {
+    pub guild: Snowflake,
+    pub permissions: u64,
+    pub thread: bool,
+}
+
+impl Access {
+    pub fn may_send(self) -> bool {
+        let needed = if self.thread {
+            SEND_MESSAGES_IN_THREADS
+        } else {
+            SEND_MESSAGES
+        };
+
+        self.permissions & needed != 0
+    }
+}
+
+fn thread_parent(channel: &Value) -> Option<Snowflake> {
+    let kind = channel.get("type").and_then(Value::as_u64)?;
+
+    THREAD_TYPES
+        .contains(&kind)
+        .then(|| Snowflake::field(channel, "parent_id"))?
+}
+
+impl ChannelAccess {
+    pub fn wants(name: &str) -> bool {
+        CHANNEL_DISPATCHES.contains(&name) || MEMBERSHIP_DISPATCHES.contains(&name)
+    }
+
+    pub fn observe(&mut self, own: Snowflake, name: &str, data: &Value) {
+        match name {
+            "READY" => {
+                self.memberships.clear();
+                self.channels.clear();
+
+                let merged = data.get("merged_members").and_then(Value::as_array);
+                let guilds = data.get("guilds").and_then(Value::as_array);
+
+                for (index, guild) in guilds.into_iter().flatten().enumerate() {
+                    self.learn_server(own, guild, merged.and_then(|list| list.get(index)));
+                }
+            }
+
+            "GUILD_CREATE" => self.learn_server(own, data, None),
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" => self.learn_channel(data, None),
+
+            "CHANNEL_DELETE" => {
+                if let Some(id) = Snowflake::field(data, "id") {
+                    self.channels.remove(&id);
+                }
+            }
+
+            name => self.memberships.change(own, name, data),
+        }
+    }
+
+    pub fn in_channel(&self, own: Snowflake, channel: Snowflake) -> Option<Access> {
+        let known = self.channels.get(&channel)?;
+        let (overwritten, thread) = match thread_parent(&known.value) {
+            Some(parent) => (&self.channels.get(&parent)?.value, true),
+            None => (&known.value, false),
+        };
+
+        self.memberships
+            .in_channel(own, known.guild, overwritten)
+            .map(|permissions| Access {
+                guild: known.guild,
+                permissions,
+                thread,
+            })
+    }
+
+    fn learn_server(&mut self, own: Snowflake, guild: &Value, merged: Option<&Value>) {
+        self.memberships.learn_guild(own, guild, merged);
+
+        let id = Snowflake::field(guild, "id");
+
+        for pointer in ["/channels", "/threads", "/partial_updates/channels"] {
+            let channels = guild.pointer(pointer).and_then(Value::as_array);
+
+            for channel in channels.into_iter().flatten() {
+                self.learn_channel(channel, id);
+            }
+        }
+    }
+
+    fn learn_channel(&mut self, channel: &Value, guild: Option<Snowflake>) {
+        let guild = guild.or_else(|| Snowflake::field(channel, "guild_id"));
+
+        if let (Some(id), Some(guild)) = (Snowflake::field(channel, "id"), guild) {
+            self.channels.insert(
+                id,
+                Channel {
+                    guild,
+                    value: channel.clone(),
+                },
+            );
+        }
+    }
 }

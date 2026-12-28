@@ -6,8 +6,7 @@ use vibecord_plugin_api::{
 };
 
 use crate::{
-    guild_state::Guilds,
-    permissions::{MANAGE_CHANNELS, channel_permissions},
+    permissions::{MANAGE_CHANNELS, MEMBERSHIP_DISPATCHES, Memberships},
     terms,
 };
 
@@ -43,7 +42,7 @@ static META: PluginMeta = PluginMeta {
 #[derive(Default)]
 pub struct CleanChannelNames {
     skip: HashSet<Snowflake>,
-    guilds: Guilds,
+    guilds: Memberships,
 }
 
 fn is_emoji(c: char) -> bool {
@@ -135,9 +134,9 @@ fn items<'a>(object: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mut V
 
 impl CleanChannelNames {
     fn may_manage(&self, own: Snowflake, guild: Snowflake, channel: &Value) -> Option<bool> {
-        let (base, member) = self.guilds.server_permissions(own, guild)?;
+        let permissions = self.guilds.in_channel(own, guild, channel)?;
 
-        Some(channel_permissions(base, channel, guild, &member) & MANAGE_CHANNELS != 0)
+        Some(permissions & MANAGE_CHANNELS != 0)
     }
 
     fn clean(&self, own: Snowflake, guild: Snowflake, channel: &mut Value) {
@@ -153,7 +152,7 @@ impl CleanChannelNames {
     }
 
     fn on_guild(&mut self, own: Snowflake, guild: &mut Value, merged: Option<&Value>) {
-        self.guilds.learn(Some(own), guild, merged);
+        self.guilds.learn_guild(own, guild, merged);
 
         let Some(id) = Snowflake::field(guild, "id") else {
             return;
@@ -203,11 +202,7 @@ impl Plugin for CleanChannelNames {
         match event.name.as_str() {
             "READY" => self.on_ready(own, data),
             "GUILD_CREATE" => self.on_guild(own, data, None),
-            "GUILD_UPDATE" => self.guilds.learn(Some(own), data, None),
-            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.guilds.change_role(data, false),
-            "GUILD_ROLE_DELETE" => self.guilds.change_role(data, true),
-
-            "GUILD_MEMBER_UPDATE" => self.guilds.update_member(own, data),
+            name if MEMBERSHIP_DISPATCHES.contains(&name) => self.guilds.change(own, name, data),
 
             _ => {
                 if let Some(guild) = Snowflake::field(data, "guild_id") {

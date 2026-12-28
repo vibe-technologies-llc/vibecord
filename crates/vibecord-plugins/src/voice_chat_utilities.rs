@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
@@ -9,8 +7,7 @@ use vibecord_plugin_api::{
 
 use crate::{
     bounded::Bounded,
-    guild_state::{Guilds, roles_of},
-    permissions::{Member, channel_permissions, server_permissions},
+    permissions::{ChannelAccess, Member, channel_permissions, roles_of, server_permissions},
     target,
     voice_rooms::{self, VoiceRooms},
 };
@@ -32,16 +29,6 @@ const ROUNDS: usize = 4;
 const WITH_KNOWN_PERMISSIONS: usize = ROUNDS * MAX_FETCHES_PER_ROUND;
 const ASKING_PERMISSIONS: usize = (ROUNDS - 1) * MAX_FETCHES_PER_ROUND;
 const MAX_RUNS: usize = 16;
-const EXTRA_DISPATCHES: &[&str] = &[
-    "GUILD_UPDATE",
-    "GUILD_ROLE_CREATE",
-    "GUILD_ROLE_UPDATE",
-    "GUILD_ROLE_DELETE",
-    "GUILD_MEMBER_UPDATE",
-    "CHANNEL_CREATE",
-    "CHANNEL_UPDATE",
-    "CHANNEL_DELETE",
-];
 
 static META: PluginMeta = PluginMeta {
     id: "voice-chat-utilities",
@@ -125,15 +112,9 @@ struct Run {
     rate_limited: usize,
 }
 
-struct Channel {
-    guild: Snowflake,
-    overwrites: Value,
-}
-
 pub struct VoiceChatUtilities {
     rooms: VoiceRooms,
-    guilds: Guilds,
-    channels: HashMap<Snowflake, Channel>,
+    access: ChannelAccess,
     runs: Bounded<u64, Run>,
     serial: u64,
 }
@@ -142,20 +123,11 @@ impl Default for VoiceChatUtilities {
     fn default() -> Self {
         Self {
             rooms: VoiceRooms::default(),
-            guilds: Guilds::default(),
-            channels: HashMap::new(),
+            access: ChannelAccess::default(),
             runs: Bounded::new(MAX_RUNS),
             serial: 0,
         }
     }
-}
-
-fn items<'a>(object: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
-    object
-        .get(key)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
 }
 
 fn missing(permissions: u64, needed: (u64, &'static str)) -> Option<&'static str> {
@@ -179,91 +151,16 @@ fn member_route(guild: Snowflake, member: Snowflake) -> String {
 }
 
 impl VoiceChatUtilities {
-    fn learn_channel(&mut self, channel: &Value, guild: Option<Snowflake>) {
-        if let Some(id) = Snowflake::field(channel, "id")
-            && let Some(guild) = Snowflake::field(channel, "guild_id").or(guild)
-            && let Some(overwrites) = channel.get("permission_overwrites")
-        {
-            self.channels.insert(
-                id,
-                Channel {
-                    guild,
-                    overwrites: json!({ "permission_overwrites": overwrites }),
-                },
-            );
-        }
-    }
-
-    fn learn_guild(&mut self, own: Option<Snowflake>, guild: &Value, merged: Option<&Value>) {
-        self.guilds.learn(own, guild, merged);
-
-        let id = Snowflake::field(guild, "id");
-        let updates = guild
-            .get("partial_updates")
-            .map(|updates| items(updates, "channels").collect::<Vec<_>>())
-            .unwrap_or_default();
-
-        for channel in items(guild, "channels").chain(updates) {
-            self.learn_channel(channel, id);
-        }
-    }
-
-    fn observe_guilds(&mut self, own: Option<Snowflake>, event: &Dispatch) {
-        let data = &event.data;
-
-        match event.name.as_str() {
-            "READY" => {
-                self.guilds.clear();
-                self.channels.clear();
-
-                for (index, guild) in items(data, "guilds").enumerate() {
-                    let merged = data
-                        .get("merged_members")
-                        .and_then(|members| members.get(index));
-
-                    self.learn_guild(own, guild, merged);
-                }
-            }
-
-            "GUILD_CREATE" | "GUILD_UPDATE" => self.learn_guild(own, data, None),
-            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.guilds.change_role(data, false),
-            "GUILD_ROLE_DELETE" => self.guilds.change_role(data, true),
-            "CHANNEL_CREATE" | "CHANNEL_UPDATE" => self.learn_channel(data, None),
-
-            "CHANNEL_DELETE" => {
-                if let Some(id) = Snowflake::field(data, "id") {
-                    self.channels.remove(&id);
-                }
-            }
-
-            "GUILD_MEMBER_UPDATE" => {
-                if let Some(own) = own {
-                    self.guilds.update_member(own, data);
-                }
-            }
-
-            _ => {}
-        }
-    }
-
     fn known_permissions(
         &self,
         own: Snowflake,
         guild: Snowflake,
         channel: Snowflake,
     ) -> Option<u64> {
-        let (base, member) = self.guilds.server_permissions(own, guild)?;
-        let channel = self
-            .channels
-            .get(&channel)
-            .filter(|channel| channel.guild == guild)?;
-
-        Some(channel_permissions(
-            base,
-            &channel.overwrites,
-            guild,
-            &member,
-        ))
+        self.access
+            .in_channel(own, channel)
+            .filter(|access| access.guild == guild)
+            .map(|access| access.permissions)
     }
 
     fn action(invocation: &ChatInvocation<'_>) -> Result<Action, &'static str> {
@@ -391,12 +288,15 @@ impl Plugin for VoiceChatUtilities {
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
-        voice_rooms::WATCHED.contains(&name) || EXTRA_DISPATCHES.contains(&name)
+        voice_rooms::WATCHED.contains(&name) || ChannelAccess::wants(name)
     }
 
     fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
         self.rooms.observe(event);
-        self.observe_guilds(context.session.user_id, event);
+
+        if let Some(own) = context.session.user_id {
+            self.access.observe(own, &event.name, &event.data);
+        }
 
         DispatchFlow::Forward
     }

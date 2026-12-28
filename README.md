@@ -207,12 +207,13 @@ described in [docs/sync-server.md](docs/sync-server.md).
 
 - **No Track** (always on): keeps analytics, metrics and crash reports on your machine.
 - **Hide Client Mods** (always on): tells Discord no client mods are in use.
-- **Silent Typing**: stops sending and showing your typing indicator.
+- **Silent Typing**: stops sending and showing your typing indicator, and can hide others'.
 - **Clear URLs**: strips tracking parameters from links you send.
 - **Anonymise File Names**: renames the files you upload, with a per-file switch to keep a name.
 - **No Screenshare Preview**: uploads no thumbnail of your screen share.
 - **Custom Idle**: stops Discord from setting you Idle on its own.
 - **Ignore Activities**: keeps chosen activities or whole kinds of them off your status.
+- **Activity Editor**: rewrites the type, name, text and pictures of chosen activities.
 - **Disable Cameras**: joins calls with your camera off.
 
 **Messages**
@@ -311,6 +312,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Custom RPC**: an activity of your own on your profile.
 - **Music Rich Presence**: your Last.fm or ListenBrainz scrobbles as your activity.
 - **Auto DND While Playing**: Do Not Disturb while you play a game.
+- **Status While In Voice**: a chosen status while you are in a call.
 
 **Voice**
 

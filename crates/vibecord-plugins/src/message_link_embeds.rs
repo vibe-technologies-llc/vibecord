@@ -22,7 +22,13 @@ const MAX_LINKS_PER_MESSAGE: usize = 5;
 const MAX_FETCHES_PER_PAGE: usize = 10;
 const REMEMBERED: usize = 500;
 const DESCRIPTION_LIMIT: usize = 1000;
+const COMPACT_LIMIT: usize = 200;
 const AVATAR_SIZE: u32 = 64;
+const IGNORED_IDS: &str = "ignored_ids";
+const LIST_MODE: &str = "list_mode";
+const ONLY: &str = "only";
+const STYLE: &str = "style";
+const COMPACT: &str = "compact";
 const SUPPRESS_EMBEDS: u64 = 1 << 2;
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -42,9 +48,24 @@ static META: PluginMeta = PluginMeta {
             true,
         ),
         SettingSpec::text(
-            "ignored_ids",
-            "Server, channel or user ids, separated by commas, whose links are never previewed.",
+            IGNORED_IDS,
+            "Server, channel or user ids, separated by commas, that the list below is about.",
             "",
+        ),
+        SettingSpec::choice(
+            LIST_MODE,
+            "What the listed ids are.",
+            "ignore",
+            &[
+                ("ignore", "Never previewed"),
+                (ONLY, "The only ones previewed"),
+            ],
+        ),
+        SettingSpec::choice(
+            STYLE,
+            "How a preview looks.",
+            "full",
+            &[("full", "Full"), (COMPACT, "Compact, like AutoMod's")],
         ),
     ],
 };
@@ -95,6 +116,8 @@ pub struct MessageLinkEmbeds {
     hosts: Vec<String>,
     in_history: bool,
     ignored: HashSet<Snowflake>,
+    only_listed: bool,
+    compact: bool,
     linking: Waiting<Vec<Link>>,
     previews: Lookups<Snowflake, Option<Value>, Link>,
     effects: Vec<Effect>,
@@ -128,8 +151,8 @@ fn display_name(message: &Value) -> &str {
         .unwrap_or("Unknown user")
 }
 
-fn truncated(text: &str) -> String {
-    match text.char_indices().nth(DESCRIPTION_LIMIT) {
+fn truncated(text: &str, limit: usize) -> String {
+    match text.char_indices().nth(limit) {
         Some((cut, _)) => format!("{}…", &text[..cut]),
         None => text.to_owned(),
     }
@@ -160,7 +183,7 @@ fn attachments(message: &Value) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-fn description(message: &Value) -> String {
+fn description(message: &Value, limit: usize) -> String {
     let content = message
         .get("content")
         .and_then(Value::as_str)
@@ -185,8 +208,8 @@ fn description(message: &Value) -> String {
     let mut lines = Vec::new();
 
     match (content.is_empty(), embedded.is_empty()) {
-        (false, _) => lines.push(truncated(content)),
-        (true, false) => lines.push(truncated(embedded)),
+        (false, _) => lines.push(truncated(content, limit)),
+        (true, false) => lines.push(truncated(embedded, limit)),
         (true, true) => {}
     }
 
@@ -216,6 +239,8 @@ impl MessageLinkEmbeds {
             hosts,
             in_history: true,
             ignored: HashSet::new(),
+            only_listed: false,
+            compact: false,
             linking: Waiting::new(REMEMBERED),
             previews: Lookups::new(REMEMBERED),
             effects: Vec::new(),
@@ -269,10 +294,11 @@ impl MessageLinkEmbeds {
                 continue;
             };
 
-            let ignored = [link.guild, Some(link.channel)]
-                .into_iter()
-                .flatten()
-                .any(|id| self.ignored.contains(&id));
+            let ignored = !self.only_listed
+                && [link.guild, Some(link.channel)]
+                    .into_iter()
+                    .flatten()
+                    .any(|id| self.ignored.contains(&id));
 
             if !ignored && !links.iter().any(|known| known.message == link.message) {
                 links.push(link);
@@ -286,7 +312,26 @@ impl MessageLinkEmbeds {
         links
     }
 
-    fn is_ignored(&self, message: &Value) -> bool {
+    fn keeps_out(&self, message: &Value, links: &mut Vec<Link>) {
+        if !self.only_listed {
+            if self.is_listed(message) {
+                links.clear();
+            }
+
+            return;
+        }
+
+        if !self.is_listed(message) {
+            links.retain(|link| {
+                [link.guild, Some(link.channel)]
+                    .into_iter()
+                    .flatten()
+                    .any(|id| self.ignored.contains(&id))
+            });
+        }
+    }
+
+    fn is_listed(&self, message: &Value) -> bool {
         ["channel_id", "guild_id"]
             .into_iter()
             .filter_map(|key| Snowflake::field(message, key))
@@ -315,9 +360,11 @@ impl MessageLinkEmbeds {
             return Some(id);
         };
 
-        let links = self.links(content);
+        let mut links = self.links(content);
 
-        if links.is_empty() || self.is_ignored(message) {
+        self.keeps_out(message, &mut links);
+
+        if links.is_empty() {
             self.linking.remove(id);
             return None;
         }
@@ -383,11 +430,20 @@ impl MessageLinkEmbeds {
             author["proxy_icon_url"] = json!(icon);
         }
 
+        if self.compact {
+            return json!({
+                "type": "rich",
+                "url": url,
+                "author": { "name": display_name(message), "url": url },
+                "description": description(message, COMPACT_LIMIT),
+            });
+        }
+
         let mut preview = json!({
             "type": "rich",
             "url": url,
             "author": author,
-            "description": description(message),
+            "description": description(message, DESCRIPTION_LIMIT),
         });
 
         if let Some(timestamp) = message.get("timestamp") {
@@ -425,7 +481,7 @@ impl MessageLinkEmbeds {
                     .find(|message| Snowflake::field(message, "id") == Some(wanted))
                     .cloned()
             })
-            .filter(|message| !self.is_ignored(message));
+            .filter(|message| self.only_listed || !self.is_listed(message));
 
         let preview = linked.map(|message| self.preview(&link, &message));
         let shown = preview.is_some();
@@ -445,13 +501,18 @@ impl Plugin for MessageLinkEmbeds {
         self.in_history = settings.bool("in_history");
 
         let ignored: HashSet<Snowflake> = settings
-            .text("ignored_ids")
+            .text(IGNORED_IDS)
             .split(',')
             .filter_map(|id| id.trim().parse().ok())
             .collect();
 
-        if ignored != self.ignored {
+        let only_listed = settings.text(LIST_MODE) == ONLY;
+        let compact = settings.text(STYLE) == COMPACT;
+
+        if ignored != self.ignored || only_listed != self.only_listed || compact != self.compact {
             self.ignored = ignored;
+            self.only_listed = only_listed;
+            self.compact = compact;
             self.linking.clear();
             self.previews.clear();
         }
@@ -855,5 +916,37 @@ mod tests {
         let requested = fetches(&mut plugin).remove(0);
 
         assert!(background(&mut plugin, &[answered(requested, 200, linked_page())]).is_empty());
+    }
+
+    fn previewed(overrides: Value) -> Option<Value> {
+        let mut plugin = configured(MessageLinkEmbeds::new(&Surface::default()), overrides);
+
+        dispatch(&mut plugin, create(1, LINKED));
+
+        let fetches = fetches(&mut plugin);
+        let fetch = fetches.into_iter().next()?;
+
+        background(&mut plugin, &[answered(fetch, 200, linked_page())])
+            .first()
+            .and_then(|update| update.data["embeds"].as_array()?.last().cloned())
+    }
+
+    #[test]
+    fn the_list_can_name_the_only_links_previewed() {
+        assert!(previewed(json!({ "ignored_ids": "20" })).is_none());
+        assert!(previewed(json!({ "list_mode": "only", "ignored_ids": "20" })).is_some());
+        assert!(previewed(json!({ "list_mode": "only", "ignored_ids": "5" })).is_none());
+        assert!(previewed(json!({ "list_mode": "only" })).is_none());
+    }
+
+    #[test]
+    fn a_compact_preview_drops_the_icon_and_time() {
+        let full = previewed(json!({})).unwrap();
+        let compact = previewed(json!({ "style": "compact" })).unwrap();
+
+        assert!(full.get("timestamp").is_some());
+        assert!(full["author"].get("icon_url").is_some());
+        assert!(compact.get("timestamp").is_none());
+        assert!(compact["author"].get("icon_url").is_none());
     }
 }

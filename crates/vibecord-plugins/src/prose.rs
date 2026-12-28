@@ -78,7 +78,7 @@ fn verbatim_at(content: &str, at: usize) -> Option<usize> {
     }
 }
 
-fn code_length(rest: &str) -> Option<usize> {
+pub fn code_length(rest: &str) -> Option<usize> {
     if let Some(body) = rest.strip_prefix(FENCE) {
         return Some(
             body.find(FENCE)

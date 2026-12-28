@@ -1,14 +1,15 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use vibecord_plugin_api::{PluginSettings, Timestamp};
+use vibecord_plugin_api::{PluginSettings, Snowflake, Timestamp};
 
 use super::{
     model::{Quest, TaskGroup, task_type},
     settings::{
-        HIDDEN_REWARDS, HIDDEN_TASKS, HIDDEN_TERMS, HIDE_CLAIMED, HIDE_EXPIRED, REWARD_OPTIONS,
-        REWARD_TYPES, TASK_GROUP_OPTIONS,
+        HIDDEN_REWARDS, HIDDEN_TASKS, HIDDEN_TERMS, HIDE_CLAIMED, HIDE_EXPIRED, IGNORED_QUESTS,
+        NOTICE_REWARDS, NOTICE_TASKS, REWARD_OPTIONS, REWARD_TYPES, TASK_GROUP_OPTIONS,
     },
 };
+use crate::terms;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TermField {
@@ -77,6 +78,9 @@ pub(super) struct Filters {
     pub(super) rewards: BTreeSet<u64>,
     pub(super) groups: Vec<TaskGroup>,
     pub(super) terms: Vec<Term>,
+    ignored: HashSet<Snowflake>,
+    notice_rewards: BTreeSet<u64>,
+    notice_groups: Vec<TaskGroup>,
 }
 
 impl Filters {
@@ -94,7 +98,23 @@ impl Filters {
             .map(|(_, group)| group)
             .collect();
 
+        let notice_rewards = REWARD_OPTIONS
+            .iter()
+            .zip(REWARD_TYPES)
+            .filter(|((value, _), _)| !settings.contains(NOTICE_REWARDS, value))
+            .map(|(_, reward)| reward)
+            .collect();
+        let notice_groups = TASK_GROUP_OPTIONS
+            .iter()
+            .zip(TaskGroup::ALL)
+            .filter(|((value, _), _)| !settings.contains(NOTICE_TASKS, value))
+            .map(|(_, group)| group)
+            .collect();
+
         Self {
+            ignored: terms::ids(settings.text(IGNORED_QUESTS)),
+            notice_rewards,
+            notice_groups,
             claimed: settings.bool(HIDE_CLAIMED),
             expired: settings.bool(HIDE_EXPIRED),
             rewards,
@@ -108,11 +128,27 @@ impl Filters {
     }
 
     pub(super) fn keeps_from_automation(&self, quest: &Quest<'_>) -> bool {
-        (self.claimed && quest.is_claimed()) || self.hides_by_relevance(quest)
+        self.ignores(quest)
+            || (self.claimed && quest.is_claimed())
+            || self.hides_by_relevance(quest)
+    }
+
+    pub(super) fn ignores(&self, quest: &Quest<'_>) -> bool {
+        quest.id().is_some_and(|id| self.ignored.contains(&id))
+    }
+
+    pub(super) fn keeps_from_notices(&self, quest: &Quest<'_>) -> bool {
+        let notices = Self {
+            rewards: self.notice_rewards.clone(),
+            groups: self.notice_groups.clone(),
+            ..Self::default()
+        };
+
+        self.ignores(quest) || notices.hides_by_relevance(quest)
     }
 
     pub(super) fn hides(&self, quest: &Quest<'_>, now: Timestamp) -> bool {
-        if self.claimed && quest.is_claimed() {
+        if self.ignores(quest) || (self.claimed && quest.is_claimed()) {
             return true;
         }
 

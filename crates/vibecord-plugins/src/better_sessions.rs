@@ -6,12 +6,12 @@ use std::{
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Dispatch, DispatchFlow,
-    Effect, Fetch, Fetched, HookContext, Invocation, Notice, Plugin, PluginMeta, PluginSettings,
-    SettingSpec, Timestamp, TimestampStyle,
+    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Condition, Dispatch,
+    DispatchFlow, Effect, Fetch, Fetched, HookContext, Invocation, Notice, Plugin, PluginMeta,
+    PluginSettings, SettingSpec, Timestamp, TimestampStyle,
 };
 
-use crate::background;
+use crate::background::{self, Ticker};
 
 const SESSIONS: &str = "sessions";
 const SESSION_NAME: &str = "session-name";
@@ -23,6 +23,8 @@ const SAVED_VERSION: u64 = 1;
 const SHORT_ID: usize = 8;
 const MAX_NOTICES: usize = 3;
 const MAX_NAME_CHARS: usize = 64;
+const CHECK_MINUTES: &str = "check_minutes";
+const MILLIS_PER_MINUTE: i64 = 60_000;
 
 static META: PluginMeta = PluginMeta {
     id: "better-sessions",
@@ -57,16 +59,29 @@ static META: PluginMeta = PluginMeta {
             ],
         },
     ],
-    settings: &[SettingSpec::bool(
-        "notify_new",
-        "Check for new logins at startup and tell you about them.",
-        true,
-    )],
+    settings: &[
+        SettingSpec::bool(
+            "notify_new",
+            "Check for new logins at startup and tell you about them.",
+            true,
+        ),
+        SettingSpec::integer(
+            CHECK_MINUTES,
+            "Also check every this many minutes while Discord runs (0 checks only at startup).",
+            0,
+            0,
+            1440,
+        )
+        .requires(&[Condition::On("notify_new")]),
+    ],
 };
 
 #[derive(Default)]
 pub struct BetterSessions {
     notify_new: bool,
+    check_every: Option<i64>,
+    last_check: Option<Timestamp>,
+    ticker: Ticker,
     known: Option<BTreeSet<String>>,
     names: BTreeMap<String, String>,
     effects: Vec<Effect>,
@@ -234,6 +249,18 @@ impl Plugin for BetterSessions {
 
     fn configure(&mut self, settings: &PluginSettings) {
         self.notify_new = settings.bool("notify_new");
+
+        let minutes = if self.notify_new {
+            settings.integer(CHECK_MINUTES)
+        } else {
+            0
+        };
+
+        self.check_every = (minutes > 0).then(|| minutes * MILLIS_PER_MINUTE);
+
+        if self.check_every.is_some() {
+            self.ticker.resume(&mut self.effects);
+        }
     }
 
     fn restore(&mut self, saved: &Value) {
@@ -265,10 +292,33 @@ impl Plugin for BetterSessions {
         self.notify_new && name == "READY"
     }
 
-    fn on_dispatch(&mut self, _context: HookContext<'_>, _event: &mut Dispatch) -> DispatchFlow {
+    fn on_dispatch(&mut self, context: HookContext<'_>, _event: &mut Dispatch) -> DispatchFlow {
+        self.last_check = Some(context.now);
+
+        if self.check_every.is_some() {
+            self.ticker.start(context.now, &mut self.effects);
+        }
+
         background::queue(&mut self.effects, vec![fetch_sessions()]);
 
         DispatchFlow::Forward
+    }
+
+    fn on_timer(&mut self, context: HookContext<'_>) {
+        let (true, Some(every)) = (self.ticker.fired(context.now), self.check_every) else {
+            return;
+        };
+
+        let due = self
+            .last_check
+            .is_none_or(|last| context.now.unix_millis - last.unix_millis >= every);
+
+        if due {
+            self.last_check = Some(context.now);
+            background::queue(&mut self.effects, vec![fetch_sessions()]);
+        }
+
+        self.ticker.start(context.now, &mut self.effects);
     }
 
     fn on_background_fetched(
@@ -335,7 +385,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, Session, Snowflake};
 
     use super::*;
-    use crate::testing::{configured, context, notices, queued, saved};
+    use crate::testing::{NOW, configured, context, notices, queued, reconfigure, saved, timers};
 
     fn sessions(ids: &[&str]) -> Value {
         json!({
@@ -458,5 +508,60 @@ mod tests {
             saved(&mut plugin).unwrap()["names"]["aaaa1111zz"],
             json!("Phone")
         );
+    }
+
+    fn at(session: &Session, minutes: i64) -> HookContext<'_> {
+        HookContext {
+            session,
+            now: Timestamp::from_unix_millis(NOW.unix_millis + minutes * MILLIS_PER_MINUTE),
+        }
+    }
+
+    #[test]
+    fn by_default_it_checks_only_at_startup() {
+        let session = Session::default();
+        let mut plugin = configured(BetterSessions::default(), json!({}));
+
+        plugin.on_dispatch(
+            at(&session, 0),
+            &mut Dispatch::new("READY", None, json!({})),
+        );
+
+        assert!(timers(&mut plugin).is_empty());
+    }
+
+    #[test]
+    fn periodic_checks_keep_one_timer_through_settings_changes() {
+        let session = Session::default();
+        let mut plugin = configured(BetterSessions::default(), json!({ "check_minutes": 2 }));
+
+        plugin.on_dispatch(
+            at(&session, 0),
+            &mut Dispatch::new("READY", None, json!({})),
+        );
+
+        assert_eq!(timers(&mut plugin), [60_000]);
+
+        reconfigure(&mut plugin, json!({ "check_minutes": 3 }));
+        reconfigure(&mut plugin, json!({ "check_minutes": 2 }));
+
+        assert!(timers(&mut plugin).is_empty());
+
+        plugin.on_timer(at(&session, 1));
+
+        let early = queued(&mut plugin);
+
+        assert_eq!((early.fetches.len(), early.timers.len()), (0, 1));
+
+        plugin.on_timer(at(&session, 2));
+
+        let due = queued(&mut plugin);
+
+        assert_eq!((due.fetches.len(), due.timers.len()), (1, 1));
+
+        reconfigure(&mut plugin, json!({ "check_minutes": 0 }));
+        plugin.on_timer(at(&session, 3));
+
+        assert!(queued(&mut plugin).is_empty());
     }
 }

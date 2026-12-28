@@ -17,6 +17,11 @@ pub(super) const HIDDEN_TERMS: &str = "hidden_terms";
 pub(super) const NOTIFY_NEW: &str = "notify_new";
 pub(super) const NOTIFY_HIDDEN: &str = "notify_hidden";
 pub(super) const FETCH_MINUTES: &str = "fetch_minutes";
+pub(super) const TIMER_MINUTES: &str = "timer_minutes";
+pub(super) const NOTICE_REWARDS: &str = "notice_rewards";
+pub(super) const NOTICE_TASKS: &str = "notice_tasks";
+pub(super) const IGNORED_QUESTS: &str = "ignored_quests";
+pub(super) const HIDE_PROFILE_BADGE: &str = "hide_profile_badge";
 pub(super) const AUTO_ENROLL: &str = "auto_enroll_quests";
 pub(super) const AUTO_COMPLETE: &str = "auto_complete_quests";
 pub(super) const AUTO_COMPLETE_REWARDS: &str = "auto_complete_rewards";
@@ -48,6 +53,8 @@ pub(super) const TASK_GROUP_OPTIONS: Options = &[
     ("stream", "Streaming"),
     ("achievement", "Reaching an achievement"),
 ];
+
+pub(super) const EVERY_TASK_GROUP: &[&str] = &["video", "play", "stream", "achievement"];
 
 pub(super) const AUTO_TASK_OPTIONS: Options = &[
     ("watch-video", "Watch video"),
@@ -117,6 +124,37 @@ pub(super) static META: PluginMeta = PluginMeta {
             false,
         )
         .requires(&[Condition::On(NOTIFY_NEW)]),
+        SettingSpec::list(
+            NOTICE_REWARDS,
+            "Tell about new quests with one of these rewards.",
+            EVERY_REWARD,
+            REWARD_OPTIONS,
+        )
+        .requires(&[Condition::On(NOTIFY_NEW)]),
+        SettingSpec::list(
+            NOTICE_TASKS,
+            "Tell about new quests done one of these ways.",
+            EVERY_TASK_GROUP,
+            TASK_GROUP_OPTIONS,
+        )
+        .requires(&[Condition::On(NOTIFY_NEW)]),
+        SettingSpec::text(
+            IGNORED_QUESTS,
+            "Ids of quests to ignore, separated by commas: they are not listed, told about or auto-completed.",
+            "",
+        ),
+        SettingSpec::bool(
+            HIDE_PROFILE_BADGE,
+            "Remove the quest badge from profiles.",
+            false,
+        ),
+        SettingSpec::integer(
+            TIMER_MINUTES,
+            "Look for new quests every this many minutes on a timer instead of as messages arrive (0 uses the setting below).",
+            0,
+            0,
+            1440,
+        ),
         SettingSpec::integer(
             FETCH_MINUTES,
             "Look for new quests every this many minutes while messages arrive (0 looks only when Discord does).",
@@ -299,6 +337,7 @@ mod tests {
         assert_eq!(REWARD_OPTIONS.len(), REWARD_TYPES.len());
         assert_eq!(values(REWARD_OPTIONS), EVERY_REWARD);
         assert_eq!(values(AUTO_TASK_OPTIONS), EVERY_AUTO_TASK);
+        assert_eq!(values(TASK_GROUP_OPTIONS), EVERY_TASK_GROUP);
     }
 
     #[test]

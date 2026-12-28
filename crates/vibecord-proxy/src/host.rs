@@ -1309,7 +1309,7 @@ mod tests {
 
     #[test]
     fn uninteresting_dispatches_pass_through_byte_for_byte() {
-        let host = host(vec![Box::new(vibecord_plugins::SilentTyping)]);
+        let host = host(vec![Box::new(vibecord_plugins::SilentTyping::default())]);
 
         assert_eq!(
             host.inbound(r#"{"op":0,"t":"TYPING_START","s":5,"d":{"x":1}}"#),
@@ -1390,8 +1390,10 @@ mod tests {
     #[test]
     fn disabled_plugins_sit_out_until_enabled_at_runtime() {
         let host = PluginHost::new(vec![HostedPlugin {
-            plugin: Box::new(vibecord_plugins::SilentTyping),
-            settings: PluginSettings::default(),
+            plugin: Box::new(vibecord_plugins::SilentTyping::default()),
+            settings: PluginSettings::defaults(
+                vibecord_plugins::SilentTyping::default().meta().settings,
+            ),
             enabled: false,
         }]);
         let head = RequestHead {
@@ -1418,7 +1420,7 @@ mod tests {
     fn controls_reach_a_running_plugin_and_refusals_say_why() {
         let host = host(vec![
             Box::new(vibecord_plugins::AnonymiseFileNames::default()),
-            Box::new(vibecord_plugins::SilentTyping),
+            Box::new(vibecord_plugins::SilentTyping::default()),
         ]);
         let file = json!({ "filename": "a.png", "file_size": 3, "anonymise": false });
 
@@ -1524,7 +1526,7 @@ mod tests {
 
     #[test]
     fn request_hooks_can_answer_locally() {
-        let host = host(vec![Box::new(vibecord_plugins::SilentTyping)]);
+        let host = host(vec![Box::new(vibecord_plugins::SilentTyping::default())]);
         let head = RequestHead {
             method: http::Method::POST,
             host: "discord.com".into(),
