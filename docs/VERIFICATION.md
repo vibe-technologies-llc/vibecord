@@ -211,6 +211,13 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [M] **File Upload with a real host.** Assumed of Phoenix and never seen: that it accepts an
+  `upload_url` on Discord's own host, sends the file whole, takes a bare `200` as done and shows the
+  refusals. With a Zipline, S3-compatible or WebDAV server set up, in the test server attach a small
+  file and send it, attach one and stop the server before sending, and attach one over the account's
+  size limit. Nest's answer shape is Equicord's, not documented, so it needs its own try. **Done
+  when** the first arrives as its link, the second is refused with a reason the user can see, and
+  `surface.md` says whether Phoenix refuses the third before asking for an upload address.
 - [S] **Orbolay Bridge with a real Orbolay.** With Orbolay running, join a voice channel in the
   test server, have someone join, mute and leave, change channel, turn on Orbolay's voice chat and
   restart Orbolay. **Done when** the overlay follows each step, with every name right.

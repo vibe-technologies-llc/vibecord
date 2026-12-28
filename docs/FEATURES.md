@@ -176,10 +176,6 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Steam Status Sync.** After Equicord's
   SteamStatusSync: on the user's own status change, open `steam://friends/status/<status>`.
   **Done when** setting Do Not Disturb sets Steam to busy.
-- [L] **File Upload to other hosts.** After Equicord's FileUpload: answer Phoenix's upload `PUT`
-  locally, send the file to Zipline, Nest, S3 or WebDAV, and replace the attachment in the send
-  with the link. **Done when** a file sent with it lands on a test host and the message carries
-  its link.
 
 ## Settings missing from built-ins
 
