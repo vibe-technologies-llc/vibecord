@@ -168,10 +168,6 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Open In mpv.** After Equicord's
   OpenInMpv: an Apps ▸ entry that opens the message's video attachment or embed in mpv. **Done
   when** a video attachment plays in mpv.
-- [L] **Rich Presence from other services.** After Equicord's RichPresence: Music Rich
-  Presence's pattern (background polls, then op 3) for AudioBookShelf, osu!, stats.fm,
-  Jellyfin, Plex and Navidrome, one service per entry when started. **Done when** each service
-  shows its activity or is ruled out here.
 - [M] **Save Favorite GIFs.** After Equicord's SaveFavoriteGIFs: read the favourite GIFs from
   `users/@me/settings-proto/2`, check each still loads and export the list. **Done when** the
   list is exported with dead links marked. Blocked in part on Effects that write files.

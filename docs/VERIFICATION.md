@@ -453,6 +453,14 @@ They run with a test window and local plugin host without touching Discord or th
   message within the fetcher's 20 seconds, and an uploaded ZIP lists its files, the CDN honouring
   the `Range` requests.
 
+- [M] **Media Rich Presence with real services.** Each service's answer is written from its source,
+  Plex's from Equicord's plugin alone, and stats.fm's `404` is only assumed to mean that nothing
+  plays. No request has been sent, nor any TLS connection made to a port other than 443. Needs an
+  account or server for each (the user's to give). **Done when** Jellyfin, Plex, Navidrome,
+  AudioBookShelf, stats.fm and osu! through tosu each show what plays, with a cover for the last
+  two, a pause clears it, it stands beside Music Rich Presence, and AudioBookShelf's 45 second
+  window neither flickers nor lingers; a service nobody can check is said so in the README.
+
 ## vibecord application
 
 - [S] **Sync's state on the pages, and a plugin left out.** Tested with simulated machines. Against

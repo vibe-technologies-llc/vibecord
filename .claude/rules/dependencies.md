@@ -33,6 +33,7 @@ paths:
   | User regular expressions | `regex` with `std`, `unicode` | |
   | x86-64 relocation | `iced-x86` with `decoder`, `encoder`, `block_encoder` only | |
   | Images (Petpet) | `png` (defaults), `gif` with `std`, `color_quant` | both pure Rust (`fdeflate`/`miniz_oxide`, `weezl`); `png`'s `zlib-rs` feature stays off |
+  | MD5 | `md-5` without default features | only for the token Navidrome's Subsonic login asks for; nothing of vibecord's own relies on MD5 |
   | Sync encryption | XChaCha20-Poly1305, SHA-256 and randomness from `graviola`; `argon2` with only `alloc` | one crypto provider for TLS and sealing; argon2 is pure Rust |
   | Windows system calls | `windows-sys`; `windows` where COM is needed | Microsoft's own bindings, only the features used, only on Windows |
   | Windows settings panel | `webview2-com` | bindings to the system's WebView2 runtime |
