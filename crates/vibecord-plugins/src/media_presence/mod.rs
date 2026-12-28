@@ -601,7 +601,7 @@ impl Plugin for MediaRichPresence {
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
-        self.configured() && name == "READY"
+        name == "READY" && self.configured()
     }
 
     fn on_dispatch(&mut self, _context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
@@ -614,8 +614,8 @@ impl Plugin for MediaRichPresence {
     }
 
     fn wants_command(&self, op: Opcode) -> bool {
-        self.configured()
-            && (op == Opcode::HEARTBEAT || op == Opcode::IDENTIFY || op == Opcode::PRESENCE_UPDATE)
+        (op == Opcode::HEARTBEAT || op == Opcode::IDENTIFY || op == Opcode::PRESENCE_UPDATE)
+            && self.configured()
     }
 
     fn on_command(&mut self, context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
