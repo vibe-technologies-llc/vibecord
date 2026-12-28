@@ -131,8 +131,10 @@ loading message. A plugin turned off meanwhile answers that it stopped.
   root the CLI hands `PluginHost::set_file_store` (the plugins' saved-state directory), one
   directory per plugin id, so a plugin reaches only its own files. A stored body is written
   through a `.part` file and a rename, off the async threads; `Fetcher` knows which plugin
-  asked. Without a root, or with a key that is not a plain file name, the fetch fails with
-  `NoFileStore` or `InvalidStoreKey`.
+  asked. `Fetch::stored(Method::PUT, key).bytes(..)` writes raw bytes the same way and answers
+  204 with an empty body (a `PUT` without a raw body fails with `UnsupportedStore`). Without a
+  root, or with a key that is not a plain file name, the fetch fails with `NoFileStore` or
+  `InvalidStoreKey`.
 - Each fetch opens its own connection through `Upstream` (webpki roots; the fixed resolver in
   tests sends it to the fake upstream), times out after 20 s and refuses bodies over 16 MiB.
   `Fetch::within` shortens that limit; only a command's own rounds (`Fetcher::for_a_command`,

@@ -180,7 +180,9 @@ pub enum FetchError {
     InvalidStoreKey { key: String },
     #[error("no directory for plugins' files is set")]
     NoFileStore,
-    #[error("only web fetches can be stored, and only stored files read or removed")]
+    #[error(
+        "only web fetches can be stored, and stored files only read, written with bytes, or removed"
+    )]
     UnsupportedStore,
     #[error("`{name}` is not a valid request header name")]
     InvalidHeaderName { name: String },

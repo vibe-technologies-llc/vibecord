@@ -108,9 +108,10 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
 - **Files of its own:** a web fetch marked `.stored_as(key)` writes its body to the plugin's own
   directory (`~/.local/share/vibecord/plugins/<id>/<key>`) instead of handing it over (the plugin
   gets the status and type with an empty body); `Fetch::stored(GET, key)` reads one back (404
-  when absent) and `Fetch::stored(DELETE, key)` removes it. Keys are plain file names (letters,
+  when absent), `Fetch::stored(PUT, key).bytes(content_type, data)` writes raw bytes and answers
+  204, and `Fetch::stored(DELETE, key)` removes it. Keys are plain file names (letters,
   digits, `.`, `_`, `-`, at most 128, no leading dot). A plugin keeps the list of its files in
-  its saved document and bounds their size itself. Message Logger saves images this way.
+  its saved document and bounds their size itself. Message Logger saves images and log exports this way.
 - **Effects:** hooks cannot do I/O, so a plugin queues `Effect`s instead and hands them over in
   `take_effects`, which the host calls after every hook: `Effect::Notify(Notice)` shows a desktop
   notification, `Effect::Save(Value)` replaces the plugin's saved document, and

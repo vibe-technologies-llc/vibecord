@@ -2,6 +2,7 @@ mod commands;
 mod dispatch;
 mod log;
 mod scope;
+mod transfer;
 
 #[cfg(test)]
 mod tests;
@@ -52,12 +53,21 @@ const NO_TEXT: &str = "(no text)";
 const DELETED_NOTE: &str = "(deleted)";
 const MESSAGE_LOG: &str = "message-log";
 const MESSAGE_LOG_CLEAR: &str = "message-log-clear";
+const MESSAGE_LOG_EXPORT: &str = "message-log-export";
+const MESSAGE_LOG_IMPORT: &str = "message-log-import";
 const CLEAR_CHANNEL: &str = "channel";
 const CLEAR_EVERYTHING: &str = "everything";
 const LOG_VERSION: u64 = 3;
 const FIRST_LOG_VERSION: u64 = 1;
 const SECOND_LOG_VERSION: u64 = 2;
 const DEFAULT_PAGE_LIMIT: u64 = 50;
+
+pub(super) fn is_supported_version(version: u64) -> bool {
+    matches!(
+        version,
+        FIRST_LOG_VERSION | SECOND_LOG_VERSION | LOG_VERSION
+    )
+}
 
 const WITH_DELETIONS: &[Condition] = &[Condition::On("log_deletes")];
 const WITH_EDITS: &[Condition] = &[Condition::On("log_edits")];
@@ -120,6 +130,21 @@ static META: PluginMeta = PluginMeta {
                 kind: ChatOptionKind::Choice {
                     options: &[CLEAR_CHANNEL, CLEAR_EVERYTHING],
                 },
+                required: true,
+            }],
+        },
+        ChatCommand {
+            name: MESSAGE_LOG_EXPORT,
+            description: "Write Message Logger's saved log to a file in vibecord's data folder",
+            options: &[],
+        },
+        ChatCommand {
+            name: MESSAGE_LOG_IMPORT,
+            description: "Merge a saved log file from vibecord's data folder into Message Logger",
+            options: &[ChatOption {
+                name: transfer::FILE_OPTION,
+                description: "File name in plugins/message-logger (with or without .json)",
+                kind: ChatOptionKind::Text,
                 required: true,
             }],
         },
@@ -421,12 +446,11 @@ impl Plugin for MessageLogger {
     }
 
     fn restore(&mut self, saved: &Value) {
-        let version = saved.get("version").and_then(Value::as_u64);
+        let Some(version) = saved.get("version").and_then(Value::as_u64) else {
+            return;
+        };
 
-        if !matches!(
-            version,
-            Some(FIRST_LOG_VERSION | SECOND_LOG_VERSION | LOG_VERSION)
-        ) {
+        if !is_supported_version(version) {
             return;
         }
 
@@ -517,11 +541,12 @@ impl Plugin for MessageLogger {
     ) -> CommandReply {
         self.expire(context.now);
 
-        if invocation.command == MESSAGE_LOG_CLEAR {
-            return self.clear(invocation);
+        match invocation.command {
+            MESSAGE_LOG_CLEAR => self.clear(invocation),
+            MESSAGE_LOG_EXPORT => self.start_export(context),
+            MESSAGE_LOG_IMPORT => self.start_import(invocation),
+            _ => CommandReply::text(self.log_page(&Query::of(invocation))),
         }
-
-        CommandReply::text(self.log_page(&Query::of(invocation)))
     }
 
     fn wants_command(&self, op: Opcode) -> bool {
@@ -634,11 +659,15 @@ impl Plugin for MessageLogger {
 
     fn on_fetched(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         invocation: Invocation<'_>,
         fetched: &[Fetched],
     ) -> CommandReply {
         let Invocation::Message(invocation) = invocation else {
+            if let Invocation::Chat(invocation) = invocation {
+                return self.finish_transfer(context, &invocation, fetched);
+            }
+
             return CommandReply::quiet();
         };
 

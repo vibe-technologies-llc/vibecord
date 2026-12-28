@@ -11,6 +11,10 @@ use super::{
 };
 use crate::{background, local_hide, markdown};
 
+pub(super) fn is_expired(moment: Timestamp, now: Timestamp, keep_millis: i64) -> bool {
+    moment.unix_millis <= now.unix_millis.saturating_sub(keep_millis)
+}
+
 impl MessageLogger {
     pub(super) fn is_ignored(&self, context: HookContext<'_>, message: &Value) -> bool {
         if self.scope.excludes(context, message) {
@@ -322,8 +326,7 @@ impl MessageLogger {
 
         self.expired_at = Some(now);
 
-        let cutoff = now.unix_millis.saturating_sub(keep);
-        let old = |moment: Timestamp| moment.unix_millis <= cutoff;
+        let old = |moment: Timestamp| is_expired(moment, now, keep);
 
         let mut gone: HashSet<Snowflake> = self
             .log

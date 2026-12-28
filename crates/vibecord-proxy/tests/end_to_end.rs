@@ -1013,6 +1013,8 @@ async fn vibecord_app_is_listed_and_answers_over_the_gateway() {
             "Fetch It",
             "message-log",
             "message-log-clear",
+            "message-log-export",
+            "message-log-import",
             "view-raw-channel",
             "view-raw-server"
         ]

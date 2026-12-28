@@ -22,7 +22,7 @@ use tokio::{
 use tokio_rustls::client::TlsStream;
 use tracing::debug;
 use vibecord_plugin_api::{
-    Fetch, FetchError, FetchResponse, FetchTarget, Fetched, RequestHead, Snowflake,
+    Fetch, FetchError, FetchResponse, FetchTarget, Fetched, RawBody, RequestHead, Snowflake,
 };
 
 use crate::{ProxyError, Shared, Upstream};
@@ -429,8 +429,14 @@ impl Fetcher {
             })
     }
 
-    async fn stored(&self, method: &http::Method, key: &str) -> Result<FetchResponse, FetchError> {
-        let path = self.plugin_files(key)?.join(key);
+    async fn stored(
+        &self,
+        method: &http::Method,
+        key: &str,
+        raw: Option<&RawBody>,
+    ) -> Result<FetchResponse, FetchError> {
+        let directory = self.plugin_files(key)?;
+        let path = directory.join(key);
         let answer = |status, body| FetchResponse {
             status,
             content_type: None,
@@ -441,6 +447,17 @@ impl Fetcher {
             let body = Self::on_disk(key, move || missing_is_not_found(fs::read(path))).await?;
 
             return Ok(body.map_or_else(|| answer(NOT_FOUND, Vec::new()), |body| answer(OK, body)));
+        }
+
+        if *method == http::Method::PUT
+            && let Some(raw) = raw
+        {
+            let owned = key.to_owned();
+            let body = raw.data.clone();
+
+            Self::on_disk(key, move || write_file(&directory, &owned, &body)).await?;
+
+            return Ok(answer(NO_CONTENT, Vec::new()));
         }
 
         if *method == http::Method::DELETE {
@@ -491,7 +508,7 @@ impl Fetcher {
     async fn run(&self, fetch: &Fetch) -> Result<FetchResponse, FetchError> {
         let response = match &fetch.target {
             FetchTarget::Stored { key } if fetch.store.is_none() => {
-                return self.stored(&fetch.method, key).await;
+                return self.stored(&fetch.method, key, fetch.raw.as_ref()).await;
             }
 
             FetchTarget::Discord { .. } | FetchTarget::Stored { .. } if fetch.store.is_some() => {
@@ -984,5 +1001,105 @@ mod tests {
                 route: "users/@me".into()
             })
         );
+    }
+
+    fn shared_with_store(root: PathBuf) -> Arc<Shared> {
+        let plugins = crate::PluginHost::new(Vec::new());
+
+        plugins.set_file_store(root);
+
+        Arc::new(Shared {
+            authority: crate::CertificateAuthority::ephemeral(Vec::new()).unwrap(),
+            upstream: Upstream::public(crate::Resolver::System),
+            plugins,
+            app: crate::App::new(Box::new(crate::SessionOnlySettings)),
+            surface: vibecord_surface::Surface::default(),
+            upstream_inflate_failed: std::sync::atomic::AtomicBool::new(false),
+            latest_session: parking_lot::Mutex::new(None),
+        })
+    }
+
+    #[tokio::test]
+    async fn stored_put_writes_bytes_for_that_plugin_only() {
+        let root = std::env::temp_dir().join(format!(
+            "vibecord-store-put-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        let shared = shared_with_store(root.clone());
+        let first = Fetcher::new(Arc::clone(&shared), "message-logger", None);
+        let other = Fetcher::new(Arc::clone(&shared), "other-plugin", None);
+
+        let payload = br#"{"version":3,"log":[]}"#.to_vec();
+        let written = first
+            .run_all(vec![
+                Fetch::stored(Method::PUT, "export.json")
+                    .bytes("application/json", payload.clone()),
+            ])
+            .await;
+
+        assert_eq!(
+            written[0].result,
+            Ok(FetchResponse {
+                status: NO_CONTENT,
+                content_type: None,
+                body: Vec::new(),
+            })
+        );
+
+        let read_back = first
+            .run_all(vec![Fetch::stored(Method::GET, "export.json")])
+            .await;
+        let from_other = other
+            .run_all(vec![Fetch::stored(Method::GET, "export.json")])
+            .await;
+
+        assert_eq!(
+            read_back[0].result,
+            Ok(FetchResponse {
+                status: OK,
+                content_type: None,
+                body: payload,
+            })
+        );
+        assert_eq!(
+            from_other[0].result,
+            Ok(FetchResponse {
+                status: NOT_FOUND,
+                content_type: None,
+                body: Vec::new(),
+            })
+        );
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn stored_put_refuses_bad_keys_and_missing_bodies() {
+        let root = std::env::temp_dir().join(format!(
+            "vibecord-store-bad-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        let shared = shared_with_store(root.clone());
+        let fetcher = Fetcher::new(shared, "message-logger", None);
+
+        let results = fetcher
+            .run_all(vec![
+                Fetch::stored(Method::PUT, "../escape.json")
+                    .bytes("application/json", b"{}".to_vec()),
+                Fetch::stored(Method::PUT, "no-body.json"),
+                Fetch::stored(Method::PUT, "json-body.json").json(serde_json::json!({})),
+            ])
+            .await;
+
+        assert_eq!(
+            results[0].result,
+            Err(FetchError::InvalidStoreKey {
+                key: "../escape.json".into(),
+            })
+        );
+        assert_eq!(results[1].result, Err(FetchError::UnsupportedStore));
+        assert_eq!(results[2].result, Err(FetchError::UnsupportedStore));
     }
 }

@@ -1,8 +1,12 @@
 use http::Method;
 use serde_json::json;
-use vibecord_plugin_api::{FetchResponse, FetchTarget, Opcode, Session};
+use vibecord_plugin_api::{FetchError, FetchResponse, FetchTarget, Opcode, Session};
 
-use super::{dispatch::PageWindow, *};
+use super::{
+    dispatch::PageWindow,
+    transfer::{FILE_OPTION, MergeCounts, merge_log},
+    *,
+};
 use crate::{
     local_hide,
     testing::{NOW, configured, context, fetches, head, saved},
@@ -1421,4 +1425,576 @@ fn a_refused_edit_deletes_nothing_and_others_messages_are_refused() {
     assert!(refused.content.starts_with("Discord refused the edit"));
     assert!(not_mine.fetches.is_empty());
     assert!(not_mine.content.contains("your own"));
+}
+
+fn fetched_body(fetch: &vibecord_plugin_api::Fetch, status: u16, body: Vec<u8>) -> Fetched {
+    Fetched {
+        fetch: fetch.clone(),
+        result: Ok(FetchResponse {
+            status,
+            content_type: None,
+            body,
+        }),
+    }
+}
+
+fn fetched_error(fetch: &vibecord_plugin_api::Fetch, error: FetchError) -> Fetched {
+    Fetched {
+        fetch: fetch.clone(),
+        result: Err(error),
+    }
+}
+
+fn finish_chat_fetch(
+    plugin: &mut MessageLogger,
+    command: &str,
+    options: &[(&str, Value)],
+    fetched: &[Fetched],
+) -> CommandReply {
+    let session = Session::default();
+    let owned: Vec<(String, Value)> = options
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.clone()))
+        .collect();
+
+    plugin.on_fetched(
+        context(&session),
+        Invocation::Chat(ChatInvocation {
+            command,
+            channel_id: Snowflake(50),
+            guild_id: Some(Snowflake(60)),
+            options: &owned,
+        }),
+        fetched,
+    )
+}
+
+#[test]
+fn export_imported_into_fresh_plugin_matches_and_shows_deleted_message_on_page() {
+    let session = Session::default();
+    let mut source = logger();
+
+    source.on_dispatch(context(&session), &mut created("10", "9", "first"));
+    source.on_dispatch(context(&session), &mut edit("10", "second"));
+    source.on_dispatch(context(&session), &mut created("20", "9", "gone"));
+    source.on_dispatch(context(&session), &mut delete("20"));
+    saved(&mut source);
+
+    let export_step = chat(&mut source, MESSAGE_LOG_EXPORT, 50, &[]);
+
+    assert_eq!(export_step.fetches.len(), 1);
+    assert_eq!(export_step.fetches[0].method, Method::PUT);
+    assert_eq!(
+        export_step.fetches[0].target,
+        FetchTarget::Stored {
+            key: format!("message-log-{}.json", NOW.unix_millis),
+        }
+    );
+
+    let bytes = export_step.fetches[0]
+        .raw
+        .as_ref()
+        .expect("export writes raw bytes")
+        .data
+        .clone();
+    let exported: Value = serde_json::from_slice(&bytes).unwrap();
+
+    assert_eq!(exported["version"], json!(LOG_VERSION));
+    assert!(exported.get("images").is_none());
+    assert_eq!(exported["log"].as_array().unwrap().len(), 2);
+
+    let export_reply = finish_chat_fetch(
+        &mut source,
+        MESSAGE_LOG_EXPORT,
+        &[],
+        &[answered(&export_step.fetches[0], 204)],
+    );
+
+    assert!(export_reply.content.contains("2 messages"));
+    assert!(export_reply.content.contains(&format!(
+        "plugins/message-logger/message-log-{}.json",
+        NOW.unix_millis
+    )));
+    assert!(export_reply.content.contains("not encrypted"));
+    assert!(export_reply.content.contains("other people's messages"));
+    assert!(export_reply.content.contains("/message-log-clear"));
+
+    let mut target = logger();
+    let options = [(FILE_OPTION, json!("from-other-machine"))];
+
+    let import_step = chat(&mut target, MESSAGE_LOG_IMPORT, 50, &options);
+
+    assert_eq!(import_step.fetches.len(), 1);
+    assert_eq!(import_step.fetches[0].method, Method::GET);
+    assert_eq!(
+        import_step.fetches[0].target,
+        FetchTarget::Stored {
+            key: "from-other-machine.json".into(),
+        }
+    );
+
+    let import_reply = finish_chat_fetch(
+        &mut target,
+        MESSAGE_LOG_IMPORT,
+        &options,
+        &[fetched_body(&import_step.fetches[0], 200, bytes)],
+    );
+
+    assert_eq!(target.log, source.log);
+    assert!(import_reply.content.contains("2 added"));
+    assert!(import_reply.content.contains("0 merged"));
+    assert!(
+        import_reply
+            .content
+            .contains("when their channel is next loaded")
+    );
+    assert!(saved(&mut target).is_some());
+
+    let mut page = RestResponse {
+        status: 200,
+        body: Some(json!([
+            { "id": "30", "channel_id": "50", "author": { "id": "9" }, "content": "after" },
+            { "id": "10", "channel_id": "50", "author": { "id": "9" }, "content": "second" },
+        ])),
+    };
+
+    target.on_response(
+        context(&session),
+        &head(Method::GET, "/api/v9/channels/50/messages"),
+        &mut page,
+    );
+
+    let ids: Vec<&str> = page
+        .body
+        .as_ref()
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|message| message["id"].as_str())
+        .collect();
+
+    assert_eq!(ids, vec!["30", "20", "10"]);
+    assert_eq!(
+        page.body.as_ref().unwrap()[1]["content"],
+        json!("-# gone (deleted)")
+    );
+}
+
+#[test]
+fn merge_log_applies_every_merge_and_sanitisation_rule() {
+    let t1 = Timestamp::from_unix_millis(1_000);
+    let t2 = Timestamp::from_unix_millis(2_000);
+    let t3 = Timestamp::from_unix_millis(3_000);
+    let t4 = Timestamp::from_unix_millis(4_000);
+
+    let local_with_message = Logged {
+        id: Snowflake(1),
+        channel: Snowflake(50),
+        author: "local-author".into(),
+        content: "local-text".into(),
+        attachments: vec!["local.png".into()],
+        versions: vec![Version {
+            content: "v2".into(),
+            replaced_at: t2,
+        }],
+        deleted_at: Some(t4),
+        message: Some(json!({ "id": "1", "channel_id": "50", "content": "local-text" })),
+    };
+    let local_without_message = Logged {
+        id: Snowflake(2),
+        channel: Snowflake(50),
+        author: "alice".into(),
+        content: "kept".into(),
+        attachments: Vec::new(),
+        versions: Vec::new(),
+        deleted_at: None,
+        message: None,
+    };
+
+    let mut log = VecDeque::from([local_with_message, local_without_message]);
+    let incoming = vec![
+        json!({
+            "id": "1",
+            "channel_id": "50",
+            "author": "remote-author",
+            "content": "remote-text",
+            "attachments": ["remote.png"],
+            "versions": [
+                { "content": "v1", "replaced_at": t1.unix_millis },
+                { "content": "v2", "replaced_at": t2.unix_millis },
+            ],
+            "deleted_at": t3.unix_millis,
+            "message": { "id": "1", "channel_id": "50", "content": "remote-text" },
+        }),
+        json!({
+            "id": "2",
+            "channel_id": "50",
+            "author": "alice",
+            "content": "other",
+            "attachments": [],
+            "versions": [],
+            "deleted_at": null,
+            "message": { "id": "2", "channel_id": "50", "content": "filled" },
+        }),
+        json!({
+            "id": "3",
+            "channel_id": "50",
+            "author": "bob",
+            "content": "wrong-id",
+            "attachments": [],
+            "versions": [],
+            "deleted_at": t1.unix_millis,
+            "message": { "id": "999", "channel_id": "50", "content": "spoof" },
+        }),
+        json!({
+            "id": "4",
+            "channel_id": "50",
+            "author": "carol",
+            "content": "wrong-channel",
+            "attachments": [],
+            "versions": [],
+            "deleted_at": t2.unix_millis,
+            "message": { "id": "4", "channel_id": "999", "content": "spoof" },
+        }),
+        json!({
+            "id": "5",
+            "channel_id": "50",
+            "author": "dave",
+            "content": "no-timestamp",
+            "attachments": [],
+            "versions": [],
+            "deleted_at": null,
+            "message": null,
+        }),
+        json!({ "not_a_logged_entry": true }),
+    ];
+
+    let counts = merge_log(&mut log, &incoming);
+
+    assert_eq!(
+        counts,
+        MergeCounts {
+            added: 3,
+            merged: 2,
+            unreadable: 1,
+        }
+    );
+
+    let ordered_ids: Vec<Snowflake> = log.iter().map(|entry| entry.id).collect();
+
+    assert_eq!(
+        ordered_ids,
+        vec![
+            Snowflake(2),
+            Snowflake(5),
+            Snowflake(3),
+            Snowflake(4),
+            Snowflake(1),
+        ]
+    );
+
+    let merged_one = log.iter().find(|entry| entry.id == Snowflake(1)).unwrap();
+
+    assert_eq!(merged_one.author, "local-author");
+    assert_eq!(merged_one.content, "local-text");
+    assert_eq!(merged_one.attachments, vec!["local.png".to_owned()]);
+    assert_eq!(
+        merged_one.message,
+        Some(json!({ "id": "1", "channel_id": "50", "content": "local-text" }))
+    );
+    assert_eq!(merged_one.deleted_at, Some(t3));
+    assert_eq!(
+        merged_one.versions,
+        vec![
+            Version {
+                content: "v1".into(),
+                replaced_at: t1,
+            },
+            Version {
+                content: "v2".into(),
+                replaced_at: t2,
+            },
+        ]
+    );
+
+    let merged_two = log.iter().find(|entry| entry.id == Snowflake(2)).unwrap();
+
+    assert_eq!(merged_two.content, "kept");
+    assert_eq!(
+        merged_two.message,
+        Some(json!({ "id": "2", "channel_id": "50", "content": "filled" }))
+    );
+
+    let wrong_id = log.iter().find(|entry| entry.id == Snowflake(3)).unwrap();
+    let wrong_channel = log.iter().find(|entry| entry.id == Snowflake(4)).unwrap();
+
+    assert_eq!(wrong_id.message, None);
+    assert_eq!(wrong_channel.message, None);
+}
+
+#[test]
+fn importing_the_same_file_twice_changes_nothing_the_second_time() {
+    let mut plugin = logger();
+    let payload = json!({
+        "version": LOG_VERSION,
+        "log": [{
+            "id": "10",
+            "channel_id": "50",
+            "author": "alice",
+            "content": "hello",
+            "attachments": [],
+            "versions": [],
+            "deleted_at": NOW.unix_millis,
+            "message": { "id": "10", "channel_id": "50", "content": "hello" },
+        }],
+    })
+    .to_string()
+    .into_bytes();
+    let options = [(FILE_OPTION, json!("backup.json"))];
+
+    let first_step = chat(&mut plugin, MESSAGE_LOG_IMPORT, 50, &options);
+    let first_reply = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_IMPORT,
+        &options,
+        &[fetched_body(&first_step.fetches[0], 200, payload.clone())],
+    );
+
+    assert!(first_reply.content.contains("1 added"));
+    assert!(saved(&mut plugin).is_some());
+
+    let log_after_first = plugin.log.clone();
+    let second_step = chat(&mut plugin, MESSAGE_LOG_IMPORT, 50, &options);
+    let second_reply = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_IMPORT,
+        &options,
+        &[fetched_body(&second_step.fetches[0], 200, payload)],
+    );
+
+    assert_eq!(plugin.log, log_after_first);
+    assert_eq!(saved(&mut plugin), None);
+    assert!(second_reply.content.contains("nothing changed"));
+    assert!(second_reply.content.contains("0 added"));
+    assert!(second_reply.content.contains("1 merged"));
+}
+
+#[test]
+fn import_trims_to_log_size_keeping_newest_expires_old_and_ignores_filters_and_images() {
+    let mut plugin = configured(
+        MessageLogger::default(),
+        json!({
+            "log_size": 2,
+            "keep_minutes": 10,
+            "list_mode": "only",
+            "users": "999",
+            "ignore_bots": true,
+            "ignore_own_deletes": true,
+        }),
+    );
+
+    plugin.restore(&json!({
+        "version": LOG_VERSION,
+        "log": [],
+        "images": [{
+            "id": "777",
+            "message_id": "1",
+            "size": 123,
+            "content_type": "image/png",
+        }],
+    }));
+    saved(&mut plugin);
+
+    let too_old = NOW.unix_millis - 20 * MILLIS_PER_MINUTE;
+    let older = NOW.unix_millis - 2 * MILLIS_PER_MINUTE;
+    let newer = NOW.unix_millis - MILLIS_PER_MINUTE;
+    let newest = NOW.unix_millis;
+
+    let payload = json!({
+        "version": LOG_VERSION,
+        "images": [{
+            "id": "888",
+            "message_id": "2",
+            "size": 456,
+            "content_type": "image/png",
+        }],
+        "log": [
+            { "id": "1", "channel_id": "50", "author": "a", "content": "expired", "attachments": [], "versions": [], "deleted_at": too_old, "message": null },
+            { "id": "2", "channel_id": "50", "author": "b", "content": "trimmed", "attachments": [], "versions": [], "deleted_at": older, "message": null },
+            { "id": "3", "channel_id": "50", "author": "c", "content": "kept-1", "attachments": [], "versions": [], "deleted_at": newer, "message": null },
+            { "id": "4", "channel_id": "50", "author": "d", "content": "kept-2", "attachments": [], "versions": [], "deleted_at": newest, "message": null },
+        ],
+    })
+    .to_string()
+    .into_bytes();
+    let options = [(FILE_OPTION, json!("trim.json"))];
+
+    let step = chat(&mut plugin, MESSAGE_LOG_IMPORT, 50, &options);
+    let reply = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_IMPORT,
+        &options,
+        &[fetched_body(&step.fetches[0], 200, payload)],
+    );
+
+    let kept_ids: Vec<Snowflake> = plugin.log.iter().map(|entry| entry.id).collect();
+    let document = saved(&mut plugin).expect("import saved once");
+
+    assert_eq!(kept_ids, vec![Snowflake(3), Snowflake(4)]);
+    assert!(reply.content.contains("4 added"));
+    assert!(reply.content.contains("2 not kept"));
+    assert_eq!(document["images"].as_array().unwrap().len(), 1);
+    assert_eq!(document["images"][0]["id"], json!("777"));
+}
+
+#[test]
+fn import_accepts_versions_one_and_two_and_refuses_unknown_versions_and_non_json() {
+    let mut plugin = logger();
+    let options = [(FILE_OPTION, json!("old.json"))];
+
+    let v1 = json!({
+        "version": FIRST_LOG_VERSION,
+        "log": [{
+            "id": "1",
+            "channel_id": "50",
+            "author": "alice",
+            "content": "from-v1",
+            "attachments": [],
+            "versions": [],
+            "deleted_at": NOW.unix_millis,
+        }],
+    })
+    .to_string()
+    .into_bytes();
+    let v2 = json!({
+        "version": SECOND_LOG_VERSION,
+        "log": [{
+            "id": "2",
+            "channel_id": "50",
+            "author": "bob",
+            "content": "from-v2",
+            "attachments": [],
+            "versions": [],
+            "deleted_at": NOW.unix_millis,
+            "message": { "id": "2", "channel_id": "50", "content": "from-v2" },
+        }],
+    })
+    .to_string()
+    .into_bytes();
+
+    let step1 = chat(&mut plugin, MESSAGE_LOG_IMPORT, 50, &options);
+    let reply1 = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_IMPORT,
+        &options,
+        &[fetched_body(&step1.fetches[0], 200, v1)],
+    );
+    let step2 = chat(&mut plugin, MESSAGE_LOG_IMPORT, 50, &options);
+    let reply2 = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_IMPORT,
+        &options,
+        &[fetched_body(&step2.fetches[0], 200, v2)],
+    );
+
+    assert!(reply1.content.contains("1 added"));
+    assert!(reply2.content.contains("1 added"));
+    assert_eq!(plugin.log.len(), 2);
+
+    let unknown_version = json!({ "version": 99, "log": [] }).to_string().into_bytes();
+    let step_ver = chat(&mut plugin, MESSAGE_LOG_IMPORT, 50, &options);
+
+    let reply_ver = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_IMPORT,
+        &options,
+        &[fetched_body(&step_ver.fetches[0], 200, unknown_version)],
+    );
+
+    let step_bad = chat(&mut plugin, MESSAGE_LOG_IMPORT, 50, &options);
+    let reply_bad = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_IMPORT,
+        &options,
+        &[fetched_body(
+            &step_bad.fetches[0],
+            200,
+            b"not json".to_vec(),
+        )],
+    );
+
+    assert!(reply_ver.content.contains("version 99"));
+    assert!(reply_bad.content.contains("not valid JSON"));
+    assert_ne!(reply_ver.content, reply_bad.content);
+}
+
+#[test]
+fn export_and_import_refuse_empty_disabled_missing_invalid_and_failed_writes() {
+    let mut plugin = logger();
+
+    let empty_export = chat(&mut plugin, MESSAGE_LOG_EXPORT, 50, &[]);
+
+    assert!(empty_export.fetches.is_empty());
+    assert!(empty_export.content.contains("no saved messages"));
+
+    let missing_options = [(FILE_OPTION, json!("absent"))];
+    let missing_step = chat(&mut plugin, MESSAGE_LOG_IMPORT, 50, &missing_options);
+
+    let missing_reply = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_IMPORT,
+        &missing_options,
+        &[answered(&missing_step.fetches[0], 404)],
+    );
+
+    assert!(
+        missing_reply
+            .content
+            .contains("plugins/message-logger/absent.json")
+    );
+
+    let bad_key_options = [(FILE_OPTION, json!("../escape"))];
+    let bad_key_step = chat(&mut plugin, MESSAGE_LOG_IMPORT, 50, &bad_key_options);
+
+    let bad_key_reply = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_IMPORT,
+        &bad_key_options,
+        &[fetched_error(
+            &bad_key_step.fetches[0],
+            FetchError::InvalidStoreKey {
+                key: "../escape.json".into(),
+            },
+        )],
+    );
+
+    assert!(bad_key_reply.content.contains("not a plain file name"));
+
+    let mut disabled = configured(MessageLogger::default(), json!({ "log_size": 0 }));
+
+    let disabled_reply = chat(&mut disabled, MESSAGE_LOG_IMPORT, 50, &missing_options);
+
+    assert!(disabled_reply.fetches.is_empty());
+    assert!(disabled_reply.content.contains("log_size"));
+
+    let session = Session::default();
+
+    plugin.on_dispatch(context(&session), &mut created("1", "9", "hi"));
+    plugin.on_dispatch(context(&session), &mut delete("1"));
+
+    let failed_step = chat(&mut plugin, MESSAGE_LOG_EXPORT, 50, &[]);
+    let failed_reply = finish_chat_fetch(
+        &mut plugin,
+        MESSAGE_LOG_EXPORT,
+        &[],
+        &[fetched_error(
+            &failed_step.fetches[0],
+            FetchError::FileStore {
+                key: format!("message-log-{}.json", NOW.unix_millis),
+            },
+        )],
+    );
+
+    assert!(failed_reply.content.contains("Could not write"));
 }
