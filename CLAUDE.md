@@ -79,7 +79,8 @@ processes. The panel is a Win32 button and a WebView2 window the launcher owns. 
 - **Plugins only see typed events** (`Dispatch`, `GatewayCommand`, `RestRequest`, `RestResponse`, `Session`,
   `MessageInvocation`), so transport changes are absorbed in the proxy.
 - **The config file is the user's.** vibecord writes it only for a change the user makes with `vibecord plugins`, on
-  the `/vibecord` panel or through the control socket, or one that settings sync the user signed into brings from their other machines,
+  the `/vibecord` panel or through the control socket, for a plugin turning itself off after one send because the user
+  asked for that with `one_send`, or for one that settings sync the user signed into brings from their other machines,
   one key at a time with comments kept.
 - **Sync servers learn nothing but the Discord user id.** Settings are sealed on the machine with a key from the
   user's passphrase; the server holds ciphertext and token hashes (`.claude/rules/sync.md`).

@@ -128,6 +128,12 @@ pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<Backgr
                     shared.plugins.timer_fired(plugin, generation);
                 });
             }
+
+            BackgroundWork::Switched { plugin } => {
+                if let Ok(state) = shared.plugins.plugin(plugin) {
+                    let _ = shared.app.save_enabled(state.meta.id, state.enabled);
+                }
+            }
         }
     }
 }

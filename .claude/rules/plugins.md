@@ -116,8 +116,10 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   notification, `Effect::Save(Value)` replaces the plugin's saved document, and
   `Effect::Fetch(fetches)` runs requests in the background from any hook (a dispatch, a
   response), handing the results to `on_background_fetched`, which returns dispatches to push to
-  the client (`app.md`), and `Effect::Gateway(command)` sends a gateway command to Discord through
-  every plugin's `on_command` (the sender's own included), skipping `on_client_command`. At launch the host
+  the client (`app.md`), `Effect::Gateway(command)` sends a gateway command to Discord through
+  every plugin's `on_command` (the sender's own included), skipping `on_client_command`, and
+  `Effect::TurnOff` turns the plugin itself off immediately and saves the new state as a switch
+  click would (`plugin-host.md`, `app.md`). At launch the host
   calls `restore` with the document saved last, after `configure`. At launch that is before the proxy routes
   background work, so a fetch, gateway command or timer queued from `restore` is dropped; arm them
   from a later hook (Scheduled Messages uses READY and the heartbeat). The document carries its own
@@ -185,7 +187,7 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
     last one through `presence::LastPresence` when a change alters what it adds or removes.
 - **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `reconfigure(&mut plugin, json!({..}))` (a settings change mid-session), `request(..)`, `head(..)`, `context(..)`, `NOW`, and, for what a hook queued,
   `fetches`, `saved` (the last saved document), `notices`, `gateway` and `timers`, each taking
-  `&mut plugin` (socket requests are in `Queued::sockets`). A test that needs several kinds from one hook, or the number of effects, takes
+  `&mut plugin` (socket requests are in `Queued::sockets`, turn-offs in `Queued::turn_offs`). A test that needs several kinds from one hook, or the number of effects, takes
   `queued(&mut plugin)` (`Queued::of` for effects already in hand). Tests never match `Effect`
   themselves.
   `lib.rs` tests check that ids are unique kebab-case, that every plugin accepts its defaults,

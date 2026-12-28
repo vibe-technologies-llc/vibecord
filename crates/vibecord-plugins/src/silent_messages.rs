@@ -1,6 +1,6 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
-    HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest,
+    Effect, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest,
     SettingSpec,
 };
 
@@ -18,16 +18,25 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec::bool(
-        "in_direct_messages",
-        "Also send direct and group messages silently.",
-        true,
-    )],
+    settings: &[
+        SettingSpec::bool(
+            "in_direct_messages",
+            "Also send direct and group messages silently.",
+            true,
+        ),
+        SettingSpec::bool(
+            "one_send",
+            "Turn off again after one silent message.",
+            false,
+        ),
+    ],
 };
 
 #[derive(Default)]
 pub struct SilentMessages {
     in_direct_messages: bool,
+    one_send: bool,
+    effects: Vec<Effect>,
 }
 
 impl Plugin for SilentMessages {
@@ -37,6 +46,7 @@ impl Plugin for SilentMessages {
 
     fn configure(&mut self, settings: &PluginSettings) {
         self.in_direct_messages = settings.bool("in_direct_messages");
+        self.one_send = settings.bool("one_send");
     }
 
     fn wants_request(&self, head: &RequestHead) -> bool {
@@ -63,7 +73,15 @@ impl Plugin for SilentMessages {
             Value::from(flags | SUPPRESS_NOTIFICATIONS),
         );
 
+        if self.one_send {
+            self.effects.push(Effect::TurnOff);
+        }
+
         RequestFlow::Forward
+    }
+
+    fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
     }
 }
 
@@ -74,7 +92,7 @@ mod tests {
     use vibecord_plugin_api::{Session, Snowflake};
 
     use super::*;
-    use crate::testing::{configured, context, request};
+    use crate::testing::{configured, context, queued, request};
 
     fn sent(plugin: &mut SilentMessages, session: &Session, body: Value) -> Value {
         let mut send = request(Method::POST, "/api/v9/channels/5/messages", body);
@@ -95,6 +113,7 @@ mod tests {
             sent(&mut plugin, &session, json!({ "content": "hi" }))["flags"],
             json!(4096)
         );
+        assert!(queued(&mut plugin).is_empty());
         assert_eq!(
             sent(
                 &mut plugin,
@@ -103,6 +122,7 @@ mod tests {
             )["flags"],
             json!(4100)
         );
+        assert!(queued(&mut plugin).is_empty());
         assert!(!plugin.wants_request(&crate::testing::head(
             Method::PATCH,
             "/api/v9/channels/5/messages/6"
@@ -129,5 +149,39 @@ mod tests {
             sent(&mut plugin, &session, json!({ "content": "hi" }))["flags"],
             json!(4096)
         );
+    }
+
+    #[test]
+    fn one_send_turns_off_after_a_silent_send_only() {
+        let mut session = Session::default();
+        let mut plugin = configured(
+            SilentMessages::default(),
+            json!({ "in_direct_messages": false, "one_send": true }),
+        );
+
+        assert!(
+            sent(&mut plugin, &session, json!({ "content": "hi" }))
+                .get("flags")
+                .is_none()
+        );
+        assert!(queued(&mut plugin).is_empty());
+
+        session.channel_guilds.insert(Snowflake(5), Snowflake(9));
+
+        assert_eq!(
+            sent(&mut plugin, &session, json!("not an object")),
+            json!("not an object")
+        );
+        assert!(queued(&mut plugin).is_empty());
+
+        assert_eq!(
+            sent(&mut plugin, &session, json!({ "content": "hi" }))["flags"],
+            json!(4096)
+        );
+
+        let effects = queued(&mut plugin);
+
+        assert_eq!(effects.count, 1);
+        assert_eq!(effects.turn_offs, 1);
     }
 }

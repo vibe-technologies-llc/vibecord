@@ -1,4 +1,6 @@
-use std::{convert::Infallible, io::Read, net::SocketAddr, sync::Arc};
+use std::{
+    convert::Infallible, io::Read, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration,
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
@@ -16,21 +18,23 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::Mutex,
+    sync::{Mutex, mpsc},
 };
 use tokio_rustls::{LazyConfigAcceptor, TlsConnector, client::TlsStream};
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{Message, handshake::derive_accept_key, protocol::Role},
 };
+use vibecord_control::{Request as ControlRequest, Response as ControlResponse};
 use vibecord_plugin_api::{
     CommandReply, Dispatch, Effect, Fetch, Fetched, GatewayCommand, HookContext, Invocation,
     MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings, RequestFlow,
     RequestHead, RestRequest, SendFlow, SyntheticResponse,
 };
 use vibecord_proxy::{
-    APPLICATION_ID, CertificateAuthority, EtfKeys, GatewayEncoder, HostedPlugin, PluginHost, Proxy,
-    Resolver, SessionOnlySettings, Upstream, decode_etf, encode_etf,
+    APPLICATION_ID, About, CertificateAuthority, EtfKeys, GatewayEncoder, HostedPlugin, NoSync,
+    NoUpdates, PluginHost, Proxy, Resolver, SessionOnlySettings, SettingsChange, SettingsStore,
+    StoreError, Upstream, decode_etf, encode_etf,
 };
 use vibecord_surface::{Surface, SurfaceOverrides, TransportCompression};
 
@@ -1482,4 +1486,99 @@ async fn explicit_proxy_connects_to_the_advertised_voice_port() {
     client.read_exact(&mut bytes).await.unwrap();
 
     assert_eq!(&bytes, b"voice");
+}
+
+struct RecordingEnabledStore(mpsc::UnboundedSender<(String, bool)>);
+
+impl SettingsStore for RecordingEnabledStore {
+    fn save(&self, change: SettingsChange<'_>) -> Result<(), StoreError> {
+        if let SettingsChange::Enabled { plugin, enabled } = change {
+            let _ = self.0.send((plugin.to_owned(), enabled));
+        }
+
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn silent_messages_one_send_turns_itself_off_and_persists() {
+    let upstream = fake_discord().await;
+    let surface = Surface::default();
+    let authority = CertificateAuthority::ephemeral(surface.certificate_domains()).unwrap();
+    let authority_certificate = authority.certificate_der().clone();
+    let plugins = PluginHost::new(vec![enabled(
+        Box::new(vibecord_plugins::SilentMessages::default()),
+        json!({ "one_send": true }),
+    )]);
+    let (saved_tx, mut saved_rx) = mpsc::unbounded_channel();
+
+    let proxy = Proxy::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        authority,
+        Upstream::new(upstream.roots.clone(), Resolver::Fixed(upstream.address)),
+        plugins,
+        Box::new(RecordingEnabledStore(saved_tx)),
+        surface,
+    )
+    .await
+    .unwrap();
+    let address = proxy.local_addr().unwrap();
+    let control = proxy.control(
+        About {
+            version: "0.0.0".to_owned(),
+            inject: false,
+            config_file: PathBuf::from("config.toml"),
+            data_dir: PathBuf::from("data"),
+            sync: Arc::new(NoSync),
+        },
+        Arc::new(NoUpdates),
+    );
+
+    tokio::spawn(proxy.run());
+
+    let tls = connect_through(address, &authority_certificate, "discord.com").await;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+        .await
+        .unwrap();
+
+    tokio::spawn(connection);
+
+    let (first_status, _, first_body) = call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/channels/2/messages",
+        Some(json!({ "content": "first" })),
+    )
+    .await;
+    let (second_status, _, second_body) = call(
+        &mut sender,
+        http::Method::POST,
+        "/api/v9/channels/2/messages",
+        Some(json!({ "content": "second" })),
+    )
+    .await;
+
+    let first = serde_json::from_slice::<Value>(&first_body).unwrap();
+    let second = serde_json::from_slice::<Value>(&second_body).unwrap();
+
+    assert_eq!(first_status, StatusCode::OK);
+    assert_eq!(second_status, StatusCode::OK);
+    assert_eq!(first["flags"], json!(4096));
+    assert!(second.get("flags").is_none());
+
+    let saved = tokio::time::timeout(Duration::from_secs(5), saved_rx.recv())
+        .await
+        .unwrap();
+
+    assert_eq!(saved, Some(("silent-messages".to_owned(), false)));
+
+    let ControlResponse::Plugins { plugins } = control.request(ControlRequest::List) else {
+        panic!("expected plugin list");
+    };
+    let silent = plugins
+        .iter()
+        .find(|plugin| plugin.id == "silent-messages")
+        .unwrap();
+
+    assert!(!silent.enabled);
 }

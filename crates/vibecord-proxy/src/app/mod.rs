@@ -558,12 +558,17 @@ impl App {
             return Ok((state, Ok(())));
         }
 
-        let saved = self.persist(SettingsChange::Enabled {
-            plugin: state.meta.id,
-            enabled,
-        });
+        let saved = self.save_enabled(state.meta.id, enabled);
 
         Ok((state, saved))
+    }
+
+    pub(crate) fn save_enabled(
+        &self,
+        plugin: &'static str,
+        enabled: bool,
+    ) -> Result<(), StoreError> {
+        self.persist(SettingsChange::Enabled { plugin, enabled })
     }
 
     pub(crate) fn set_value(

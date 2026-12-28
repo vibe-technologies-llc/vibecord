@@ -144,6 +144,9 @@ pub enum BackgroundWork {
         after_millis: u64,
     },
     Socket(SocketConnection),
+    Switched {
+        plugin: &'static str,
+    },
 }
 
 type BackgroundRoute = Arc<std::sync::OnceLock<mpsc::Sender<BackgroundWork>>>;
@@ -280,6 +283,26 @@ impl Slot {
         }
     }
 
+    fn disable(&self) {
+        self.enabled.store(false, Ordering::Relaxed);
+        self.socket.lock().cut();
+    }
+
+    fn turn_off(&self) {
+        if self.meta.required {
+            warn!(
+                plugin = self.meta.id,
+                "a required plugin asked to turn itself off; leaving it on"
+            );
+            return;
+        }
+
+        self.disable();
+        self.to_background(BackgroundWork::Switched {
+            plugin: self.meta.id,
+        });
+    }
+
     fn run<T>(
         &self,
         plugin: &mut dyn Plugin,
@@ -321,6 +344,7 @@ impl Slot {
                         }
 
                         Effect::Socket(request) => self.socket_requested(request),
+                        Effect::TurnOff => self.turn_off(),
 
                         other => self.sink.emit(self.meta, other),
                     }
@@ -566,12 +590,11 @@ impl PluginHost {
             slot.start_again(rebuilder)?;
         }
 
-        slot.enabled.store(enabled, Ordering::Relaxed);
-
         if enabled {
+            slot.enabled.store(true, Ordering::Relaxed);
             self.tell_cut_socket(slot);
         } else {
-            slot.socket.lock().cut();
+            slot.disable();
         }
 
         Ok(self.state_of(slot))
@@ -1918,5 +1941,70 @@ mod tests {
             host.background_fetched("producing", FIRST_GENERATION, &[])[0].data["stamps"],
             json!([])
         );
+    }
+
+    static ONE_SHOT: PluginMeta = PluginMeta {
+        id: "one-shot",
+        ..PANICKY
+    };
+
+    static MANDATORY: PluginMeta = PluginMeta {
+        id: "mandatory",
+        required: true,
+        ..PANICKY
+    };
+
+    struct SelfStopping {
+        meta: &'static PluginMeta,
+        pending: Vec<Effect>,
+    }
+
+    impl Plugin for SelfStopping {
+        fn meta(&self) -> &'static PluginMeta {
+            self.meta
+        }
+
+        fn wants_dispatch(&self, _name: &str) -> bool {
+            true
+        }
+
+        fn on_dispatch(
+            &mut self,
+            _context: HookContext<'_>,
+            _event: &mut Dispatch,
+        ) -> DispatchFlow {
+            self.pending.push(Effect::TurnOff);
+            DispatchFlow::Forward
+        }
+
+        fn take_effects(&mut self) -> Vec<Effect> {
+            std::mem::take(&mut self.pending)
+        }
+    }
+
+    #[test]
+    fn turn_off_disables_the_plugin_at_once_and_leaves_required_plugins_on() {
+        let host = host(vec![
+            Box::new(SelfStopping {
+                meta: &ONE_SHOT,
+                pending: Vec::new(),
+            }),
+            Box::new(SelfStopping {
+                meta: &MANDATORY,
+                pending: Vec::new(),
+            }),
+        ]);
+        let (sender, mut receiver) = mpsc::channel(4);
+
+        host.route_background_work(sender);
+        host.inbound(r#"{"op":0,"t":"PING","s":1,"d":{}}"#);
+
+        assert!(!host.plugin("one-shot").unwrap().enabled);
+        assert!(host.plugin("mandatory").unwrap().enabled);
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(BackgroundWork::Switched { plugin: "one-shot" })
+        ));
+        assert!(receiver.try_recv().is_err());
     }
 }

@@ -39,4 +39,5 @@ pub enum Effect {
     Gateway(GatewayCommand),
     Timer { after_millis: u64 },
     Socket(SocketRequest),
+    TurnOff,
 }

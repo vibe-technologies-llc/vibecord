@@ -189,7 +189,9 @@ pages is named as config-only.
 
 Changes go through `App::set_enabled` / `App::set_value`, which the control socket shares
 (`control.md`): `PluginHost::set_enabled` / `update_setting` (validated, then the plugin is
-`configure`d again) and then the `SettingsStore` the CLI passes to `Proxy::bind`:
+`configure`d again) and then the `SettingsStore` the CLI passes to `Proxy::bind` (`background::run`
+also calls `App::save_enabled` on `BackgroundWork::Switched`, reading the plugin's current
+`enabled` state from the host so a switch back on in between is not overwritten):
 `ConfigFileSettings` edits `config.toml` with `toml_edit`, so comments and layout survive, writes
 through a sibling file and a rename, adds `version` to a new file, migrates an older one in place and refuses
 a newer one rather than mix shapes (`config.md`). A failed save keeps the change for the

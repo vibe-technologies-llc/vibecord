@@ -49,6 +49,7 @@ pub struct Queued {
     pub gateway: Vec<GatewayCommand>,
     pub timers: Vec<u64>,
     pub sockets: Vec<SocketRequest>,
+    pub turn_offs: usize,
 }
 
 impl Queued {
@@ -65,6 +66,7 @@ impl Queued {
                 Effect::Gateway(command) => queued.gateway.push(command),
                 Effect::Timer { after_millis } => queued.timers.push(after_millis),
                 Effect::Socket(request) => queued.sockets.push(request),
+                Effect::TurnOff => queued.turn_offs += 1,
             }
         }
 

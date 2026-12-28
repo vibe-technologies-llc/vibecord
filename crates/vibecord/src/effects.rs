@@ -189,10 +189,11 @@ pub fn start(directory: PathBuf) -> Arc<EffectQueue> {
                     Effect::Fetch(_)
                     | Effect::Gateway(_)
                     | Effect::Timer { .. }
-                    | Effect::Socket(_) => {
+                    | Effect::Socket(_)
+                    | Effect::TurnOff => {
                         debug!(
                             plugin,
-                            "background fetches, gateway commands, timers and sockets belong to the proxy; dropping them"
+                            "background fetches, gateway commands, timers, sockets and turn-offs belong to the proxy; dropping them"
                         );
                     }
                 }
