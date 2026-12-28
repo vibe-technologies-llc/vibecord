@@ -142,14 +142,15 @@ traffic. Ones that only change how Phoenix draws are in the UI-only entries abov
 and NSFW plugins were left out. Each is off by default unless its entry says otherwise, and one
 that sends anything to a third party names the host in its description.
 
-- [M: blocked decision] **Effects that write files or start programs.** Download All Attachments,
-  Export Messages, Guild Picker Dumper, Open In Mpv and Steam Status Sync need a plugin to write
-  into the user's files or start a program, which no `Effect` can do today (plugins only own
-  `~/.local/share/vibecord/plugins/<id>/`). Recommendation: an `Effect::Export { name, bytes }`
-  that writes into `$XDG_DOWNLOAD_DIR/vibecord/` under a sanitised name, never overwriting, and an
-  `Effect::Open(url)` limited to the `steam:` scheme and `mpv` with an `http(s)` argument through
-  `xdg-open`/a fixed program name, nothing taken from a message as a command. **Done when** the
-  user has ruled on both and the chosen effects exist with tests.
+- [M: blocked decision] **Effects that write files or start programs.** Exports, Download All
+  Attachments, Server Expressions Dump and Steam Status Sync need a plugin to write files or open a
+  link, which no `Effect` can do today. The danger is strangers' bytes: a file manager's thumbnailer
+  can be attacked by a file nobody opened. The user prefers vibecord writing no files, but Phoenix
+  opens downloads in the browser (`surface.md`), so it cannot save an export for vibecord.
+  Recommendation: exports only, as text vibecord writes itself, in vibecord's own data directory
+  beside the plugins' saved state, under names it makes up; no strangers' files on disk, so Download
+  All Attachments and Server Expressions Dump go; `steam://friends/status/` with a fixed list of
+  statuses for Steam. **Done when** the user has ruled and what was chosen exists with tests.
 - [S: blocked Effects that write files or start programs] **Export Messages.** After Equicord's
   ExportMessages: an Apps ▸ entry writing the message (JSON or text) to disk, and
   `/export-friends` for the relationships list. **Done when** both files land where the effect
@@ -165,9 +166,6 @@ that sends anything to a third party names the host in its description.
   intercepts), and Orbolay's own buttons (`TOGGLE_MUTE`, `TOGGLE_DEAF`, `DISCONNECT`,
   `STOP_STREAM`, `NAVIGATE`), which are ignored today. **Done when** Orbolay shows who speaks in
   the test call and its mute button mutes, or each is ruled out here.
-- [S: blocked Effects that write files or start programs] **Open In mpv.** After Equicord's
-  OpenInMpv: an Apps ▸ entry that opens the message's video attachment or embed in mpv. **Done
-  when** a video attachment plays in mpv.
 - [S: blocked Effects that write files or start programs] **Save Favorite GIFs: export.** After
   Equicord's SaveFavoriteGIFs: `/favorite-gifs` counts them and finds dead links; what is left is
   writing the list to disk. **Done when** the list is exported with dead links marked.

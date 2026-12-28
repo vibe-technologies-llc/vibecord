@@ -190,7 +190,14 @@ name constraints.
   they had fixed it, the next launch had no `403` and channels loaded. Phoenix then shows **Messages Failed To Load**
   with **Try Again** and draws channels from its local cache, and every plugin that learns from
   REST responses (Who Reacted's reactors, the GIF picker's front page) has nothing to work with.
+  The same on 2.0.102204, again gone once the user had fixed the VPN.
   Before blaming a hook for missing data, check the run log for `403` answers, and ask about a VPN.
+- Phoenix does not save an attachment itself: **Download**, the button on a file's card,
+  opens the attachment's `cdn` address with `xdg-open`
+  (seen on 2.0.102204, December 2026; a click on the name asks `POST attachments/refresh-urls` first).
+  A file vibecord made up on an intercepted host can therefore not be downloaded, since the browser
+  asks Discord. Small text files are drawn in
+  the message with their contents, a full view and a wrap switch.
 
 ## Changing assumptions
 

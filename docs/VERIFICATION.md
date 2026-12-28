@@ -75,19 +75,9 @@ They run with a test window and local plugin host without touching Discord or th
   message the user reacted to, once with the user's emoji and once with another. **Done when**
   the new reactor's avatar joins the user's after the shared pill within a redraw, the other
   pill shows only the new reactor, and removing a reaction takes its avatar away from that pill.
-- [S] **Reaction avatars from real reactors.** In the test server
-  (December 2026) the hooks read the message id and the `🔥-n` and `🐸-n` keys, matched the
-  pills' closure vtable and asked the plugin, and with a reactor put in by a temporary test
-  build each pill drew its 16 px avatar right after it, 4 px from it and before the next pill,
-  with Phoenix running on through scrolling. The real reactors never arrived: Discord answered
-  every REST request with `403` code 40333 that day, with and without vibecord (`surface.md`),
-  so Who Reacted had no message page to learn them from and its answer was empty. **Done when**,
-  on a day REST answers, a message the user reacted to draws the user's avatar after the pill
-  with no test build, a super reaction draws none, and a click on the avatar opens that
-  reactor's server profile popout beside it. The profile opener resolves again in the offline
-  check (`queue` found backwards from the opener through the deferred task, `workspace_of` now
-  returning a tagged `Option` whose handle starts a word in), but the click, the handle passed
-  from `workspace[1]` and the popout's position have not run.
+- [S] **Reaction avatars and super reactions.** On 2.0.102204 (28 December 2026) the user's real
+  avatar was drawn after each of two pills in the test server, and a click on it opened their
+  profile beside it. **Done when** a super reaction is seen to draw none.
 
 - [S] **Fix Discord in the real client.** On 2.0.101652 (December 2026) `open-place`,
   `rail-dm-bubble` and `home-badge` install, and `home-badge`'s detour was seen called during a
@@ -202,12 +192,11 @@ They run with a test window and local plugin host without touching Discord or th
   next real early crash, or a `kill -SEGV` of the client within a minute of starting, shows one
   notification saying the in-client features are off.
 
-- [S] **In-client features after the December 2026 refactors.** One `on_control` hook, shared ids,
-  shared disassembly helpers and kits resolved in one pass before install; `hooks --check` finds
-  every hook at the address it had before, and no launch has run with them. **Done when** in a
-  launch `vibecord hooks` lists every hook as installed, the settings page, platform icons, reaction
-  avatars, call timer, file name switch and Read All button work, and switching Silent Typing,
-  Loading Quotes and Fix Discord on the settings page takes effect.
+- [S] **In-client features after the December 2026 refactors.** On 2.0.102204 (28 December 2026) two
+  launches installed all 51 hooks, and the vibecord section, the Plugins page and the reaction
+  avatars drew. **Done when** platform icons, the call timer, the file name switch and the Read All
+  button work too, and switching Silent Typing, Loading Quotes and Fix Discord on the settings page
+  takes effect.
 
 ## Network layer
 
