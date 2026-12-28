@@ -299,6 +299,7 @@ machine afterwards.
 - **Repeat Messages**: posts a message again as you.
 - **Ask AI**: asks an AI endpoint of your own about a message and the five before it.
 - **Zip Preview**: the files inside a ZIP attachment.
+- **Voice Message Transcriber**: a voice message as text, from a transcription endpoint of your own.
 - **Local Time**: the author's local time, from the zone you gave them with `/set-timezone`.
 
 **Commands**
@@ -313,6 +314,7 @@ machine afterwards.
 - **Jump To Top**: `/jump-to-top`, a link to a channel's first message, and `/jump-to` for its last
   message or a user's first or last one.
 - **In Role**: `/in-role`, the members of a role.
+- **Save Favorite GIFs**: `/favorite-gifs` counts your favourite GIFs and, on request, finds the dead ones.
 - **Duplicate Category**: `/duplicate-category`, a category copied with its channels and permissions.
 
 **Profiles and presence**
@@ -397,7 +399,9 @@ Presence (Last.fm or ListenBrainz), Media Rich Presence (your own Jellyfin, Plex
 AudioBookShelf server, api.stats.fm, or tosu on this machine), GIF Provider Switcher (Tenor or Giphy), USRBG, UserPFP (userpfp.github.io and
 raw.githubusercontent.com), Global Badges (badges.equicord.org and the badge icons' hosts), Decor (decor.fieryflames.dev, which is sent the ids
 of people you see), GitHub Repos
-(api.github.com), Show Connections when its GitHub organisations are turned on (api.github.com), Song Link (api.song.link), Petpet (its frames from GitHub) and Ask AI (the endpoint you set). Clear URLs, on by default, fetches its rule list from GitHub once per
+(api.github.com), Show Connections when its GitHub organisations are turned on (api.github.com), Song Link (api.song.link), Petpet (its frames from GitHub), Ask AI and Voice
+Message Transcriber (the endpoints you set) and Save Favorite GIFs when asked to check (each
+favourite's host). Clear URLs, on by default, fetches its rule list from GitHub once per
 launch unless its `rules_url` is emptied.
 
 ## Developing

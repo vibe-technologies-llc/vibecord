@@ -134,7 +134,10 @@ loading message. A plugin turned off meanwhile answers that it stopped.
   asked. Without a root, or with a key that is not a plain file name, the fetch fails with
   `NoFileStore` or `InvalidStoreKey`.
 - Each fetch opens its own connection through `Upstream` (webpki roots; the fixed resolver in
-  tests sends it to the fake upstream), times out after 20 s and refuses bodies over 16 MiB. A
+  tests sends it to the fake upstream), times out after 20 s and refuses bodies over 16 MiB.
+  `Fetch::within` shortens that limit; only a command's own rounds (`Fetcher::for_a_command`,
+  each interaction in its own reply task, so a slow one holds up neither the gateway nor another
+  fetch) let it lengthen it, up to 5 minutes. A
   failure reaches the plugin as a `FetchError` variant; the underlying error is logged at debug.
 - Responses do not pass the response hooks, and the requests are not seen by request hooks.
 

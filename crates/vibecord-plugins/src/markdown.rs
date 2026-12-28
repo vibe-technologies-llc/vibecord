@@ -11,6 +11,46 @@ pub fn escape_fences(text: &str) -> String {
     text.replace(FENCE, BROKEN_FENCE)
 }
 
+const MARKUP: &[char] = &[
+    '\\', '`', '*', '_', '~', '|', '<', '>', '[', ']', '(', ')', '#',
+];
+const SILENCER: char = '\u{200b}';
+
+pub fn literal(text: &str, limit: usize) -> String {
+    let mut shown = String::new();
+    let mut length = 0;
+    let mut line_start = true;
+
+    for character in text.chars() {
+        if character.is_control() && character != '\n' {
+            continue;
+        }
+
+        let escaped = MARKUP.contains(&character) || (line_start && character == '-');
+        let added = 1 + usize::from(escaped) + usize::from(character == '@');
+
+        if length + added > limit {
+            shown.push('…');
+            break;
+        }
+
+        if escaped {
+            shown.push('\\');
+        }
+
+        shown.push(character);
+
+        if character == '@' {
+            shown.push(SILENCER);
+        }
+
+        length += added;
+        line_start = character == '\n' || (line_start && character.is_whitespace());
+    }
+
+    shown
+}
+
 pub fn subtext(text: &str) -> String {
     text.lines()
         .filter(|line| !line.trim().is_empty())
@@ -100,6 +140,16 @@ mod tests {
     #[test]
     fn subtext_prefixes_every_non_blank_line() {
         assert_eq!(subtext("a\n\nb"), "-# a\n-# b");
+    }
+
+    #[test]
+    fn literal_text_keeps_no_markup_or_mentions_and_is_cut() {
+        assert_eq!(
+            literal("@everyone <@5> **a** [x](y)\u{7}\n- b", 100),
+            "@\u{200b}everyone \\<@\u{200b}5\\> \\*\\*a\\*\\* \\[x\\]\\(y\\)\n\\- b"
+        );
+        assert_eq!(literal("abcdef", 3), "abc…");
+        assert_eq!(literal("ab*", 3), "ab…");
     }
 
     #[test]

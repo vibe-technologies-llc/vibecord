@@ -43,6 +43,7 @@ mod experiments;
 mod expression_cloner;
 mod fake_nitro;
 mod fake_profile_themes;
+mod favorite_gifs;
 mod file_names;
 mod find_reply;
 mod fix_discord;
@@ -165,6 +166,7 @@ mod voice_chat_utilities;
 mod voice_join_messages;
 mod voice_rooms;
 mod voice_stats;
+mod voice_transcriber;
 mod who_reacted;
 mod write_upper_case;
 mod youtube;
@@ -192,8 +194,8 @@ pub use self::{
     decor::Decor, disable_cameras::DisableCameras, duplicate_category::DuplicateCategory,
     edit_users::EditUsers, exit_sounds::ExitSounds, experiments::Experiments,
     expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
-    fake_profile_themes::FakeProfileThemes, find_reply::FindReply, fix_discord::FixDiscord,
-    fix_file_extensions::FixFileExtensions, friend_invites::FriendInvites,
+    fake_profile_themes::FakeProfileThemes, favorite_gifs::SaveFavoriteGifs, find_reply::FindReply,
+    fix_discord::FixDiscord, fix_file_extensions::FixFileExtensions, friend_invites::FriendInvites,
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
     github_repos::GithubRepos, global_badges::GlobalBadges, google_that::GoogleThat,
     greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
@@ -231,7 +233,8 @@ pub use self::{
     user_messages_pronouns::UserMessagesPronouns, userpfp::UserPfp, usrbg::Usrbg,
     valid_reply::ValidReply, valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw,
     voice_channel_log::VoiceChannelLog, voice_chat_utilities::VoiceChatUtilities,
-    voice_join_messages::VoiceJoinMessages, voice_stats::VoiceStats, who_reacted::WhoReacted,
+    voice_join_messages::VoiceJoinMessages, voice_stats::VoiceStats,
+    voice_transcriber::VoiceMessageTranscriber, who_reacted::WhoReacted,
     write_upper_case::WriteUpperCase, zip_preview::ZipPreview,
 };
 
@@ -376,6 +379,8 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(LocalTime::default()),
         Box::new(AskAi::default()),
         Box::new(ZipPreview::new(surface)),
+        Box::new(SaveFavoriteGifs::default()),
+        Box::new(VoiceMessageTranscriber::new(surface)),
     ]
 }
 

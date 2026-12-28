@@ -45,7 +45,8 @@ pub(crate) async fn deliver(shared: Arc<Shared>, answer: Answer, session: Option
     let mut pending = answer.pending;
 
     while let Some(mut waiting) = pending {
-        let fetcher = Fetcher::new(Arc::clone(&shared), waiting.plugin(), session.clone());
+        let fetcher =
+            Fetcher::new(Arc::clone(&shared), waiting.plugin(), session.clone()).for_a_command();
         let fetched = fetcher.run_all(waiting.take_fetches()).await;
         let next = shared.app.resume(waiting, fetched, &shared.plugins);
 

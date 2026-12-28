@@ -28,6 +28,7 @@ use crate::Shared;
 
 const TARGET_WINDOW: u8 = 3;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+const COMMAND_FETCH_CEILING: Duration = Duration::from_secs(300);
 const FETCH_BODY_LIMIT: usize = 16 * 1024 * 1024;
 const USER_AGENT: &str = concat!("vibecord/", env!("CARGO_PKG_VERSION"));
 const JSON: &str = "application/json";
@@ -40,10 +41,8 @@ const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const SEE_OTHER: u16 = 303;
 const MAX_KEY_LENGTH: usize = 128;
 
-fn limit_of(fetch: &Fetch) -> Duration {
-    fetch
-        .timeout
-        .map_or(FETCH_TIMEOUT, |limit| limit.min(FETCH_TIMEOUT))
+fn limit_of(fetch: &Fetch, ceiling: Duration) -> Duration {
+    fetch.timeout.unwrap_or(FETCH_TIMEOUT).min(ceiling)
 }
 
 pub(crate) fn target_query(message: Snowflake) -> String {
@@ -347,6 +346,7 @@ pub(crate) struct Fetcher {
     shared: Arc<Shared>,
     plugin: &'static str,
     discord: Option<DiscordSession>,
+    ceiling: Duration,
 }
 
 impl Fetcher {
@@ -355,7 +355,13 @@ impl Fetcher {
             shared,
             plugin,
             discord,
+            ceiling: FETCH_TIMEOUT,
         }
+    }
+
+    pub fn for_a_command(mut self) -> Self {
+        self.ceiling = COMMAND_FETCH_CEILING;
+        self
     }
 
     fn plugin_files(&self, key: &str) -> Result<PathBuf, FetchError> {
@@ -530,7 +536,7 @@ impl Fetcher {
         let follows = matches!(fetch.target, FetchTarget::Web { .. }) && fetch.follow_redirects;
 
         timeout(
-            limit_of(fetch),
+            limit_of(fetch, self.ceiling),
             self.follow(fetch, destination, headers, follows),
         )
         .await
@@ -770,14 +776,26 @@ mod tests {
     }
 
     #[test]
-    fn a_fetch_may_shorten_its_time_limit_but_not_lengthen_it() {
+    fn only_a_commands_fetch_may_lengthen_its_time_limit() {
         let fetch = Fetch::web(Method::GET, "https://example.org");
         let short = fetch.clone().within(Duration::from_secs(4));
         let long = fetch.clone().within(Duration::from_secs(90));
+        let endless = fetch.clone().within(Duration::from_secs(3600));
 
-        assert_eq!(limit_of(&fetch), FETCH_TIMEOUT);
-        assert_eq!(limit_of(&short), Duration::from_secs(4));
-        assert_eq!(limit_of(&long), FETCH_TIMEOUT);
+        for ceiling in [FETCH_TIMEOUT, COMMAND_FETCH_CEILING] {
+            assert_eq!(limit_of(&fetch, ceiling), FETCH_TIMEOUT);
+            assert_eq!(limit_of(&short, ceiling), Duration::from_secs(4));
+        }
+
+        assert_eq!(limit_of(&long, FETCH_TIMEOUT), FETCH_TIMEOUT);
+        assert_eq!(
+            limit_of(&long, COMMAND_FETCH_CEILING),
+            Duration::from_secs(90)
+        );
+        assert_eq!(
+            limit_of(&endless, COMMAND_FETCH_CEILING),
+            COMMAND_FETCH_CEILING
+        );
     }
 
     #[test]

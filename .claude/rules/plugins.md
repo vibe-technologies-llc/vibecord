@@ -120,7 +120,7 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   names) returns `true` from `syncs_saved_state`, and settings sync carries the document whole
   between the user's machines (`sync.md`); a log, a cache or other people's data never does.
 - **Fetch options:** a `Fetch` may carry extra headers with `.header(name, value)` and skip
-  redirects with `.without_redirects()` and shorten its time limit (20 s) with `.within(..)`, so native helpers can talk to a host that needs its own
+  redirects with `.without_redirects()` and set its time limit with `.within(..)` (20 s by default and at most, except that a command's fetches may ask for up to 5 minutes), so native helpers can talk to a host that needs its own
   headers or must refuse a redirect.
 - **Requests in flight** are remembered with the time they were asked for and forgotten after
   `background::in_flight`'s minute, so a request the host dropped (queue full, proxy restarting)
