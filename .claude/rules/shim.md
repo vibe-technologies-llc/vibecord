@@ -19,6 +19,8 @@ the next definitions found with `dlsym(RTLD_NEXT, ..)`.
   sibling `phoenix-<version>` directory (`path_in_install`). Phoenix installs an update beside the old version and
   restarts itself into it with the environment it has, so an exact root would leave every updated client without
   plugins and offline, its trust bundle still naming vibecord's authority.
+  `/proc/self/exe` has no symlinks in it, so `phoenix::locate` resolves the install root first; a
+  `~/.config/discord` behind a symlink otherwise leaves the redirect off without a word.
   Children Phoenix spawns (browsers, `xdg-open`) inherit `LD_PRELOAD` but stay untouched, while Phoenix's own helpers
   under `lib/discord-phoenix/` are covered.
 - All decisions are in safe code (`redirect.rs`, unit-tested); `interpose.rs` only converts between C and Rust.

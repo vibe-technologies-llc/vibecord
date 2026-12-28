@@ -173,6 +173,16 @@ fn install_root_of(executable: &Path) -> PathBuf {
     }
 }
 
+#[cfg(unix)]
+fn as_the_kernel_names_it(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+#[cfg(windows)]
+fn as_the_kernel_names_it(path: &Path) -> PathBuf {
+    path.to_owned()
+}
+
 pub fn locate(config: &PhoenixConfig) -> Result<Install, LocateError> {
     if let Some(executable) = &config.executable {
         if !executable.is_file() {
@@ -182,7 +192,7 @@ pub fn locate(config: &PhoenixConfig) -> Result<Install, LocateError> {
         }
 
         return Ok(Install {
-            root: install_root_of(executable),
+            root: install_root_of(&as_the_kernel_names_it(executable)),
             version: Vec::new(),
             launcher: executable.clone(),
         });
@@ -201,6 +211,7 @@ pub fn locate(config: &PhoenixConfig) -> Result<Install, LocateError> {
     let Some((version, root)) = newest else {
         return Err(LocateError::NoInstall { searched: roots });
     };
+    let root = as_the_kernel_names_it(&root);
 
     let launcher =
         launcher_in(&root).ok_or_else(|| LocateError::NoLauncher { root: root.clone() })?;
@@ -412,6 +423,32 @@ mod tests {
             locate(&config_for(&scratch)),
             Err(LocateError::NoLauncher { .. })
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_install_behind_a_symlink_is_named_as_its_processes_are() {
+        let scratch = Scratch::new("symlinked");
+        let root = scratch.install("real/phoenix-2.0.1", &[("Discord", "")]);
+        let linked = scratch.0.join("linked");
+
+        std::os::unix::fs::symlink(scratch.0.join("real"), &linked).unwrap();
+
+        let resolved = fs::canonicalize(&root).unwrap();
+        let found = locate(&PhoenixConfig {
+            install_roots: Some(vec![linked.clone()]),
+            ..PhoenixConfig::default()
+        })
+        .unwrap();
+        let configured = locate(&PhoenixConfig {
+            executable: Some(linked.join("phoenix-2.0.1/Discord")),
+            ..PhoenixConfig::default()
+        })
+        .unwrap();
+
+        assert_eq!(found.root, resolved);
+        assert_eq!(found.launcher, resolved.join("Discord"));
+        assert_eq!(configured.root, resolved);
     }
 
     #[cfg(unix)]
