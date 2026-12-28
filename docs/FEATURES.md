@@ -152,10 +152,6 @@ that sends anything to a third party names the host in its description.
   `Effect::Open(url)` limited to the `steam:` scheme and `mpv` with an `http(s)` argument through
   `xdg-open`/a fixed program name, nothing taken from a message as a command. **Done when** the
   user has ruled on both and the chosen effects exist with tests.
-- [S] **Better Forwards.** After Equicord's BetterForwards, its wire part: when Discord refuses a
-  forward (`message_reference` type 1, a 4xx), send the content and attachment links as a plain
-  message instead, with an optional `preface`. **Done when** a forward into a channel that
-  refuses it arrives as a plain message.
 - [M] **Bypass Do Not Disturb.** After Equicord's BypassStatus: while the session's status is
   `dnd`, a desktop notice for each `MESSAGE_CREATE` from a listed user, channel or server
   (mentions only, with a setting). **Done when** a listed friend's message in Do Not Disturb
@@ -164,9 +160,6 @@ that sends anything to a third party names the host in its description.
   the guild's channels and `POST`s a copy of the category and its children with their
   `permission_overwrites`, paced for rate limits. **Done when** a category in the test server is
   copied with its channels and overwrites.
-- [M] **Exit Sounds.** After Equicord's ExitSounds: hold the client's leaving op 4, `POST
-  channels/<id>/send-soundboard-sound` with the chosen sound, then let the op 4 through.
-  **Done when** leaving a voice channel plays the sound to those still in it.
 - [S: blocked Effects that write files or start programs] **Export Messages.** After Equicord's
   ExportMessages: an Apps ▸ entry writing the message (JSON or text) to disk, and
   `/export-friends` for the relationships list. **Done when** both files land where the effect
@@ -174,10 +167,6 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Download All Attachments.** After
   Equicord's DownloadAllAttachments: an Apps ▸ entry that downloads every attachment of the
   message to disk. **Done when** a message with three files leaves the three on disk.
-- [S] **Fix File Extensions.** After Equicord's FixFileExtensions: rename uncommon extensions to
-  ones Discord embeds (`.mkv` to `.mp4`, `.bmp` to `.jpg`, …) in `POST channels/*/attachments`
-  and the send, sharing Anonymise File Names' upload matching. **Done when** an `.mkv` arrives
-  as `.mp4` and plays inline.
 - [M] **Global Badges.** After Equicord's GlobalBadges: append other client mods' badges to
   profiles' `badges` from the badge API and answer their icon requests on the CDN, USRBG-style.
   **Done when** a profile with a Vencord badge shows it.
@@ -192,9 +181,6 @@ that sends anything to a third party names the host in its description.
   device's QR login (`POST users/@me/remote-auth` with the link's fingerprint, then `/finish`),
   asking for confirmation with the device's details first. Reading a QR from an image is left
   out. **Done when** a phone's login QR link logs it in after confirming.
-- [M] **Message Burst.** After Equicord's MessageBurst: a send within a few seconds of the user's
-  last message, still the newest in the channel, becomes a `PATCH` appending to it, and the
-  `POST` is answered with the edited message. **Done when** two quick sends end as one message.
 - [S] **Message Notifier.** After Equicord's MessageNotifier: a desktop notice for each
   `MESSAGE_CREATE` from a listed user. **Done when** a listed user's message gives a notice.
 - [M] **Auto Translate.** After Equicord's MessageTranslate: translate incoming messages in the
@@ -237,10 +223,6 @@ that sends anything to a third party names the host in its description.
 - [S] **Show Song Name.** After Equicord's ShowSongName: set `status_display_type` to details on
   others' Spotify activities in presence events. Whether Phoenix honours it is unknown; check
   first. **Done when** the member list shows the song name, or the entry is ruled out.
-- [M] **Split Large Messages.** After Equicord's SplitLargeMessages: split a send over the
-  account's limit into chunks at line or word breaks and post the rest through the fetcher.
-  Phoenix may refuse a long message before it reaches the wire; check that first. **Done
-  when** a 3000-character send arrives as two messages, or the entry moves to a hook.
 - [S] **Status While In Voice.** After Equicord's StatusWhileActive: like Auto DND While
   Playing, keyed on the user's own voice state, setting a chosen status while in a call. **Done
   when** joining voice sets the status and leaving restores it.
@@ -260,13 +242,6 @@ that sends anything to a third party names the host in its description.
 - [M] **UserPFP.** After Equicord's UserPFP: USRBG's pattern for avatars, a made-up `avatar` hash
   answered from the UserPFP database's image. **Done when** a listed user shows their UserPFP
   avatar.
-- [M] **Voice Channel Log.** After Equicord's VoiceChannelLog: record joins, leaves, mutes,
-  streams and soundboard sounds per voice channel from `VOICE_STATE_UPDATE`,
-  `VOICE_CHANNEL_EFFECT_SEND` and `STREAM_*`, listed by `/voice-log`. **Done when** the test
-  call's events are listed.
-- [S] **Voice Chat Utilities.** After Equicord's VoiceChatUtilities: slash commands that move,
-  mute or disconnect everyone in a voice channel (`PATCH guilds/<g>/members/<u>`, paced), for
-  moderators. **Done when** everyone in a test voice channel is moved.
 - [S] **Voice Join Messages.** After Equicord's VoiceJoinMessages: a local `MESSAGE_CREATE` in a
   friend's DM when they join or leave voice. **Done when** a friend joining voice shows the
   line in their DM.
@@ -274,9 +249,6 @@ that sends anything to a third party names the host in its description.
   that downloads a voice message and transcribes it with a local Whisper model, which is a heavy
   dependency to weigh (pure-Rust inference, model download). **Done when** a voice message
   answers its text, or the entry is ruled out.
-- [M] **Voice Stats.** After Equicord's VoiceStats: accumulate time shared in voice with each
-  user from voice states and answer it from an Apps ▸ entry. **Done when** time in a test call
-  is counted.
 - [S] **Zip Preview.** After Equicord's ZipPreview: an Apps ▸ entry that fetches a ZIP attachment
   (as Media Links does) and lists its entries. **Done when** a ZIP lists its files.
 - [L] **File Upload to other hosts.** After Equicord's FileUpload: answer Phoenix's upload `PUT`

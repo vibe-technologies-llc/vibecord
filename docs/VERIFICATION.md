@@ -192,6 +192,18 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [M] **The voice plugins in a real call.** Tested on made-up voice states. In the test server with
+  a second account: `/voice-log` after a join, mute, stream, soundboard sound and leave;
+  **Voice Time** and `/voice-stats` after a few minutes, and again after a relaunch; `/voice-move`,
+  `/voice-mute`, `/voice-unmute` and `/voice-disconnect`, right after launch and later; and Exit
+  Sounds, whose held leave must never leave the user in the channel. **Done when** each answers or
+  acts, and the others hear the exit sound while Phoenix shows the call as left.
+- [M] **Sends that vibecord splits, joins or sends again.** In the test server: two quick messages
+  with Message Burst (Phoenix gets the edited message as the answer, and no event with its nonce,
+  so its pending copy may stay), 3000 characters with Split Large Messages (Phoenix may refuse
+  them before the wire; then the plugin moves to a hook), a forward into a channel that refuses
+  it with Better Forwards, and an `.mkv` with Fix File Extensions. **Done when** each arrives as
+  its description says with nothing left pending.
 - [M] **The filters on what arrives, in the real client.** Block Keywords, Clean Channel Names,
   Client-side Block, Content Warning, Hide Profile Cosmetics, Ignore Calls, Reply Ping Control,
   Silence Users, Sticker Blocker and Disable Cameras are tested on made-up payloads, and rest on
