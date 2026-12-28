@@ -11,6 +11,8 @@ use crate::{
 
 const CUSTOM_STATUS: u64 = 4;
 const HIDDEN_KINDS: &str = "hidden_kinds";
+const LIST_MODE: &str = "list_mode";
+const ALLOW: &str = "allow";
 
 static META: PluginMeta = PluginMeta {
     id: "ignore-activities",
@@ -24,8 +26,14 @@ static META: PluginMeta = PluginMeta {
     settings: &[
         SettingSpec::text(
             "names",
-            "Activity names to hide, separated by commas (letter case ignored).",
+            "Activity names or application ids, separated by commas (letter case ignored).",
             "",
+        ),
+        SettingSpec::choice(
+            LIST_MODE,
+            "What the listed activities are.",
+            "block",
+            &[("block", "Hidden"), (ALLOW, "The only ones shown")],
         ),
         SettingSpec::list(
             HIDDEN_KINDS,
@@ -40,6 +48,7 @@ static META: PluginMeta = PluginMeta {
 pub struct IgnoreActivities {
     names: Vec<String>,
     hidden_types: Vec<u64>,
+    allow_listed: bool,
     client_presence: LastPresence,
     effects: Vec<Effect>,
 }
@@ -52,12 +61,12 @@ impl IgnoreActivities {
             return false;
         }
 
-        let named = activity
-            .get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|name| self.names.contains(&name.trim().to_lowercase()));
+        let listed = ["name", "application_id"]
+            .iter()
+            .filter_map(|key| activity.get(*key).and_then(Value::as_str))
+            .any(|entry| self.names.contains(&entry.trim().to_lowercase()));
 
-        named || self.hidden_types.contains(&kind)
+        listed != self.allow_listed || self.hidden_types.contains(&kind)
     }
 }
 
@@ -80,10 +89,14 @@ impl Plugin for IgnoreActivities {
             .map(|(_, kind)| kind)
             .collect();
 
-        let changed = names != self.names || hidden_types != self.hidden_types;
+        let allow_listed = settings.text(LIST_MODE) == ALLOW;
+        let changed = names != self.names
+            || hidden_types != self.hidden_types
+            || allow_listed != self.allow_listed;
 
         self.names = names;
         self.hidden_types = hidden_types;
+        self.allow_listed = allow_listed;
 
         if changed && let Some(resend) = self.client_presence.resend() {
             self.effects.push(resend);
@@ -221,5 +234,45 @@ mod tests {
         reconfigure(&mut plugin, json!({ "hidden_kinds": ["playing"] }));
 
         assert!(plugin.take_effects().is_empty());
+    }
+
+    fn presence_after(plugin: &mut IgnoreActivities) -> Value {
+        let session = Session::default();
+        let mut command = GatewayCommand {
+            op: Opcode::PRESENCE_UPDATE,
+            data: json!({ "activities": [
+                { "type": 4, "name": "Custom Status" },
+                { "type": 0, "name": "Secret Game", "application_id": "111" },
+                { "type": 0, "name": "Other Game" },
+            ] }),
+        };
+
+        plugin.on_command(context(&session), &mut command);
+
+        command.data["activities"].take()
+    }
+
+    #[test]
+    fn application_ids_are_matched_like_names() {
+        let mut plugin = configured(IgnoreActivities::default(), json!({ "names": "111" }));
+
+        assert_eq!(
+            names(&presence_after(&mut plugin)),
+            ["Custom Status", "Other Game"]
+        );
+    }
+
+    #[test]
+    fn an_allow_list_shows_only_what_it_names_and_switching_resends() {
+        let mut plugin = configured(IgnoreActivities::default(), json!({ "names": "111" }));
+
+        presence_after(&mut plugin);
+        reconfigure(&mut plugin, json!({ "names": "111", "list_mode": "allow" }));
+
+        assert_eq!(queued(&mut plugin).gateway.len(), 1);
+        assert_eq!(
+            names(&presence_after(&mut plugin)),
+            ["Custom Status", "Secret Game"]
+        );
     }
 }

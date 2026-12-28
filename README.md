@@ -250,7 +250,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **User Messages Pronouns**: shows pronouns next to names.
 - **Edit Users**: shows someone under a name of your choice, only to you.
 - **Who Reacted**: avatars of the reactors next to each reaction (*in-client*), and a full list.
-- **Hide Attachments**: hides a message's files and embeds until you show them again.
+- **Hide Attachments**: hides a message's files and embeds until you show them again (also `/hidden-attachments`).
 - **Hide Messages**: takes a message out of your view until Discord restarts.
 - **Unsuppress Embeds**: brings back link previews someone removed.
 - **Blur NSFW**: hides files in age-restricted places behind a spoiler.
@@ -350,7 +350,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 Everything stays between Phoenix and Discord except where a plugin says otherwise, and those
 plugins are off until you turn them on: Translate (Google Translate), ReviewDB, DeArrow, Music Rich
 Presence (Last.fm or ListenBrainz), GIF Provider Switcher (Tenor or Giphy), USRBG, GitHub Repos
-(api.github.com), Song Link (api.song.link) and Petpet (its frames from GitHub). Clear URLs, on by default, fetches its rule list from GitHub once per
+(api.github.com), Show Connections when its GitHub organisations are turned on (api.github.com), Song Link (api.song.link) and Petpet (its frames from GitHub). Clear URLs, on by default, fetches its rule list from GitHub once per
 launch unless its `rules_url` is emptied.
 
 ## Developing

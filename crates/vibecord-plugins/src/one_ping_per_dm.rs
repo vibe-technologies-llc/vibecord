@@ -7,7 +7,7 @@ use vibecord_plugin_api::{
     RequestFlow, RequestHead, RestRequest, SettingSpec, Snowflake,
 };
 
-use crate::routes;
+use crate::{routes, terms};
 
 const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 const EPHEMERAL: u64 = 1 << 6;
@@ -46,6 +46,11 @@ static META: PluginMeta = PluginMeta {
             false,
         )
         .requires(&[Condition::IsNot("channels", "direct-messages")]),
+        SettingSpec::text(
+            "ignore_users",
+            "User ids whose every message notifies you, separated by commas.",
+            "",
+        ),
     ],
 };
 
@@ -54,6 +59,7 @@ pub struct OnePingPerDm {
     group_dms: bool,
     allow_mentions: bool,
     allow_everyone: bool,
+    ignored_users: HashSet<Snowflake>,
     channel_types: HashMap<Snowflake, u64>,
     pinged: HashSet<Snowflake>,
 }
@@ -65,6 +71,7 @@ impl Default for OnePingPerDm {
             group_dms: true,
             allow_mentions: false,
             allow_everyone: false,
+            ignored_users: HashSet::new(),
             channel_types: HashMap::new(),
             pinged: HashSet::new(),
         }
@@ -104,8 +111,14 @@ impl OnePingPerDm {
                 .any(|mentioned| Snowflake::field(mentioned, "id") == Some(own))
         });
         let mentions_everyone = message.get("mention_everyone") == Some(&json!(true));
+        let ignored = message
+            .get("author")
+            .and_then(|author| Snowflake::field(author, "id"))
+            .is_some_and(|author| self.ignored_users.contains(&author));
 
-        (self.allow_mentions && mentions_user) || (self.allow_everyone && mentions_everyone)
+        ignored
+            || (self.allow_mentions && mentions_user)
+            || (self.allow_everyone && mentions_everyone)
     }
 
     fn on_message(&mut self, own_id: Option<Snowflake>, message: &mut Value) {
@@ -156,6 +169,7 @@ impl Plugin for OnePingPerDm {
         self.group_dms = channels != "direct-messages";
         self.allow_mentions = settings.bool("allow_mentions");
         self.allow_everyone = settings.bool("allow_everyone");
+        self.ignored_users = terms::ids(settings.text("ignore_users"));
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
@@ -333,5 +347,18 @@ mod tests {
 
         assert!(!silenced(&run(&mut plugin, "MESSAGE_CREATE", mention)));
         assert!(silenced(&run(&mut plugin, "MESSAGE_CREATE", from(8, 20))));
+    }
+
+    #[test]
+    fn listed_users_ping_every_time_and_others_do_not() {
+        let mut plugin = configured(OnePingPerDm::default(), json!({ "ignore_users": "8" }));
+
+        for _ in 0..3 {
+            assert!(!silenced(&run(&mut plugin, "MESSAGE_CREATE", from(8, 20))));
+        }
+
+        run(&mut plugin, "MESSAGE_CREATE", from(9, 21));
+
+        assert!(silenced(&run(&mut plugin, "MESSAGE_CREATE", from(9, 21))));
     }
 }

@@ -39,6 +39,7 @@ mod fix_discord;
 mod friend_invites;
 mod friends_since;
 mod gif_provider_switcher;
+mod github;
 mod github_repos;
 mod google_that;
 mod greet_sticker_picker;
@@ -205,7 +206,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(DisableCameras),
         Box::new(ReplyPingControl::default()),
         Box::new(SilenceUsers::default()),
-        Box::new(NoReplyMention),
+        Box::new(NoReplyMention::default()),
         Box::new(ClearUrls::default()),
         Box::new(FakeNitro::new(surface)),
         Box::new(AnonymiseFileNames::default()),
@@ -219,7 +220,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ReadAll::default()),
         Box::new(OpenInApp::default()),
         Box::new(NoProfileThemes::default()),
-        Box::new(FakeProfileThemes),
+        Box::new(FakeProfileThemes::default()),
         Box::new(Unindent),
         Box::new(NormalizeMessageLinks::new(surface)),
         Box::new(SilentMessages::default()),
@@ -259,7 +260,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(BetterSessions::default()),
         Box::new(MutualGroupDms::new(surface)),
         Box::new(MusicRichPresence::default()),
-        Box::new(ShowConnections),
+        Box::new(ShowConnections::default()),
         Box::new(CopyUserUrls::new(surface)),
         Box::new(AutomodContext::new(surface)),
         Box::new(GreetStickerPicker::default()),

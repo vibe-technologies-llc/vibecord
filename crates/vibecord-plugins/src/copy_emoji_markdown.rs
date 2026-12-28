@@ -1,5 +1,8 @@
+use serde_json::Value;
+use unicode_segmentation::UnicodeSegmentation;
 use vibecord_plugin_api::{
     CommandReply, HookContext, MessageCommand, MessageInvocation, Plugin, PluginMeta,
+    PluginSettings, SettingSpec,
 };
 use vibecord_surface::{MediaHosts, Surface};
 
@@ -23,17 +26,52 @@ static META: PluginMeta = PluginMeta {
         icon: None,
     }],
     chat_commands: &[],
-    settings: &[],
+    settings: &[SettingSpec::bool(
+        "copy_unicode",
+        "List standard emojis too.",
+        false,
+    )],
 };
+
+const TEXT_SYMBOLS: &[&str] = &["\u{a9}", "\u{ae}", "\u{2122}"];
+
+fn unicode_emojis(message: &Value) -> Vec<String> {
+    let content = message
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let reacted = message
+        .get("reactions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|reaction| reaction.get("emoji"))
+        .filter(|emoji| emoji.get("id").is_none_or(Value::is_null))
+        .filter_map(|emoji| emoji.get("name").and_then(Value::as_str));
+    let mut found: Vec<String> = Vec::new();
+
+    for grapheme in content.graphemes(true).chain(reacted) {
+        if emojis::get(grapheme).is_some()
+            && !TEXT_SYMBOLS.contains(&grapheme)
+            && !found.iter().any(|known| known == grapheme)
+        {
+            found.push(grapheme.to_owned());
+        }
+    }
+
+    found
+}
 
 pub struct CopyEmojiMarkdown {
     media: MediaHosts,
+    unicode: bool,
 }
 
 impl CopyEmojiMarkdown {
     pub fn new(surface: &Surface) -> Self {
         Self {
             media: surface.media.clone(),
+            unicode: false,
         }
     }
 
@@ -51,6 +89,10 @@ impl Plugin for CopyEmojiMarkdown {
         &META
     }
 
+    fn configure(&mut self, settings: &PluginSettings) {
+        self.unicode = settings.bool("copy_unicode");
+    }
+
     fn on_message_command(
         &mut self,
         _context: HookContext<'_>,
@@ -60,20 +102,26 @@ impl Plugin for CopyEmojiMarkdown {
             return CommandReply::text(UNAVAILABLE);
         };
 
-        let found = emojis(message);
+        let custom = emojis(message);
+        let mut lines: Vec<String> = custom.iter().map(|emoji| self.line(emoji)).collect();
 
-        if found.is_empty() {
+        if self.unicode {
+            lines.extend(
+                unicode_emojis(message)
+                    .into_iter()
+                    .map(|emoji| format!("`{emoji}`")),
+            );
+        }
+
+        if lines.is_empty() {
             return CommandReply::text("This message has no custom emojis.");
         }
 
-        let mut lines: Vec<String> = found
-            .iter()
-            .take(MAX_EMOJIS)
-            .map(|emoji| self.line(emoji))
-            .collect();
+        if lines.len() > MAX_EMOJIS {
+            let more = lines.len() - MAX_EMOJIS;
 
-        if found.len() > MAX_EMOJIS {
-            lines.push(format!("-# and {} more", found.len() - MAX_EMOJIS));
+            lines.truncate(MAX_EMOJIS);
+            lines.push(format!("-# and {more} more"));
         }
 
         CommandReply::text(lines.join("\n"))
@@ -86,7 +134,7 @@ mod tests {
     use vibecord_plugin_api::{Session, Snowflake};
 
     use super::*;
-    use crate::testing::context;
+    use crate::testing::{configured, context};
 
     fn invoke(message: Option<&Value>) -> String {
         let session = Session::default();
@@ -129,5 +177,35 @@ mod tests {
             "This message has no custom emojis."
         );
         assert_eq!(invoke(None), UNAVAILABLE);
+    }
+
+    #[test]
+    fn standard_emojis_are_listed_only_when_asked() {
+        let session = Session::default();
+        let message = json!({
+            "content": "1 \u{a9} \u{1f44d}\u{1f3fd} <:wave:11> \u{1f44d}\u{1f3fd}",
+            "reactions": [{ "emoji": { "name": "\u{1f602}", "id": null } }],
+        });
+        let invocation = MessageInvocation {
+            command: EMOJI_MARKDOWN,
+            message_id: Snowflake(1),
+            channel_id: Snowflake(2),
+            guild_id: None,
+            message: Some(&message),
+        };
+        let mut asking = configured(
+            CopyEmojiMarkdown::new(&Surface::default()),
+            json!({ "copy_unicode": true }),
+        );
+
+        let listed = asking
+            .on_message_command(context(&session), &invocation)
+            .content;
+
+        assert_eq!(
+            listed.lines().skip(1).collect::<Vec<_>>(),
+            ["`\u{1f44d}\u{1f3fd}`", "`\u{1f602}`"]
+        );
+        assert_eq!(invoke(Some(&message)).lines().count(), 1);
     }
 }

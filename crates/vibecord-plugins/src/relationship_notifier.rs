@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use http::Method;
 use serde_json::{Map, Value, json};
@@ -10,6 +10,13 @@ use vibecord_plugin_api::{
 const SNAPSHOT_VERSION: u64 = 1;
 const TITLE: &str = "Discord";
 const MAX_OFFLINE_NOTICES: usize = 10;
+const ROLE_REMOVALS: &str = "role_removals";
+const ROLE_EVENTS: [&str; 4] = [
+    "GUILD_MEMBER_UPDATE",
+    "GUILD_ROLE_CREATE",
+    "GUILD_ROLE_UPDATE",
+    "GUILD_ROLE_DELETE",
+];
 const FRIEND: u64 = 1;
 const INCOMING_REQUEST: u64 = 3;
 const OUTGOING_REQUEST: u64 = 4;
@@ -60,6 +67,11 @@ static META: PluginMeta = PluginMeta {
             OFFLINE,
             "At login, tell what changed while Discord was closed.",
             true,
+        ),
+        SettingSpec::bool(
+            ROLE_REMOVALS,
+            "Also tell when a role is taken from you in a server.",
+            false,
         ),
     ],
     message_commands: &[],
@@ -132,6 +144,9 @@ pub struct RelationshipNotifier {
     current: Account,
     saved: BTreeMap<Snowflake, Account>,
     left_by_me: HashSet<Snowflake>,
+    role_removals: bool,
+    role_names: HashMap<(Snowflake, Snowflake), String>,
+    own_roles: HashMap<Snowflake, BTreeSet<Snowflake>>,
     pending: Vec<Effect>,
 }
 
@@ -149,6 +164,9 @@ impl Default for RelationshipNotifier {
             current: Account::default(),
             saved: BTreeMap::new(),
             left_by_me: HashSet::new(),
+            role_removals: false,
+            role_names: HashMap::new(),
+            own_roles: HashMap::new(),
             pending: Vec::new(),
         }
     }
@@ -207,6 +225,25 @@ fn group_name(channel: &Value, users: &[Value]) -> String {
     } else {
         format!("the group with {}", members.join(", "))
     }
+}
+
+fn role_ids(member: &Value) -> Option<BTreeSet<Snowflake>> {
+    Some(
+        member
+            .get("roles")?
+            .as_array()?
+            .iter()
+            .filter_map(Snowflake::from_json)
+            .collect(),
+    )
+}
+
+fn member_id(member: &Value) -> Option<Snowflake> {
+    Snowflake::field(member, "user_id").or_else(|| {
+        member
+            .get("user")
+            .and_then(|user| Snowflake::field(user, "id"))
+    })
 }
 
 fn is_member(guild: &Value) -> bool {
@@ -362,6 +399,124 @@ impl RelationshipNotifier {
         }
     }
 
+    fn learn_role(&mut self, guild: Snowflake, role: &Value) {
+        if let (Some(id), Some(name)) = (
+            Snowflake::field(role, "id"),
+            role.get("name").and_then(Value::as_str),
+        ) {
+            self.role_names.insert((guild, id), name.to_owned());
+        }
+    }
+
+    fn learn_guild_roles<'a>(
+        &mut self,
+        account: Option<Snowflake>,
+        guild: &Value,
+        members: impl Iterator<Item = &'a Value>,
+    ) {
+        let Some(id) = Snowflake::field(guild, "id") else {
+            return;
+        };
+
+        for role in array(guild, "roles") {
+            self.learn_role(id, role);
+        }
+
+        let mut members = members;
+
+        let own = members
+            .find(|member| account.is_some() && member_id(member) == account)
+            .and_then(role_ids);
+
+        if let Some(own) = own {
+            self.own_roles.insert(id, own);
+        }
+    }
+
+    fn learn_ready_roles(&mut self, account: Option<Snowflake>, data: &Value) {
+        self.role_names.clear();
+        self.own_roles.clear();
+
+        let merged: Vec<&Value> = array(data, "merged_members").collect();
+
+        for (index, guild) in array(data, "guilds").enumerate() {
+            let members = merged
+                .get(index)
+                .and_then(|members| members.as_array())
+                .into_iter()
+                .flatten()
+                .chain(array(guild, "members"));
+
+            self.learn_guild_roles(account, guild, members);
+        }
+    }
+
+    fn own_roles_changed(&mut self, account: Option<Snowflake>, member: &Value) {
+        if account.is_none() || member_id(member) != account {
+            return;
+        }
+
+        let (Some(guild), Some(roles)) = (Snowflake::field(member, "guild_id"), role_ids(member))
+        else {
+            return;
+        };
+
+        let Some(before) = self.own_roles.insert(guild, roles.clone()) else {
+            return;
+        };
+        let place = self
+            .current
+            .guilds
+            .get(&guild)
+            .cloned()
+            .unwrap_or_else(|| format!("server {guild}"));
+        let removed: Vec<String> = before
+            .difference(&roles)
+            .map(|role| {
+                self.role_names
+                    .get(&(guild, *role))
+                    .cloned()
+                    .unwrap_or_else(|| format!("role {role}"))
+            })
+            .collect();
+
+        for name in removed {
+            self.notify(format!("The role {name} was taken from you in {place}."));
+        }
+    }
+
+    fn observe_roles(&mut self, account: Option<Snowflake>, name: &str, data: &Value) {
+        let guild = Snowflake::field(data, "guild_id");
+
+        match (name, guild) {
+            ("READY", _) => self.learn_ready_roles(account, data),
+
+            ("GUILD_CREATE", _) => {
+                self.learn_guild_roles(account, data, array(data, "members"));
+            }
+
+            ("GUILD_MEMBER_UPDATE", _) => self.own_roles_changed(account, data),
+
+            ("GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE", Some(guild)) => {
+                if let Some(role) = data.get("role") {
+                    self.learn_role(guild, role);
+                }
+            }
+
+            ("GUILD_ROLE_DELETE", Some(guild)) => {
+                if let Some(role) = Snowflake::field(data, "role_id") {
+                    self.role_names.remove(&(guild, role));
+
+                    if let Some(own) = self.own_roles.get_mut(&guild) {
+                        own.remove(&role);
+                    }
+                }
+            }
+
+            _ => {}
+        }
+    }
+
     fn relationship_removed(&mut self, data: &Value) {
         let Some(id) = Snowflake::field(data, "id") else {
             return;
@@ -458,6 +613,12 @@ impl Plugin for RelationshipNotifier {
             groups: settings.contains(NOTIFY_ABOUT, GROUPS),
             offline: settings.bool(OFFLINE),
         };
+        self.role_removals = settings.bool(ROLE_REMOVALS);
+
+        if !self.role_removals {
+            self.role_names.clear();
+            self.own_roles.clear();
+        }
     }
 
     fn restore(&mut self, saved: &Value) {
@@ -491,11 +652,15 @@ impl Plugin for RelationshipNotifier {
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
-        WATCHED.contains(&name)
+        WATCHED.contains(&name) || (self.role_removals && ROLE_EVENTS.contains(&name))
     }
 
     fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
         let data = &event.data;
+
+        if self.role_removals {
+            self.observe_roles(context.session.user_id, &event.name, data);
+        }
 
         match event.name.as_str() {
             "READY" => self.observe_ready(context.session.user_id, data),
@@ -829,5 +994,57 @@ mod tests {
                 .is_empty()
         );
         assert!(!plugin.wants_request(&crate::testing::head(Method::GET, "/api/v9/channels/5")));
+    }
+
+    fn with_roles(overrides: Value) -> RelationshipNotifier {
+        let mut plugin = configured(RelationshipNotifier::default(), overrides);
+        let mut data = ready();
+
+        data["guilds"][0]["roles"] =
+            json!([{ "id": "500", "name": "Mods" }, { "id": "501", "name": "Helpers" }]);
+        data["merged_members"] = json!([[{ "user_id": "1", "roles": ["500", "501"] }]]);
+        dispatch(&mut plugin, "READY", data);
+        plugin
+    }
+
+    fn update(plugin: &mut RelationshipNotifier, user: &str, roles: Value) -> Queued {
+        dispatch(
+            plugin,
+            "GUILD_MEMBER_UPDATE",
+            json!({ "guild_id": "100", "user": { "id": user }, "roles": roles }),
+        )
+    }
+
+    #[test]
+    fn a_role_taken_from_the_user_is_told_once() {
+        let mut plugin = with_roles(json!({ "role_removals": true }));
+
+        assert!(plugin.wants_dispatch("GUILD_MEMBER_UPDATE"));
+        assert!(update(&mut plugin, "10", json!([])).notices.is_empty());
+
+        let told = update(&mut plugin, "1", json!(["500"]));
+
+        assert_eq!(told.notices.len(), 1);
+        assert_eq!(
+            told.notices[0].body,
+            "The role Helpers was taken from you in Rustaceans."
+        );
+        assert!(update(&mut plugin, "1", json!(["500"])).notices.is_empty());
+
+        dispatch(
+            &mut plugin,
+            "GUILD_ROLE_DELETE",
+            json!({ "guild_id": "100", "role_id": "500" }),
+        );
+
+        assert!(update(&mut plugin, "1", json!([])).notices.is_empty());
+    }
+
+    #[test]
+    fn role_removals_are_quiet_by_default() {
+        let mut plugin = with_roles(json!({}));
+
+        assert!(!plugin.wants_dispatch("GUILD_MEMBER_UPDATE"));
+        assert!(update(&mut plugin, "1", json!([])).notices.is_empty());
     }
 }

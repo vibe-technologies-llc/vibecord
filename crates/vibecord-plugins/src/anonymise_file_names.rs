@@ -1,13 +1,11 @@
-use std::{
-    collections::VecDeque,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::collections::VecDeque;
 
+use jiff::{ZonedDateTime, tz::TimeZone};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    ControlRefusal, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead,
-    RestRequest, SettingSpec, Timestamp,
+    Condition, ControlRefusal, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow,
+    RequestHead, RestRequest, SettingSpec, Timestamp,
 };
 
 use crate::routes;
@@ -18,11 +16,12 @@ const MARK_CAPACITY: usize = 64;
 const MARK_LIFETIME_MILLIS: i64 = 30 * 60 * 1000;
 const FILE_CONTROL: &str = "file";
 const MARKS_QUESTION: &str = "marks";
+const FALLBACK_NAME: &str = "file";
 
 static META: PluginMeta = PluginMeta {
     id: "anonymise-file-names",
     name: "Anonymise File Names",
-    description: "Replaces the names of files you upload with random or timestamp names. A switch \
+    description: "Replaces the names of files you upload with random, timestamp or fixed names. A switch \
                   beside each file in the message box keeps that file's own name, or with \
                   anonymise_by_default off anonymises just the files switched on.",
     authors: &["vibecord"],
@@ -35,7 +34,11 @@ static META: PluginMeta = PluginMeta {
             "method",
             "How new names are made.",
             "random",
-            &[("random", "Random"), ("timestamp", "Timestamp")],
+            &[
+                ("random", "Random"),
+                ("timestamp", "Timestamp"),
+                ("consistent", "Always the same"),
+            ],
         ),
         SettingSpec::integer("random_length", "Length of random names.", 7, 1, 64),
         SettingSpec::bool(
@@ -44,13 +47,82 @@ static META: PluginMeta = PluginMeta {
                           when off, only the files switched on there are anonymised.",
             true,
         ),
+        SettingSpec::text(
+            "fixed_name",
+            "The name every file gets, without its extension.",
+            FALLBACK_NAME,
+        )
+        .requires(&[Condition::Is("method", "consistent")]),
+        SettingSpec::text(
+            "date_format",
+            "How timestamp names are written, in local time, with YYYY MM DD HH mm ss; empty \
+             for milliseconds since 1970.",
+            "",
+        )
+        .requires(&[Condition::Is("method", "timestamp")]),
+        SettingSpec::bool(
+            "spoiler_all",
+            "Mark every file you upload as a spoiler.",
+            false,
+        ),
     ],
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Method {
     Random { length: usize },
-    Timestamp,
+    Timestamp { format: String },
+    Consistent { name: String },
+}
+
+fn safe_name(name: &str) -> Option<String> {
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|character| match character {
+            '-' | '_' | '.' => character,
+            _ if character.is_ascii_alphanumeric() => character,
+            _ => '_',
+        })
+        .collect();
+    let safe = safe.trim_start_matches('.');
+
+    (!safe.is_empty()).then(|| safe.to_owned())
+}
+
+fn dated(format: &str, moment: &ZonedDateTime) -> String {
+    let tokens = [
+        ("YYYY", format!("{:04}", moment.year())),
+        ("MM", format!("{:02}", moment.month())),
+        ("DD", format!("{:02}", moment.day())),
+        ("HH", format!("{:02}", moment.hour())),
+        ("mm", format!("{:02}", moment.minute())),
+        ("ss", format!("{:02}", moment.second())),
+    ];
+    let mut written = String::new();
+    let mut rest = format;
+
+    while let Some(next) = rest.chars().next() {
+        match tokens.iter().find(|(token, _)| rest.starts_with(token)) {
+            Some((token, value)) => {
+                written.push_str(value);
+                rest = &rest[token.len()..];
+            }
+
+            None => {
+                written.push(next);
+                rest = &rest[next.len_utf8()..];
+            }
+        }
+    }
+
+    written
+}
+
+fn add_spoiler(filename: &mut String) {
+    if !filename.starts_with(SPOILER_PREFIX) {
+        filename.insert_str(0, SPOILER_PREFIX);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -84,6 +156,8 @@ struct Upload {
 pub struct AnonymiseFileNames {
     method: Method,
     by_default: bool,
+    spoiler_all: bool,
+    zone: TimeZone,
     marks: Vec<Mark>,
     uploads: VecDeque<Upload>,
 }
@@ -93,6 +167,8 @@ impl Default for AnonymiseFileNames {
         Self {
             method: Method::Random { length: 7 },
             by_default: true,
+            spoiler_all: false,
+            zone: TimeZone::system(),
             marks: Vec::new(),
             uploads: VecDeque::with_capacity(UPLOAD_CAPACITY),
         }
@@ -110,18 +186,26 @@ fn stored_name(uploaded_filename: &str) -> &str {
 }
 
 impl AnonymiseFileNames {
-    fn stem(&self) -> String {
-        match self.method {
-            Method::Random { length } => (0..length).map(|_| fastrand::alphanumeric()).collect(),
-            Method::Timestamp => SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_millis())
-                .unwrap_or_default()
-                .to_string(),
+    fn timestamp_stem(&self, format: &str, now: Timestamp) -> String {
+        let written = jiff::Timestamp::from_millisecond(now.unix_millis)
+            .ok()
+            .filter(|_| !format.is_empty())
+            .and_then(|moment| {
+                safe_name(&dated(format, &moment.to_zoned_datetime(self.zone.clone())))
+            });
+
+        written.unwrap_or_else(|| now.unix_millis.to_string())
+    }
+
+    fn stem(&self, now: Timestamp) -> String {
+        match &self.method {
+            Method::Random { length } => (0..*length).map(|_| fastrand::alphanumeric()).collect(),
+            Method::Timestamp { format } => self.timestamp_stem(format, now),
+            Method::Consistent { name } => name.clone(),
         }
     }
 
-    fn anonymise(&self, original: &str) -> String {
+    fn anonymise(&self, original: &str, now: Timestamp) -> String {
         let spoiler = original.starts_with(SPOILER_PREFIX);
         let extension = original
             .rsplit_once('.')
@@ -138,7 +222,7 @@ impl AnonymiseFileNames {
             name.push_str(SPOILER_PREFIX);
         }
 
-        name.push_str(&self.stem());
+        name.push_str(&self.stem(now));
 
         if let Some(extension) = extension {
             name.push('.');
@@ -191,14 +275,23 @@ impl AnonymiseFileNames {
     }
 
     fn take_upload(&mut self, filename: &str, stored: Option<&str>) -> Option<Upload> {
-        let found = self.uploads.iter().position(|upload| {
-            stored == Some(upload.stored.as_str())
-                || (!upload.issued
-                    && upload
-                        .file
-                        .as_ref()
-                        .is_some_and(|file| file.filename == filename))
-        })?;
+        let named = |upload: &Upload| {
+            upload
+                .file
+                .as_ref()
+                .is_some_and(|file| file.filename == filename)
+        };
+        let went_up_as = |upload: &Upload| stored == Some(upload.stored.as_str());
+
+        let found = self
+            .uploads
+            .iter()
+            .position(|upload| went_up_as(upload) && named(upload))
+            .or_else(|| {
+                self.uploads
+                    .iter()
+                    .position(|upload| went_up_as(upload) || (!upload.issued && named(upload)))
+            })?;
 
         self.uploads.remove(found)
     }
@@ -223,7 +316,11 @@ impl AnonymiseFileNames {
                 .map_or(self.by_default, |key| self.anonymises(key));
 
             if issued {
-                *filename = self.anonymise(filename);
+                *filename = self.anonymise(filename, now);
+            }
+
+            if self.spoiler_all {
+                add_spoiler(filename);
             }
 
             uploads.push(Upload {
@@ -239,7 +336,7 @@ impl AnonymiseFileNames {
         }
     }
 
-    fn rename_attachments(&mut self, body: &mut Value) {
+    fn rename_attachments(&mut self, body: &mut Value, now: Timestamp) {
         let attachments = body.get_mut("attachments").and_then(Value::as_array_mut);
         let mut used = Vec::new();
 
@@ -265,8 +362,12 @@ impl AnonymiseFileNames {
             if anonymise {
                 *filename = match &upload {
                     Some(upload) if upload.issued => upload.stored.clone(),
-                    _ => self.anonymise(filename),
+                    _ => self.anonymise(filename, now),
                 };
+            }
+
+            if self.spoiler_all {
+                add_spoiler(filename);
             }
 
             used.extend(upload.and_then(|upload| upload.file));
@@ -300,7 +401,13 @@ impl Plugin for AnonymiseFileNames {
 
     fn configure(&mut self, settings: &PluginSettings) {
         self.method = match settings.text("method") {
-            "timestamp" => Method::Timestamp,
+            "timestamp" => Method::Timestamp {
+                format: settings.text("date_format").trim().to_owned(),
+            },
+            "consistent" => Method::Consistent {
+                name: safe_name(settings.text("fixed_name"))
+                    .unwrap_or_else(|| FALLBACK_NAME.to_owned()),
+            },
             _ => Method::Random {
                 length: usize::try_from(settings.integer("random_length")).unwrap_or(7),
             },
@@ -313,6 +420,7 @@ impl Plugin for AnonymiseFileNames {
         }
 
         self.by_default = by_default;
+        self.spoiler_all = settings.bool("spoiler_all");
     }
 
     fn wants_request(&self, head: &RequestHead) -> bool {
@@ -329,7 +437,7 @@ impl Plugin for AnonymiseFileNames {
         if routes::is_attachment_upload(&request.head) {
             self.rename_uploads(body, context.now);
         } else {
-            self.rename_attachments(body);
+            self.rename_attachments(body, context.now);
         }
 
         RequestFlow::Forward
@@ -414,9 +522,9 @@ mod tests {
             json!({ "random_length": 10 }),
         );
 
-        let plain = plugin.anonymise("holiday photo.final.PNG");
-        let spoiler = plugin.anonymise("SPOILER_ending.mp4");
-        let bare = plugin.anonymise("Makefile");
+        let plain = plugin.anonymise("holiday photo.final.PNG", NOW);
+        let spoiler = plugin.anonymise("SPOILER_ending.mp4", NOW);
+        let bare = plugin.anonymise("Makefile", NOW);
 
         assert_eq!(plain.len(), 14);
         assert!(plain.ends_with(".PNG"));
@@ -768,5 +876,111 @@ mod tests {
             Err(ControlRefusal::InvalidInput)
         );
         assert_eq!(plugin.on_query(context(&session), "other"), None);
+    }
+
+    fn sent_names(plugin: &mut AnonymiseFileNames, files: &[&str]) -> Vec<String> {
+        let session = Session::default();
+        let attachments: Vec<Value> = files
+            .iter()
+            .map(|name| json!({ "filename": name }))
+            .collect();
+        let mut request = send(json!(attachments));
+
+        plugin.on_request(context(&session), &mut request);
+
+        names(request, "attachments")
+    }
+
+    #[test]
+    fn a_consistent_name_keeps_extensions_and_survives_an_unsafe_setting() {
+        let mut plugin = configured(
+            AnonymiseFileNames::default(),
+            json!({ "method": "consistent" }),
+        );
+        let mut custom = configured(
+            AnonymiseFileNames::default(),
+            json!({ "method": "consistent", "fixed_name": " ../my pic " }),
+        );
+
+        assert_eq!(
+            sent_names(&mut plugin, &["a.png", "SPOILER_b.mp4"]),
+            ["file.png", "SPOILER_file.mp4"]
+        );
+        assert_eq!(sent_names(&mut custom, &["a.png"]), ["_my_pic.png"]);
+    }
+
+    #[test]
+    fn two_files_sharing_a_fixed_name_keep_their_own_marks() {
+        let session = Session::default();
+        let mut plugin = configured(
+            AnonymiseFileNames::default(),
+            json!({ "method": "consistent" }),
+        );
+        let mut uploaded = upload(json!([
+            { "filename": "a.png", "file_size": 1 },
+            { "filename": "b.png", "file_size": 2 }
+        ]));
+
+        plugin.on_request(context(&session), &mut uploaded);
+        switch(
+            &mut plugin,
+            &session,
+            json!({ "filename": "b.png", "file_size": 2, "anonymise": false }),
+        )
+        .unwrap();
+
+        let mut sent = send(json!([
+            { "filename": "a.png", "uploaded_filename": "x/file.png" },
+            { "filename": "b.png", "uploaded_filename": "y/file.png" }
+        ]));
+
+        plugin.on_request(context(&session), &mut sent);
+
+        assert_eq!(names(sent, "attachments"), ["file.png", "b.png"]);
+    }
+
+    #[test]
+    fn timestamp_names_follow_the_pattern_or_count_milliseconds() {
+        let mut plain = configured(
+            AnonymiseFileNames::default(),
+            json!({ "method": "timestamp" }),
+        );
+        let mut dated = configured(
+            AnonymiseFileNames::default(),
+            json!({ "method": "timestamp", "date_format": "YYYY-MM-DD HH:mm:ss" }),
+        );
+
+        dated.zone = TimeZone::UTC;
+
+        assert_eq!(
+            sent_names(&mut plain, &["a.png"]),
+            [format!("{}.png", NOW.unix_millis)]
+        );
+        assert_eq!(
+            sent_names(&mut dated, &["a.png"]),
+            ["2025-12-10_20_53_20.png"]
+        );
+    }
+
+    #[test]
+    fn spoiler_all_marks_kept_and_renamed_files_alike() {
+        let session = Session::default();
+        let mut plugin = configured(
+            AnonymiseFileNames::default(),
+            json!({ "spoiler_all": true, "anonymise_by_default": false }),
+        );
+        let mut uploaded = upload(json!([{ "filename": "a.png", "file_size": 1 }]));
+
+        plugin.on_request(context(&session), &mut uploaded);
+
+        assert_eq!(names(uploaded, "files"), ["SPOILER_a.png"]);
+        assert_eq!(
+            sent_names(&mut plugin, &["a.png", "SPOILER_b.png"]),
+            ["SPOILER_a.png", "SPOILER_b.png"]
+        );
+        assert_eq!(
+            sent_names(&mut AnonymiseFileNames::default(), &["a.png"])[0].len(),
+            "1234567.png".len()
+        );
     }
 }

@@ -161,6 +161,7 @@ const MENTION_NEEDLE: &[u8] = b"UNKNOWN_USER_MENTION_PLACEHOLDER";
 const BANNER_NEEDLES: &[&[u8]] = &[b"/banners", b".png?size="];
 const WEB_SEARCH_NEEDLES: &[&[u8]] = &[b"SEARCH_WITH_GOOGLE", b"https://www.google.com/search?q="];
 const PLATFORM_NEEDLES: &[&[u8]] = &[b"client_status", b"GUILD_MEMBER_LIST_UPDATE"];
+const ROLE_NEEDLES: &[&[u8]] = &[b"merged_members", b"GUILD_MEMBER_UPDATE"];
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
 #[cfg(unix)]
@@ -277,6 +278,7 @@ fn probe_binary(
     needles.extend(BANNER_NEEDLES);
     needles.extend(WEB_SEARCH_NEEDLES);
     needles.extend(PLATFORM_NEEDLES);
+    needles.extend(ROLE_NEEDLES);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -618,6 +620,20 @@ fn probe_binary(
             "platforms",
             Verdict::Warn,
             "client no longer mentions client_status or GUILD_MEMBER_LIST_UPDATE; Platform Indicators may stop knowing people's platforms",
+        )
+    });
+
+    findings.push(if ROLE_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "roles",
+            Verdict::Pass,
+            "client reads the user's own roles from merged_members and GUILD_MEMBER_UPDATE, where Relationship Notifier learns of a role taken away",
+        )
+    } else {
+        Finding::new(
+            "roles",
+            Verdict::Warn,
+            "client no longer mentions merged_members or GUILD_MEMBER_UPDATE; Relationship Notifier may stop telling of removed roles",
         )
     });
 
@@ -1236,6 +1252,7 @@ mod tests {
             BANNER_NEEDLES,
             WEB_SEARCH_NEEDLES,
             PLATFORM_NEEDLES,
+            ROLE_NEEDLES,
             #[cfg(unix)]
             &[b"getaddrinfo", b"\0connect\0", b"SSL_CERT_FILE"],
             #[cfg(windows)]
@@ -1288,5 +1305,6 @@ mod tests {
         assert!(findings.iter().any(|finding| finding.probe == "banners"));
         assert!(findings.iter().any(|finding| finding.probe == "web-search"));
         assert!(findings.iter().any(|finding| finding.probe == "platforms"));
+        assert!(findings.iter().any(|finding| finding.probe == "roles"));
     }
 }

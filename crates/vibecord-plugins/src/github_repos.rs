@@ -5,14 +5,13 @@ use vibecord_plugin_api::{
     Plugin, PluginMeta, Snowflake,
 };
 
-use crate::target;
+use crate::{github, target};
 
 const REPOS: &str = "GitHub Repos";
 const PROFILE_TAG: &str = "profile";
 const REPOS_TAG: &str = "repos";
 const PAGE_SIZE: usize = 100;
 const MAX_SHOWN: usize = 15;
-const MAX_LOGIN: usize = 39;
 const MAX_DESCRIPTION: usize = 80;
 const REPOSITORY_PREFIX: &str = "https://github.com/";
 const REFUSED_STATUSES: &[u16] = &[403, 429];
@@ -44,22 +43,6 @@ struct Repository<'a> {
     language: Option<&'a str>,
     description: Option<&'a str>,
     fork: bool,
-}
-
-fn github_login(profile: &Value) -> Option<&str> {
-    profile
-        .get("connected_accounts")?
-        .as_array()?
-        .iter()
-        .find(|account| account.get("type").and_then(Value::as_str) == Some("github"))?
-        .get("name")?
-        .as_str()
-        .filter(|login| {
-            (1..=MAX_LOGIN).contains(&login.len())
-                && login
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        })
 }
 
 fn repository(value: &Value) -> Option<Repository<'_>> {
@@ -200,7 +183,7 @@ impl Plugin for GithubRepos {
         else {
             return CommandReply::text("Discord did not send this profile.");
         };
-        let Some(login) = github_login(&profile) else {
+        let Some(login) = github::linked_login(&profile) else {
             return CommandReply::text(format!(
                 "<@{author}> shows no GitHub account on their profile."
             ));
@@ -210,7 +193,8 @@ impl Plugin for GithubRepos {
             Fetch::web(
                 Method::GET,
                 format!(
-                    "https://api.github.com/users/{login}/repos?per_page={PAGE_SIZE}&sort=pushed"
+                    "{}/users/{login}/repos?per_page={PAGE_SIZE}&sort=pushed",
+                    github::API
                 ),
             )
             .header("Accept", "application/vnd.github+json")

@@ -2,13 +2,16 @@ use std::collections::{HashSet, VecDeque};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    CommandReply, Dispatch, DispatchFlow, Effect, HookContext, MessageCommand, MessageInvocation,
-    Plugin, PluginMeta, RequestHead, RestResponse, Snowflake,
+    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Dispatch, DispatchFlow,
+    Effect, HookContext, MessageCommand, MessageInvocation, Plugin, PluginMeta, RequestHead,
+    RestResponse, Snowflake,
 };
 
 use crate::{carriers, routes};
 
 const TOGGLE: &str = "Hide Attachments";
+const HIDDEN_COMMAND: &str = "hidden-attachments";
+const SHOW_ALL: &str = "show_all";
 const HIDDEN_VERSION: u64 = 1;
 const MAX_HIDDEN: usize = 2000;
 const HIDDEN_FIELDS: &[&str] = &["attachments", "embeds"];
@@ -28,7 +31,16 @@ static META: PluginMeta = PluginMeta {
         description: "Hides or shows the message's files and embeds.",
         icon: None,
     }],
-    chat_commands: &[],
+    chat_commands: &[ChatCommand {
+        name: HIDDEN_COMMAND,
+        description: "Say how many messages have their files hidden, or show them all",
+        options: &[ChatOption {
+            name: SHOW_ALL,
+            description: "Show every hidden message again",
+            kind: ChatOptionKind::Bool,
+            required: false,
+        }],
+    }],
     settings: &[],
 };
 
@@ -128,6 +140,29 @@ impl Plugin for HideAttachments {
         for message in carriers::page_messages(response) {
             self.strip_if_hidden(message);
         }
+    }
+
+    fn on_chat_command(
+        &mut self,
+        _context: HookContext<'_>,
+        invocation: &ChatInvocation<'_>,
+    ) -> CommandReply {
+        let hidden = self.order.len();
+        let messages = if hidden == 1 { "message" } else { "messages" };
+
+        if invocation.bool(SHOW_ALL) != Some(true) {
+            return CommandReply::text(format!(
+                "{hidden} {messages} with files and embeds hidden."
+            ));
+        }
+
+        self.hidden.clear();
+        self.order.clear();
+        self.save();
+
+        CommandReply::text(format!(
+            "Showing {hidden} {messages} again; files and embeds come back when their channel is next loaded."
+        ))
     }
 
     fn on_message_command(
@@ -258,5 +293,41 @@ mod tests {
 
         assert!(!plugin.wants_dispatch("MESSAGE_CREATE"));
         assert!(!plugin.wants_response(&head(Method::GET, "/api/v9/channels/50/messages")));
+    }
+
+    fn ask(plugin: &mut HideAttachments, options: &[(String, Value)]) -> String {
+        let session = Session::default();
+
+        plugin
+            .on_chat_command(
+                context(&session),
+                &ChatInvocation {
+                    command: HIDDEN_COMMAND,
+                    channel_id: Snowflake(50),
+                    guild_id: None,
+                    options,
+                },
+            )
+            .content
+    }
+
+    #[test]
+    fn the_command_counts_and_can_empty_the_saved_list() {
+        let mut plugin = HideAttachments::default();
+
+        toggle(&mut plugin, &message());
+        saved(&mut plugin);
+
+        assert_eq!(
+            ask(&mut plugin, &[]),
+            "1 message with files and embeds hidden."
+        );
+        assert_eq!(saved(&mut plugin), None);
+        assert!(ask(&mut plugin, &[(SHOW_ALL.to_owned(), json!(true))]).starts_with("Showing 1"));
+
+        let document = saved(&mut plugin).unwrap();
+
+        assert_eq!(document["hidden"], json!([]));
+        assert!(!plugin.wants_dispatch("MESSAGE_CREATE"));
     }
 }

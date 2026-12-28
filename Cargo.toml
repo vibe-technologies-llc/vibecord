@@ -23,6 +23,7 @@ argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
 dirs = "7.0.0"
+emojis = { version = "0.9.1", default-features = false }
 eframe = {
     version = "0.38.1",
     default-features = false,
@@ -77,6 +78,7 @@ tracing-subscriber = {
     default-features = false,
     features = ["ansi", "env-filter", "fmt"]
 }
+unicode-segmentation = "1.14.0"
 webpki-roots = "1.0.12"
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", default-features = false }

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
@@ -49,19 +49,22 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[SettingSpec::list(
-        PLACES,
-        "Where the icons are drawn.",
-        &[
-            "member-list",
-            "messages",
-            "friends-page",
-            "active-now",
-            "dm-list",
-            "profiles",
-        ],
-        PLACE_OPTIONS,
-    )],
+    settings: &[
+        SettingSpec::bool("show_bots", "Draw the icons for bots too.", true),
+        SettingSpec::list(
+            PLACES,
+            "Where the icons are drawn.",
+            &[
+                "member-list",
+                "messages",
+                "friends-page",
+                "active-now",
+                "dm-list",
+                "profiles",
+            ],
+            PLACE_OPTIONS,
+        ),
+    ],
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +80,8 @@ pub struct PlatformIndicators {
     owners: Bounded<Snowflake, Snowflake>,
     recent: VecDeque<(Snowflake, String)>,
     places: u8,
+    show_bots: bool,
+    bots: HashSet<Snowflake>,
 }
 
 impl Default for PlatformIndicators {
@@ -88,6 +93,8 @@ impl Default for PlatformIndicators {
             owners: Bounded::new(OWNERS_KEPT),
             recent: VecDeque::new(),
             places: (1 << PLACE_OPTIONS.len()) - 1,
+            show_bots: true,
+            bots: HashSet::new(),
         }
     }
 }
@@ -107,6 +114,8 @@ impl PlatformIndicators {
 
             let user = &message["author"];
 
+            self.learn_bot(user);
+
             if let Some(name) = user["global_name"]
                 .as_str()
                 .or_else(|| user["username"].as_str())
@@ -120,7 +129,7 @@ impl PlatformIndicators {
 
     fn recent_devices(&self) -> Value {
         let authors = self.recent.iter().filter_map(|(id, name)| {
-            let known = self.users.get(id)?;
+            let known = self.users.get(id).filter(|_| !self.hides(*id))?;
             let devices: Vec<_> = PLATFORMS
                 .iter()
                 .enumerate()
@@ -142,6 +151,21 @@ impl PlatformIndicators {
         });
 
         Value::Array(authors.collect())
+    }
+
+    fn hides(&self, user: Snowflake) -> bool {
+        !self.show_bots && self.bots.contains(&user)
+    }
+
+    fn learn_bot(&mut self, user: &Value) {
+        if user.get("bot").and_then(Value::as_bool) == Some(true)
+            && let Some(id) = Snowflake::field(user, "id")
+            && self.bots.insert(id)
+            && let Some(known) = self.users.get_mut(&id)
+        {
+            self.version += 1;
+            known.changed = self.version;
+        }
     }
 
     fn record(&mut self, user: Snowflake, platforms: u8) {
@@ -172,15 +196,24 @@ impl PlatformIndicators {
 
     fn walk(&mut self, value: &Value) {
         match value {
-            Value::Object(object) => match object.get("client_status") {
-                Some(status) => {
-                    if let Some(user) = presence_user(value) {
-                        self.record(user, packed(status));
-                    }
-                }
+            Value::Object(object) => {
+                self.learn_bot(value);
 
-                None => object.values().for_each(|inner| self.walk(inner)),
-            },
+                match object.get("client_status") {
+                    Some(status) => {
+                        if let Some(user) = object.get("user") {
+                            self.learn_bot(user);
+                        }
+
+                        if let Some(user) = presence_user(value) {
+                            self.record(user, packed(status));
+                        }
+                    }
+
+                    None => object.values().for_each(|inner| self.walk(inner)),
+                }
+            }
+
             Value::Array(items) => items.iter().for_each(|inner| self.walk(inner)),
             _ => {}
         }
@@ -193,7 +226,15 @@ impl PlatformIndicators {
             .users
             .iter()
             .filter(|(_, known)| full || known.changed > since)
-            .map(|(user, known)| json!([user.0, known.platforms]))
+            .map(|(user, known)| {
+                let platforms = if self.hides(*user) {
+                    0
+                } else {
+                    known.platforms
+                };
+
+                json!([user.0, platforms])
+            })
             .collect();
 
         let owners: Vec<Value> = asked
@@ -217,6 +258,13 @@ impl Plugin for PlatformIndicators {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
+        let show_bots = settings.bool("show_bots");
+
+        if show_bots != self.show_bots {
+            self.show_bots = show_bots;
+            self.epoch += 1;
+        }
+
         self.places = PLACE_OPTIONS
             .iter()
             .enumerate()
@@ -643,5 +691,50 @@ mod tests {
         plugin.on_command(HookContext::new(&session), &mut command);
 
         assert_eq!(users(&ask(&mut plugin, "platforms 1 0")), [(1, 0b10)]);
+    }
+
+    fn bot_and_person(plugin: &mut PlatformIndicators) {
+        dispatch(
+            plugin,
+            "PRESENCE_UPDATE",
+            json!({ "user": { "id": "30" }, "client_status": { "web": "online" } }),
+        );
+        dispatch(
+            plugin,
+            "PRESENCE_UPDATE",
+            json!({ "user": { "id": "31" }, "client_status": { "web": "online" } }),
+        );
+        dispatch(
+            plugin,
+            "GUILD_MEMBERS_CHUNK",
+            json!({ "members": [{ "user": { "id": "30", "bot": true } }] }),
+        );
+    }
+
+    #[test]
+    fn bots_show_icons_by_default() {
+        let mut plugin = configured(PlatformIndicators::default(), json!({}));
+
+        bot_and_person(&mut plugin);
+
+        let answer = ask(&mut plugin, "platforms 0 0");
+
+        assert!(users(&answer).iter().all(|(_, packed)| *packed != 0));
+    }
+
+    #[test]
+    fn hidden_bots_answer_as_offline_and_switching_starts_a_new_epoch() {
+        let mut plugin = configured(PlatformIndicators::default(), json!({}));
+
+        bot_and_person(&mut plugin);
+
+        let before = ask(&mut plugin, "platforms 0 0");
+
+        crate::testing::reconfigure(&mut plugin, json!({ "show_bots": false }));
+
+        let after = ask(&mut plugin, "platforms 0 0");
+
+        assert!(after["epoch"].as_u64() > before["epoch"].as_u64());
+        assert_eq!(users(&after), vec![(30, 0), (31, 0b01_00_00)]);
     }
 }

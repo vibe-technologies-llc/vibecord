@@ -3,8 +3,8 @@ mod rules;
 use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, Effect, Fetch, FetchTarget, Fetched, HookContext, Plugin, PluginMeta,
-    PluginSettings, RequestFlow, RequestHead, RestRequest, SettingSpec, Timestamp,
+    Dispatch, DispatchFlow, Effect, Fetch, FetchTarget, Fetched, HookContext, Notice, Plugin,
+    PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest, SettingSpec, Timestamp,
 };
 
 use self::rules::{RuleSet, strip_params};
@@ -210,6 +210,17 @@ impl ClearUrls {
         matches!(&answer.fetch.target, FetchTarget::Web { url } if *url == self.rules_url)
     }
 
+    fn refused(&mut self, reason: &str) {
+        tracing::warn!(reason, "the fetched ClearURLs rules are not used");
+
+        if self.rules_url != DEFAULT_RULES_URL {
+            self.effects.push(Effect::Notify(Notice::new(
+                "Clear URLs",
+                format!("The rules from rules_url are not used: {reason}."),
+            )));
+        }
+    }
+
     fn wants_refresh(&self, now: Timestamp) -> bool {
         !self.rules_url.is_empty()
             && !self.refreshed
@@ -279,13 +290,21 @@ impl Plugin for ClearUrls {
 
         self.refreshed = true;
 
-        let fresh = answer
-            .success()
-            .and_then(|response| response.text())
-            .and_then(|text| RuleSet::parse(text).ok());
+        match answer.response() {
+            Some(response) if response.is_success() => {
+                match RuleSet::parse(response.text().unwrap_or_default()) {
+                    Ok(fresh) => self.rules = Some(fresh),
+                    Err(error) => self.refused(&error.to_string()),
+                }
+            }
 
-        if let Some(fresh) = fresh {
-            self.rules = Some(fresh);
+            Some(response) => {
+                let status = response.status;
+
+                self.refused(&format!("the server answered HTTP {status}"));
+            }
+
+            None => {}
         }
 
         Vec::new()
@@ -327,7 +346,7 @@ mod tests {
     use vibecord_plugin_api::{FetchError, FetchResponse, Session};
 
     use super::*;
-    use crate::testing::{configured, context, fetches, reconfigure, request};
+    use crate::testing::{configured, context, fetches, notices, reconfigure, request};
 
     static BUNDLED: LazyLock<RuleSet> = LazyLock::new(RuleSet::bundled);
 
@@ -547,5 +566,43 @@ mod tests {
         plugin.on_dispatch(context(&session), &mut ready());
 
         assert!(fetches(&mut plugin).is_empty());
+    }
+
+    fn answer_from(url: &str, status: u16, body: &str) -> (ClearUrls, Vec<Notice>) {
+        let session = Session::default();
+        let mut plugin = configured(ClearUrls::default(), json!({ "rules_url": url }));
+
+        plugin.on_dispatch(context(&session), &mut ready());
+
+        let asked = fetches(&mut plugin).remove(0);
+
+        plugin.on_background_fetched(context(&session), &[answered(asked, status, body)]);
+
+        let given = notices(&mut plugin);
+
+        (plugin, given)
+    }
+
+    #[test]
+    fn a_rules_url_that_is_not_a_ruleset_gives_one_notice_and_links_stay_clean() {
+        let (mut plugin, given) =
+            answer_from("https://mirror.example/r.json", 200, "<html></html>");
+        let (_, refused) = answer_from("https://mirror.example/r.json", 404, "");
+
+        assert_eq!(given.len(), 1);
+        assert!(given[0].body.contains("not the JSON document"));
+        assert!(refused[0].body.contains("HTTP 404"));
+        assert!(!plugin.wants_dispatch("READY"));
+        assert_eq!(
+            send(&mut plugin, "https://youtu.be/x?si=1"),
+            json!("https://youtu.be/x")
+        );
+    }
+
+    #[test]
+    fn the_default_rules_url_is_only_logged() {
+        let (_, given) = answer_from(DEFAULT_RULES_URL, 200, "<html></html>");
+
+        assert!(given.is_empty());
     }
 }

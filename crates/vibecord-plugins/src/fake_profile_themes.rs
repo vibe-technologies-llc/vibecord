@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, HookContext, Plugin,
-    PluginMeta, RequestHead, RestResponse,
+    PluginMeta, PluginSettings, RequestHead, RestResponse, SettingSpec,
 };
 
 use crate::{markdown, routes};
@@ -41,7 +41,11 @@ static META: PluginMeta = PluginMeta {
             },
         ],
     }],
-    settings: &[],
+    settings: &[SettingSpec::bool(
+        "nitro_first",
+        "When a profile has both, keep its Nitro theme over the one hidden in the bio.",
+        true,
+    )],
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,12 +104,23 @@ fn has_theme(profile: &Value) -> bool {
         .is_some_and(|colours| !colours.is_empty())
 }
 
-#[derive(Default)]
-pub struct FakeProfileThemes;
+pub struct FakeProfileThemes {
+    nitro_first: bool,
+}
+
+impl Default for FakeProfileThemes {
+    fn default() -> Self {
+        Self { nitro_first: true }
+    }
+}
 
 impl Plugin for FakeProfileThemes {
     fn meta(&self) -> &'static PluginMeta {
         &META
+    }
+
+    fn configure(&mut self, settings: &PluginSettings) {
+        self.nitro_first = settings.bool("nitro_first");
     }
 
     fn wants_response(&self, head: &RequestHead) -> bool {
@@ -127,7 +142,7 @@ impl Plugin for FakeProfileThemes {
                 continue;
             };
 
-            if has_theme(profile) {
+            if self.nitro_first && has_theme(profile) {
                 continue;
             }
 
@@ -197,7 +212,7 @@ mod tests {
     fn rewritten(mut response: RestResponse) -> Value {
         let session = Session::default();
         let profile_head = head(Method::GET, "/api/v9/users/7/profile");
-        let mut plugin = configured(FakeProfileThemes, json!({}));
+        let mut plugin = configured(FakeProfileThemes::default(), json!({}));
 
         assert!(plugin.wants_response(&profile_head));
 
@@ -243,7 +258,7 @@ mod tests {
             (PRIMARY.to_owned(), json!("#5865F2")),
             (ACCENT.to_owned(), json!("eb459e")),
         ];
-        let mut plugin = FakeProfileThemes;
+        let mut plugin = FakeProfileThemes::default();
 
         let reply = plugin.on_chat_command(
             context(&session),
@@ -271,5 +286,29 @@ mod tests {
         assert_eq!(parse_colour("1234567"), None);
         assert_eq!(parse_colour("#"), None);
         assert_eq!(parse_colour("blue"), None);
+    }
+
+    #[test]
+    fn the_bio_wins_over_a_real_theme_when_nitro_is_not_first() {
+        let session = Session::default();
+        let profile_head = head(Method::GET, "/api/v9/users/7/profile");
+        let mut plugin = configured(
+            FakeProfileThemes::default(),
+            json!({ "nitro_first": false }),
+        );
+        let mut response = profile_with(&hidden("[#5865f2,#eb459e]"), json!([1, 2]));
+        let mut plain = profile_with("no colours", json!([1, 2]));
+
+        plugin.on_response(context(&session), &profile_head, &mut response);
+        plugin.on_response(context(&session), &profile_head, &mut plain);
+
+        assert_eq!(
+            response.body.unwrap()["user_profile"]["theme_colors"],
+            json!([0x5865f2, 0xeb459e])
+        );
+        assert_eq!(
+            plain.body.unwrap()["user_profile"]["theme_colors"],
+            json!([1, 2])
+        );
     }
 }

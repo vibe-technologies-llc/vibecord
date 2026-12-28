@@ -2,7 +2,8 @@ use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, CommandReply, Fetch, Fetched, HookContext, Invocation,
-    MessageCommand, MessageInvocation, Plugin, PluginMeta, Snowflake,
+    MessageCommand, MessageInvocation, Options, Plugin, PluginMeta, PluginSettings, SettingSpec,
+    Snowflake,
 };
 use vibecord_surface::{MediaHosts, Surface};
 
@@ -12,14 +13,22 @@ const VIEW_ICONS: &str = "View Icons";
 const SERVER_ICONS: &str = "server-icons";
 const PROFILE_TAG: &str = "profile";
 const GUILD_TAG: &str = "guild";
-const FULL_SIZE: u32 = 4096;
+const SIZES: [u32; 4] = [512, 1024, 2048, 4096];
+const SIZE_OPTIONS: Options = &[
+    ("512", "512"),
+    ("1024", "1024"),
+    ("2048", "2048"),
+    ("4096", "4096"),
+];
+const FORMATS: [&str; 3] = ["png", "webp", "jpg"];
+const FORMAT_OPTIONS: Options = &[("png", "PNG"), ("webp", "WebP"), ("jpg", "JPEG")];
 const UNAVAILABLE: &str =
     "Discord no longer has this message (it was deleted, or fetching it failed).";
 
 static META: PluginMeta = PluginMeta {
     id: "view-icons",
     name: "View Icons",
-    description: "Adds View Icons to the Apps menu and /server-icons: full-size links to a message author's avatar and banner, and to the server's icon, banner and splash.",
+    description: "Adds View Icons to the Apps menu and /server-icons: links to a message author's avatar and banner, and to the server's icon, banner and splash.",
     authors: &["vibecord"],
     enabled_by_default: false,
     required: false,
@@ -33,11 +42,26 @@ static META: PluginMeta = PluginMeta {
         description: "Link this server's icon, banner and splash at full size",
         options: &[],
     }],
-    settings: &[],
+    settings: &[
+        SettingSpec::choice(
+            "format",
+            "The kind of image linked; animated ones are always GIFs.",
+            "png",
+            FORMAT_OPTIONS,
+        ),
+        SettingSpec::choice(
+            "size",
+            "The size of the image, in pixels.",
+            "4096",
+            SIZE_OPTIONS,
+        ),
+    ],
 };
 
 pub struct ViewIcons {
     media: MediaHosts,
+    format: &'static str,
+    size: u32,
 }
 
 fn text<'a>(object: Option<&'a Value>, key: &str) -> Option<&'a str> {
@@ -48,11 +72,13 @@ impl ViewIcons {
     pub fn new(surface: &Surface) -> Self {
         Self {
             media: surface.media.clone(),
+            format: FORMATS[0],
+            size: SIZES[3],
         }
     }
 
     fn image(&self, path: &str, hash: &str) -> String {
-        avatar::cdn_image(&self.media, path, hash, FULL_SIZE)
+        avatar::cdn_image_as(&self.media, path, hash, self.format, self.size)
     }
 
     fn author_icons(
@@ -72,7 +98,10 @@ impl ViewIcons {
             .or_else(|| text(Some(user), "username"))
             .unwrap_or("Author");
 
-        let avatar = avatar::user_avatar(&self.media, user, id, FULL_SIZE);
+        let avatar = match text(Some(user), "avatar") {
+            Some(hash) => self.image(&format!("avatars/{id}"), hash),
+            None => avatar::default_avatar(&self.media, user, id),
+        };
         let mut links = vec![format!("[Avatar](<{avatar}>)")];
 
         if let Some(hash) = text(Some(user), "banner") {
@@ -150,6 +179,11 @@ impl Plugin for ViewIcons {
         &META
     }
 
+    fn configure(&mut self, settings: &PluginSettings) {
+        self.format = FORMATS[settings.choice_index("format")];
+        self.size = SIZES[settings.choice_index("size")];
+    }
+
     fn on_message_command(
         &mut self,
         _context: HookContext<'_>,
@@ -217,7 +251,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
 
     use super::*;
-    use crate::testing::context;
+    use crate::testing::{configured, context};
 
     fn plugin() -> ViewIcons {
         ViewIcons::new(&Surface::default())
@@ -345,6 +379,42 @@ mod tests {
                 )
                 .content,
             "Run /server-icons in a server's channel."
+        );
+    }
+
+    #[test]
+    fn format_and_size_shape_every_link_but_animated_ones_stay_gifs() {
+        let guild = json!({ "id": "60", "name": "T", "icon": "ic", "banner": "a_ban" });
+        let plugin = configured(plugin(), json!({ "format": "webp", "size": "512" }));
+
+        assert_eq!(
+            plugin.guild_icons(&guild),
+            "**T**\n[Icon](<https://cdn.discordapp.com/icons/60/ic.webp?size=512>) · [Banner](<https://cdn.discordapp.com/banners/60/a_ban.gif?size=512>)"
+        );
+        assert!(
+            configured(self::plugin(), json!({}))
+                .guild_icons(&guild)
+                .contains("/icons/60/ic.png?size=4096")
+        );
+    }
+
+    #[test]
+    fn every_choice_has_its_value() {
+        let sizes = SIZES.map(|size| size.to_string());
+
+        assert_eq!(
+            SIZE_OPTIONS
+                .iter()
+                .map(|(value, _)| *value)
+                .collect::<Vec<_>>(),
+            sizes
+        );
+        assert_eq!(
+            FORMAT_OPTIONS
+                .iter()
+                .map(|(value, _)| *value)
+                .collect::<Vec<_>>(),
+            FORMATS
         );
     }
 }

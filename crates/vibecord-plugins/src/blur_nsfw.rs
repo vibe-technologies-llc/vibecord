@@ -2,11 +2,11 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, RequestHead, RestResponse, Session,
-    Snowflake,
+    Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, RequestHead,
+    RestResponse, Session, SettingSpec, Snowflake,
 };
 
-use crate::{carriers, routes};
+use crate::{carriers, routes, terms};
 
 const SPOILER_PREFIX: &str = "SPOILER_";
 const SPOILER_FLAG: u64 = 1 << 3;
@@ -32,7 +32,18 @@ static META: PluginMeta = PluginMeta {
     required: false,
     message_commands: &[],
     chat_commands: &[],
-    settings: &[],
+    settings: &[
+        SettingSpec::bool(
+            "everywhere",
+            "Spoil files in every channel, age-restricted or not.",
+            false,
+        ),
+        SettingSpec::text(
+            "skip_channels",
+            "Channel ids whose files are left as they are, separated by commas.",
+            "",
+        ),
+    ],
 };
 
 #[derive(Default)]
@@ -40,6 +51,8 @@ pub struct BlurNsfw {
     channels: HashSet<Snowflake>,
     guilds: HashSet<Snowflake>,
     parents: HashMap<Snowflake, Snowflake>,
+    everywhere: bool,
+    skipped: HashSet<Snowflake>,
 }
 
 fn array<'a>(object: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
@@ -125,6 +138,17 @@ impl BlurNsfw {
         guild: Option<Snowflake>,
     ) -> bool {
         let parent = self.parents.get(&channel).copied();
+
+        if self.skipped.contains(&channel)
+            || parent.is_some_and(|parent| self.skipped.contains(&parent))
+        {
+            return false;
+        }
+
+        if self.everywhere {
+            return true;
+        }
+
         let guild = guild
             .or_else(|| session.guild_of_channel(channel))
             .or_else(|| parent.and_then(|parent| session.guild_of_channel(parent)));
@@ -148,6 +172,11 @@ impl BlurNsfw {
 impl Plugin for BlurNsfw {
     fn meta(&self) -> &'static PluginMeta {
         &META
+    }
+
+    fn configure(&mut self, settings: &PluginSettings) {
+        self.everywhere = settings.bool("everywhere");
+        self.skipped = terms::ids(settings.text("skip_channels"));
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
@@ -175,7 +204,8 @@ impl Plugin for BlurNsfw {
     }
 
     fn wants_response(&self, head: &RequestHead) -> bool {
-        (!self.channels.is_empty() || !self.guilds.is_empty()) && routes::is_message_list(head)
+        (self.everywhere || !self.channels.is_empty() || !self.guilds.is_empty())
+            && routes::is_message_list(head)
     }
 
     fn on_response(
@@ -203,7 +233,7 @@ mod tests {
     use http::Method;
 
     use super::*;
-    use crate::testing::{context, head};
+    use crate::testing::{configured, context, head};
 
     fn run(plugin: &mut BlurNsfw, session: &Session, name: &str, data: Value) -> Value {
         let mut event = Dispatch::new(name, Some(1), data);
@@ -302,6 +332,43 @@ mod tests {
         assert_eq!(
             run(&mut plugin, &session, "MESSAGE_CREATE", message("10")),
             message("10")
+        );
+    }
+
+    #[test]
+    fn everywhere_spoils_open_channels_except_the_skipped_ones_and_their_threads() {
+        let mut plugin = configured(
+            BlurNsfw::default(),
+            json!({ "everywhere": true, "skip_channels": "10" }),
+        );
+        let session = Session::default();
+
+        run(&mut plugin, &session, "READY", ready());
+
+        assert_eq!(
+            names(&run(&mut plugin, &session, "MESSAGE_CREATE", message("11")))[0],
+            "SPOILER_photo.png"
+        );
+        assert_eq!(
+            run(&mut plugin, &session, "MESSAGE_CREATE", message("10")),
+            message("10")
+        );
+        assert_eq!(
+            run(&mut plugin, &session, "MESSAGE_CREATE", message("12")),
+            message("12")
+        );
+        assert!(plugin.wants_response(&head(Method::GET, "/api/v9/channels/99/messages")));
+    }
+
+    #[test]
+    fn by_default_open_channels_and_nothing_skipped() {
+        let mut plugin = configured(BlurNsfw::default(), json!({}));
+        let session = Session::default();
+
+        assert!(!plugin.wants_response(&head(Method::GET, "/api/v9/channels/11/messages")));
+        assert_eq!(
+            run(&mut plugin, &session, "MESSAGE_CREATE", message("11")),
+            message("11")
         );
     }
 }

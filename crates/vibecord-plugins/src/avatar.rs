@@ -7,10 +7,14 @@ const NEW_USERNAME_AVATARS: u64 = 6;
 const LEGACY_AVATARS: u64 = 5;
 
 pub fn cdn_image(media: &MediaHosts, path: &str, hash: &str, size: u32) -> String {
+    cdn_image_as(media, path, hash, "png", size)
+}
+
+pub fn cdn_image_as(media: &MediaHosts, path: &str, hash: &str, still: &str, size: u32) -> String {
     let extension = if hash.starts_with(ANIMATED_PREFIX) {
         "gif"
     } else {
-        "png"
+        still
     };
 
     format!(

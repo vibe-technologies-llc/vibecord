@@ -6,7 +6,7 @@ use vibecord_plugin_api::Snowflake;
 pub const REGEX_SIZE_LIMIT: usize = 1 << 20;
 
 pub fn ids(text: &str) -> HashSet<Snowflake> {
-    text.split(',')
+    text.split([',', ' ', '\n'])
         .filter_map(|id| id.trim().parse().ok())
         .collect()
 }
