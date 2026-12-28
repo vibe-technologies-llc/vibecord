@@ -20,7 +20,7 @@ use vibecord_control::{
 };
 
 use super::{
-    asm,
+    asm::{self, read_word, slot_call},
     flex_style::{self, CellSetters},
     page_model::{
         self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, NumberRow, PageLink, Role,
@@ -244,18 +244,12 @@ fn search_query_after(image: &MainImage, site: usize) -> Option<SearchFilter> {
             let callee = decode(image, function, SEARCH_CALLEE_BYTES);
 
             let query = search_query_in(&callee, |slot_call| {
-                read_usize(image, slot_call.ip_rel_memory_address() as usize)
+                read_word(image, slot_call.ip_rel_memory_address() as usize)
                     .filter(|target| image.is_code(*target))
             })?;
 
             Some(SearchFilter { function, query })
         })
-}
-
-fn read_usize(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, 8)?;
-
-    Some(u64::from_le_bytes(bytes.try_into().ok()?) as usize)
 }
 
 fn decode(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction> {
@@ -273,7 +267,7 @@ fn step_of(image: &MainImage, instruction: &Instruction) -> Option<Step> {
     match instruction.mnemonic() {
         Mnemonic::Call => {
             let target = if instruction.is_ip_rel_memory_operand() {
-                read_usize(image, instruction.ip_rel_memory_address() as usize)
+                read_word(image, instruction.ip_rel_memory_address() as usize)
             } else if instruction.op0_kind() == OpKind::NearBranch64 {
                 Some(instruction.near_branch64() as usize)
             } else {
@@ -333,10 +327,10 @@ pub fn click_slot_in(
 }
 
 fn looks_like_vtable(image: &MainImage, address: usize) -> bool {
-    let Some(size) = read_usize(image, address + 8) else {
+    let Some(size) = read_word(image, address + 8) else {
         return false;
     };
-    let Some(align) = read_usize(image, address + 16) else {
+    let Some(align) = read_word(image, address + 16) else {
         return false;
     };
 
@@ -440,7 +434,7 @@ fn stub_target(image: &MainImage, function: usize) -> usize {
     let through_slot = first.mnemonic() == Mnemonic::Jmp && first.is_ip_rel_memory_operand();
 
     through_slot
-        .then(|| read_usize(image, first.ip_rel_memory_address() as usize))
+        .then(|| read_word(image, first.ip_rel_memory_address() as usize))
         .flatten()
         .filter(|target| image.is_code(*target))
         .unwrap_or(function)
@@ -452,7 +446,7 @@ fn call_target(image: &MainImage, instruction: &Instruction) -> Option<usize> {
     }
 
     let target = if instruction.is_ip_rel_memory_operand() {
-        read_usize(image, instruction.ip_rel_memory_address() as usize)?
+        read_word(image, instruction.ip_rel_memory_address() as usize)?
     } else if instruction.op0_kind() == OpKind::NearBranch64 {
         instruction.near_branch64() as usize
     } else {
@@ -532,8 +526,8 @@ fn decode_function(image: &MainImage, at: usize, bytes: usize) -> Vec<Instructio
 fn takes_any_element(image: &MainImage, child: usize) -> bool {
     let first_slot = decode_function(image, child, CHILD_DECODE_BYTES)
         .iter()
-        .find_map(text_field::slot_call)
-        .and_then(|slot| read_usize(image, slot))
+        .find_map(slot_call)
+        .and_then(|slot| read_word(image, slot))
         .filter(|target| image.is_code(*target));
 
     first_slot.is_some_and(|conversion| {

@@ -1,4 +1,4 @@
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+use iced_x86::{Decoder, DecoderOptions, Instruction, MemorySize, Mnemonic, OpKind, Register};
 
 use crate::{image::MainImage, scan::Pattern};
 
@@ -16,6 +16,8 @@ const PUSH_STORE_REACH: usize = 6;
 const GROW_DECODE: usize = 0x20;
 const JUMP_LEN: usize = 4;
 const JUMP_ENTRY: u32 = size_of::<i32>() as u32;
+pub const GPRS: usize = GENERAL_REGISTERS.len();
+const SLOT_CALL_LEN: usize = 6;
 
 const ARGUMENTS: [Register; 6] = [
     Register::RDI,
@@ -237,9 +239,7 @@ pub fn table_target(image: &MainImage, table: usize, index: usize) -> Option<usi
 }
 
 pub fn read_word(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, WORD)?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
+    image.word_at(address)
 }
 
 pub fn matches_at(image: &MainImage, address: usize, pattern: &Pattern) -> bool {
@@ -554,6 +554,115 @@ fn reaches_without_return(image: &MainImage, start: usize, site: usize) -> bool 
         && run
             .iter()
             .any(|instruction| instruction.ip() as usize == site)
+}
+
+pub fn only<T>(found: impl IntoIterator<Item = T>) -> Option<T> {
+    let mut found = found.into_iter();
+
+    found.next().filter(|_| found.next().is_none())
+}
+
+pub fn only_after_dedup<T: PartialEq>(mut found: Vec<T>) -> Option<T> {
+    found.dedup();
+
+    match found.len() {
+        1 => found.pop(),
+        _ => None,
+    }
+}
+
+pub fn until_return(instructions: Vec<Instruction>) -> Vec<Instruction> {
+    let end = instructions
+        .iter()
+        .position(|instruction| instruction.mnemonic() == Mnemonic::Ret)
+        .map_or(instructions.len(), |at| at + 1);
+
+    instructions.into_iter().take(end).collect()
+}
+
+pub fn function<T: Copy>(address: usize) -> T {
+    unsafe { std::mem::transmute_copy::<usize, T>(&address) }
+}
+
+pub fn gpr(register: Register) -> Option<usize> {
+    let from = |first: Register| (register as usize).checked_sub(first as usize);
+
+    let index = if register.is_gpr64() {
+        from(Register::RAX)?
+    } else if register.is_gpr32() {
+        from(Register::EAX)?
+    } else if register.is_gpr16() {
+        from(Register::AX)?
+    } else if register.is_gpr8() {
+        match from(Register::AL)? {
+            low @ 0..4 => low,
+            high => high - 4,
+        }
+    } else {
+        return None;
+    };
+
+    (index < GPRS).then_some(index)
+}
+
+pub fn is_stack_read(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register().is_gpr64()
+        && instruction.op1_kind() == OpKind::Memory
+        && instruction.memory_base() == Register::RSP
+        && instruction.memory_index() == Register::None
+}
+
+pub fn register_copy(instruction: &Instruction) -> Option<(Register, Register)> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op0_register().is_gpr64())
+    .then(|| (instruction.op0_register(), instruction.op1_register()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteStore {
+    pub base: Register,
+    pub field: usize,
+    pub value: u64,
+}
+
+pub fn unindexed_displacement(instruction: &Instruction) -> Option<usize> {
+    (instruction.memory_index() == Register::None)
+        .then(|| usize::try_from(instruction.memory_displacement64()).ok())
+        .flatten()
+}
+
+pub fn byte_store(instruction: &Instruction) -> Option<ByteStore> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Memory
+        && instruction.memory_size() == MemorySize::UInt8)
+        .then(|| {
+            Some(ByteStore {
+                base: instruction.memory_base(),
+                field: unindexed_displacement(instruction)?,
+                value: instruction.try_immediate(1).ok()?,
+            })
+        })
+        .flatten()
+}
+
+pub fn slot_call(instruction: &Instruction) -> Option<usize> {
+    let calls_slot = instruction.mnemonic() == Mnemonic::Call
+        && instruction.op0_kind() == OpKind::Memory
+        && instruction.is_ip_rel_memory_operand();
+
+    calls_slot.then(|| instruction.ip_rel_memory_address() as usize)
+}
+
+pub fn rip_target(image: &MainImage, site: usize) -> Option<usize> {
+    let lea = decode(image.code(site, SLOT_CALL_LEN + 1)?, site);
+
+    lea.first()
+        .filter(|instruction| instruction.is_ip_rel_memory_operand())
+        .map(|instruction| instruction.ip_rel_memory_address() as usize)
 }
 
 #[cfg(test)]

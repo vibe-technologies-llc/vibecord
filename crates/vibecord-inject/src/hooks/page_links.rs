@@ -8,9 +8,7 @@ use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register}
 use parking_lot::Mutex;
 
 use super::{
-    asm::{first_call_of, last_before},
-    download_trust::locations_naming,
-    platform_icons::read_usize,
+    asm::{first_call_of, last_before, read_word},
     settings_view,
 };
 use crate::{
@@ -179,7 +177,7 @@ fn routed_opener(image: &MainImage) -> Option<UrlOpener> {
         .into_iter()
         .filter_map(|entry| {
             let slot = hand_over_slot(&image.function_code(entry)?)?;
-            let platform = read_usize(image, slot).filter(|target| image.is_code(*target))?;
+            let platform = read_word(image, slot).filter(|target| image.is_code(*target))?;
 
             Some(UrlOpener::Routed { entry, platform })
         })
@@ -214,7 +212,7 @@ fn spawning_opener(image: &MainImage) -> Located {
         return Located::NotFound;
     };
 
-    let locations = locations_naming(image, URL_SOURCE);
+    let locations = image.locations_naming(URL_SOURCE);
 
     let mut starts: Vec<usize> = image
         .lea_references(&locations)

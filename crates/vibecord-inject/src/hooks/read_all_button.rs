@@ -16,8 +16,8 @@ use vibecord_control::{Client, known::read_all};
 
 use super::{
     asm::{
-        InlinePush, WORD, decode_at, decode_following, decode_up_to, general_register, inline_push,
-        offset_from, push_inline, slot_call_target,
+        InlinePush, WORD, decode_at, decode_following, decode_up_to, function, general_register,
+        inline_push, offset_from, push_inline, slot_call_target,
     },
     frames::remember_main_window,
     plugin_switches,
@@ -191,10 +191,6 @@ static NOT_SELECTED: u8 = 0;
 static BUTTON: OnceLock<RailButton> = OnceLock::new();
 static RAIL_ITEM_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static HANDLER: OnceLock<usize> = OnceLock::new();
-
-fn function<T: Copy>(address: usize) -> T {
-    unsafe { std::mem::transmute_copy::<usize, T>(&address) }
-}
 
 fn full_register(register: Register) -> Register {
     general_register(register).map_or(register, |(full, _)| full)

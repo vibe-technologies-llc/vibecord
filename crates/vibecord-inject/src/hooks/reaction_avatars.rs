@@ -17,14 +17,15 @@ use tracing::warn;
 use vibecord_control::{Client, ClientError, known::who_reacted};
 
 use super::{
-    asm::{WORD, decode, decode_at, decode_up_to, last_before, saved_registers_start},
+    asm::{
+        WORD, decode, decode_at, decode_up_to, function, last_before, only, read_word,
+        saved_registers_start, slot_call,
+    },
     main_thread::{self, Job},
     platform_badges::{avatar_builder, centre_setter},
-    platform_icons::{function, read_usize},
     profile_popout::{self, Place},
     settings_view::{self, ViewKit},
     silent_typing_button::{ClickVtable, ElementButton, element_button},
-    text_field::slot_call,
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -484,18 +485,11 @@ pub fn pill_builder(
     })
 }
 
-fn only<T: Copy>(found: &[T]) -> Option<T> {
-    match found {
-        [one] => Some(*one),
-        _ => None,
-    }
-}
-
 fn vtable_at(image: &MainImage, at: usize) -> Option<DynFnVtable> {
     let mut words = [0; 6];
 
     for (index, word) in words.iter_mut().enumerate() {
-        *word = read_usize(image, at + index * size_of::<usize>())?;
+        *word = read_word(image, at + index * size_of::<usize>())?;
     }
 
     DynFnVtable::from_words(words, |address| image.is_code(address))
@@ -514,7 +508,7 @@ fn avatar_any(image: &MainImage) -> Option<usize> {
         })
         .collect();
 
-    only(&found)
+    only(found)
 }
 
 pub fn copied_size(setup: &[Instruction]) -> Option<u32> {
@@ -627,12 +621,12 @@ fn own_avatar_builder(image: &MainImage, avatar_any: usize) -> Option<usize> {
         })
         .collect();
 
-    only(&found)
+    only(found)
 }
 
 fn resolve(image: &MainImage) -> Option<Kit> {
     let view = settings_view::kit().part("view")?;
-    let format = only(&image.lea_references(&image.find_data(ID_FORMAT))).part("format")?;
+    let format = only(image.lea_references(&image.find_data(ID_FORMAT))).part("format")?;
 
     let ids = id_hash(&decode_up_to(image, format, HASH_BEFORE)?).part("ids")?;
     let builder = pill_builder(&decode(image.code(format, RENDER_AFTER)?, format), |at| {
@@ -640,10 +634,10 @@ fn resolve(image: &MainImage) -> Option<Kit> {
     })
     .part("builder")?;
 
-    let build = read_usize(image, builder.slot)
+    let build = read_word(image, builder.slot)
         .filter(|target| image.is_code(*target))
         .part("build")?;
-    let id_original = read_usize(image, ids.slot)
+    let id_original = read_word(image, ids.slot)
         .filter(|target| image.is_code(*target))
         .part("id original")?;
     let avatar_any = avatar_any(image).part("avatar any")?;

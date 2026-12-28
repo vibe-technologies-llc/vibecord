@@ -8,7 +8,9 @@ use std::{
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
-use super::asm::{KEPT_REGISTERS, general_register, slot_call_target, writes_its_first_operand};
+use super::asm::{
+    KEPT_REGISTERS, function, general_register, slot_call_target, writes_its_first_operand,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -57,10 +59,6 @@ type PathOfFn = extern "C-unwind" fn(*const u8) -> PathText;
 static RENDER: OnceLock<SvgRender> = OnceLock::new();
 static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static SERVING: AtomicBool = AtomicBool::new(false);
-
-fn function<T: Copy>(address: usize) -> T {
-    unsafe { std::mem::transmute_copy::<usize, T>(&address) }
-}
 
 pub fn icon(path: &[u8]) -> Option<&'static str> {
     ICONS

@@ -13,8 +13,7 @@ use iced_x86::{Decoder, DecoderOptions, Instruction, MemorySize, Mnemonic, OpKin
 use parking_lot::Mutex;
 
 use super::{
-    asm::{self, decode_following},
-    download_trust::locations_naming,
+    asm::{self, decode_following, read_word},
     page_model::Role,
     settings_icon,
     settings_view::{self, ViewKit},
@@ -259,7 +258,7 @@ fn section_entry(image: &MainImage, key: &[u8]) -> Option<usize> {
         .flat_map(|text| image.words_within(text..text + 1))
         .filter_map(|word| word.checked_sub(ENTRY_KEY_AT))
         .filter(|&entry| {
-            read_usize(image, entry + ENTRY_KEY_LEN_AT) == Some(key.len())
+            read_word(image, entry + ENTRY_KEY_LEN_AT) == Some(key.len())
                 && section_pages_in(image, entry).is_some_and(|pages| !pages.is_empty())
         })
         .collect();
@@ -274,8 +273,8 @@ fn section_entry(image: &MainImage, key: &[u8]) -> Option<usize> {
 }
 
 fn section_pages_in(image: &MainImage, entry: usize) -> Option<&'static [u8]> {
-    let pages = read_usize(image, entry + ENTRY_PAGES_AT)?;
-    let len = read_usize(image, entry + ENTRY_PAGES_LEN_AT)?;
+    let pages = read_word(image, entry + ENTRY_PAGES_AT)?;
+    let len = read_word(image, entry + ENTRY_PAGES_LEN_AT)?;
 
     if len > MOST_SECTION_PAGES {
         return None;
@@ -290,8 +289,8 @@ fn section_pages_in(image: &MainImage, entry: usize) -> Option<&'static [u8]> {
 }
 
 fn is_section_entry(image: &MainImage, entry: usize) -> bool {
-    let key = read_usize(image, entry + ENTRY_KEY_AT);
-    let len = read_usize(image, entry + ENTRY_KEY_LEN_AT);
+    let key = read_word(image, entry + ENTRY_KEY_AT);
+    let len = read_word(image, entry + ENTRY_KEY_LEN_AT);
 
     let key_text = key
         .zip(len)
@@ -644,12 +643,6 @@ fn candidate_page(image: &MainImage, title: usize, key: &[u8]) -> Option<u8> {
     arm_index(image, title, site)
 }
 
-fn read_usize(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, 8)?;
-
-    Some(u64::from_le_bytes(bytes.try_into().ok()?) as usize)
-}
-
 fn arm_index(image: &MainImage, title: usize, site: usize) -> Option<u8> {
     let function = image.function_at(title)?;
     let table = asm::jump_tables(&image.function_code(title)?)
@@ -674,7 +667,7 @@ fn arm_index(image: &MainImage, title: usize, site: usize) -> Option<u8> {
 }
 
 fn dispatch_table(image: &MainImage) -> Option<usize> {
-    let locations = locations_naming(image, DISPATCH_SOURCE);
+    let locations = image.locations_naming(DISPATCH_SOURCE);
 
     let functions: BTreeSet<usize> = image
         .lea_references(&locations)
@@ -742,7 +735,7 @@ fn provider_call(image: &MainImage, table: usize, page: u8) -> Option<ProviderCa
             instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
         })
         .and_then(|call| {
-            let getter = read_usize(image, call.ip_rel_memory_address() as usize)?;
+            let getter = read_word(image, call.ip_rel_memory_address() as usize)?;
 
             image.is_code(getter).then_some(ProviderCall {
                 site: call.ip() as usize,
@@ -783,7 +776,7 @@ fn translate_call(image: &MainImage, site: usize) -> Option<usize> {
         .find(|instruction| {
             instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
         })
-        .and_then(|call| read_usize(image, call.ip_rel_memory_address() as usize))
+        .and_then(|call| read_word(image, call.ip_rel_memory_address() as usize))
         .filter(|target| image.is_code(*target))
 }
 

@@ -11,18 +11,14 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::{decode, decode_up_to},
-    platform_icons::{
-        PLATFORM_ICONS, UiScale, crown_call, function, gpr, is_stack_read, read_usize, stored_by,
-        ui_scale, until_return,
-    },
+    asm::{decode, decode_up_to, function, gpr, is_stack_read, read_word, slot_call, until_return},
+    platform_icons::{PLATFORM_ICONS, UiScale, crown_call, stored_by, ui_scale},
     platforms::{
         PLATFORM_COUNT, Place, platforms_of, refresh_in_background, shows, status_colour, statuses,
     },
     settings_icon::{icon_index, icon_names},
     settings_view::{self, ViewKit},
     silent_typing_button::{ButtonKit, button_kit},
-    text_field::slot_call,
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -167,7 +163,7 @@ fn first_slot_target(image: &MainImage, function: usize) -> Option<usize> {
     decode(code, function)
         .iter()
         .find_map(slot_call)
-        .and_then(|slot| read_usize(image, slot))
+        .and_then(|slot| read_word(image, slot))
         .filter(|target| image.is_code(*target))
 }
 
@@ -253,7 +249,7 @@ fn child_site(
     view: &ViewKit,
     convert: usize,
 ) -> Option<ChildSite> {
-    let target_of = |slot: usize| read_usize(image, slot).filter(|target| image.is_code(*target));
+    let target_of = |slot: usize| read_word(image, slot).filter(|target| image.is_code(*target));
     let is_child = |target: usize| match anchor.parent {
         Parent::Div => target == view.picks.child,
 
@@ -504,7 +500,7 @@ pub fn inlined_card_name_call(from_name: &[Instruction]) -> Option<(usize, usize
 }
 
 fn card_name_site(image: &MainImage) -> Option<CardNameSite> {
-    let target_of = |slot: usize| read_usize(image, slot).filter(|target| image.is_code(*target));
+    let target_of = |slot: usize| read_word(image, slot).filter(|target| image.is_code(*target));
     let key_at_of = |slot: usize| {
         let constructor = target_of(slot)?;
 
@@ -631,7 +627,7 @@ pub fn avatar_builder(image: &MainImage) -> Option<usize> {
         .map(|site| site.avatar_slot)
         .next()?;
 
-    read_usize(image, slot).filter(|target| image.is_code(*target))
+    read_word(image, slot).filter(|target| image.is_code(*target))
 }
 
 pub fn centre_setter(image: &MainImage) -> Option<usize> {

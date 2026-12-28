@@ -5,9 +5,9 @@ use std::{
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
-use super::{
-    asm::{decode_at, decode_up_to, general_register, last_before, offset_from, read_word},
-    text_field::slot_call,
+use super::asm::{
+    decode_at, decode_up_to, function, general_register, last_before, offset_from, read_word,
+    slot_call,
 };
 use crate::{image::MainImage, parts::Part, scan::Pattern};
 
@@ -64,10 +64,6 @@ pub struct RailFocus {
 type ContainsFn = extern "C-unwind" fn(*const u8, *const usize) -> bool;
 type MakeFn = extern "C-unwind" fn(*mut usize, *mut c_void, *const c_void) -> *mut usize;
 type InsertFn = extern "C-unwind" fn(*mut usize, *mut u8, *const usize, *const usize) -> *mut usize;
-
-fn function<T: Copy>(address: usize) -> T {
-    unsafe { std::mem::transmute_copy::<usize, T>(&address) }
-}
 
 fn full(register: Register) -> Register {
     general_register(register).map_or(register, |(full, _)| full)

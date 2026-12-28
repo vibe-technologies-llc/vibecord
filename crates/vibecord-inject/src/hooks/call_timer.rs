@@ -17,9 +17,8 @@ use tracing::warn;
 use vibecord_control::{Client, known::call_timer};
 
 use super::{
-    asm::decode,
+    asm::{decode, gpr},
     frames::{self, FrameCallback, called_through_slot},
-    platform_icons::gpr,
     plugin_switches,
 };
 use crate::{

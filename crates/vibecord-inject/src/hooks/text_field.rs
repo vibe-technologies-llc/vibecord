@@ -12,7 +12,10 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 
-use super::{asm::decode, settings_view::message_hash};
+use super::{
+    asm::{decode, read_word, rip_target, slot_call, slot_call_target},
+    settings_view::message_hash,
+};
 use crate::{image::MainImage, parts::Part, scan::Pattern};
 
 pub const FIELD_ANCHOR: &[u8] = b"user-settings-search";
@@ -172,14 +175,6 @@ struct Message {
 
 #[repr(C, align(16))]
 struct StateCopy([u8; STATE_COPY_BYTES]);
-
-pub fn slot_call(instruction: &Instruction) -> Option<usize> {
-    let calls_slot = instruction.mnemonic() == Mnemonic::Call
-        && instruction.op0_kind() == OpKind::Memory
-        && instruction.is_ip_rel_memory_operand();
-
-    calls_slot.then(|| instruction.ip_rel_memory_address() as usize)
-}
 
 fn sets(instruction: &Instruction, register: Register) -> bool {
     instruction.op_count() > 0
@@ -548,12 +543,6 @@ pub fn pick_creator(candidates: &[(usize, Vec<Option<usize>>)]) -> Option<usize>
     group.iter().min().copied()
 }
 
-fn read_usize(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, size_of::<usize>())?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
-
 fn type_id_at(image: &MainImage, address: usize) -> Option<[u64; 2]> {
     let bytes = image.readable(address, TYPE_ID_BYTES)?;
 
@@ -566,14 +555,6 @@ fn type_id_at(image: &MainImage, address: usize) -> Option<[u64; 2]> {
 struct AnchorSites {
     field: Vec<usize>,
     reader: Vec<usize>,
-}
-
-fn rip_target(image: &MainImage, site: usize) -> Option<usize> {
-    let lea = decode(image.code(site, SLOT_CALL_LEN + 1)?, site);
-
-    lea.first()
-        .filter(|instruction| instruction.is_ip_rel_memory_operand())
-        .map(|instruction| instruction.ip_rel_memory_address() as usize)
 }
 
 fn anchor_sites(image: &MainImage) -> AnchorSites {
@@ -602,7 +583,7 @@ fn anchor_sites(image: &MainImage) -> AnchorSites {
 }
 
 fn resolve_field(image: &MainImage, sites: &[usize]) -> Option<(usize, FieldCalls)> {
-    let target = |slot| read_usize(image, slot).filter(|address| image.is_code(*address));
+    let target = |slot| read_word(image, slot).filter(|address| image.is_code(*address));
 
     sites.iter().copied().find_map(|site| {
         let (_, before) = image.code_before(site, SLOT_CALL_LEN)?;
@@ -614,7 +595,7 @@ fn resolve_field(image: &MainImage, sites: &[usize]) -> Option<(usize, FieldCall
 }
 
 fn resolve_reader(image: &MainImage, sites: &[usize]) -> Option<Reader> {
-    let target = |slot| read_usize(image, slot).filter(|address| image.is_code(*address));
+    let target = |slot| read_word(image, slot).filter(|address| image.is_code(*address));
 
     sites.iter().copied().find_map(|site| {
         let (from, code) = image.code_before(site, READER_REACH)?;
@@ -647,7 +628,7 @@ pub fn pushes_start(code: &[u8]) -> Option<usize> {
 
 fn resolve_creator(image: &MainImage, type_id: [u64; 2]) -> Option<usize> {
     let pattern = CREATOR_PATTERN.parse::<Pattern>().ok()?;
-    let target = |slot| read_usize(image, slot).filter(|address| image.is_code(*address));
+    let target = |slot| read_word(image, slot).filter(|address| image.is_code(*address));
 
     let candidates: Vec<(usize, Vec<Option<usize>>)> = image
         .find_all(&pattern)
@@ -705,7 +686,7 @@ fn first_slot_call_after(image: &MainImage, site: usize) -> Option<usize> {
 }
 
 fn resolve_with_placeholder(image: &MainImage, creator: usize) -> Option<PlaceholderSetter> {
-    let target = |slot| read_usize(image, slot).filter(|address| image.is_code(*address));
+    let target = |slot| read_word(image, slot).filter(|address| image.is_code(*address));
 
     let creator_code = decode(image.code(creator, CREATOR_DECODE)?, creator);
     let (new_slot, plain_slot) = state_new_in(&creator_code).part("new slot, plain slot")?;
@@ -737,10 +718,7 @@ fn resolve_with_placeholder(image: &MainImage, creator: usize) -> Option<Placeho
 fn call_target_at(image: &MainImage, at: usize) -> Option<usize> {
     let call = decode(image.code(at, SLOT_CALL_LEN)?, at);
 
-    call.first()
-        .and_then(slot_call)
-        .and_then(|slot| read_usize(image, slot))
-        .filter(|address| image.is_code(*address))
+    call.first().and_then(|call| slot_call_target(image, call))
 }
 
 fn resolve_plain_new(image: &MainImage, handle_at: usize, clone: usize) -> Option<usize> {
@@ -794,7 +772,7 @@ fn resolve_plain(image: &MainImage, reader: &Reader, search_builder: usize) -> O
     )
     .iter()
     .find_map(slot_call)
-    .and_then(|slot| read_usize(image, slot))?;
+    .and_then(|slot| read_word(image, slot))?;
 
     Some(PlainField {
         new: resolve_plain_new(image, reader.handle_at?, clone)?,

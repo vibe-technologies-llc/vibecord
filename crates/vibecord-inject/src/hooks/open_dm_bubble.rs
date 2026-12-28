@@ -10,10 +10,8 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use vibecord_control::known::fix_discord;
 
 use super::{
-    asm::{decode_at, decode_up_to},
-    download_trust::locations_naming,
+    asm::{decode_at, decode_up_to, direct_call_target, gpr},
     frames::called_through_slot,
-    platform_icons::gpr,
     plugin_switches,
 };
 use crate::{
@@ -54,11 +52,6 @@ fn only(found: BTreeSet<usize>) -> Located {
         [target] => Located::At(target),
         _ => Located::Ambiguous,
     }
-}
-
-fn direct_target(instruction: &Instruction) -> Option<usize> {
-    (instruction.mnemonic() == Mnemonic::Call && instruction.op0_kind() == OpKind::NearBranch64)
-        .then(|| instruction.near_branch_target() as usize)
 }
 
 fn slot_call(instruction: &Instruction) -> bool {
@@ -130,10 +123,10 @@ pub fn most_called(callers: &BTreeMap<usize, usize>) -> Located {
 pub fn place_apply(image: &MainImage) -> Located {
     let mut callers: BTreeMap<usize, usize> = BTreeMap::new();
 
-    for site in image.lea_references(&locations_naming(image, PLACE_SOURCE)) {
+    for site in image.lea_references(&image.locations_naming(PLACE_SOURCE)) {
         let targets: BTreeSet<usize> = decode_at(image, site, APPLY_REACH)
             .iter()
-            .filter_map(direct_target)
+            .filter_map(direct_call_target)
             .collect();
 
         for target in targets {
@@ -217,7 +210,7 @@ pub fn lookup_calls(instructions: &[Instruction], site: usize) -> Vec<usize> {
 }
 
 pub fn rail_dm_lookup(image: &MainImage) -> Located {
-    let locations = locations_naming(image, DMS_SOURCE);
+    let locations = image.locations_naming(DMS_SOURCE);
 
     only(
         image

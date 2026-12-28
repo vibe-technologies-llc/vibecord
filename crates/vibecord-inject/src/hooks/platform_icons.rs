@@ -6,7 +6,10 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::{behind_thunk, decode, decode_up_to},
+    asm::{
+        GPRS, behind_thunk, decode, decode_up_to, function, gpr, is_stack_read, read_word,
+        slot_call, until_return,
+    },
     frames,
     platforms::{
         PLATFORM_COUNT, Place, STATUS_COUNT, drawn_in_chat, owner_of, platforms_of,
@@ -15,7 +18,6 @@ use super::{
     },
     settings_icon::{icon_index, icon_names},
     silent_typing_button::button_kit,
-    text_field::slot_call,
     theme_colours,
 };
 use crate::{
@@ -40,7 +42,6 @@ const CONTAINER_ARGUMENTS: usize = 4;
 const ITEM_WORDS_STORED: [usize; 3] = [0, 1, 2];
 const ARGUMENT_REGISTERS: [Register; CONTAINER_ARGUMENTS] =
     [Register::RDI, Register::RSI, Register::RDX, Register::RCX];
-const GPRS: usize = 16;
 const CALL_CLOBBERED: [usize; 9] = [0, 1, 2, 6, 7, 8, 9, 10, 11];
 const STRING_CLOBBERED: [usize; 3] = [1, 6, 7];
 const WIDE_CLOBBERED: [usize; 2] = [0, 2];
@@ -162,34 +163,6 @@ impl SpecLayout {
 
         spec
     }
-}
-
-pub fn until_return(instructions: Vec<Instruction>) -> Vec<Instruction> {
-    let end = instructions
-        .iter()
-        .position(|instruction| instruction.mnemonic() == Mnemonic::Ret)
-        .map_or(instructions.len(), |at| at + 1);
-
-    instructions.into_iter().take(end).collect()
-}
-
-pub fn read_usize(image: &MainImage, address: usize) -> Option<usize> {
-    let bytes = image.readable(address, WORD)?;
-
-    Some(usize::from_le_bytes(bytes.try_into().ok()?))
-}
-
-pub fn function<T: Copy>(address: usize) -> T {
-    unsafe { std::mem::transmute_copy::<usize, T>(&address) }
-}
-
-pub fn is_stack_read(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Mov
-        && instruction.op0_kind() == OpKind::Register
-        && instruction.op0_register().is_gpr64()
-        && instruction.op1_kind() == OpKind::Memory
-        && instruction.memory_base() == Register::RSP
-        && instruction.memory_index() == Register::None
 }
 
 pub fn id_slot(instructions: &[Instruction], anchor: usize) -> Option<usize> {
@@ -469,13 +442,13 @@ fn crown_of(image: &MainImage, builder: usize, crown: u16) -> Option<CrownCalls>
     let slots = [calls.new, calls.style, calls.set, calls.icon, calls.append];
     let targets: Option<Vec<usize>> = slots
         .iter()
-        .map(|slot| read_usize(image, *slot).filter(|target| image.is_code(*target)))
+        .map(|slot| read_word(image, *slot).filter(|target| image.is_code(*target)))
         .collect();
     let [new, style, set, icon, append] = targets?[..] else {
         return None;
     };
     let scale = if calls.scale_in_slot {
-        read_usize(image, calls.scale).filter(|target| image.is_code(*target))?
+        read_word(image, calls.scale).filter(|target| image.is_code(*target))?
     } else {
         calls.scale
     };
@@ -511,7 +484,7 @@ fn row_sites(image: &MainImage, crown: u16) -> Vec<Site> {
     let anchors: Vec<usize> = texts.iter().flat_map(|&text| [text, text - 1]).collect();
 
     let builder_of = |slot: usize| {
-        let builder = read_usize(image, slot).filter(|builder| image.is_code(*builder))?;
+        let builder = read_word(image, slot).filter(|builder| image.is_code(*builder))?;
 
         Some((builder, crown_of(image, builder, crown)?))
     };
@@ -538,11 +511,11 @@ fn row_sites(image: &MainImage, crown: u16) -> Vec<Site> {
             let targets: Vec<usize> = before_call
                 .iter()
                 .filter_map(slot_call)
-                .filter_map(|slot| read_usize(image, slot))
+                .filter_map(|slot| read_word(image, slot))
                 .collect();
             let made = targets.iter().rposition(|target| *target == crown.new)?;
             let made_at = before_call.iter().rposition(|instruction| {
-                slot_call(instruction).and_then(|slot| read_usize(image, slot)) == Some(crown.new)
+                slot_call(instruction).and_then(|slot| read_word(image, slot)) == Some(crown.new)
             })?;
 
             Some(Site {
@@ -558,7 +531,7 @@ fn row_sites(image: &MainImage, crown: u16) -> Vec<Site> {
                         .take(LINE_CALLS)
                         .collect(),
                 )?,
-                gap: line_gap(&before_call[made_at..], |slot| read_usize(image, slot)),
+                gap: line_gap(&before_call[made_at..], |slot| read_word(image, slot)),
             })
         })
         .collect();
@@ -593,27 +566,6 @@ pub fn calls_into(
                 .any(|start| (target..target + within).contains(start))
         })
     })
-}
-
-pub fn gpr(register: Register) -> Option<usize> {
-    let from = |first: Register| (register as usize).checked_sub(first as usize);
-
-    let index = if register.is_gpr64() {
-        from(Register::RAX)?
-    } else if register.is_gpr32() {
-        from(Register::EAX)?
-    } else if register.is_gpr16() {
-        from(Register::AX)?
-    } else if register.is_gpr8() {
-        match from(Register::AL)? {
-            low @ 0..4 => low,
-            high => high - 4,
-        }
-    } else {
-        return None;
-    };
-
-    (index < GPRS).then_some(index)
 }
 
 fn moved_between(instruction: &Instruction) -> Option<(usize, usize)> {
@@ -800,7 +752,7 @@ fn first_slot_target(image: &MainImage, function: usize) -> Option<usize> {
     until_tail(decode(code, function))
         .iter()
         .find_map(slot_call)
-        .and_then(|slot| read_usize(image, slot))
+        .and_then(|slot| read_word(image, slot))
 }
 
 fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
@@ -813,7 +765,7 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
     );
     let inline_styles = image.lea_references(&image.find_data(INLINE_ANCHOR));
 
-    let slot_target = |slot| read_usize(image, slot);
+    let slot_target = |slot| read_word(image, slot);
     let is_name_builder = |builder: usize| {
         image
             .code(builder, NAME_BUILDER_DECODE)

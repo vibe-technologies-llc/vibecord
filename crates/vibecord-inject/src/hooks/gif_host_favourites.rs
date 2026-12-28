@@ -10,8 +10,8 @@ use iced_x86::{Instruction, MemorySize, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 
 use super::{
-    asm::{self, WORD},
-    gif_favourites::{self, MOST_TILES, SWITCH_LEN, only, read_at},
+    asm::{self, WORD, byte_store, only_after_dedup, register_copy},
+    gif_favourites::{self, MOST_TILES, SWITCH_LEN, read_at},
     plugin_switches,
 };
 use crate::{
@@ -166,7 +166,7 @@ fn copies_of(argument: Register, code: &[Instruction]) -> Vec<Register> {
         .iter()
         .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
     {
-        if let Some((to, from)) = gif_favourites::register_copy(instruction)
+        if let Some((to, from)) = register_copy(instruction)
             && copies.contains(&from)
         {
             copies.push(to);
@@ -240,11 +240,11 @@ fn open_tile(arm: &[Instruction], picker: &[Register]) -> Option<OpenTile> {
 }
 
 fn page_choice(code: &[Instruction], picker: &[Register]) -> Option<PageChoice> {
-    only(
+    only_after_dedup(
         code.windows(PAGE_STORE_AT + 1)
             .filter_map(|run| {
                 let switch = gif_favourites::kind_switch(&run[..SWITCH_LEN])?;
-                let store = gif_favourites::byte_store(&run[PAGE_STORE_AT])?;
+                let store = byte_store(&run[PAGE_STORE_AT])?;
 
                 (switch.base == Register::RSP
                     && run[SWITCH_LEN].mnemonic() == Mnemonic::Jne
@@ -279,7 +279,7 @@ fn favourites_count(arm: &[Instruction], picker: &[Register]) -> Option<Favourit
 }
 
 fn entity_field(code: &[Instruction], context: &[Register]) -> Option<usize> {
-    only(
+    only_after_dedup(
         code.windows(NOTIFY_LEN)
             .filter_map(|run| {
                 let app = loaded_from(&run[0], context)?;
@@ -313,7 +313,7 @@ fn goes_back_to_the_front(
         .any(|callee| {
             callee
                 .iter()
-                .filter_map(gif_favourites::byte_store)
+                .filter_map(byte_store)
                 .any(|store| store.field == page && store.value == u64::from(FRONT_PAGE))
         })
 }
@@ -340,7 +340,7 @@ fn handler_at(image: &MainImage, start: usize) -> Option<Handler> {
         })
         .collect();
 
-    let (tag, opened) = only(
+    let (tag, opened) = only_after_dedup(
         arms.iter()
             .enumerate()
             .filter_map(|(tag, &arm)| Some((tag, open_tile(from_address(&code, arm), &picker)?)))

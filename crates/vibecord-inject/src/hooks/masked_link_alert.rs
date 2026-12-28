@@ -7,8 +7,10 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::decode, link_trust::trusts_everything, page_links::located_opener,
-    platform_icons::read_usize, plugin_switches, text_field::slot_call,
+    asm::{decode, read_word, slot_call},
+    link_trust::trusts_everything,
+    page_links::located_opener,
+    plugin_switches,
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -76,14 +78,14 @@ fn lea_targets(instructions: &[Instruction]) -> impl Iterator<Item = usize> + '_
 }
 
 fn opens_the_alert(image: &MainImage, closure: &[Instruction]) -> Option<bool> {
-    let forward = read_usize(image, closure.iter().find_map(slot_call)?)?;
+    let forward = read_word(image, closure.iter().find_map(slot_call)?)?;
     let builder = first_direct_call(&decode(image.code(forward, FORWARD_DECODE)?, forward))?;
     let builder_code = decode(image.code(builder, BUILDER_DECODE)?, builder);
 
     let texts = image.lea_references(&image.find_data(ALERT_KEY));
 
     Some(lea_targets(&builder_code).any(|vtable| {
-        read_usize(image, vtable + CALL_ONCE_AT).is_some_and(|dialog| {
+        read_word(image, vtable + CALL_ONCE_AT).is_some_and(|dialog| {
             texts
                 .iter()
                 .any(|text| (dialog..dialog + DIALOG_REACH).contains(text))

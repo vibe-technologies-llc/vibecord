@@ -16,8 +16,7 @@ use tracing::warn;
 use vibecord_control::{Client, known::anonymise_file_names};
 
 use super::{
-    asm::{decode, decode_up_to},
-    platform_icons::{function, gpr, read_usize, until_return},
+    asm::{self, decode, decode_up_to, function, gpr, only, until_return},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_view::{self, MessageDefault, message_hash, static_default},
@@ -702,7 +701,7 @@ fn named(image: &MainImage, address: usize, name: &[u8]) -> bool {
 }
 
 fn slot_target(image: &MainImage, slot: usize) -> Option<usize> {
-    read_usize(image, slot).filter(|&target| image.is_code(target))
+    asm::read_word(image, slot).filter(|&target| image.is_code(target))
 }
 
 fn immediate_into(instruction: &Instruction, register: Register) -> Option<usize> {
@@ -858,13 +857,6 @@ fn upload_layout(image: &MainImage) -> Option<UploadLayout> {
                 })
             }),
     )
-}
-
-fn only<T: Copy>(found: Vec<T>) -> Option<T> {
-    match found[..] {
-        [one] => Some(one),
-        _ => None,
-    }
 }
 
 fn tile_function(image: &MainImage, layout: &UploadLayout) -> Option<(usize, Vec<Instruction>)> {

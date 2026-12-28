@@ -13,7 +13,10 @@ use tracing::warn;
 use vibecord_control::{Client, Request, Response, known::silent_typing};
 
 use super::{
-    asm::{InlinePush, decode_at, decode_up_to, inline_push, offset_from, push_inline, read_word},
+    asm::{
+        InlinePush, decode_at, decode_up_to, function, inline_push, offset_from, push_inline,
+        read_word,
+    },
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_page::settings_pages,
@@ -202,10 +205,6 @@ static BUTTON: OnceLock<ComposerButton> = OnceLock::new();
 static SCALE: OnceLock<ScaleCall> = OnceLock::new();
 static CHILDREN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static HANDLER: OnceLock<usize> = OnceLock::new();
-
-fn function<T: Copy>(address: usize) -> T {
-    unsafe { std::mem::transmute_copy::<usize, T>(&address) }
-}
 
 extern "C-unwind" fn current_scale() -> f32 {
     SCALE.get().map_or(1.0, |call| {

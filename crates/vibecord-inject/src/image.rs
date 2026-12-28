@@ -87,6 +87,7 @@ pub struct MainImage {
     memo: Option<Memo>,
 }
 
+const LOCATION_REACH: usize = 0x100;
 const LEA_LEN: usize = 7;
 const LEA_OPCODE: u8 = 0x8d;
 const RIP_RELATIVE_MODRM_MASK: u8 = 0xc7;
@@ -366,6 +367,32 @@ impl MainImage {
         }
 
         sites
+    }
+
+    pub fn word_at(&self, address: usize) -> Option<usize> {
+        let bytes = self.readable(address, size_of::<usize>())?;
+
+        Some(usize::from_le_bytes(bytes.try_into().ok()?))
+    }
+
+    pub fn locations_naming(&self, source: &[u8]) -> Vec<usize> {
+        self.find_data(source)
+            .into_iter()
+            .flat_map(|found| {
+                let end = found + source.len();
+
+                self.words_within(found.saturating_sub(LOCATION_REACH)..found + 1)
+                    .into_iter()
+                    .filter(move |&location| {
+                        let start = self.word_at(location);
+                        let len = self.word_at(location + size_of::<usize>());
+
+                        start
+                            .zip(len)
+                            .is_some_and(|(start, len)| start + len == end)
+                    })
+            })
+            .collect()
     }
 
     pub fn words_within(&self, values: Range<usize>) -> Vec<usize> {

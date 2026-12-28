@@ -12,8 +12,7 @@ use tracing::warn;
 use vibecord_control::{Client, MenuEntry, MenuIcon, Request};
 
 use super::{
-    asm::{WORD, decode, decode_up_to},
-    platform_icons::{function, read_usize},
+    asm::{WORD, decode, decode_up_to, function, read_word},
     settings_icon::{icon_index, icon_names},
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };
@@ -219,7 +218,7 @@ fn immediate_into(instruction: &Instruction, register: Register) -> Option<usize
 }
 
 fn slot_target(image: &MainImage, call: &Instruction) -> Option<usize> {
-    read_usize(image, call.ip_rel_memory_address() as usize).filter(|&target| image.is_code(target))
+    read_word(image, call.ip_rel_memory_address() as usize).filter(|&target| image.is_code(target))
 }
 
 fn call_target(image: &MainImage, call: &Instruction) -> Option<usize> {

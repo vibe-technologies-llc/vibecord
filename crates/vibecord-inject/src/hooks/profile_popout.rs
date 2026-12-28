@@ -2,11 +2,9 @@ use std::{ffi::c_void, sync::OnceLock};
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
-use super::{
-    asm::{WORD, decode, decode_up_to, function_containing},
-    download_trust::locations_naming,
-    platform_icons::{function, gpr, read_usize, until_return},
-    text_field::slot_call,
+use super::asm::{
+    WORD, decode, decode_up_to, function, function_containing, gpr, read_word, slot_call,
+    until_return,
 };
 use crate::{image::MainImage, parts::Part, scan::Pattern};
 
@@ -118,7 +116,7 @@ fn body(image: &MainImage, at: usize) -> Vec<Instruction> {
 fn slot_targets(image: &MainImage, run: &[Instruction]) -> Vec<usize> {
     run.iter()
         .filter_map(slot_call)
-        .filter_map(|slot| read_usize(image, slot))
+        .filter_map(|slot| read_word(image, slot))
         .collect()
 }
 
@@ -172,7 +170,7 @@ fn profile_openers(image: &MainImage) -> Vec<usize> {
         .find_data(VOICE_SOURCE)
         .into_iter()
         .flat_map(|text| image.words_within(text..text + 1))
-        .filter(|&word| read_usize(image, word + WORD) == Some(VOICE_SOURCE.len()))
+        .filter(|&word| read_word(image, word + WORD) == Some(VOICE_SOURCE.len()))
         .flat_map(|word| image.lea_references(&[word]))
         .filter_map(|site| {
             let opener_entry =
@@ -528,7 +526,7 @@ fn id_pair_call(image: &MainImage, site: usize) -> Option<usize> {
             );
 
             if pair && let Some(slot) = slot_call(&instruction) {
-                return read_usize(image, slot);
+                return read_word(image, slot);
             }
 
             low = None;
@@ -557,7 +555,7 @@ fn id_pair_call(image: &MainImage, site: usize) -> Option<usize> {
 }
 
 fn workspace_of(image: &MainImage) -> Option<usize> {
-    let locations = locations_naming(image, WINDOW_WORKSPACES);
+    let locations = image.locations_naming(WINDOW_WORKSPACES);
 
     let found = unique(
         image

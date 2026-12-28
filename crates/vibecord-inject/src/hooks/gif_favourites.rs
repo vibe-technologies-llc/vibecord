@@ -12,7 +12,10 @@ use iced_x86::{Instruction, MemorySize, Mnemonic, OpKind, Register};
 use vibecord_control::known::better_gif_picker;
 
 use super::{
-    asm::{decode, decode_at, last_before},
+    asm::{
+        byte_store, decode, decode_at, last_before, only_after_dedup, register_copy,
+        unindexed_displacement,
+    },
     plugin_switches,
 };
 use crate::{
@@ -86,12 +89,6 @@ pub struct KindSwitch {
     pub arm: usize,
 }
 
-pub struct ByteStore {
-    pub base: Register,
-    pub field: usize,
-    pub value: u64,
-}
-
 #[derive(Default)]
 struct TileRead {
     picker: Vec<Register>,
@@ -109,29 +106,6 @@ static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type RenderFn = extern "C-unwind" fn(*mut c_void, *mut u8, *mut c_void, *mut c_void) -> usize;
 type SelectTileFn = extern "C-unwind" fn(*mut u8, usize, *mut c_void, *mut c_void);
-
-pub fn only<T: PartialEq>(mut found: Vec<T>) -> Option<T> {
-    found.dedup();
-
-    match found.len() {
-        1 => found.pop(),
-        _ => None,
-    }
-}
-
-fn field(instruction: &Instruction) -> Option<usize> {
-    (instruction.memory_index() == Register::None)
-        .then(|| usize::try_from(instruction.memory_displacement64()).ok())
-        .flatten()
-}
-
-pub fn register_copy(instruction: &Instruction) -> Option<(Register, Register)> {
-    (instruction.mnemonic() == Mnemonic::Mov
-        && instruction.op0_kind() == OpKind::Register
-        && instruction.op1_kind() == OpKind::Register
-        && instruction.op0_register().is_gpr64())
-    .then(|| (instruction.op0_register(), instruction.op1_register()))
-}
 
 fn reads_register(instruction: &Instruction, operand: u32) -> Option<Register> {
     (instruction.op_kind(operand) == OpKind::Register)
@@ -167,22 +141,8 @@ pub fn kind_switch(run: &[Instruction]) -> Option<KindSwitch> {
         .then(|| {
             Some(KindSwitch {
                 base: load.memory_base(),
-                field: field(load)?,
+                field: unindexed_displacement(load)?,
                 arm: usize::try_from(jump.near_branch_target()).ok()?,
-            })
-        })
-        .flatten()
-}
-
-pub fn byte_store(instruction: &Instruction) -> Option<ByteStore> {
-    (instruction.mnemonic() == Mnemonic::Mov
-        && instruction.op0_kind() == OpKind::Memory
-        && instruction.memory_size() == MemorySize::UInt8)
-        .then(|| {
-            Some(ByteStore {
-                base: instruction.memory_base(),
-                field: field(instruction)?,
-                value: instruction.try_immediate(1).ok()?,
             })
         })
         .flatten()
@@ -213,7 +173,7 @@ pub fn tile_kind_offset(image: &MainImage) -> Option<usize> {
 
     offsets.sort_unstable();
 
-    only(offsets)
+    only_after_dedup(offsets)
 }
 
 fn front_view_test(instructions: &[Instruction]) -> Option<usize> {
@@ -233,7 +193,7 @@ fn front_view_test(instructions: &[Instruction]) -> Option<usize> {
             && instruction.try_immediate(1).ok() == Some(u64::from(FRONT_VIEW));
 
         if tests_front_view {
-            return field(instruction);
+            return unindexed_displacement(instruction);
         }
     }
 
@@ -257,7 +217,7 @@ fn picker_render(image: &MainImage) -> Option<(usize, usize)> {
 
     found.sort_unstable();
 
-    only(found)
+    only_after_dedup(found)
 }
 
 fn view_store(view: usize) -> Option<Pattern> {
@@ -363,7 +323,7 @@ impl TileRead {
                 if instruction.op1_kind() == OpKind::Memory
                     && to == instruction.op0_register()
                     && self.picker.contains(&instruction.memory_base())
-                    && let Some(field) = field(instruction)
+                    && let Some(field) = unindexed_displacement(instruction)
                 {
                     self.loaded.push((to, field));
                 }
@@ -476,7 +436,7 @@ fn select_tile(image: &MainImage, view: usize) -> Option<Selection> {
         .filter_map(|hit| selection_at(image, hit, view))
         .collect();
 
-    only(found)
+    only_after_dedup(found)
 }
 
 pub fn resolve(image: &MainImage) -> Option<PickerKit> {

@@ -12,8 +12,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use vibecord_control::known::bypass_pin_prompt;
 
 use super::{
-    asm::{decode_at, last_before, read_word, saved_registers_start},
-    download_trust::locations_naming,
+    asm::{decode_at, last_before, only, read_word, saved_registers_start},
     plugin_switches,
 };
 use crate::{
@@ -91,17 +90,11 @@ pub fn takes_arguments(entry: &[Instruction], third: ThirdArgument) -> bool {
 
 fn function_starts(image: &MainImage, source: &[u8], third: ThirdArgument) -> BTreeSet<usize> {
     image
-        .lea_references(&locations_naming(image, source))
+        .lea_references(&image.locations_naming(source))
         .into_iter()
         .filter_map(|site| entry_before(image, site))
         .filter(|&start| takes_arguments(&decode_at(image, start, ENTRY_DECODE), third))
         .collect()
-}
-
-fn only(found: BTreeSet<usize>) -> Option<usize> {
-    let mut found = found.into_iter();
-
-    found.next().filter(|_| found.next().is_none())
 }
 
 fn stack_slot(instruction: &Instruction) -> Option<i64> {

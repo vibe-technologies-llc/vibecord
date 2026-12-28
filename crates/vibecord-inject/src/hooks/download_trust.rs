@@ -6,7 +6,7 @@ use std::{
 
 use vibecord_control::known::always_trust;
 
-use super::{asm::read_word, plugin_switches};
+use super::plugin_switches;
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -15,38 +15,14 @@ use crate::{
 };
 
 const CHECK_SOURCE: &[u8] = b"crates/markup/src/suspicious_download.rs";
-const LOCATION_REACH: usize = 0x100;
 const PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ? 48 89 d1 48 89 f2 48 89 fb";
 const PROLOGUE_SEARCH: usize = 0x1000;
 const WRITES_NOTHING_SUSPICIOUS: [u8; 7] = [0x48, 0xc7, 0x03, 0xff, 0xff, 0xff, 0xff];
 const NOTHING_SUSPICIOUS: usize = usize::MAX;
-const WORD: usize = size_of::<usize>();
 
 static CHECK_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type CheckFn = extern "C" fn(*mut usize, *const u8, usize) -> *mut usize;
-
-pub fn locations_naming(image: &MainImage, source: &[u8]) -> Vec<usize> {
-    image
-        .find_data(source)
-        .into_iter()
-        .flat_map(|found| {
-            let end = found + source.len();
-
-            image
-                .words_within(found.saturating_sub(LOCATION_REACH)..found + 1)
-                .into_iter()
-                .filter(move |&location| {
-                    let start = read_word(image, location);
-                    let len = read_word(image, location + WORD);
-
-                    start
-                        .zip(len)
-                        .is_some_and(|(start, len)| start + len == end)
-                })
-        })
-        .collect()
-}
 
 fn function_start(image: &MainImage, site: usize, prologue: &Pattern) -> Option<usize> {
     let (from, window) = image.code_before(site, PROLOGUE_SEARCH)?;
@@ -66,7 +42,7 @@ pub fn suspicious_download_check(image: &MainImage) -> Located {
         return Located::NotFound;
     };
 
-    let locations = locations_naming(image, CHECK_SOURCE);
+    let locations = image.locations_naming(CHECK_SOURCE);
 
     let found: BTreeSet<usize> = image
         .lea_references(&locations)
@@ -132,7 +108,7 @@ impl Hook for DownloadTrust {
 mod tests {
     use std::path::PathBuf;
 
-    use super::*;
+    use super::{super::asm::WORD, *};
 
     const CODE_LEN: usize = 0x800;
     const CHECK_AT: usize = 0x100;

@@ -7,7 +7,7 @@ use std::{
 
 use vibecord_control::known::fix_discord;
 
-use super::{download_trust::locations_naming, plugin_switches};
+use super::plugin_switches;
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -50,7 +50,7 @@ pub fn home_badge(image: &MainImage) -> Located {
         return Located::NotFound;
     };
 
-    let locations = locations_naming(image, BADGES_SOURCE);
+    let locations = image.locations_naming(BADGES_SOURCE);
 
     let found: BTreeSet<usize> = image
         .lea_references(&locations)

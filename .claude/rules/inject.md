@@ -67,8 +67,11 @@ or GOT slots. A hook that can reach its target from a stable string (a translati
 their disassembly helpers (`decode`, `decode_at`, `decode_up_to` for the code leading to a site,
 `decode_following` through direct `jmp`s, `read_word`, `matches_at`, `last_before` for the last
 prologue before a site, `saved_registers_start` to walk back over a prologue's pushes,
-`function_containing` for a function's start from the pointers to it) in
-`hooks/asm.rs`; a hook never keeps a copy. A short,
+`function_containing` for a function's start from the pointers to it, `until_return` to cut a
+run at its first `ret`, `gpr` to number a register, `slot_call` for the slot a `call [rip+..]`
+goes through, `rip_target`, `only` for the single match of a search and `only_after_dedup` for
+several sites agreeing on one value) in `hooks/asm.rs`; a hook never imports one from another
+hook. `MainImage::locations_naming` finds the panic `Location`s naming a source file. A short,
 generic prologue is never enough on its own: the settings title prologue matches 79 functions.
 `vibecord-inject`, `iced-x86` and `memchr` are built at `opt-level = 3` even in dev, because these
 scans run over the whole 220 MB `.text` and 170 MB of read-only data before Phoenix's `main`. With
@@ -654,7 +657,7 @@ so `page-links` refused it rather than a browser opening) with no dialog; with `
 `skip_confirm` set, which toggles the pin at once (`PUT` or
 `DELETE channels/<c>/messages/pins/<m>`) and consumes the message and `extra` the same way.
 `pin-prompt` finds both from their panic locations, `chat/dialogs/pin_message.rs` and
-`chat/dialogs/pin_message_shared.rs` (`download_trust::locations_naming`): the last `push rbx;
+`chat/dialogs/pin_message_shared.rs` (`MainImage::locations_naming`): the last `push rbx;
 sub rsp, imm32` before a location `lea`, walked back over the pushes before it (2.0.101652 added
 `push rbp` to the dialog's), and taken only when the code up to its first call copies `rdi`,
 `rsi`, `rcx` and `r8` away and `rdx` whole for the dialog's `state` or `edx` for the shared

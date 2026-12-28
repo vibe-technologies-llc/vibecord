@@ -6,7 +6,7 @@ use std::{
 use iced_x86::Register;
 use vibecord_control::known::silent_typing;
 
-use super::{asm::first_call_of, download_trust::locations_naming, plugin_switches};
+use super::{asm::first_call_of, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -27,7 +27,7 @@ static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 type StartTypingFn = extern "C" fn(usize, usize, usize, usize, usize, usize);
 
 pub fn start_typing(image: &MainImage) -> Located {
-    let locations = locations_naming(image, TYPING_SOURCE);
+    let locations = image.locations_naming(TYPING_SOURCE);
     let sites = image.lea_references(&locations);
 
     let found: Vec<usize> = image
