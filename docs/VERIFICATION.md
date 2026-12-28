@@ -200,6 +200,11 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [S] **Silent Messages' `one_send` in the real client.** Tested against the fake upstream only. In
+  the test server, turn Silent Messages and `one_send` on and send two messages. **Done when** the
+  first carries the silent mark and the second does not, and the plugin's switch on the vibecord
+  page and `enabled` in `config.toml` both read off.
+
 - [M] **File Upload with a real host.** Assumed of Phoenix and never seen: that it accepts an
   `upload_url` on Discord's own host, sends the file whole, takes a bare `200` as done and shows the
   refusals. With a Zipline, S3-compatible or WebDAV server set up, in the test server attach a small

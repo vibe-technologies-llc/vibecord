@@ -170,13 +170,6 @@ that sends anything to a third party names the host in its description.
 Equicord settings of plugins vibecord already has, from the same comparison. Parts that only
 Phoenix's drawing could do are named at the end of an entry as hook work and left for later.
 
-
-- [S] **Silent Messages: one send.** From Equicord's SilentMessageToggle: turn off after one send.
-  The user agreed (2026-12-28) to an `Effect` that turns the plugin off through the same path as a
-  settings page, saved to the config, used only while a `one_send` setting, off by default, is on.
-  It is the first config write not made by a click, so `CLAUDE.md`'s config invariant names it.
-  **Done when** with `one_send` on, the send after a silent one is a normal one and the switch
-  shows off.
 - [M] **Hook work left from the settings.** What the wire could not do of settings already added:
   No Reply Mention's shift inverting and DM toggle, One Ping Per DM always playing the sound,
   Platform Indicators' coloured mobile icon and console icon, Relationship Notifier's in-app
