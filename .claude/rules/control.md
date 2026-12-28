@@ -73,8 +73,9 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   December 2026.
 
 `known` holds the plugin ids, setting keys and request names that code on both sides of the
-socket spells: the plugins' `META`s, the in-client hooks, the Windows panel and the config. It
-lists only those, not every plugin's (`plugins.md`).
+socket spells: the plugins' `META`s, the in-client hooks and the Windows panel. It
+lists only those, not every plugin's (`plugins.md`). Config migrations spell their ids themselves,
+since they must keep writing what they wrote when a plugin is renamed.
 
 The wire types are the contract between two binaries built from the same tree (the CLI and the
 shim, kept in step by the fingerprint check), so the protocol has no version field. `Client` is
