@@ -44,12 +44,15 @@ each step with `.part("…")` so `vibecord hooks` says what a later build lost. 
 
 Take 16–32 bytes from the function's prologue, replacing call/branch displacements and RIP-relative offsets with `?`
 so the pattern survives minor codegen changes. Prove it resolves **uniquely** across the whole executable before
-trusting it — a second match means the hook reports `Ambiguous` and disables itself. Add a `verify` that re-checks a
-distinguishing byte or a nearby anchor reference at the located address.
+trusting it — a second match means the hook reports `Ambiguous` and disables itself. Check a
+distinguishing byte or a nearby anchor reference at the located address inside `locate`.
 
 ## 3. Write the detour
 
-Implement `Hook` in a module under `crates/vibecord-inject/src/hooks/`, add it to `builtin()`. In `install`, call
+Implement `Hook` in a module under `crates/vibecord-inject/src/hooks/`, add it to `builtin()`. A
+search more than one hook or a detour needs is a kit in `hooks/kits.rs`; `requires()` names the
+kits and earlier hooks the new one cannot work without, `locate` writes nothing global and hands
+what `install` needs through `Found` (`inject.md`). In `install`, call
 `InlineHook::install_with(target, detour, |trampoline| ...)` and store the trampoline in a static the detour calls
 before the patch goes live. The detour must match the target's real calling convention and must call the original through the
 trampoline, not the patched entry. Keep GPUI element construction behind the detour; never assume a struct layout
@@ -112,4 +115,4 @@ Driving it there:
 
 - One pattern, one function, proven unique. Prefer a shorter wildcarded pattern anchored on a rare opcode sequence.
 - Never hardcode an address or a struct offset; derive everything from a scan or a confirmed layout probe.
-- A broken hook must fail to `NotFound`/`VerifyFailed`, never crash the client — keep `locate`/`verify` strict.
+- A broken hook must fail to `NotFound`/`VerifyFailed`, never crash the client — keep `locate` strict.

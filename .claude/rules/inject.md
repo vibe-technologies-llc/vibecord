@@ -16,8 +16,8 @@ Phoenix is a stripped release binary with no stable symbols or ABI, so nothing m
 or struct layout. Every hook is a data-defined `Hook` whose `locate` **finds its target in the live code** by the strings it uses, by what it does with its arguments and, where nothing
 names it, by an authored pattern, rather than trusting an address (`inject-updates.md` has the method, the engine
 pieces for it, the crash guard and the facts of the newest build). At startup the engine resolves each hook,
-and a hook whose target is no longer found, or not uniquely, resolves to `NotFound`/`Ambiguous`, `verify` can reject a wrong
-site, installation is wrapped in `catch_unwind`, and the outcome of every hook is written to `inject-status.json`.
+and a hook whose target is no longer found, or not uniquely, resolves to `NotFound`/`Ambiguous`, one whose kit or
+companion hook is missing to `Unmet`, installation is wrapped in `catch_unwind`, and the outcome of every hook is written to `inject-status.json`.
 A Phoenix update therefore disables the hooks it broke and leaves the rest — and `vibecord doctor` / `vibecord hooks`
 name exactly which broke. The layer is on by default; `[inject] enabled = false` turns it off, and a launch without a client binary
 skips it with a warning.
@@ -46,6 +46,8 @@ a `call rel32` at a stub within ±2 GB that jumps on to the detour.
 - `hooks/kits.rs`: every search more than one hook or a detour needs (the kits), below.
 - `memo.rs`: the scan cache (below), `inject-cache.json` at `VIBECORD_INJECT_CACHE`.
 - `status.rs`: the JSON report the launcher clears before launch and the client writes; `doctor`/`hooks` read it.
+  A state it does not know, or none at all, reads as `Unknown`, since another build may have
+  written the file.
 
 ## Kits and install order
 
@@ -57,8 +59,8 @@ lost stay with its kit. A kit is `None` when its search failed; nothing caches a
 
 `Hook::requires()` names what a hook cannot work without: a kit (`Need::Kit(KitId)`), an earlier
 hook that has to have installed (`Need::Hook(HookName)`), or one of several (`Need::AnyHook`).
-The registry checks them before `locate`; an unmet one is reported with what the hook waits on,
-and every other hook goes on. Only a hook that can be waited on has a `HookName`, and
+The registry checks them before `locate`; an unmet one is reported as `Unmet { needs }`, with
+what the hook waits on in its detail, and every other hook goes on. Only a hook that can be waited on has a `HookName`, and
 `a_hook_only_waits_on_hooks_listed_before_it` keeps `builtin()` in an order that satisfies them.
 A kit's lost parts are listed under the first hook that requires it, or under each hook waiting
 on it.

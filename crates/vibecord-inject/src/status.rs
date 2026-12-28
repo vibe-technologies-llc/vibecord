@@ -4,24 +4,67 @@ use serde::{Deserialize, Serialize};
 
 pub const STATUS_PATH_ENV: &str = "VIBECORD_INJECT_STATUS";
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum HookState {
     Installed,
     NotFound,
     Ambiguous,
+    Unmet { needs: Vec<String> },
     VerifyFailed,
     Errored,
     Panicked,
+    Unknown,
 }
 
 impl HookState {
     pub fn is_installed(&self) -> bool {
         matches!(self, Self::Installed)
     }
+
+    fn read(name: Option<&str>, needs: Vec<String>) -> Self {
+        match name {
+            Some("installed") => Self::Installed,
+            Some("not-found") => Self::NotFound,
+            Some("ambiguous") => Self::Ambiguous,
+            Some("unmet") => Self::Unmet { needs },
+            Some("verify-failed") => Self::VerifyFailed,
+            Some("errored") => Self::Errored,
+            Some("panicked") => Self::Panicked,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct WrittenReport {
+    id: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    needs: Vec<String>,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    missing: Vec<String>,
+}
+
+impl From<WrittenReport> for HookReport {
+    fn from(written: WrittenReport) -> Self {
+        Self {
+            id: written.id,
+            summary: written.summary,
+            state: HookState::read(written.state.as_deref(), written.needs),
+            detail: written.detail,
+            missing: written.missing,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(from = "WrittenReport")]
 pub struct HookReport {
     pub id: String,
     pub summary: String,
@@ -73,6 +116,62 @@ impl InjectReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_state_reads_back_as_it_was_written() {
+        let states = [
+            HookState::Installed,
+            HookState::NotFound,
+            HookState::Ambiguous,
+            HookState::Unmet {
+                needs: vec!["open-place".into()],
+            },
+            HookState::VerifyFailed,
+            HookState::Errored,
+            HookState::Panicked,
+            HookState::Unknown,
+        ];
+
+        for state in states {
+            let report = HookReport {
+                id: "a".into(),
+                summary: "b".into(),
+                state,
+                detail: "c".into(),
+                missing: Vec::new(),
+            };
+
+            let json = serde_json::to_string(&report).unwrap();
+
+            assert_eq!(
+                serde_json::from_str::<HookReport>(&json).unwrap(),
+                report,
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_build_s_report_still_reads() {
+        let json = r#"{"image":"/opt/discord-phoenix","executable_bytes":1,"hooks":[
+            {"id":"old","summary":"s","state":"not-found","detail":"d"},
+            {"id":"newer","summary":"s","state":"retired","reason":"r","detail":"d"},
+            {"id":"bare","summary":"s","detail":"d"}
+        ]}"#;
+
+        let report: InjectReport = serde_json::from_str(json).unwrap();
+        let states: Vec<&HookState> = report.hooks.iter().map(|hook| &hook.state).collect();
+
+        assert_eq!(
+            states,
+            [
+                &HookState::NotFound,
+                &HookState::Unknown,
+                &HookState::Unknown
+            ]
+        );
+        assert_eq!(report.installed(), 0);
+    }
 
     #[test]
     fn report_round_trips_through_json() {

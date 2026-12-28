@@ -104,10 +104,6 @@ pub trait Hook: Send + Sync {
 
     fn locate(&self, image: &MainImage, kits: &Kits, found: &mut Found) -> Located;
 
-    fn verify(&self, _target: *const u8) -> bool {
-        true
-    }
-
     unsafe fn install(
         &self,
         target: *mut u8,
@@ -171,7 +167,9 @@ fn install_one(
         .collect();
 
     if !unmet.is_empty() {
-        return Some((HookState::NotFound, waiting(&unmet, kits), None));
+        let needs = unmet.iter().map(ToString::to_string).collect();
+
+        return Some((HookState::Unmet { needs }, waiting(&unmet, kits), None));
     }
 
     let mut found = Found::default();
@@ -187,14 +185,6 @@ fn install_one(
 
         Located::At(address) => {
             let target = address as *mut u8;
-
-            if !hook.verify(target.cast_const()) {
-                return Some((
-                    HookState::VerifyFailed,
-                    format!("verify rejected the site at {address:#x}"),
-                    None,
-                ));
-            }
 
             if is_inside_a_function(image, address) {
                 return Some((
@@ -294,7 +284,6 @@ mod tests {
     struct FakeHook {
         id: &'static str,
         located: Located,
-        verify: bool,
         requires: &'static [Need],
     }
 
@@ -313,10 +302,6 @@ mod tests {
 
         fn locate(&self, _image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
             self.located
-        }
-
-        fn verify(&self, _target: *const u8) -> bool {
-            self.verify
         }
 
         unsafe fn install(
@@ -344,25 +329,16 @@ mod tests {
             Box::new(FakeHook {
                 id: "missing",
                 located: Located::NotFound,
-                verify: true,
                 requires: &[],
             }),
             Box::new(FakeHook {
                 id: "ambiguous",
                 located: Located::Ambiguous,
-                verify: true,
-                requires: &[],
-            }),
-            Box::new(FakeHook {
-                id: "rejected",
-                located: Located::At(0x1500),
-                verify: false,
                 requires: &[],
             }),
             Box::new(FakeHook {
                 id: "another build's",
                 located: Located::NotInThisBuild,
-                verify: true,
                 requires: &[],
             }),
         ];
@@ -370,10 +346,9 @@ mod tests {
         let installed = install_all(&image(), &Kits::default(), &hooks);
 
         assert_eq!(installed.count(), 0);
-        assert_eq!(installed.reports.len(), 3);
+        assert_eq!(installed.reports.len(), 2);
         assert_eq!(installed.reports[0].state, HookState::NotFound);
         assert_eq!(installed.reports[1].state, HookState::Ambiguous);
-        assert_eq!(installed.reports[2].state, HookState::VerifyFailed);
     }
 
     #[test]
@@ -444,19 +419,16 @@ mod tests {
             Box::new(FakeHook {
                 id: "needs a kit",
                 located: Located::At(0x1500),
-                verify: true,
                 requires: &[Need::Kit(KitId::Markup)],
             }),
             Box::new(FakeHook {
                 id: "needs a companion",
                 located: Located::At(0x1500),
-                verify: true,
                 requires: &[Need::Hook(HookName::OpenPlace)],
             }),
             Box::new(FakeHook {
                 id: "independent",
                 located: Located::NotFound,
-                verify: true,
                 requires: &[],
             }),
         ];
@@ -469,6 +441,12 @@ mod tests {
             .map(|report| report.detail.as_str())
             .collect();
 
+        assert_eq!(
+            installed.reports[1].state,
+            HookState::Unmet {
+                needs: vec!["open-place".into()]
+            }
+        );
         assert_eq!(
             details,
             [
