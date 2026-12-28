@@ -13,6 +13,7 @@ mod gateway;
 mod host;
 mod signing;
 mod socket;
+mod upload;
 mod upstream;
 
 use std::{

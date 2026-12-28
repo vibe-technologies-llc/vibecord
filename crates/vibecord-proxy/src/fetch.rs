@@ -19,18 +19,19 @@ use tokio::{
     net::TcpStream,
     time::timeout,
 };
+use tokio_rustls::client::TlsStream;
 use tracing::debug;
 use vibecord_plugin_api::{
     Fetch, FetchError, FetchResponse, FetchTarget, Fetched, RequestHead, Snowflake,
 };
 
-use crate::Shared;
+use crate::{ProxyError, Shared, Upstream};
 
 const TARGET_WINDOW: u8 = 3;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const COMMAND_FETCH_CEILING: Duration = Duration::from_secs(300);
 const FETCH_BODY_LIMIT: usize = 16 * 1024 * 1024;
-const USER_AGENT: &str = concat!("vibecord/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("vibecord/", env!("CARGO_PKG_VERSION"));
 const JSON: &str = "application/json";
 const HTTPS_SCHEME: &str = "https://";
 const HTTP_SCHEME: &str = "http://";
@@ -130,10 +131,10 @@ pub(crate) fn session_headers(headers: &HeaderMap) -> HeaderMap {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Destination {
-    host: String,
-    path_and_query: String,
-    loopback_port: Option<u16>,
+pub(crate) struct Destination {
+    pub host: String,
+    pub path_and_query: String,
+    pub loopback_port: Option<u16>,
     tls_port: Option<u16>,
 }
 
@@ -178,7 +179,7 @@ fn parse_web_url(url: &str) -> Result<Destination, FetchError> {
     })
 }
 
-fn parse_server_url(url: &str) -> Result<Destination, FetchError> {
+pub(crate) fn parse_server_url(url: &str) -> Result<Destination, FetchError> {
     let invalid = || FetchError::InvalidUrl {
         url: url.to_owned(),
     };
@@ -210,7 +211,7 @@ fn parse_server_url(url: &str) -> Result<Destination, FetchError> {
     })
 }
 
-fn parse_loopback_url(url: &str) -> Result<Destination, FetchError> {
+pub(crate) fn parse_loopback_url(url: &str) -> Result<Destination, FetchError> {
     let invalid = || FetchError::NotLoopback {
         url: url.to_owned(),
     };
@@ -255,7 +256,40 @@ fn parse_loopback_url(url: &str) -> Result<Destination, FetchError> {
     })
 }
 
-async fn connect_loopback(port: u16) -> io::Result<TcpStream> {
+pub(crate) async fn connect_tls(
+    upstream: &Upstream,
+    destination: &Destination,
+) -> Result<TlsStream<TcpStream>, ProxyError> {
+    let host = destination.host.as_str();
+
+    match destination.tls_port {
+        Some(port) => {
+            let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+
+            upstream.connect_to(name, port).await
+        }
+
+        None => upstream.connect(host).await,
+    }
+}
+
+pub(crate) fn add_headers(
+    headers: &mut HeaderMap,
+    added: &[(String, String)],
+) -> Result<(), FetchError> {
+    for (name, value) in added {
+        let header_name = http::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| FetchError::InvalidHeaderName { name: name.clone() })?;
+        let header_value = HeaderValue::from_str(value)
+            .map_err(|_| FetchError::InvalidHeaderValue { name: name.clone() })?;
+
+        headers.insert(header_name, header_value);
+    }
+
+    Ok(())
+}
+
+pub(crate) async fn connect_loopback(port: u16) -> io::Result<TcpStream> {
     match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
         Ok(stream) => Ok(stream),
         Err(_) => TcpStream::connect((Ipv6Addr::LOCALHOST, port)).await,
@@ -523,14 +557,7 @@ impl Fetcher {
             FetchTarget::Stored { .. } => return Err(FetchError::UnsupportedStore),
         };
 
-        for (name, value) in &fetch.headers {
-            let header_name = http::HeaderName::from_bytes(name.as_bytes())
-                .map_err(|_| FetchError::InvalidHeaderName { name: name.clone() })?;
-            let header_value = HeaderValue::from_str(value)
-                .map_err(|_| FetchError::InvalidHeaderValue { name: name.clone() })?;
-
-            headers.insert(header_name, header_value);
-        }
+        add_headers(&mut headers, &fetch.headers)?;
 
         let host = destination.host.clone();
         let follows = matches!(fetch.target, FetchTarget::Web { .. }) && fetch.follow_redirects;
@@ -588,7 +615,7 @@ impl Fetcher {
         destination: Destination,
         mut headers: HeaderMap,
     ) -> Result<Answer, FetchError> {
-        let host = destination.host;
+        let host = destination.host.clone();
         let connect = || FetchError::Connect { host: host.clone() };
         let exchange = || FetchError::Exchange { host: host.clone() };
 
@@ -645,17 +672,7 @@ impl Fetcher {
             }
 
             None => {
-                let connected = match destination.tls_port {
-                    Some(port) => {
-                        let name = host
-                            .rsplit_once(':')
-                            .map_or(host.as_str(), |(name, _)| name);
-
-                        self.shared.upstream.connect_to(name, port).await
-                    }
-
-                    None => self.shared.upstream.connect(&host).await,
-                };
+                let connected = connect_tls(&self.shared.upstream, &destination).await;
                 let stream = connected.map_err(|error| {
                     debug!(%host, %error, "connecting for a plugin request failed");
                     connect()

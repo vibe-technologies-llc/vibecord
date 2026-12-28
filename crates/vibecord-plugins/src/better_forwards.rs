@@ -2,7 +2,7 @@ use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, Fetch, FetchResponse, Fetched, HookContext, Plugin, PluginMeta,
-    PluginSettings, PremiumType, RequestFlow, RequestHead, RestRequest, SettingSpec, Snowflake,
+    PluginSettings, RequestFlow, RequestHead, RestRequest, SettingSpec, Snowflake,
     SyntheticResponse,
 };
 
@@ -16,8 +16,6 @@ const FORWARD_REFERENCE: u64 = 1;
 const REMEMBERED: usize = 1000;
 const UNAUTHORIZED: u16 = 401;
 const TOO_MANY_REQUESTS: u16 = 429;
-const SHORT_LIMIT: usize = 2000;
-const LONG_LIMIT: usize = 4000;
 
 static META: PluginMeta = PluginMeta {
     id: "better-forwards",
@@ -109,10 +107,7 @@ fn passed_back(response: &FetchResponse) -> RequestFlow {
 
 impl BetterForwards {
     fn plain(&self, context: HookContext<'_>, request: &RestRequest, text: &str) -> Option<Fetch> {
-        let limit = match context.session.premium {
-            PremiumType::Nitro => LONG_LIMIT,
-            _ => SHORT_LIMIT,
-        };
+        let limit = typed_send::length_limit(context.session);
         let content = if self.preface.is_empty() {
             text.to_owned()
         } else {

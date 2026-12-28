@@ -1,3 +1,5 @@
+mod upload;
+
 use std::{
     any::Any,
     borrow::Cow,
@@ -22,6 +24,7 @@ use vibecord_plugin_api::{
     Session, SettingValue, SettingsError, Snowflake, SocketEvent, SocketRequest, SyntheticResponse,
 };
 
+pub(crate) use self::upload::UploadStep;
 use crate::socket::{PluginSocket, SocketConnection};
 
 #[derive(Debug, PartialEq)]

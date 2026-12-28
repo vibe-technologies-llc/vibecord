@@ -252,6 +252,8 @@ machine afterwards.
 - **Split Large Messages**: sends a message over your length limit in several parts.
 - **Better Forwards**: sends a refused forward as an ordinary message.
 - **Fix File Extensions**: renames files such as `.mkv` so they show inline.
+- **File Upload**: puts the files you attach on your own Zipline, S3 or WebDAV server, or nest.rip,
+  and sends their links.
 - **Plus Reacts**: `+:emoji:` reacts to the last message, `++` to the one above it.
 - **Message Tags**: saves messages under a name and sends them with `/tag`, with placeholders.
 - **More Kaomoji**: `/smug`, `/happy` and friends, like `/shrug`.
@@ -401,7 +403,7 @@ AudioBookShelf server, api.stats.fm, or tosu on this machine), GIF Provider Swit
 raw.githubusercontent.com), Global Badges (badges.equicord.org and the badge icons' hosts), Decor (decor.fieryflames.dev, which is sent the ids
 of people you see), GitHub Repos
 (api.github.com), Show Connections when its GitHub organisations are turned on (api.github.com), Song Link (api.song.link), Petpet (its frames from GitHub), Ask AI and Voice
-Message Transcriber (the endpoints you set) and Save Favorite GIFs when asked to check (each
+Message Transcriber (the endpoints you set), File Upload (your own server, or nest.rip) and Save Favorite GIFs when asked to check (each
 favourite's host). Clear URLs, on by default, fetches its rule list from GitHub once per
 launch unless its `rules_url` is emptied.
 

@@ -1,9 +1,21 @@
 use serde_json::{Value, json};
-use vibecord_plugin_api::{FetchError, Fetched, RequestFlow, RestRequest, SyntheticResponse};
+use vibecord_plugin_api::{
+    FetchError, Fetched, PremiumType, RequestFlow, RestRequest, Session, SyntheticResponse,
+};
 
 const BAD_GATEWAY: u16 = 502;
 const EPHEMERAL: u64 = 1 << 6;
 const NOT_TEXT: &[&str] = &["attachments", "sticker_ids", "poll"];
+
+pub const SHORT_LIMIT: usize = 2000;
+const LONG_LIMIT: usize = 4000;
+
+pub fn length_limit(session: &Session) -> usize {
+    match session.premium {
+        PremiumType::Nitro => LONG_LIMIT,
+        _ => SHORT_LIMIT,
+    }
+}
 
 pub fn text_only(request: &RestRequest) -> Option<&str> {
     let body = request.body.as_ref()?;

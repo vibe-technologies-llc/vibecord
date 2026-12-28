@@ -4,8 +4,8 @@ use serde_json::Value;
 use crate::{
     ChatCommand, ChatInvocation, CommandReply, Dispatch, Effect, Fetch, Fetched, GatewayCommand,
     Invocation, MessageCommand, MessageInvocation, Opcode, RequestHead, RestRequest, RestResponse,
-    Session, SettingSpec, Snowflake, SocketEvent, SyntheticResponse, Timestamp,
-    settings::PluginSettings,
+    Session, SettingSpec, Snowflake, SocketEvent, SyntheticResponse, Timestamp, UploadFlow,
+    UploadRequest, Uploaded, settings::PluginSettings,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +132,23 @@ pub trait Plugin: Send + 'static {
         _fetched: &[Fetched],
     ) -> RequestFlow {
         RequestFlow::Forward
+    }
+
+    fn wants_upload(&self, _head: &RequestHead) -> bool {
+        false
+    }
+
+    fn on_upload(&mut self, _context: HookContext<'_>, _request: &UploadRequest) -> UploadFlow {
+        UploadFlow::Ignore
+    }
+
+    fn on_uploaded(
+        &mut self,
+        _context: HookContext<'_>,
+        _request: &UploadRequest,
+        _uploaded: &Uploaded,
+    ) -> SyntheticResponse {
+        SyntheticResponse::no_content()
     }
 
     fn wants_response(&self, _head: &RequestHead) -> bool {

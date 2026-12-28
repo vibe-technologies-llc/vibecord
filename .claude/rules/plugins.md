@@ -99,6 +99,12 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   is passed on as if the plugin had forwarded it. Fail open: when the fetches fail, forward rather
   than answer with an error. GIF Provider Switcher answers the GIF picker this way, and USRBG
   answers image requests with `SyntheticResponse::bytes(status, content_type, data)`.
+- **Streaming a file to another host:** a plugin that hands the client an `upload_url` under
+  `UPLOAD_PATH` on the request's own host claims its `PUT` with `wants_upload`. `on_upload` gets the
+  head, content type and length, never the bytes, and returns `UploadFlow::Stream(Upload)` with an
+  `UploadTarget::Server` or `Loopback`, headers and framing; `on_uploaded` gets the host's answer or
+  an `UploadError` and returns what the client is told (`proxy-rest.md`). File Upload is the one
+  user.
 - **Files of its own:** a web fetch marked `.stored_as(key)` writes its body to the plugin's own
   directory (`~/.local/share/vibecord/plugins/<id>/<key>`) instead of handing it over (the plugin
   gets the status and type with an empty body); `Fetch::stored(GET, key)` reads one back (404

@@ -2,6 +2,7 @@
 paths:
   - crates/vibecord-proxy/src/exchange.rs
   - crates/vibecord-proxy/src/upstream.rs
+  - crates/vibecord-proxy/src/upload.rs
   - crates/vibecord-proxy/src/lib.rs
   - crates/vibecord-proxy/src/error.rs
 ---
@@ -42,6 +43,21 @@ paths:
   request on to the later plugins and Discord), and then forwards or answers as
   `on_request_fetched` decides; `request_hooks_answer_from_their_own_requests`
   covers it.
+- **Files streamed to another host** (`upload.rs`). Every request under `UPLOAD_PATH`
+  (`/.vibecord/uploads/`, on any intercepted host) is answered here and never forwarded, claimed
+  by a plugin or not (`404`), so a file meant for the user's host cannot reach Discord because a
+  plugin was turned off meanwhile. It is taken before the header, body and response hooks, so its
+  body is never buffered, not even one sent as `application/json`. `PluginHost::upload` names the
+  destination, headers and framing (`UploadFraming::Raw`, or `FilePart`, one multipart file part
+  written around the body); the proxy opens a connection of its own under the rules of
+  `Fetch::server` or `Fetch::loopback`, builds the headers from nothing (nothing Phoenix sent is
+  copied; the plugin sees only its content type and length), follows no redirect and pipes frame by
+  frame, so a slow host holds the client back. Connecting may take 20 s, the file may stand still
+  for 60 s, and the host has 5 minutes after the last byte to answer; there is no total limit. The
+  answer (at most 1 MiB) goes to `on_uploaded`, whose response the client gets. A success before
+  the whole file was read counts as a failure (`AnsweredEarly`). The connection's task is aborted
+  when the exchange is dropped, so a client that goes away ends the upload. A `Content-Range` is
+  refused: only whole files are taken.
 - Two routes belong to the vibecord application (`app.md`): the user command-index response is
   always buffered and extended, and `POST /interactions` is always buffered so interactions with
   vibecord are answered locally; other interactions are forwarded byte for byte.
@@ -54,4 +70,5 @@ paths:
 
 `tests/end_to_end.rs` runs a fake TLS Discord (REST and a WebSocket gateway) behind the real
 proxy, with a client that trusts only the vibecord authority, and decodes the zstd stream with
-ruzstd. A change to the exchange or the bridge gets a case there.
+ruzstd. `tests/file_upload.rs` streams a 96 MiB file through File Upload to a fake host that holds back,
+and covers a refusing host and a client that disconnects. A change to the exchange or the bridge gets a case there.

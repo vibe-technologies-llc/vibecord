@@ -8,6 +8,7 @@ mod session;
 mod settings;
 mod snowflake;
 mod time;
+mod upload;
 
 pub use command::{
     ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Invocation, MenuIcon,
@@ -29,3 +30,7 @@ pub use settings::{
 };
 pub use snowflake::Snowflake;
 pub use time::{Timestamp, TimestampStyle};
+pub use upload::{
+    UPLOAD_PATH, Upload, UploadError, UploadFlow, UploadFraming, UploadRequest, UploadTarget,
+    Uploaded,
+};

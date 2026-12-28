@@ -33,7 +33,9 @@ vibecord-surface.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
+http-body-util = { workspace = true, features = ["channel"] }
 ruzstd.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 vibecord-plugins.workspace = true
 
 [lints]

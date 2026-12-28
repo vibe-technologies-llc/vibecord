@@ -1,6 +1,7 @@
 ---
 paths:
   - crates/vibecord-proxy/src/host.rs
+  - crates/vibecord-proxy/src/host/**
 ---
 
 # The plugin host
@@ -91,6 +92,10 @@ active slots are asked `wants_*` or run hooks.
   each plugin is asked `wants_request_target` with the target as the plugins before it left it.
   `request_headers`, `request` and `response` run the interested plugins in order. In
   `request` the first `RequestFlow::Respond` answers locally and later plugins do not see it.
+- **Uploads** (`host/upload.rs`). `upload` asks the plugins that want an upload path in order; the
+  first `Respond` or `Stream` takes it, with the slot's generation, and `uploaded` hands that
+  plugin the host's answer only while it is active and of the same generation. Otherwise the
+  exchange answers `502`.
 - **Links.** `open_link` hands a link Phoenix is about to open to every active plugin in order,
   each seeing what the one before it left, and returns the result. It has no `wants_*` gate: it
   runs once per click, never on traffic.

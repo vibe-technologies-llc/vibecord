@@ -45,6 +45,7 @@ mod fake_nitro;
 mod fake_profile_themes;
 mod favorite_gifs;
 mod file_names;
+mod file_upload;
 mod find_reply;
 mod fix_discord;
 mod fix_file_extensions;
@@ -195,8 +196,9 @@ pub use self::{
     decor::Decor, disable_cameras::DisableCameras, duplicate_category::DuplicateCategory,
     edit_users::EditUsers, exit_sounds::ExitSounds, experiments::Experiments,
     expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
-    fake_profile_themes::FakeProfileThemes, favorite_gifs::SaveFavoriteGifs, find_reply::FindReply,
-    fix_discord::FixDiscord, fix_file_extensions::FixFileExtensions, friend_invites::FriendInvites,
+    fake_profile_themes::FakeProfileThemes, favorite_gifs::SaveFavoriteGifs,
+    file_upload::FileUpload, find_reply::FindReply, fix_discord::FixDiscord,
+    fix_file_extensions::FixFileExtensions, friend_invites::FriendInvites,
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
     github_repos::GithubRepos, global_badges::GlobalBadges, google_that::GoogleThat,
     greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
@@ -368,6 +370,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(MessageBurst::default()),
         Box::new(SplitLargeMessages::default()),
         Box::new(FixFileExtensions),
+        Box::new(FileUpload::default()),
         Box::new(MessageNotifier::default()),
         Box::new(KeywordNotify::new(surface)),
         Box::new(BypassDnd::default()),

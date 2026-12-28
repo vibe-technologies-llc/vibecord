@@ -3,14 +3,12 @@ use std::{collections::VecDeque, mem};
 use http::Method;
 use serde_json::{Map, Value};
 use vibecord_plugin_api::{
-    Dispatch, Effect, Fetch, Fetched, HookContext, Notice, Plugin, PluginMeta, PremiumType,
-    RequestFlow, RequestHead, RestRequest, RestResponse, Snowflake, Timestamp,
+    Dispatch, Effect, Fetch, Fetched, HookContext, Notice, Plugin, PluginMeta, RequestFlow,
+    RequestHead, RestRequest, RestResponse, Snowflake, Timestamp,
 };
 
-use crate::{background, routes};
+use crate::{background, routes, typed_send};
 
-const SHORT_LIMIT: usize = 2000;
-const LONG_LIMIT: usize = 4000;
 const MAX_PIECES: usize = 10;
 const MAX_CHAINS: usize = 16;
 const ATTEMPTS: u32 = 5;
@@ -192,10 +190,7 @@ impl Plugin for SplitLargeMessages {
     }
 
     fn on_request(&mut self, context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
-        let limit = match context.session.premium {
-            PremiumType::Nitro => LONG_LIMIT,
-            _ => SHORT_LIMIT,
-        };
+        let limit = typed_send::length_limit(context.session);
         let Some(channel) = routes::channel_of(&request.head) else {
             return RequestFlow::Forward;
         };
@@ -368,7 +363,7 @@ impl Plugin for SplitLargeMessages {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use vibecord_plugin_api::{FetchResponse, Session};
+    use vibecord_plugin_api::{FetchResponse, PremiumType, Session};
 
     use super::*;
     use crate::testing::{NOW, context, head, queued, request};
@@ -436,7 +431,7 @@ mod tests {
             json!({ "content": words(1000), "flags": 4096, "nonce": "n" }),
         );
 
-        assert!(body["content"].as_str().unwrap().chars().count() <= SHORT_LIMIT);
+        assert!(body["content"].as_str().unwrap().chars().count() <= typed_send::SHORT_LIMIT);
         assert_eq!(body["nonce"], json!("n"));
         assert!(queued(&mut plugin).is_empty());
 
@@ -549,6 +544,6 @@ mod tests {
                 .skip(1)
                 .all(|piece| piece.starts_with("```rust\n"))
         );
-        assert_eq!(split(&"x".repeat(100_000), SHORT_LIMIT), None);
+        assert_eq!(split(&"x".repeat(100_000), typed_send::SHORT_LIMIT), None);
     }
 }

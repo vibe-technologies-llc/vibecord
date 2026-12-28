@@ -35,9 +35,10 @@ use crate::{
     fetch::{self, DiscordSession, Fetcher, session_headers},
     gateway,
     host::RequestStep,
+    upload,
 };
 
-type ProxyBody = BoxBody<Bytes, hyper::Error>;
+pub(crate) type ProxyBody = BoxBody<Bytes, hyper::Error>;
 
 pub(crate) async fn deliver(shared: Arc<Shared>, answer: Answer, session: Option<DiscordSession>) {
     shared.app.publish(answer.events);
@@ -213,6 +214,10 @@ impl Connection {
         request: Request<Incoming>,
         head: RequestHead,
     ) -> Result<Response<ProxyBody>, ProxyError> {
+        if upload::is_local(&head) {
+            return Ok(upload::answer(&self.shared, request, head).await);
+        }
+
         let plugins = &self.shared.plugins;
         let extends_index = App::is_command_index(&head);
 
@@ -657,7 +662,7 @@ fn status_only(status: StatusCode) -> Response<ProxyBody> {
     response
 }
 
-fn synthetic(synthetic: SyntheticResponse) -> Response<ProxyBody> {
+pub(crate) fn synthetic(synthetic: SyntheticResponse) -> Response<ProxyBody> {
     let Ok(status) = StatusCode::from_u16(synthetic.status) else {
         return status_only(StatusCode::BAD_GATEWAY);
     };

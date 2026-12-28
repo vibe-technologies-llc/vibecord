@@ -1313,6 +1313,7 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]
@@ -3581,6 +3582,7 @@ dependencies = [
  "emojis",
  "fastrand",
  "gif",
+ "graviola",
  "http",
  "jiff",
  "md-5",

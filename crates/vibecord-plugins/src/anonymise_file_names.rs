@@ -9,9 +9,11 @@ use vibecord_plugin_api::{
     RequestHead, RestRequest, SettingSpec, Timestamp,
 };
 
-use crate::{file_names, routes};
+use crate::{
+    file_names::{self, SPOILER_PREFIX},
+    routes,
+};
 
-const SPOILER_PREFIX: &str = "SPOILER_";
 const UPLOAD_CAPACITY: usize = 64;
 const MARK_CAPACITY: usize = 64;
 const MARK_LIFETIME_MILLIS: i64 = 30 * 60 * 1000;
@@ -206,14 +208,7 @@ impl AnonymiseFileNames {
 
     fn anonymise(&self, original: &str, now: Timestamp) -> String {
         let spoiler = original.starts_with(SPOILER_PREFIX);
-        let extension = original
-            .rsplit_once('.')
-            .map(|(_, extension)| extension)
-            .filter(|extension| {
-                !extension.is_empty()
-                    && extension.len() <= 16
-                    && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
-            });
+        let extension = file_names::extension(original);
 
         let mut name = String::new();
 

@@ -59,6 +59,10 @@ name constraints.
   attached**, long before the send, which was one JSON `POST channels/{id}/messages`; Discord
   showed each file under the `filename` of that send. The `upload` doctor
   probe watches it.
+  File Upload assumes, none of it seen yet, that Phoenix accepts an `upload_url` on its API host,
+  trusts the proxy's certificate for that `PUT`, sends each file whole (no `Content-Range`), takes a
+  bare `200` as done, and accepts the `id` echoed as it was sent. Whether it refuses a file over the
+  account's limit before asking for a URL is unknown.
 - Attachment and embed images load from the media proxy (`media.discordapp.net`) with
   `width=`, `&height=` and `format=webp` appended (read from the binary next to
   `crates/channels/src/new_message.rs`, not yet seen on the wire); avatars, emojis and stickers
