@@ -19,8 +19,10 @@ use vibecord_plugin_api::{
     ChatInvocation, CommandReply, ControlRefusal, Dispatch, DispatchFlow, Effect, Fetch, Fetched,
     GatewayCommand, HookContext, Invocation, MessageCommand, MessageInvocation, Opcode, Plugin,
     PluginMeta, PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow,
-    Session, SettingValue, SettingsError, Snowflake, SyntheticResponse,
+    Session, SettingValue, SettingsError, Snowflake, SocketEvent, SocketRequest, SyntheticResponse,
 };
+
+use crate::socket::{PluginSocket, SocketConnection};
 
 #[derive(Debug, PartialEq)]
 pub enum RequestStep {
@@ -138,6 +140,7 @@ pub enum BackgroundWork {
         generation: u64,
         after_millis: u64,
     },
+    Socket(SocketConnection),
 }
 
 type BackgroundRoute = Arc<std::sync::OnceLock<mpsc::Sender<BackgroundWork>>>;
@@ -151,6 +154,7 @@ struct Slot {
     enabled: AtomicBool,
     fault: Mutex<Option<Fault>>,
     generation: AtomicU64,
+    socket: Mutex<PluginSocket>,
 }
 
 impl Slot {
@@ -186,13 +190,13 @@ impl Slot {
         let Some(route) = self.background.get() else {
             debug!(
                 plugin = self.meta.id,
-                "no background route; dropping a plugin's fetches or gateway command"
+                "no background route; dropping a plugin's background work"
             );
             return;
         };
 
         if let Err(error) = route.try_send(work) {
-            warn!(plugin = self.meta.id, %error, "the background queue is full or closed; dropping a plugin's fetches or gateway command");
+            warn!(plugin = self.meta.id, %error, "the background queue is full or closed; dropping a plugin's background work");
         }
     }
 
@@ -239,6 +243,40 @@ impl Slot {
         self.run(plugin.as_mut(), hook, fallback, body)
     }
 
+    fn call_connection(&self, serial: u64, event: &SocketEvent, context: HookContext<'_>) {
+        let mut plugin = self.plugin.lock();
+
+        if !self.socket.lock().accepts(serial, event) {
+            return;
+        }
+
+        self.run(plugin.as_mut(), "on_socket", (), |plugin| {
+            plugin.on_socket(context, event)
+        });
+    }
+
+    fn socket_requested(&self, request: SocketRequest) {
+        match request {
+            SocketRequest::Open { port } => {
+                let connection = {
+                    let mut socket = self.socket.lock();
+
+                    if !self.enabled.load(Ordering::Relaxed) {
+                        socket.refuse();
+                        return;
+                    }
+
+                    socket.open(self.meta.id, port)
+                };
+
+                self.to_background(BackgroundWork::Socket(connection));
+            }
+
+            SocketRequest::Send(text) => self.socket.lock().send(self.meta.id, text),
+            SocketRequest::Close => self.socket.lock().close(),
+        }
+    }
+
     fn run<T>(
         &self,
         plugin: &mut dyn Plugin,
@@ -279,6 +317,8 @@ impl Slot {
                             })
                         }
 
+                        Effect::Socket(request) => self.socket_requested(request),
+
                         other => self.sink.emit(self.meta, other),
                     }
                 }
@@ -301,6 +341,7 @@ impl Slot {
             hook, message, "plugin panicked and has been disabled"
         );
         *self.fault.lock() = Some(Fault { hook, message });
+        self.socket.lock().cut();
     }
 
     fn start_again(&self, rebuilder: &Rebuilder) -> Result<(), ControlError> {
@@ -339,6 +380,7 @@ impl Slot {
 
         self.generation.fetch_add(1, Ordering::Relaxed);
         *self.fault.lock() = None;
+        self.socket.lock().forget_cut();
 
         let settings = self.settings.lock().clone();
 
@@ -422,6 +464,7 @@ impl PluginHost {
                         enabled: AtomicBool::new(enabled),
                         fault: Mutex::new(None),
                         generation: AtomicU64::new(FIRST_GENERATION),
+                        socket: Mutex::new(PluginSocket::default()),
                     };
 
                     slot.call("configure", (), |plugin| plugin.configure(&settings));
@@ -516,7 +559,26 @@ impl PluginHost {
 
         slot.enabled.store(enabled, Ordering::Relaxed);
 
+        if enabled {
+            self.tell_cut_socket(slot);
+        } else {
+            slot.socket.lock().cut();
+        }
+
         Ok(self.state_of(slot))
+    }
+
+    fn tell_cut_socket(&self, slot: &Slot) {
+        if !slot.socket.lock().take_cut() {
+            return;
+        }
+
+        let session = self.session();
+        let context = HookContext::new(&session);
+
+        slot.call("on_socket", (), |plugin| {
+            plugin.on_socket(context, &SocketEvent::Closed)
+        });
     }
 
     pub fn update_setting(
@@ -661,6 +723,15 @@ impl PluginHost {
         slot.call_generation(generation, "on_timer", (), |plugin| {
             plugin.on_timer(context)
         });
+    }
+
+    pub(crate) fn socket_event(&self, plugin: &str, serial: u64, event: &SocketEvent) {
+        let Some(slot) = self.active(plugin) else {
+            return;
+        };
+        let session = self.session();
+
+        slot.call_connection(serial, event, HookContext::new(&session));
     }
 
     pub fn background_fetched(

@@ -119,6 +119,10 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   fresh only when it cannot), per the migration rule. A plugin whose document is the user's own configuration (tags, rules,
   names) returns `true` from `syncs_saved_state`, and settings sync carries the document whole
   between the user's machines (`sync.md`); a log, a cache or other people's data never does.
+- **Local sockets:** `Effect::Socket(SocketRequest)` talks to a program on this machine that
+  runs a WebSocket server, and `on_socket(context, event)` hears `SocketEvent::Opened`, `Text`
+  and `Closed` (`plugin-host.md`). The plugin reconnects itself with `Effect::Timer`, and does
+  not count on a timer or a `Closed` arriving: both are dropped while it is off.
 - **Fetch options:** a `Fetch` may carry extra headers with `.header(name, value)` and skip
   redirects with `.without_redirects()` and set its time limit with `.within(..)` (20 s by default and at most, except that a command's fetches may ask for up to 5 minutes), so native helpers can talk to a host that needs its own
   headers or must refuse a redirect.
@@ -175,7 +179,7 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
     last one through `presence::LastPresence` when a change alters what it adds or removes.
 - **Tests:** `src/testing.rs` has `configured(plugin, json!({..}))`, `reconfigure(&mut plugin, json!({..}))` (a settings change mid-session), `request(..)`, `head(..)`, `context(..)`, `NOW`, and, for what a hook queued,
   `fetches`, `saved` (the last saved document), `notices`, `gateway` and `timers`, each taking
-  `&mut plugin`. A test that needs several kinds from one hook, or the number of effects, takes
+  `&mut plugin` (socket requests are in `Queued::sockets`). A test that needs several kinds from one hook, or the number of effects, takes
   `queued(&mut plugin)` (`Queued::of` for effects already in hand). Tests never match `Effect`
   themselves.
   `lib.rs` tests check that ids are unique kebab-case, that every plugin accepts its defaults,

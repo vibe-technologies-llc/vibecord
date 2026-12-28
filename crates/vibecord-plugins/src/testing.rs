@@ -2,7 +2,7 @@ use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
     Effect, Fetch, FetchResponse, Fetched, GatewayCommand, HookContext, Notice, Plugin,
-    PluginSettings, RequestHead, RestRequest, Session, Timestamp,
+    PluginSettings, RequestHead, RestRequest, Session, SocketRequest, Timestamp,
 };
 
 pub const NOW: Timestamp = Timestamp::from_unix_millis(1_765_400_000_000);
@@ -48,6 +48,7 @@ pub struct Queued {
     pub saves: Vec<Value>,
     pub gateway: Vec<GatewayCommand>,
     pub timers: Vec<u64>,
+    pub sockets: Vec<SocketRequest>,
 }
 
 impl Queued {
@@ -63,6 +64,7 @@ impl Queued {
                 Effect::Save(document) => queued.saves.push(document),
                 Effect::Gateway(command) => queued.gateway.push(command),
                 Effect::Timer { after_millis } => queued.timers.push(after_millis),
+                Effect::Socket(request) => queued.sockets.push(request),
             }
         }
 

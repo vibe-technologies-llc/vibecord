@@ -4,7 +4,8 @@ use serde_json::Value;
 use crate::{
     ChatCommand, ChatInvocation, CommandReply, Dispatch, Effect, Fetch, Fetched, GatewayCommand,
     Invocation, MessageCommand, MessageInvocation, Opcode, RequestHead, RestRequest, RestResponse,
-    Session, SettingSpec, Snowflake, SyntheticResponse, Timestamp, settings::PluginSettings,
+    Session, SettingSpec, Snowflake, SocketEvent, SyntheticResponse, Timestamp,
+    settings::PluginSettings,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -198,4 +199,6 @@ pub trait Plugin: Send + 'static {
     }
 
     fn on_timer(&mut self, _context: HookContext<'_>) {}
+
+    fn on_socket(&mut self, _context: HookContext<'_>, _event: &SocketEvent) {}
 }

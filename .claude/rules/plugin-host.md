@@ -50,6 +50,17 @@ active slots are asked `wants_*` or run hooks.
   plugin's `on_timer` under the same guard if it is still active (effects it queues come out the
   same way).
   `restore(id, saved)` hands a plugin its saved document.
+- **Sockets.** `Effect::Socket(Open { port } | Send(text) | Close)` gives a plugin at most one
+  WebSocket, to `ws://127.0.0.1:<port>` and nowhere else (there is no host field; the request
+  carries only the handshake's headers). Each `Slot` keeps the socket's outgoing queue and a
+  serial; `open` goes to the background route and `socket.rs` runs one task per connection,
+  which reports `Opened`, `Text` and `Closed` through `socket_event` to `on_socket` under the
+  usual guard. Connecting gets 5 s, a write 5 s, an incoming message over 64 KiB closes the
+  socket, binary frames are ignored, and a refusal is only a debug line. The outgoing queue
+  holds 128 messages; a full one closes the socket. There is no reconnecting: the plugin asks
+  again with a timer. Opening again, disabling, a fault and a restart retire the serial, so
+  events of an old connection are dropped; a plugin whose socket was closed by being turned off
+  hears `Closed` when it is turned on again, and a `Close` it asked for is answered with `Closed`.
 - **Panic isolation.** `Slot::call` runs every hook, `configure` and `wants_*` included, under
   `catch_unwind`. A panic records a `Fault` (the hook, and the payload's text when it is a `str` or
   `String`, cut to 200 characters), logs it, returns the hook's fallback (forward, unchanged,

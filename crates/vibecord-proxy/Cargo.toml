@@ -25,7 +25,7 @@ thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
-tokio-tungstenite.workspace = true
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
 tracing.workspace = true
 vibecord-control.workspace = true
 vibecord-plugin-api.workspace = true
@@ -34,7 +34,6 @@ webpki-roots.workspace = true
 
 [dev-dependencies]
 ruzstd.workspace = true
-tokio-tungstenite = { workspace = true, features = ["handshake"] }
 vibecord-plugins.workspace = true
 
 [lints]

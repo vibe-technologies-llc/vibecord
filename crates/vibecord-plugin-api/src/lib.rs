@@ -13,7 +13,7 @@ pub use command::{
     ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Invocation, MenuIcon,
     MessageCommand, MessageInvocation,
 };
-pub use effect::{Effect, Notice};
+pub use effect::{Effect, Notice, SocketEvent, SocketRequest};
 pub use fetch::{
     Fetch, FetchError, FetchResponse, FetchTarget, Fetched, MAX_FETCHES_PER_ROUND, RawBody,
 };

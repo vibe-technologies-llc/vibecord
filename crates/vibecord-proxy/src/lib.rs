@@ -12,6 +12,7 @@ mod fetch;
 mod gateway;
 mod host;
 mod signing;
+mod socket;
 mod upstream;
 
 use std::{

@@ -7,7 +7,7 @@ use tokio::{
 use tracing::{debug, warn};
 use vibecord_plugin_api::{Fetch, MAX_FETCHES_PER_ROUND};
 
-use crate::{Shared, fetch::Fetcher, host::BackgroundWork};
+use crate::{Shared, fetch::Fetcher, host::BackgroundWork, socket};
 
 pub(crate) const QUEUE_DEPTH: usize = 64;
 const CONCURRENT_REQUESTS: usize = 4;
@@ -105,6 +105,15 @@ pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<Backgr
                     "sending a plugin's gateway command"
                 );
                 shared.app.send_upstream(command);
+            }
+
+            BackgroundWork::Socket(connection) => {
+                let shared = Arc::clone(&shared);
+                let (plugin, serial) = (connection.plugin, connection.serial);
+
+                tokio::spawn(socket::run(connection, move |event| {
+                    shared.plugins.socket_event(plugin, serial, &event);
+                }));
             }
 
             BackgroundWork::Timer {

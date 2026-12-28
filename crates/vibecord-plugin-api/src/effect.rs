@@ -17,6 +17,20 @@ impl Notice {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SocketRequest {
+    Open { port: u16 },
+    Send(String),
+    Close,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SocketEvent {
+    Opened,
+    Text(String),
+    Closed,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Notify(Notice),
@@ -24,4 +38,5 @@ pub enum Effect {
     Fetch(Vec<Fetch>),
     Gateway(GatewayCommand),
     Timer { after_millis: u64 },
+    Socket(SocketRequest),
 }
