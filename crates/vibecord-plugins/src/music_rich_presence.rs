@@ -55,7 +55,9 @@ static META: PluginMeta = PluginMeta {
             &[(LAST_FM, "Last.fm"), (LISTENBRAINZ, "ListenBrainz")],
         ),
         SettingSpec::text("username", "Your Last.fm or ListenBrainz user name.", ""),
-        SettingSpec::text("api_key", "Your Last.fm API key.", "").requires(WITH_LAST_FM),
+        SettingSpec::text("api_key", "Your Last.fm API key.", "")
+            .requires(WITH_LAST_FM)
+            .secret(),
         SettingSpec::choice(
             "name_format",
             "What the activity is called.",

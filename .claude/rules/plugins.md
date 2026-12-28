@@ -158,6 +158,8 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   - **Text rules.** `.accepting(TextRule::UrlTemplate { placeholder })` refuses a non-empty text
     that is not an http(s) address holding the placeholder (`SettingsError::Rejected`), so a
     plugin never has to guess what a broken value meant.
+  - **Credentials.** `.secret()` marks a setting that holds a credential (an API key, a token):
+    `vibecord plugins` says only `set` or `empty`, and a refusal never repeats the value.
   - **Addresses.** A text setting holding a service's address is read with
     `settings.address(key)`: trimmed, and its default when left empty, so clearing the field
     restores the service instead of breaking it. A setting whose empty value means "off" (Clear

@@ -173,7 +173,9 @@ which.
 | --- | --- |
 | `vibecord run [-- <Phoenix args>]` | Start Discord through vibecord on Linux (the default command) |
 | `vibecord run --temporary-trust [-- <Phoenix args>]` | Start Discord with plugins and the Windows panel |
-| `vibecord plugins` | List every plugin with its state, settings and commands |
+| `vibecord plugins [<id>…] [--enabled]` | List plugins with their state, the settings in use and commands |
+| `vibecord plugins enable` / `disable <id>` | Turn a plugin on or off, with Discord open (Linux) or closed |
+| `vibecord plugins set <id> <key> <value>` / `reset <id> <key>` | Change a setting or put it back to its default |
 | `vibecord doctor` | Check the installed Phoenix against vibecord's assumptions |
 | `vibecord hooks` | Linux only. Show which hooks attached at the last launch. `--check` tries them on the installed Discord without starting it, `--retry` turns them back on after crashes held them back |
 | `vibecord paths` | Show configuration and data paths for this platform |

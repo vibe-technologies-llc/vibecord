@@ -78,8 +78,8 @@ Win32 button and a WebView2 window the launcher owns. `.claude/rules/windows.md`
 - **Every compatibility assumption has a `vibecord doctor` probe.** A new assumption about Phoenix gets a new probe.
 - **Plugins only see typed events** (`Dispatch`, `GatewayCommand`, `RestRequest`, `RestResponse`, `Session`,
   `MessageInvocation`), so transport changes are absorbed in the proxy.
-- **The config file is the user's.** vibecord writes it only for a change the user makes on the `/vibecord` panel or
-  through the control socket, or one that settings sync the user signed into brings from their other machines,
+- **The config file is the user's.** vibecord writes it only for a change the user makes with `vibecord plugins`, on
+  the `/vibecord` panel or through the control socket, or one that settings sync the user signed into brings from their other machines,
   one key at a time with comments kept.
 - **Sync servers learn nothing but the Discord user id.** Settings are sealed on the machine with a key from the
   user's passphrase; the server holds ciphertext and token hashes (`.claude/rules/sync.md`).
@@ -96,7 +96,8 @@ cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc   # the W
 rust-formatter .                   # never cargo fmt
 python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord doctor     # checks the installed Phoenix against every assumption
-./target/debug/vibecord plugins    # lists plugins, state and settings
+./target/debug/vibecord plugins    # lists plugins, state and values; [ids…] [--enabled] narrow it
+./target/debug/vibecord plugins set <id> <key> <value>   # also enable <id>, disable <id>, reset <id> <key>
 ./target/debug/vibecord hooks      # in-client hooks and whether each installed at the last launch
 ./target/debug/vibecord hooks --check <client>   # try every hook on a client file without starting it
 ./target/debug/vibecord hooks --retry            # use hooks again after crashes held them back

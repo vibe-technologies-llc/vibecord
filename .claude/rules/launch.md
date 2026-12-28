@@ -7,6 +7,7 @@ paths:
   - crates/vibecord/src/trust.rs
   - crates/vibecord/src/install.rs
   - crates/vibecord/src/handoff.rs
+  - crates/vibecord/src/plugins.rs
 ---
 
 # The CLI and the launch loop
@@ -22,6 +23,19 @@ proxy) and `launch/linux.rs` the client's start and the wait; Windows is in `win
 `info`, and `error` for `hooks` and `doctor`, whose answer is their output). `hooks --check [CLIENT]` tries every hook on a client file without
 starting it, and `hooks --retry` forgets the crashes that held the hooks back (`inject-updates.md`). Any error is printed by `report` with its `caused by:` chain (`errors.md`), and `run`
 exits with Phoenix's own exit code.
+
+## `plugins` (`plugins.rs`)
+
+`plugins [ids…] [--enabled]` prints each plugin with the values the next launch uses
+(`Config::settings_for`; an off plugin with invalid settings shows its defaults, an on one fails as
+the launch would), marking those that differ from the default. A `.secret()` setting reads `set` or
+`empty`. `plugins enable|disable <id>`, `set <id> <key> <value>` and `reset <id> <key>` check the
+value against the compiled-in specs without loading the config, so a broken value can still be
+fixed. A choice is named by value or label in any case; a list is comma-separated, `""` clearing it.
+On Unix, when the control socket accepts a connection, the change is sent to the running vibecord,
+which applies and saves it; `reset` sends the default and then removes the key from the file.
+Otherwise `ConfigFileSettings` writes the file and the change applies at the next launch, which is
+always the case on Windows. No plugin id may equal a verb (a test checks).
 
 ## Paths (`paths.rs`)
 

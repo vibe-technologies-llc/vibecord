@@ -116,21 +116,11 @@ impl SettingKind {
 
     pub fn describe(&self) -> String {
         match *self {
-            Self::Bool { default } => format!("bool, default {default}"),
-
-            Self::Integer { default, min, max } => {
-                format!("integer {min}..={max}, default {default}")
-            }
-
-            Self::Text { default, .. } => format!("text, default {default:?}"),
-
-            Self::Choice { default, options } => {
-                format!("one of {:?}, default {default:?}", values(options))
-            }
-
-            Self::List { default, options } => {
-                format!("any of {:?}, default {default:?}", values(options))
-            }
+            Self::Bool { .. } => "bool".to_owned(),
+            Self::Integer { min, max, .. } => format!("integer {min}..={max}"),
+            Self::Text { .. } => "text".to_owned(),
+            Self::Choice { options, .. } => format!("one of {:?}", values(options)),
+            Self::List { options, .. } => format!("any of {:?}", values(options)),
         }
     }
 
@@ -155,6 +145,7 @@ pub struct SettingSpec {
     pub description: &'static str,
     pub kind: SettingKind,
     pub requires: &'static [Condition],
+    pub secret: bool,
 }
 
 impl SettingSpec {
@@ -164,6 +155,7 @@ impl SettingSpec {
             description,
             kind,
             requires: &[],
+            secret: false,
         }
     }
 
@@ -212,6 +204,11 @@ impl SettingSpec {
 
     pub const fn requires(mut self, conditions: &'static [Condition]) -> Self {
         self.requires = conditions;
+        self
+    }
+
+    pub const fn secret(mut self) -> Self {
+        self.secret = true;
         self
     }
 

@@ -41,13 +41,15 @@ static META: PluginMeta = PluginMeta {
             TENOR_KEY,
             "The Tenor API key (Vencord's public one by default).",
             DEFAULT_TENOR_KEY,
-        ),
+        )
+        .secret(),
         SettingSpec::text(GIPHY_URL, "Giphy's v1 API.", DEFAULT_GIPHY_URL),
         SettingSpec::text(
             GIPHY_KEY,
             "The Giphy API key (Vencord's public one by default).",
             DEFAULT_GIPHY_KEY,
-        ),
+        )
+        .secret(),
     ],
     message_commands: &[],
     chat_commands: &[],

@@ -82,17 +82,17 @@ impl ConfigFileSettings {
         write_atomically(&self.path, &updated)
     }
 
-    pub fn remove(&self, plugin: &str, key: &str) -> Result<(), SaveError> {
+    pub fn remove(&self, plugin: &str, key: &str) -> Result<bool, SaveError> {
         let _writing = self.writing.lock();
         let text = self.current_text()?;
 
-        let updated = without_setting(&self.path, &text, plugin, key)?;
+        let Some(updated) = without_setting(&self.path, &text, plugin, key)? else {
+            return Ok(false);
+        };
 
-        if updated != text {
-            write_atomically(&self.path, &updated)?;
-        }
+        write_atomically(&self.path, &updated)?;
 
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -141,22 +141,60 @@ fn prepared_document(path: &Path, text: &str) -> Result<DocumentMut, SaveError> 
     Ok(document)
 }
 
-fn without_setting(path: &Path, text: &str, plugin: &str, key: &str) -> Result<String, SaveError> {
+fn without_setting(
+    path: &Path,
+    text: &str,
+    plugin: &str,
+    key: &str,
+) -> Result<Option<String>, SaveError> {
     let mut document = prepared_document(path, text)?;
 
-    if let Some(plugins) = document
+    let Some(plugins) = document
         .get_mut(PLUGINS_KEY)
         .and_then(Item::as_table_like_mut)
-        && let Some(table) = plugins.get_mut(plugin).and_then(Item::as_table_like_mut)
-    {
-        table.remove(key);
+    else {
+        return Ok(None);
+    };
+    let Some(table) = plugins.get_mut(plugin).and_then(Item::as_table_like_mut) else {
+        return Ok(None);
+    };
 
-        if table.is_empty() {
-            plugins.remove(plugin);
-        }
+    if table.remove(key).is_none() {
+        return Ok(None);
     }
 
-    Ok(document.to_string())
+    if table.is_empty() && !plugins.get(plugin).is_some_and(holds_a_comment) {
+        plugins.remove(plugin);
+    }
+
+    Ok(Some(document.to_string()))
+}
+
+fn holds_a_comment(item: &Item) -> bool {
+    item.as_table().is_some_and(|table| {
+        let decor = table.decor();
+
+        [decor.prefix(), decor.suffix()]
+            .into_iter()
+            .flatten()
+            .filter_map(|raw| raw.as_str())
+            .any(|raw| raw.contains('#'))
+    })
+}
+
+fn put(table: &mut Table, key: &str, mut item: Item) {
+    let Some(previous) = table.get_mut(key) else {
+        table.insert(key, item);
+        return;
+    };
+
+    if let Some(decor) = previous.as_value().map(|value| value.decor().clone())
+        && let Some(next) = item.as_value_mut()
+    {
+        *next.decor_mut() = decor;
+    }
+
+    *previous = item;
 }
 
 fn updated_document(
@@ -173,7 +211,7 @@ fn updated_document(
         SettingsChange::Inject { enabled } => {
             let inject = table_at(path, document.as_table_mut(), INJECT_KEY, INJECT_KEY)?;
 
-            inject.insert(ENABLED_KEY, value(enabled));
+            put(inject, ENABLED_KEY, value(enabled));
 
             return Ok(document.to_string());
         }
@@ -181,7 +219,7 @@ fn updated_document(
         SettingsChange::AutomaticUpdates { enabled } => {
             let update = table_at(path, document.as_table_mut(), UPDATE_KEY, UPDATE_KEY)?;
 
-            update.insert(AUTOMATIC_KEY, value(enabled));
+            put(update, AUTOMATIC_KEY, value(enabled));
 
             return Ok(document.to_string());
         }
@@ -193,7 +231,7 @@ fn updated_document(
 
     let table = table_at(path, plugins, plugin, &format!("{PLUGINS_KEY}.{plugin}"))?;
 
-    table.insert(key, stored);
+    put(table, key, stored);
 
     Ok(document.to_string())
 }
@@ -291,8 +329,12 @@ mod tests {
         );
         let path = Path::new("config.toml");
 
-        let once = without_setting(path, original, "read-all", "enabled").unwrap();
-        let twice = without_setting(path, &once, "message-logger", "log_size").unwrap();
+        let once = without_setting(path, original, "read-all", "enabled")
+            .unwrap()
+            .unwrap();
+        let twice = without_setting(path, &once, "message-logger", "log_size")
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             twice,
@@ -300,8 +342,36 @@ mod tests {
         );
         assert_eq!(
             without_setting(path, &twice, "absent", "key").unwrap(),
-            twice
+            None
         );
+        assert_eq!(without_setting(path, "", "absent", "key").unwrap(), None);
+    }
+
+    #[test]
+    fn comments_outlive_a_changed_value_and_an_emptied_table() {
+        let original = &current(
+            "version = CURRENT\n\n# mine\n[plugins.message-logger]\n# size\ncache_size = 900 # big\n",
+        );
+
+        let changed = update(
+            original,
+            SettingsChange::Value {
+                plugin: "message-logger",
+                key: "cache_size",
+                value: &SettingValue::Integer(50),
+            },
+        );
+        let emptied = without_setting(
+            Path::new("config.toml"),
+            original,
+            "message-logger",
+            "cache_size",
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(changed, original.replace("900", "50"));
+        assert!(emptied.contains("# mine\n[plugins.message-logger]\n"));
     }
 
     #[test]

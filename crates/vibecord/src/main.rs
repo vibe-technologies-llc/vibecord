@@ -13,6 +13,7 @@ mod launch;
 #[cfg_attr(windows, path = "windows/paths.rs")]
 mod paths;
 mod phoenix;
+mod plugins;
 #[cfg(unix)]
 mod restart;
 mod settings_file;
@@ -70,8 +71,18 @@ enum Command {
         #[arg(last = true, help = "Arguments passed through to Phoenix")]
         args: Vec<String>,
     },
-    #[command(about = "List built-in plugins, whether they are enabled, and their settings")]
-    Plugins,
+    #[command(
+        about = "List built-in plugins with the settings in use, and change them",
+        args_conflicts_with_subcommands = true
+    )]
+    Plugins {
+        #[command(subcommand)]
+        action: Option<plugins::Action>,
+        #[arg(value_name = "ID", help = "Show only these plugins")]
+        ids: Vec<String>,
+        #[arg(long, help = "Show only the plugins that are on")]
+        enabled: bool,
+    },
     #[command(
         about = "Check whether the installed Phoenix build still fits vibecord's assumptions"
     )]
@@ -158,46 +169,24 @@ fn report(error: &dyn Error) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn list_plugins(paths: &Paths) -> Result<(), config::ConfigError> {
-    let config = Config::load(&paths.config_file)?;
+fn run_plugins(
+    paths: &Paths,
+    action: Option<&plugins::Action>,
+    selection: &plugins::Selection,
+) -> ExitCode {
+    let output = match action {
+        Some(action) => plugins::Target::of(paths).change(action),
+        None => plugins::list(&paths.config_file, selection),
+    };
 
-    let surface = Surface::from_overrides(&config.surface).unwrap_or_default();
-
-    for plugin in vibecord_plugins::builtin(&surface) {
-        let meta = plugin.meta();
-        let state = if config.is_enabled(plugin.as_ref())? {
-            "on "
-        } else {
-            "off"
-        };
-
-        println!("[{state}] {} ({})", meta.name, meta.id);
-        println!("      {}", meta.description);
-
-        for setting in meta.settings {
-            println!(
-                "      {} = {}: {}",
-                setting.key,
-                setting.kind.describe(),
-                setting.description
-            );
+    match output {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
         }
 
-        for command in meta.message_commands {
-            println!("      Apps ▸ {}: {}", command.name, command.description);
-        }
-
-        for command in meta.chat_commands {
-            println!("      /{}: {}", command.name, command.description);
-        }
+        Err(error) => report(&error),
     }
-
-    println!(
-        "\nToggle and configure plugins with /vibecord inside Discord, or in {}, e.g. [plugins.fake-nitro] enabled = true",
-        paths.config_file.display()
-    );
-
-    Ok(())
 }
 
 fn print_doctor(paths: &Paths) -> ExitCode {
@@ -275,9 +264,18 @@ async fn main() -> ExitCode {
             Err(error) => report(&error),
         },
 
-        Command::Plugins => {
-            list_plugins(&paths).map_or_else(|error| report(&error), |()| ExitCode::SUCCESS)
-        }
+        Command::Plugins {
+            action,
+            ids,
+            enabled,
+        } => run_plugins(
+            &paths,
+            action.as_ref(),
+            &plugins::Selection {
+                ids,
+                only_enabled: enabled,
+            },
+        ),
 
         Command::Doctor => print_doctor(&paths),
 
@@ -592,5 +590,36 @@ mod tests {
         assert!(!consent(&["vibecord", "run"]));
         assert!(!consent(&["vibecord", "run", "--", "--temporary-trust"]));
         assert!(consent(&["vibecord", "run", "--temporary-trust"]));
+    }
+}
+
+#[cfg(test)]
+mod plugin_arguments {
+    use super::*;
+
+    fn parse(line: &str) -> Result<Command, clap::Error> {
+        Cli::try_parse_from(line.split(' ')).map(|cli| cli.command.unwrap())
+    }
+
+    #[test]
+    fn plugins_takes_either_a_verb_or_ids_to_list() {
+        let listed = parse("vibecord plugins message-logger clear-urls --enabled").unwrap();
+        let set = parse("vibecord plugins set message-logger cache_size -5").unwrap();
+
+        assert!(matches!(
+            listed,
+            Command::Plugins { action: None, ref ids, enabled: true } if ids.len() == 2
+        ));
+        assert!(matches!(
+            set,
+            Command::Plugins {
+                action: Some(plugins::Action::Set { ref value, .. }),
+                ..
+            } if value == "-5"
+        ));
+        assert!(matches!(
+            parse("vibecord plugins --enabled enable clear-urls").unwrap(),
+            Command::Plugins { action: None, .. }
+        ));
     }
 }
