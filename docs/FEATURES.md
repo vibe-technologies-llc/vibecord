@@ -462,15 +462,6 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 From the convenience audit of December 2026, as are the sections up to **Platforms**: read from
 the code, not reported by the user.
 
-- [M] **`/vibecord` reaches every plugin.** `picker` (`app/panel.rs`) and the command's `plugin`
-  choices (`settings_command` in `app/mod.rs`) each take the first 25 of the 84 built-ins, so the
-  rest can neither be opened nor turned on there, and nothing says so. It is the only settings
-  page when the in-client layer is off or held back. The overview also lists every plugin in one
-  message, more than twice the 4000 characters a command's answer is cut to. Direction: pages of
-  25 with previous and next buttons, for the select and the list alike, and the `plugin` option
-  as free text matched on id or name (or autocomplete, if Phoenix sends it for a local
-  application). **Done when** the last plugin of `builtin()` can be found, opened and turned on
-  from `/vibecord` alone.
 - [M] **Turn a crashed plugin on again without a restart.** A panic sets `faulted` in
   `PluginHost` for the rest of the session. `/vibecord` says it "stays off until Discord
   restarts", the in-client page and the Windows panel say it stopped, and none can start it again

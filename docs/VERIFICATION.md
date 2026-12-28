@@ -356,6 +356,10 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## vibecord application
 
+- [S] **`/vibecord` in pages.** Tested on the built-in list only. After a relaunch, page
+  `/vibecord` to the last plugin and turn it on, then run `/vibecord plugin:<part of a name>`.
+  **Done when** the page buttons draw, disabled at the ends, and Phoenix sends the typed text,
+  which opens that plugin.
 - [S] **Vencord parity commands in the real client.** Seen answering in the test server
   (December 2026): `/server-info`, `/jump-to-top` in a server channel (its link scrolls to the
   first message in place), `/tag-add` with `{{who=you}}` and `/tag` with and without `values`
