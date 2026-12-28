@@ -11,6 +11,9 @@ preserving the requested port. Run `cargo test --locked -p vibecord 'panel::' --
 on a Windows desktop with WebView2 for the real button, page, navigation and settings tests.
 They run with a test window and local plugin host without touching Discord or the trust store.
 
+- [S] **Windows panel: defaults, files and Start again.** Compiled and linted, never run. Reset a
+  changed text setting with **Default**, open `config.toml` and the data folder from the panel, and
+  restart a crashed plugin with **Start again**. **Done when** each works on a Windows desktop.
 - [S] **Windows panel layout.** Open User Settings and scroll to Phoenix. Check that the
   Vibecord entry sits directly below it and Discord draws its own Games & Apps heading. Scroll
   with the pointer over Vibecord, then expand Registered Games and confirm Vibecord stays
@@ -366,6 +369,11 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## vibecord application
 
+- [M] **Starting a crashed plugin again, and the notice for unsaved data.** Tested with stand-in
+  plugins only. With a build whose plugin panics once on purpose, check that the in-client page and
+  `/vibecord` name the hook and the message, switch it on again from each, and see it work with its
+  saved data; then make a plugin's data directory read-only and run `/tag-add` twice. **Done
+  when** it runs again, a second panic keeps it off, and the save gives exactly one notice.
 - [S] **`/vibecord` in pages.** Tested on the built-in list only. After a relaunch, page
   `/vibecord` to the last plugin and turn it on, then run `/vibecord plugin:<part of a name>`.
   **Done when** the page buttons draw, disabled at the ends, and Phoenix sends the typed text,
