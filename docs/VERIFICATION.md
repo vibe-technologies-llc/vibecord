@@ -192,6 +192,16 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [M] **The filters on what arrives, in the real client.** Block Keywords, Clean Channel Names,
+  Client-side Block, Content Warning, Hide Profile Cosmetics, Ignore Calls, Reply Ping Control,
+  Silence Users, Sticker Blocker and Disable Cameras are tested on made-up payloads, and rest on
+  wire shapes not yet seen from Discord: member list `ops`, `CALL_CREATE.ringing`, READY's
+  `merged_members` and op 4 `self_video`. In the test server, each plugin on in turn. **Done
+  when** listed words, users and stickers are gone or spoilered both live and after reloading
+  history, history still scrolls past a blanked message, a decorated channel the user cannot
+  manage shows its plain name, others lose their cosmetics and the user does not, a listed call
+  does not ring but can be joined, joining voice sends no video and the camera button agrees, and
+  each wire shape is written into `surface.md` with a `vibecord doctor` probe where one can tell.
 - [S] **Sed Edit and Plus Reacts in the real client.** Both answer the send with a 204, and what
   Phoenix does with its pending copy of the message is unknown. In the test channel send
   `s/teh/the/` after a message holding `teh`, and `++` with an emoji picked and with `:fire:`

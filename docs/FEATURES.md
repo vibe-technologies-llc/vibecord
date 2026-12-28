@@ -156,26 +156,10 @@ that sends anything to a third party names the host in its description.
   forward (`message_reference` type 1, a 4xx), send the content and attachment links as a plain
   message instead, with an optional `preface`. **Done when** a forward into a channel that
   refuses it arrives as a plain message.
-- [S] **Block Keywords.** After Equicord's BlockKeywords: drop messages whose content matches a
-  `keywords` list (words, or regexes with `regex` on) from `MESSAGE_CREATE`/`UPDATE` and message
-  pages, as No Blocked Messages does, with `ignore_case` and `skip_own`. **Done when** a message
-  with a listed word never shows and others do.
 - [M] **Bypass Do Not Disturb.** After Equicord's BypassStatus: while the session's status is
   `dnd`, a desktop notice for each `MESSAGE_CREATE` from a listed user, channel or server
   (mentions only, with a setting). **Done when** a listed friend's message in Do Not Disturb
   gives a notice and others stay silent.
-- [S] **Clean Channel Names.** After Equicord's CleanChannelName: strip emoji and decoration
-  characters from channel `name` in READY, `GUILD_CREATE` and `CHANNEL_*`. Phoenix's channel
-  editor then opens on the cleaned name, so it leaves channels the user can manage alone.
-  **Done when** a decorated channel shows its plain name and editing a managed one keeps its own.
-- [M] **Client-side Block.** After Equicord's ClientSideBlock: hide listed users nearly
-  everywhere for this client: their messages and replies to them, their member-list rows
-  (`GUILD_MEMBER_LIST_UPDATE` items), voice states and typing. **Done when** a listed user leaves
-  no trace in the test server's channel, member list and voice channel.
-- [S] **Content Warning.** After Equicord's ContentWarning: wrap listed words in received
-  content and message pages in `||…||` spoilers. **Done when** a listed word shows as a spoiler.
-- [S] **Disable Cameras.** After Equicord's DisableCameras: force `self_video: false` in the
-  client's op 4 while on. **Done when** joining a call with the camera set on joins with it off.
 - [S] **Duplicate Category.** After Equicord's DuplicateCategory: `/duplicate-category` fetches
   the guild's channels and `POST`s a copy of the category and its children with their
   `permission_overwrites`, paced for rate limits. **Done when** a category in the test server is
@@ -200,9 +184,6 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Server Expressions Dump.** After
   Equicord's GuildPickerDumper: `/dump-expressions` downloads the server's emojis and stickers
   and writes them to disk. **Done when** the test server's expressions are on disk.
-- [S] **Ignore Calls.** After Equicord's IgnoreCalls: remove the user's id from `ringing` in
-  `CALL_CREATE`/`CALL_UPDATE` for listed users and groups. **Done when** a listed friend's call
-  does not ring.
 - [M] **Keyword Notify.** After Equicord's KeywordNotify: a desktop notice for each
   `MESSAGE_CREATE` matching a keyword or regex, with server, channel and user ignore lists, and
   `/keyword-log` listing recent matches. **Done when** a matching message gives a notice and
@@ -236,10 +217,6 @@ that sends anything to a third party names the host in its description.
 - [S] **Reaction Timestamps.** After Equicord's ReactionTimestamps: Who Reacted remembers when it
   saw each `MESSAGE_REACTION_ADD` and shows the time in its Apps ▸ answer. **Done when** a
   reaction added while running shows its time.
-- [S] **Reply Ping Control.** After Equicord's ReplyPingControl: on a reply to the user's
-  message, add or remove the user's id in `mentions` per `mode` and allow and block lists, the
-  replied-to author taken from the message. **Done when** a reply from a blocked-list user does
-  not ping.
 - [L] **Rich Presence from other services.** After Equicord's RichPresence: Music Rich
   Presence's pattern (background polls, then op 3) for AudioBookShelf, osu!, stats.fm,
   Jellyfin, Plex and Navidrome, one service per entry when started. **Done when** each service
@@ -260,9 +237,6 @@ that sends anything to a third party names the host in its description.
 - [S] **Show Song Name.** After Equicord's ShowSongName: set `status_display_type` to details on
   others' Spotify activities in presence events. Whether Phoenix honours it is unknown; check
   first. **Done when** the member list shows the song name, or the entry is ruled out.
-- [S] **Silence Users.** After Equicord's SilenceUsers: empty `mentions`, `mention_roles` and
-  `mention_everyone` on listed users' messages, so they neither ping nor badge. **Done when** a
-  listed user's mention arrives without a ping.
 - [M] **Split Large Messages.** After Equicord's SplitLargeMessages: split a send over the
   account's limit into chunks at line or word breaks and post the rest through the fetcher.
   Phoenix may refuse a long message before it reaches the wire; check that first. **Done
@@ -273,9 +247,6 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Steam Status Sync.** After Equicord's
   SteamStatusSync: on the user's own status change, open `steam://friends/status/<status>`.
   **Done when** setting Do Not Disturb sets Steam to busy.
-- [S] **Sticker Blocker.** After Equicord's StickerBlocker: remove listed sticker ids from
-  `sticker_items` in messages and pages, with an Apps ▸ entry to list a message's stickers.
-  **Done when** a blocked sticker no longer shows.
 - [S] **Local Time.** After Equicord's Timezones, its wire part: an Apps ▸ entry answering the
   author's local time from the timezone database or a time zone the user set for them. **Done
   when** a user with a known time zone answers their local time.
@@ -316,11 +287,6 @@ that sends anything to a third party names the host in its description.
   (`avatar_decoration_data` on user objects, the decoration's CDN request answered from Decor's).
   Choosing your own needs Decor's sign-in and is left out. **Done when** a Decor user shows
   their decoration.
-- [S] **Hide profile cosmetics.** After the wire part of Equicord's Declutter: with a list of
-  `avatar-decorations`, `nameplates`, `profile-effects` and `clan-tags`, null those fields on
-  others' user and member objects in dispatches, pages and profiles, as No Profile Themes does.
-  Declutter's upsell, shop and gift-button removal is UI work (the UI-only entries). **Done
-  when** each listed cosmetic is gone from the test server's members.
 
 ## Settings missing from built-ins
 
