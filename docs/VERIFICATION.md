@@ -214,8 +214,8 @@ They run with a test window and local plugin host without touching Discord or th
   page and `enabled` in `config.toml` both read off.
 
 - [S] **Message Logger's export and import in the real client.** Unit tests only. In the test
-  server, delete a logged message, run `/message-log-export`, then `/message-log-clear` for
-  everything and `/message-log-import` with the exported name. **Done when** the file is in
+  server, delete a logged message, run `/message-log-export`, then `/message-log-clear` for that
+  channel only and `/message-log-import` with the exported name. **Done when** the file is in
   `plugins/message-logger/` of the data folder, `/message-log` lists the message again and its
   deletion shows once the channel is loaded anew.
 
