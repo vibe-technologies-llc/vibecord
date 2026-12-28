@@ -152,10 +152,6 @@ that sends anything to a third party names the host in its description.
   `Effect::Open(url)` limited to the `steam:` scheme and `mpv` with an `http(s)` argument through
   `xdg-open`/a fixed program name, nothing taken from a message as a command. **Done when** the
   user has ruled on both and the chosen effects exist with tests.
-- [M] **Bypass Do Not Disturb.** After Equicord's BypassStatus: while the session's status is
-  `dnd`, a desktop notice for each `MESSAGE_CREATE` from a listed user, channel or server
-  (mentions only, with a setting). **Done when** a listed friend's message in Do Not Disturb
-  gives a notice and others stay silent.
 - [S] **Duplicate Category.** After Equicord's DuplicateCategory: `/duplicate-category` fetches
   the guild's channels and `POST`s a copy of the category and its children with their
   `permission_overwrites`, paced for rate limits. **Done when** a category in the test server is
@@ -173,22 +169,13 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Server Expressions Dump.** After
   Equicord's GuildPickerDumper: `/dump-expressions` downloads the server's emojis and stickers
   and writes them to disk. **Done when** the test server's expressions are on disk.
-- [M] **Keyword Notify.** After Equicord's KeywordNotify: a desktop notice for each
-  `MESSAGE_CREATE` matching a keyword or regex, with server, channel and user ignore lists, and
-  `/keyword-log` listing recent matches. **Done when** a matching message gives a notice and
-  appears in the log.
 - [M] **Login With QR.** After Equicord's LoginWithQR: `/qr-login <link>` approves another
   device's QR login (`POST users/@me/remote-auth` with the link's fingerprint, then `/finish`),
   asking for confirmation with the device's details first. Reading a QR from an image is left
   out. **Done when** a phone's login QR link logs it in after confirming.
-- [S] **Message Notifier.** After Equicord's MessageNotifier: a desktop notice for each
-  `MESSAGE_CREATE` from a listed user. **Done when** a listed user's message gives a notice.
 - [M] **Orbolay Bridge.** After Equicord's OrbolayBridge: serve the Orbolay overlay's local
   WebSocket from voice states, speaking events and messages. Mute and deafen sent back need
   hooks. **Done when** Orbolay shows the test call's members and who speaks.
-- [M] **Ping Notifications.** After Equicord's PingNotifications: desktop notices for friends'
-  messages, mentions and DMs, with mentions made readable; Phoenix's own notices still fire, so
-  its description says to turn those off. **Done when** a mention gives the plugin's notice.
 - [S: blocked Effects that write files or start programs] **Open In mpv.** After Equicord's
   OpenInMpv: an Apps ▸ entry that opens the message's video attachment or embed in mpv. **Done
   when** a video attachment plays in mpv.
@@ -209,10 +196,6 @@ that sends anything to a third party names the host in its description.
 - [M] **Save Favorite GIFs.** After Equicord's SaveFavoriteGIFs: read the favourite GIFs from
   `users/@me/settings-proto/2`, check each still loads and export the list. **Done when** the
   list is exported with dead links marked. Blocked in part on Effects that write files.
-- [M] **Scheduled Messages.** After Equicord's ScheduledMessages: `/schedule <when> <message>`
-  keeps the message in saved state and `on_timer` posts it through the fetcher, surviving a
-  relaunch. **Done when** a message scheduled a minute ahead is sent on time, also across a
-  relaunch.
 - [S] **Show Message Embeds.** After Equicord's ShowMessageEmbeds: an Apps ▸ entry that asks
   Discord's unfurler for the message's links and pushes a `MESSAGE_UPDATE` with the embeds.
   **Done when** a link without an embed gets one.
@@ -235,9 +218,6 @@ that sends anything to a third party names the host in its description.
 - [M] **UserPFP.** After Equicord's UserPFP: USRBG's pattern for avatars, a made-up `avatar` hash
   answered from the UserPFP database's image. **Done when** a listed user shows their UserPFP
   avatar.
-- [S] **Voice Join Messages.** After Equicord's VoiceJoinMessages: a local `MESSAGE_CREATE` in a
-  friend's DM when they join or leave voice. **Done when** a friend joining voice shows the
-  line in their DM.
 - [L] **Voice Message Transcriber.** After Equicord's VoiceMessageTranscriber: an Apps ▸ entry
   that downloads a voice message and transcribes it with a local Whisper model, which is a heavy
   dependency to weigh (pure-Rust inference, model download). **Done when** a voice message

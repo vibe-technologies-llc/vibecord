@@ -192,6 +192,18 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [M] **The message notice plugins.** Tested on wire shapes only. With a second account in the test
+  server: Message Notifier names the server and channel, `/keyword-log` jumps to the match, Ping
+  Notifications fires for a role mention, and Bypass Do Not Disturb fires only while the status set
+  in Phoenix is Do Not Disturb. **Done when** each shows one notice, and none for own messages.
+- [S] **Scheduled Messages across a relaunch.** In the test server: a message a minute ahead, one
+  due while Discord is closed for a few minutes, and one more than an hour late. The save that
+  removes an entry is queued before its send but written in the background, so a crash between the
+  two could send it again. **Done when** the first two arrive once and the third gives a notice.
+- [S] **Voice Join Messages in a friend's DM.** The line is a local ephemeral message with a made-up
+  id. The DM is the user's own, so ask before opening one. Watch the proxy's log for an ack of
+  that id going to Discord. **Done when** the line shows, nothing about it reaches Discord, and
+  the DM's unread state stays right.
 - [M] **Message Logger's lists, expiry, log pages and Hide From Loggers.** Tested on wire shapes
   only. In the test server: the ignore and allow lists, webhooks and a muted channel
   (`ignore_muted` makes the connect ask for the full READY); `keep_minutes` and
