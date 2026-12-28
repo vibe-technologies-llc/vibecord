@@ -156,6 +156,7 @@ mod tests {
                 automatic: true,
                 stage,
             }),
+            sync: None,
         };
 
         let checking = about(Some(UpdateStage::Checking));

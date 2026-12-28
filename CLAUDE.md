@@ -107,7 +107,7 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord update     # build and install the newest commit that passed CI; --check only looks, --back returns
 cargo run -p vibecord-installer    # the installer window; also install, check, uninstall
 cargo xtask install                # release build of vibecord and the shim, then `vibecord install` (xtask/)
-./target/debug/vibecord sync login https://<server>   # sign in to settings sync; also status, now, logout
+./target/debug/vibecord sync login https://<server>   # sign in to settings sync; also status, now, exclude, include, logout
 ./target/debug/vibecord-server --config <file>        # the sync server (docs/sync-server.md)
 ```
 

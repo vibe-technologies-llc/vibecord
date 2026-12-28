@@ -33,7 +33,7 @@ pub use self::{
     },
     authority::{AUTHORITY_NAME, AuthorityError, CertificateAuthority},
     codec::{GatewayEncoder, ZlibInflater},
-    control::{About, Control, NoUpdates, Updates},
+    control::{About, Control, NoSync, NoUpdates, SyncReport, Updates},
     crypto::missing_cpu_features,
     error::ProxyError,
     etf::{EtfError, EtfKeys, decode_etf, encode_etf},

@@ -43,7 +43,9 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
 - `about { about }` answers `about` with an `AboutView`: vibecord's version, whether
   `[inject] enabled` is set for the next launch, and the paths of `config.toml` and the data
   directory, which the in-client page shows and opens. `update` holds the updater's `automatic` switch
-  and `stage` (`update.md`), and is missing when this copy does not update itself. `update` (check, or
+  and `stage` (`update.md`), and is missing when this copy does not update itself. `sync` is the last finished sync and last
+  failure (`sync.md`), missing when settings sync is not signed in; the page puts it in its status
+  line. `update` (check, or
   build what was found) answers with it at once, without waiting for the work.
 - `updates_set { about, saved }` answers `set_automatic_updates`, saved as `[update] automatic`.
 - `injected { about, saved }` answers `set_inject`: the change is saved as `[inject] enabled`
@@ -81,7 +83,7 @@ with no async runtime; `Client::from_env` reads `VIBECORD_CONTROL_SOCKET`.
 `Control` answers a `Request` in process, on every platform: the Windows panel holds one directly
 (`Proxy::control`, `windows.md`). The socket below is the Unix transport in front of it.
 
-`Proxy::bind_control(path, about, updates)` takes the launch's `About` and its `Updates` (`NoUpdates` when
+`Proxy::bind_control(path, about, updates)` takes the launch's `About` (with its `SyncReport`, `NoSync` in tests) and its `Updates` (`NoUpdates` when
 there is no updater) and creates the parent directory `0700`, removes a stale socket left by
 a crashed run (but refuses to delete anything that is not a socket), binds, and sets the socket
 `0600`. `ControlServer::run` serves each connection on its own task. `answer` maps a change onto

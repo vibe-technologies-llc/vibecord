@@ -97,6 +97,48 @@ pub struct AboutView {
     pub data_dir: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<UpdateView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<SyncView>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct SyncView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<SyncFailureView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct SyncFailureView {
+    pub reason: String,
+    pub at_ms: i64,
+}
+
+impl SyncView {
+    pub fn description(&self, now_ms: i64) -> String {
+        match (&self.failure, self.synced_at_ms) {
+            (Some(failure), _) => format!(
+                "Sync failed {}: {}",
+                elapsed(now_ms.saturating_sub(failure.at_ms)),
+                failure.reason
+            ),
+
+            (None, Some(at_ms)) => format!("Synced {}", elapsed(now_ms.saturating_sub(at_ms))),
+            (None, None) => "Sync has not run yet".to_owned(),
+        }
+    }
+}
+
+fn elapsed(milliseconds: i64) -> String {
+    let minutes = milliseconds.max(0) / 60_000;
+
+    match minutes {
+        0 => "just now".to_owned(),
+        1..60 => format!("{minutes} min ago"),
+        60..2880 => format!("{} h ago", minutes / 60),
+        _ => format!("{} days ago", minutes / 1440),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -398,5 +440,44 @@ mod tests {
         assert_eq!(setting_label("log_deletes"), "Log deletes");
         assert_eq!(setting_label("deleted-style"), "Deleted style");
         assert_eq!(setting_label(""), "");
+    }
+}
+
+#[cfg(test)]
+mod sync_view_tests {
+    use super::*;
+
+    #[test]
+    fn the_sync_line_prefers_the_failure_and_says_how_long_ago() {
+        let synced = SyncView {
+            synced_at_ms: Some(1_000),
+            failure: None,
+        };
+        let failed = SyncView {
+            synced_at_ms: Some(1_000),
+            failure: Some(SyncFailureView {
+                reason: "connection refused".to_owned(),
+                at_ms: 1_000,
+            }),
+        };
+
+        assert_eq!(synced.description(2_000), "Synced just now");
+        assert_eq!(synced.description(1_000 + 5 * 60_000), "Synced 5 min ago");
+        assert_eq!(synced.description(1_000 + 3 * 3_600_000), "Synced 3 h ago");
+        assert_eq!(
+            failed.description(1_000 + 72 * 3_600_000),
+            "Sync failed 3 days ago: connection refused"
+        );
+        assert_eq!(SyncView::default().description(0), "Sync has not run yet");
+    }
+
+    #[test]
+    fn an_about_without_sync_still_reads() {
+        let about: AboutView = serde_json::from_str(
+            r#"{"version":"1","inject":true,"config_file":"c","data_dir":"d"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(about.sync, None);
     }
 }

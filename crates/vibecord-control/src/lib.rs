@@ -10,7 +10,7 @@ pub use self::{
     protocol::{
         AboutView, ChoiceOption, FaultView, MAX_LINE, MAX_RESPONSE, MenuEntry, MenuIcon,
         PluginView, Refusal, Request, Response, SOCKET_ENV, Saved, SettingKindView, SettingView,
-        UpdateStage, UpdateView, setting_label,
+        SyncFailureView, SyncView, UpdateStage, UpdateView, setting_label,
     },
     quotes::{PRESET_QUOTES, quotes},
 };

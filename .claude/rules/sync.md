@@ -21,7 +21,7 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
 |---|---|
 | `vibecord-sync` | What both sides share: the wire types and routes (`protocol.rs`), the envelope (`envelope.rs`), the three-way merge (`merge.rs`), base64url, randomness and SHA-256 on graviola (`encoding.rs`), and a small rustls-on-graviola HTTP/1.1 client (`https.rs`) |
 | `vibecord-server` | A library (config, store, logins, Discord OAuth, routes, `serve`, `accept`) and a thin `main.rs`; the CLI's tests run the real server from it |
-| `vibecord` | `sync.rs`: the profile, `Syncer`, the login flow; `settings_file.rs` writes and removes the keys |
+| `vibecord` | `sync.rs`: the profile, `Syncer`, the login flow, `ProfileReport`; `settings_file.rs` writes and removes the keys |
 
 ## Privacy and security
 
@@ -55,8 +55,9 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
   answer is `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 - **Files.** The server's data directory is 0700 and every file 0600, written through a
   `.partial` sibling and a rename. The CLI's profile `~/.local/share/vibecord/sync.json` is
-  0600 and holds the server, user id, device token, the derived key (never the passphrase) and
-  the last synced snapshot; whoever reads it can read and change the synced settings, like the
+  0600 and holds the server, user id, device token, the derived key (never the passphrase), the
+  last synced snapshot, the time of the last finished sync, the last failure and the plugins left
+  out; whoever reads it can read and change the synced settings, like the
   config file itself.
 
 ## Merge (`merge.rs`, `sync.rs`)
@@ -85,6 +86,34 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
 - A push sends the merged snapshot with `if_revision`; the server answers 409 when another
   machine saved first, and the sync starts over from a fresh read, three times at most.
 
+## Plugins left out
+
+- `vibecord sync exclude <plugin>` and `include <plugin>` keep the list in `sync.json`, so it is
+  per machine and never synced; both need a signed-in machine and a plugin id this build has.
+  `logout` deletes the list with the profile; signing in again without it keeps the list.
+- An excluded plugin is removed from the file, base and shared sides before the merge, so it is
+  neither written here nor sent, and no absence on this machine reads as a deletion. Its entries
+  and document in the shared copy are carried into every push as they were read. `exclude` drops
+  its base and document hash.
+- `include` marks the plugin `rejoining` until a sync finishes. It merges like one with no history,
+  so keys and documents only one side has are kept, but where both sides have a key or document the
+  shared one wins (unlike a first sync, where this machine wins). A document held because Discord
+  is running keeps a hash of the local one as its base, so the shared one still wins later.
+- A profile with an excluded or rejoining plugin is written as version 2, which an older build
+  refuses instead of syncing what was left out; otherwise it stays version 1.
+- A sync rereads the list when it saves the profile, so an `exclude` made while it was on the
+  network is kept.
+
+## Failures
+
+A sync that ends in an error or times out records `last_failure` (reason and Unix time in ms) in
+`sync.json`; the next finished sync clears it. The reason is the error chain, except that a refusal
+keeps only its step and HTTP status (never the server's body), a config error only says to run
+`vibecord plugins` (parse errors quote the file), and a decryption error keeps no source; the
+token, key and user id are also replaced, and it is capped at 240 characters. `sync status` prints
+it with the excluded plugins. `ProfileReport` reads the file each time `About` is asked for and
+gives it as `AboutView::sync` (`control.md`); nothing else polls it.
+
 ## When it runs
 
 - `vibecord sync login <server>` signs in, asks for the passphrase (an existing account's is
@@ -95,7 +124,7 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
   whether the file's plugin settings differ from the last synced snapshot and syncs when they
   do, and once more (5 s) after Phoenix exits. Changes another machine makes mid-session reach
   this one's file at its next sync but its running plugins only at the next launch.
-- `vibecord sync now`, `status` and `logout [--forget]`. Without a profile nothing syncs and
+- `vibecord sync now`, `status`, `exclude`, `include` and `logout [--forget]`. Without a profile nothing syncs and
   nothing is asked of any server.
 
 ## Not synced

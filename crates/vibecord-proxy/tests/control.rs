@@ -14,7 +14,7 @@ use vibecord_control::{AboutView, FaultView, Refusal, Request, Response, Saved};
 use vibecord_control::{Client, SettingKindView};
 use vibecord_plugin_api::{Plugin, PluginMeta, PluginSettings, SettingValue};
 use vibecord_proxy::{
-    About, CertificateAuthority, HostedPlugin, NoUpdates, PluginHost, Proxy, Resolver,
+    About, CertificateAuthority, HostedPlugin, NoSync, NoUpdates, PluginHost, Proxy, Resolver,
     SettingsChange, SettingsStore, StoreError, Upstream,
 };
 use vibecord_surface::Surface;
@@ -107,6 +107,7 @@ fn about_view(inject: bool) -> AboutView {
         config_file: about.config_file,
         data_dir: about.data_dir,
         update: None,
+        sync: None,
     }
 }
 
@@ -116,6 +117,7 @@ fn about() -> About {
         inject: true,
         config_file: PathBuf::from("/home/kim/.config/vibecord/config.toml"),
         data_dir: PathBuf::from("/home/kim/.local/share/vibecord"),
+        sync: Arc::new(NoSync),
     }
 }
 

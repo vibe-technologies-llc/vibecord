@@ -7,7 +7,7 @@ use std::{
         OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
@@ -2491,12 +2491,20 @@ fn draw_themes_page(page: &mut Page, heading: Heading) {
     }
 }
 
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+
 fn draw_status(page: &mut Page, heading: Heading, plugins: &[PluginView]) {
     let about = about();
 
     page.add_heading(
         heading,
-        &page_model::status_heading(about.as_ref(), plugins),
+        &page_model::status_heading(about.as_ref(), plugins, now_ms()),
     );
 
     if let Some(about) = &about {

@@ -1,14 +1,14 @@
 #[cfg(unix)]
 mod unix;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{fmt::Debug, path::PathBuf, sync::Arc};
 
 use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::{debug, warn};
 use vibecord_control::{
     AboutView, ChoiceOption, FaultView, MenuEntry, MenuIcon, PluginView, Refusal, Request,
-    Response, Saved, SettingKindView, SettingView, UpdateView,
+    Response, Saved, SettingKindView, SettingView, SyncView, UpdateView,
 };
 use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake, Timestamp};
 
@@ -40,12 +40,26 @@ impl Updates for NoUpdates {
     fn start(&self) {}
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+pub trait SyncReport: Debug + Send + Sync {
+    fn view(&self) -> Option<SyncView>;
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoSync;
+
+impl SyncReport for NoSync {
+    fn view(&self) -> Option<SyncView> {
+        None
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct About {
     pub version: String,
     pub inject: bool,
     pub config_file: PathBuf,
     pub data_dir: PathBuf,
+    pub sync: Arc<dyn SyncReport>,
 }
 
 impl About {
@@ -56,6 +70,7 @@ impl About {
             config_file: self.config_file.clone(),
             data_dir: self.data_dir.clone(),
             update: updates.view(),
+            sync: self.sync.view(),
         }
     }
 }

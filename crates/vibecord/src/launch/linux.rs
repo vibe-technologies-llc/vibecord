@@ -4,6 +4,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::ExitStatus,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -31,6 +32,7 @@ use crate::{
     paths::Paths,
     phoenix::{Install, Process},
     restart::{Lineage, newly_started},
+    sync::ProfileReport,
     update,
 };
 
@@ -212,6 +214,7 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
         inject: config.inject.enabled,
         config_file: paths.config_file.clone(),
         data_dir: paths.data_directory.clone(),
+        sync: Arc::new(ProfileReport::new(&paths.data_directory)),
     };
 
     let control = match proxy.bind_control(&paths.control_socket, about, updates) {

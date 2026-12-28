@@ -126,9 +126,9 @@ fn distance(left: &str, right: &str) -> usize {
     row[right.len()]
 }
 
-fn unknown_plugin(id: &str, plugins: &[Box<dyn Plugin>]) -> PluginsError {
+pub fn unknown_plugin(id: &str, known: impl Iterator<Item = &'static str>) -> PluginsError {
     let wanted = id.to_lowercase();
-    let mut ranked: Vec<&'static str> = plugins.iter().map(|plugin| plugin.meta().id).collect();
+    let mut ranked: Vec<&'static str> = known.collect();
 
     ranked.sort_by_key(|known| {
         let related = !wanted.is_empty() && (known.contains(&wanted) || wanted.contains(known));
@@ -227,7 +227,10 @@ pub fn list(config_file: &Path, selection: &Selection) -> Result<String, Plugins
         .iter()
         .find(|id| !plugins.iter().any(|plugin| plugin.meta().id == *id))
     {
-        return Err(unknown_plugin(id, &plugins));
+        return Err(unknown_plugin(
+            id,
+            plugins.iter().map(|plugin| plugin.meta().id),
+        ));
     }
 
     let mut output = String::new();
@@ -366,7 +369,7 @@ impl Target {
             .iter()
             .map(|plugin| plugin.meta())
             .find(|meta| meta.id == id)
-            .ok_or_else(|| unknown_plugin(id, &plugins))?;
+            .ok_or_else(|| unknown_plugin(id, plugins.iter().map(|plugin| plugin.meta().id)))?;
 
         let edit = match action {
             Action::Enable { .. } => Edit::Enabled(true),
@@ -810,8 +813,8 @@ mod tests {
         use std::sync::Arc;
 
         use vibecord_proxy::{
-            About, CertificateAuthority, HostedPlugin, NoUpdates, PluginHost, Proxy, Resolver,
-            Upstream,
+            About, CertificateAuthority, HostedPlugin, NoSync, NoUpdates, PluginHost, Proxy,
+            Resolver, Upstream,
         };
 
         let scratch = Scratch::new("running");
@@ -845,6 +848,7 @@ mod tests {
             inject: true,
             config_file: target.config_file.clone(),
             data_dir: scratch.directory.clone(),
+            sync: Arc::new(NoSync),
         };
 
         let control = proxy

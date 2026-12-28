@@ -54,6 +54,7 @@ async fn fixture(folder: &Path) -> Control {
             version: "test".into(),
             config_file: path,
             data_dir: folder.to_owned(),
+            sync: std::sync::Arc::new(vibecord_proxy::NoSync),
         },
         std::sync::Arc::new(vibecord_proxy::NoUpdates),
     )

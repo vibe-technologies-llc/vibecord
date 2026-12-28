@@ -437,7 +437,7 @@ pub fn update_description(stage: &UpdateStage, linked: bool) -> String {
     }
 }
 
-pub fn status_heading(about: Option<&AboutView>, plugins: &[PluginView]) -> String {
+pub fn status_heading(about: Option<&AboutView>, plugins: &[PluginView], now_ms: i64) -> String {
     let on = plugins.iter().filter(|plugin| plugin.enabled).count();
     let faulted: Vec<&str> = plugins
         .iter()
@@ -456,6 +456,10 @@ pub fn status_heading(about: Option<&AboutView>, plugins: &[PluginView]) -> Stri
         [] => {}
         [only] => parts.push(format!("{only} stopped after a fault")),
         _ => parts.push(format!("{} plugins stopped after a fault", faulted.len())),
+    }
+
+    if let Some(sync) = about.and_then(|about| about.sync.as_ref()) {
+        parts.push(rich_escape(&sync.description(now_ms)));
     }
 
     parts.join(" · ")
@@ -495,7 +499,7 @@ mod tests {
     use std::path::PathBuf;
 
     use serde_json::Value;
-    use vibecord_control::SettingView;
+    use vibecord_control::{SettingView, SyncFailureView, SyncView};
 
     use super::*;
 
@@ -706,20 +710,35 @@ mod tests {
             config_file: PathBuf::from("config.toml"),
             data_dir: PathBuf::from("data"),
             update: None,
+            sync: None,
+        };
+        let synced = AboutView {
+            sync: Some(SyncView {
+                synced_at_ms: None,
+                failure: Some(SyncFailureView {
+                    reason: "no {answer}".to_owned(),
+                    at_ms: 0,
+                }),
+            }),
+            ..about.clone()
         };
         let mut plugins = vec![plugin(&[]), plugin(&[])];
 
         plugins[1].enabled = false;
 
         assert_eq!(
-            status_heading(Some(&about), &plugins),
+            status_heading(Some(&about), &plugins, 0),
             "vibecord 0.3.0 · 1 of 2 plugins on"
+        );
+        assert_eq!(
+            status_heading(Some(&synced), &plugins, 120_000),
+            "vibecord 0.3.0 · 1 of 2 plugins on · Sync failed 2 min ago: no (answer)"
         );
 
         plugins[0].faulted = true;
 
         assert_eq!(
-            status_heading(None, &plugins),
+            status_heading(None, &plugins, 0),
             "vibecord · 1 of 2 plugins on · Message Logger stopped after a fault"
         );
         assert!(card_description(&plugins[0], false).starts_with(FAULTED_NOTE));

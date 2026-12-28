@@ -153,6 +153,16 @@ enum SyncCommand {
     Status,
     #[command(about = "Sync now: bring in other machines' changes and send this one's")]
     Now,
+    #[command(about = "Keep one plugin's settings and saved data on this machine only")]
+    Exclude {
+        #[arg(help = "The plugin's id, as `vibecord plugins` lists it")]
+        plugin: String,
+    },
+    #[command(about = "Share a plugin left out with `exclude` again")]
+    Include {
+        #[arg(help = "The plugin's id, as `vibecord plugins` lists it")]
+        plugin: String,
+    },
     #[command(about = "Sign this machine out of settings sync")]
     Logout {
         #[arg(
@@ -463,6 +473,22 @@ async fn run_sync(paths: &Paths, command: SyncCommand) -> ExitCode {
                 println!("Restart Discord through vibecord for the changes to take effect.");
             }
         }),
+        SyncCommand::Exclude { plugin } => syncer.exclude(&plugin).map(|added| {
+            if added {
+                println!("{plugin} is left out of sync on this machine; the other machines keep sharing it.");
+            } else {
+                println!("{plugin} was already left out of sync.");
+            }
+        }),
+        SyncCommand::Include { plugin } => syncer.include(&plugin).map(|removed| {
+            if removed {
+                println!(
+                    "{plugin} is shared again from the next sync. Where this machine and the shared copy differ, the shared value wins."
+                );
+            } else {
+                println!("{plugin} was not left out of sync.");
+            }
+        }),
         SyncCommand::Status => sync::status(&syncer).map(|status| {
             println!("server        {}", status.server);
             println!("account       Discord user {}", status.user_id);
@@ -472,6 +498,24 @@ async fn run_sync(paths: &Paths, command: SyncCommand) -> ExitCode {
             println!(
                 "local changes {}",
                 if status.pending { "waiting to be sent" } else { "none" }
+            );
+
+            match &status.failure {
+                Some(failure) => println!(
+                    "last failure  {} at {}",
+                    failure.reason,
+                    describe_time(failure.at_ms)
+                ),
+                None => println!("last failure  none"),
+            }
+
+            println!(
+                "left out      {}",
+                if status.excluded.is_empty() {
+                    "none".to_owned()
+                } else {
+                    status.excluded.join(", ")
+                }
             );
         }),
         SyncCommand::Logout { forget } => sync::logout(&syncer, forget).await.map(|reached| {

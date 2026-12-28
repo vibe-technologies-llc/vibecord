@@ -49,7 +49,7 @@ use windows::{
     core::{BOOL, HSTRING, Interface, PWSTR, w},
 };
 
-use super::{Event, call_time, handle, loading_quote, query, update_state};
+use super::{Event, call_time, handle, loading_quote, query, sync_state, update_state};
 
 const PAGE: &str = concat!(
     include_str!("panel.html"),
@@ -367,6 +367,7 @@ struct Activity {
     label: String,
     devices: Value,
     updates: Value,
+    sync: Value,
     taskbar: Option<ITaskbarList3>,
     badge_error: bool,
 }
@@ -436,6 +437,13 @@ impl Activity {
                 if refresh || updates != self.updates {
                     send(view, &json!({ "update": updates }))?;
                     self.updates = updates;
+                }
+
+                let sync = sync_state(&about, jiff::Timestamp::now().as_millisecond());
+
+                if refresh || sync != self.sync {
+                    send(view, &json!({ "sync": sync }))?;
+                    self.sync = sync;
                 }
             }
 

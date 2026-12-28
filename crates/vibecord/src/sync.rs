@@ -17,8 +17,9 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 use tracing::{info, warn};
+use vibecord_control::{SyncFailureView, SyncView};
 use vibecord_plugin_api::{Plugin, PluginMeta, PluginSettings, SettingValue};
-use vibecord_proxy::SettingsChange;
+use vibecord_proxy::{SettingsChange, SyncReport};
 use vibecord_sync::{
     ACCOUNT_ROUTE, Contents, CryptoError, Documents, Envelope, ErrorBody, HttpError, HttpsClient,
     KdfParams, LOGIN_ROUTE, LOOPBACK_CALLBACK_PATH, SETTINGS_ROUTE, SavedDocument, Snapshot,
@@ -28,11 +29,15 @@ use vibecord_sync::{
 
 use crate::{
     config::{Config, ConfigError},
+    plugins::{PluginsError, unknown_plugin},
     settings_file::{ConfigFileSettings, SaveError},
 };
 
 const PROFILE_FILE: &str = "sync.json";
-const PROFILE_VERSION: u32 = 1;
+const PROFILE_VERSION: u32 = 2;
+const UNRESTRICTED_PROFILE_VERSION: u32 = 1;
+const LONGEST_REASON: usize = 240;
+const NO_ANSWER: &str = "the sync server did not answer in time";
 #[cfg(unix)]
 const PRIVATE_FILE: u32 = 0o600;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -110,6 +115,8 @@ pub enum SyncError {
     PassphrasesDiffer,
     #[error("the passphrase does not open the settings stored for this account")]
     WrongPassphrase,
+    #[error(transparent)]
+    Plugin(#[from] PluginsError),
     #[error("writing the synced saved state of {plugin} failed")]
     DocumentWrite {
         plugin: String,
@@ -132,6 +139,33 @@ struct Profile {
     revision: u64,
     generation: u64,
     synced_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_failure: Option<Failure>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    excluded: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    rejoining: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Failure {
+    pub reason: String,
+    pub at_ms: i64,
+}
+
+impl Profile {
+    fn needed_version(&self) -> u32 {
+        if self.excluded.is_empty() && self.rejoining.is_empty() {
+            UNRESTRICTED_PROFILE_VERSION
+        } else {
+            PROFILE_VERSION
+        }
+    }
+
+    fn forget(&mut self, plugin: &str) {
+        self.base.remove(plugin);
+        self.documents_base.remove(plugin);
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -205,7 +239,11 @@ fn save_profile(path: &Path, profile: &Profile) -> Result<(), SyncError> {
         source,
     };
     let partial = path.with_extension("json.partial");
-    let bytes = serde_json::to_vec_pretty(profile).unwrap_or_default();
+    let stamped = Profile {
+        version: profile.needed_version(),
+        ..profile.clone()
+    };
+    let bytes = serde_json::to_vec_pretty(&stamped).unwrap_or_default();
 
     if let Some(directory) = path.parent() {
         fs::create_dir_all(directory).map_err(failed)?;
@@ -349,6 +387,120 @@ fn apply(
     }
 
     Ok((written, skipped))
+}
+
+fn without<T>(
+    mut entries: BTreeMap<String, T>,
+    excluded: &BTreeSet<String>,
+) -> BTreeMap<String, T> {
+    entries.retain(|plugin, _| !excluded.contains(plugin));
+    entries
+}
+
+fn only<T: Clone>(
+    entries: &BTreeMap<String, T>,
+    plugins: &BTreeSet<String>,
+) -> BTreeMap<String, T> {
+    entries
+        .iter()
+        .filter(|(plugin, _)| plugins.contains(*plugin))
+        .map(|(plugin, entry)| (plugin.clone(), entry.clone()))
+        .collect()
+}
+
+fn rejoin_base(
+    mut base: Snapshot,
+    local: &Snapshot,
+    shared: &Snapshot,
+    rejoining: &BTreeSet<String>,
+) -> Snapshot {
+    for plugin in rejoining {
+        base.remove(plugin);
+
+        let (Some(ours), Some(theirs)) = (local.get(plugin), shared.get(plugin)) else {
+            continue;
+        };
+
+        let clashing = ours
+            .iter()
+            .filter(|(key, _)| theirs.contains_key(*key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+
+        base.insert(plugin.clone(), clashing);
+    }
+
+    base
+}
+
+fn rejoin_documents_base(
+    mut base: BTreeMap<String, String>,
+    local: &Documents,
+    shared: &Documents,
+    rejoining: &BTreeSet<String>,
+) -> BTreeMap<String, String> {
+    for plugin in rejoining {
+        if shared.contains_key(plugin)
+            && let Some(ours) = local.get(plugin)
+        {
+            base.insert(plugin.clone(), document_hash(&ours.document));
+        }
+    }
+
+    base
+}
+
+fn failure_reason(error: &SyncError, profile: &Profile) -> String {
+    let described = match error {
+        SyncError::Refused { step, status, .. } => {
+            format!("the sync server refused the {step} with HTTP {status}")
+        }
+
+        SyncError::Config(_) | SyncError::Save(_) => {
+            "the config file could not be read or written; `vibecord plugins` shows why".to_owned()
+        }
+
+        SyncError::Crypto(error) => error.to_string(),
+        other => crate::launch::report_chain(other),
+    };
+    let scrubbed = [&profile.token, &profile.key, &profile.user_id]
+        .into_iter()
+        .filter(|secret| !secret.is_empty())
+        .fold(described, |text, secret| text.replace(secret.as_str(), "…"));
+
+    scrubbed.chars().take(LONGEST_REASON).collect()
+}
+
+pub struct ProfileReport {
+    path: PathBuf,
+}
+
+impl ProfileReport {
+    pub fn new(data_directory: &Path) -> Self {
+        Self {
+            path: profile_path(data_directory),
+        }
+    }
+}
+
+impl std::fmt::Debug for ProfileReport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ProfileReport")
+    }
+}
+
+impl SyncReport for ProfileReport {
+    fn view(&self) -> Option<SyncView> {
+        let profile = load_profile(&self.path).ok()??;
+
+        Some(SyncView {
+            synced_at_ms: (profile.synced_at_ms != 0).then_some(profile.synced_at_ms),
+            failure: profile.last_failure.map(|failure| SyncFailureView {
+                reason: failure.reason,
+                at_ms: failure.at_ms,
+            }),
+        })
+    }
 }
 
 fn refusal(step: &'static str, answer: &vibecord_sync::Incoming) -> SyncError {
@@ -538,21 +690,110 @@ impl Syncer {
         let Some(profile) = load_profile(&self.profile_path)? else {
             return Ok(false);
         };
-        let file = file_snapshot(&Config::load(&self.config_path)?);
-        let documents_changed = local_documents(&self.state_directory, &self.documents)
-            .iter()
-            .any(|(plugin, saved)| {
-                profile.documents_base.get(plugin) != Some(&document_hash(&saved.document))
-            });
+        let excluded = &profile.excluded;
+        let file = without(file_snapshot(&Config::load(&self.config_path)?), excluded);
 
-        Ok(documents_changed || local_view(&file, &profile.base, &self.metas) != profile.base)
+        let base = without(profile.base.clone(), excluded);
+        let documents_changed = without(
+            local_documents(&self.state_directory, &self.documents),
+            excluded,
+        )
+        .iter()
+        .any(|(plugin, saved)| {
+            profile.documents_base.get(plugin) != Some(&document_hash(&saved.document))
+        });
+
+        Ok(documents_changed || local_view(&file, &base, &self.metas) != base)
+    }
+
+    fn record_failure(&self, describe: impl FnOnce(&Profile) -> String) {
+        let Ok(Some(mut profile)) = load_profile(&self.profile_path) else {
+            return;
+        };
+
+        profile.last_failure = Some(Failure {
+            reason: describe(&profile),
+            at_ms: now_ms(),
+        });
+
+        if let Err(error) = save_profile(&self.profile_path, &profile) {
+            warn!(error = %crate::launch::report_chain(&error), "recording the sync failure failed");
+        }
+    }
+
+    fn record_error(&self, error: &SyncError) {
+        self.record_failure(|profile| failure_reason(error, profile));
+    }
+
+    fn save_synced(
+        &self,
+        mut profile: Profile,
+        rejoined: &BTreeSet<String>,
+    ) -> Result<(), SyncError> {
+        if let Some(current) = load_profile(&self.profile_path)? {
+            profile.rejoining = current.rejoining.difference(rejoined).cloned().collect();
+            profile.excluded = current.excluded;
+        }
+
+        for plugin in profile.excluded.clone() {
+            profile.forget(&plugin);
+        }
+
+        save_profile(&self.profile_path, &profile)
+    }
+
+    pub fn exclude(&self, plugin: &str) -> Result<bool, SyncError> {
+        let mut profile = self.profile_naming(plugin)?;
+
+        let added = profile.excluded.insert(plugin.to_owned());
+
+        profile.rejoining.remove(plugin);
+        profile.forget(plugin);
+        save_profile(&self.profile_path, &profile)?;
+
+        Ok(added)
+    }
+
+    pub fn include(&self, plugin: &str) -> Result<bool, SyncError> {
+        let mut profile = self.profile_naming(plugin)?;
+
+        let removed = profile.excluded.remove(plugin);
+
+        if removed {
+            profile.rejoining.insert(plugin.to_owned());
+            save_profile(&self.profile_path, &profile)?;
+        }
+
+        Ok(removed)
+    }
+
+    fn profile_naming(&self, plugin: &str) -> Result<Profile, SyncError> {
+        let profile = load_profile(&self.profile_path)?.ok_or(SyncError::NotLoggedIn)?;
+
+        if !self.metas.iter().any(|meta| meta.id == plugin) {
+            return Err(unknown_plugin(plugin, self.metas.iter().map(|meta| meta.id)).into());
+        }
+
+        Ok(profile)
     }
 
     pub async fn sync(&self, may_write_documents: bool) -> Result<Outcome, SyncError> {
+        let finished = self.exchange(may_write_documents).await;
+
+        if let Err(error) = &finished {
+            self.record_error(error);
+        }
+
+        finished
+    }
+
+    async fn exchange(&self, may_write_documents: bool) -> Result<Outcome, SyncError> {
         let mut profile = load_profile(&self.profile_path)?.ok_or(SyncError::NotLoggedIn)?;
 
         let key = SyncKey::from_encoded(&profile.key)?;
         let mut outcome = Outcome::default();
+        let excluded = profile.excluded.clone();
+        let rejoining = profile.rejoining.clone();
 
         for _ in 0..CONFLICT_ATTEMPTS {
             let stored = fetch(&self.client, &profile).await?;
@@ -565,17 +806,34 @@ impl Syncer {
                 });
             }
 
-            let file = file_snapshot(&Config::load(&self.config_path)?);
-            let local = local_view(&file, &profile.base, &self.metas);
-            let merged = merge(&profile.base, &local, &remote.plugins);
+            let file = without(file_snapshot(&Config::load(&self.config_path)?), &excluded);
+            let base = without(profile.base.clone(), &excluded);
+            let shared = without(remote.plugins.clone(), &excluded);
+
+            let local = local_view(&file, &base, &self.metas);
+            let base = rejoin_base(base, &local, &shared, &rejoining);
+
+            let merged = merge(&base, &local, &shared);
 
             let (written, skipped) = apply(&self.settings, &self.metas, &file, &local, &merged)?;
-            let documents = merge_documents(
-                &profile.documents_base,
-                &local_documents(&self.state_directory, &self.documents),
-                &remote.documents,
-                may_write_documents,
+            let ours = without(
+                local_documents(&self.state_directory, &self.documents),
+                &excluded,
             );
+            let theirs = without(remote.documents.clone(), &excluded);
+
+            let documents_base = rejoin_documents_base(
+                without(profile.documents_base.clone(), &excluded),
+                &ours,
+                &theirs,
+                &rejoining,
+            );
+            let documents = merge_documents(&documents_base, &ours, &theirs, may_write_documents);
+            let mut sent = only(&remote.plugins, &excluded);
+            let mut sent_documents = only(&remote.documents, &excluded);
+
+            sent.extend(merged.clone());
+            sent_documents.extend(documents.merged.clone());
 
             for (plugin, document) in &documents.write {
                 crate::effects::save(&self.state_directory, plugin, document).map_err(
@@ -593,8 +851,8 @@ impl Syncer {
             let mut generation = remote.generation;
             let mut revision = stored.revision;
 
-            if merged != remote.plugins
-                || documents.merged != remote.documents
+            if sent != remote.plugins
+                || sent_documents != remote.documents
                 || stored.envelope.is_none()
             {
                 generation = remote.generation.max(profile.generation) + 1;
@@ -606,8 +864,8 @@ impl Syncer {
                     &Contents {
                         generation,
                         written_at_ms: now_ms(),
-                        plugins: merged.clone(),
-                        documents: documents.merged.clone(),
+                        plugins: sent,
+                        documents: sent_documents,
                     },
                 )?;
                 let answer = self
@@ -628,7 +886,7 @@ impl Syncer {
                 if answer.status == 409 {
                     profile.base = merged;
                     profile.documents_base = documents.base;
-                    save_profile(&self.profile_path, &profile)?;
+                    self.save_synced(profile.clone(), &BTreeSet::new())?;
                     continue;
                 }
 
@@ -650,7 +908,8 @@ impl Syncer {
             profile.revision = revision;
             profile.generation = generation;
             profile.synced_at_ms = now_ms();
-            save_profile(&self.profile_path, &profile)?;
+            profile.last_failure = None;
+            self.save_synced(profile, &rejoining)?;
 
             return Ok(outcome);
         }
@@ -680,6 +939,7 @@ impl Syncer {
             }
 
             Err(_) => {
+                self.record_failure(|_| NO_ANSWER.to_owned());
                 warn!(
                     seconds = LAUNCH_TIMEOUT.as_secs(),
                     "the sync server did not answer in time; launching with the local settings"
@@ -705,6 +965,7 @@ impl Syncer {
             },
 
             Err(error) => {
+                self.record_error(&error);
                 warn!(error = %crate::launch::report_chain(&error), "reading the settings to sync failed");
             }
         }
@@ -727,6 +988,7 @@ impl Syncer {
                 .await
                 .is_err()
         {
+            self.record_failure(|_| NO_ANSWER.to_owned());
             warn!("the sync server did not answer in time; the change goes out at the next launch");
         }
     }
@@ -920,8 +1182,14 @@ pub async fn login(
     let signed: TokenAnswer = answer
         .json()
         .ok_or(SyncError::Unreadable { step: "sign-in" })?;
+    let excluded = load_profile(&syncer.profile_path)
+        .ok()
+        .flatten()
+        .map(|previous| previous.excluded)
+        .unwrap_or_default();
+
     let mut profile = Profile {
-        version: PROFILE_VERSION,
+        version: UNRESTRICTED_PROFILE_VERSION,
         server,
         user_id: signed.user_id.clone(),
         token: signed.token,
@@ -932,6 +1200,9 @@ pub async fn login(
         revision: 0,
         generation: 0,
         synced_at_ms: 0,
+        last_failure: None,
+        excluded,
+        rejoining: BTreeSet::new(),
     };
 
     let stored = fetch(&syncer.client, &profile).await?;
@@ -965,6 +1236,8 @@ pub struct Status {
     pub synced_at_ms: i64,
     pub plugins: usize,
     pub pending: bool,
+    pub failure: Option<Failure>,
+    pub excluded: Vec<String>,
 }
 
 pub fn status(syncer: &Syncer) -> Result<Status, SyncError> {
@@ -978,6 +1251,8 @@ pub fn status(syncer: &Syncer) -> Result<Status, SyncError> {
         generation: profile.generation,
         synced_at_ms: profile.synced_at_ms,
         plugins: profile.base.len(),
+        failure: profile.last_failure,
+        excluded: profile.excluded.into_iter().collect(),
     })
 }
 
@@ -1210,7 +1485,7 @@ mod tests {
             save_profile(
                 &profile_path(&directory),
                 &Profile {
-                    version: PROFILE_VERSION,
+                    version: UNRESTRICTED_PROFILE_VERSION,
                     server: server.to_owned(),
                     user_id: USER.to_owned(),
                     token,
@@ -1221,6 +1496,9 @@ mod tests {
                     revision: 0,
                     generation: 0,
                     synced_at_ms: 0,
+                    last_failure: None,
+                    excluded: BTreeSet::new(),
+                    rejoining: BTreeSet::new(),
                 },
             )
             .unwrap();
@@ -1351,6 +1629,292 @@ mod tests {
 
             fs::remove_dir_all(root).unwrap();
         }
+
+        struct Trio {
+            root: PathBuf,
+            url: String,
+            app: Arc<App>,
+            key: SyncKey,
+            first: Machine,
+            second: Machine,
+            third: Machine,
+        }
+
+        async fn trio() -> Trio {
+            let root =
+                std::env::temp_dir().join(format!("vibecord-sync-{}", random_token().unwrap()));
+            let (url, app) = server(&root).await;
+            let kdf = KdfParams {
+                memory_kib: 64,
+                iterations: 1,
+                ..KdfParams::fresh().unwrap()
+            };
+            let key = kdf.derive("a long enough passphrase").unwrap();
+
+            let first = machine(&root, "first", &url, &app, &kdf, &key);
+            let second = machine(&root, "second", &url, &app, &kdf, &key);
+            let third = machine(&root, "third", &url, &app, &kdf, &key);
+
+            Trio {
+                root,
+                url,
+                app,
+                key,
+                first,
+                second,
+                third,
+            }
+        }
+
+        impl Machine {
+            fn limit(&self, value: i64) {
+                self.settings
+                    .apply(SettingsChange::Value {
+                        plugin: "plain",
+                        key: "limit",
+                        value: &SettingValue::Integer(value),
+                    })
+                    .unwrap();
+            }
+
+            fn enable(&self, plugin: &str) {
+                self.settings
+                    .apply(SettingsChange::Enabled {
+                        plugin,
+                        enabled: true,
+                    })
+                    .unwrap();
+            }
+
+            fn values(&self) -> Snapshot {
+                file_snapshot(&Config::load(&self.config).unwrap())
+            }
+
+            fn note(&self, text: &str) {
+                crate::effects::save(&self.state, "plain", &json!({ "note": text })).unwrap();
+            }
+
+            fn noted(&self) -> Value {
+                serde_json::from_slice::<Value>(&fs::read(self.state.join("plain.json")).unwrap())
+                    .unwrap()["note"]
+                    .clone()
+            }
+        }
+
+        impl Trio {
+            fn shared(&self) -> Contents {
+                let envelope = self.app.store.settings(USER).unwrap().envelope.unwrap();
+
+                open(&self.key, USER, &envelope).unwrap()
+            }
+
+            async fn round(&self) {
+                for machine in [&self.first, &self.second, &self.third, &self.first] {
+                    machine.syncer.sync(true).await.unwrap();
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn a_plugin_left_out_stays_on_its_machine_while_the_others_share_it() {
+            let trio = trio().await;
+
+            trio.first.limit(4);
+            trio.first.note("shared");
+            trio.round().await;
+
+            assert!(trio.second.syncer.exclude("plain").unwrap());
+            assert!(!trio.second.syncer.exclude("plain").unwrap());
+
+            trio.second.limit(9);
+            trio.second.note("mine");
+            trio.first.limit(6);
+            trio.first.note("theirs");
+            trio.round().await;
+
+            assert_eq!(
+                trio.first.values(),
+                snapshot(json!({ "plain": { "limit": 6 } }))
+            );
+            assert_eq!(trio.third.values(), trio.first.values());
+            assert_eq!(
+                trio.second.values(),
+                snapshot(json!({ "plain": { "limit": 9 } }))
+            );
+            assert_eq!(trio.third.noted(), "theirs");
+            assert_eq!(trio.second.noted(), "mine");
+            assert!(!trio.second.syncer.local_differs().unwrap());
+
+            let kept = trio.shared();
+
+            trio.second.settings.remove("plain", "limit").unwrap();
+            fs::remove_file(trio.second.state.join("plain.json")).unwrap();
+            trio.second.enable("always");
+            trio.round().await;
+
+            let after = trio.shared();
+
+            assert_eq!(after.plugins["plain"], kept.plugins["plain"]);
+            assert_eq!(after.documents, kept.documents);
+            assert_eq!(after.plugins["always"]["enabled"], json!(true));
+            assert_eq!(trio.third.values()["plain"]["limit"], json!(6));
+            assert_eq!(trio.third.noted(), "theirs");
+            assert_eq!(status(&trio.second.syncer).unwrap().excluded, ["plain"]);
+
+            fs::remove_dir_all(&trio.root).unwrap();
+        }
+
+        #[tokio::test]
+        async fn including_again_keeps_both_sides_and_gives_a_clash_to_the_shared_copy() {
+            let trio = trio().await;
+
+            trio.first.limit(4);
+            trio.first.note("shared");
+            trio.round().await;
+            trio.second.syncer.exclude("plain").unwrap();
+            trio.second.limit(9);
+            trio.second.enable("plain");
+            trio.second.note("newer here");
+            trio.round().await;
+
+            assert!(trio.second.syncer.include("plain").unwrap());
+            assert!(!trio.second.syncer.include("plain").unwrap());
+
+            trio.second.syncer.sync(false).await.unwrap();
+
+            assert_eq!(trio.second.noted(), "newer here");
+            assert_eq!(trio.shared().documents["plain"].document["note"], "shared");
+
+            trio.round().await;
+
+            let both = snapshot(json!({ "plain": { "enabled": true, "limit": 4 } }));
+
+            assert_eq!(trio.first.values(), both);
+            assert_eq!(trio.second.values(), both);
+            assert_eq!(trio.third.values(), both);
+            assert_eq!(trio.second.noted(), "shared");
+            assert_eq!(trio.third.noted(), "shared");
+
+            trio.second.limit(2);
+            trio.third.settings.remove("plain", "enabled").unwrap();
+            trio.third.syncer.sync(true).await.unwrap();
+            trio.round().await;
+
+            assert_eq!(
+                trio.first.values(),
+                snapshot(json!({ "plain": { "limit": 2 } }))
+            );
+            assert_eq!(trio.second.values(), trio.first.values());
+
+            fs::remove_dir_all(&trio.root).unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_sync_that_cannot_finish_is_remembered_until_one_does() {
+            let trio = trio().await;
+            let machine = &trio.first;
+            let path = machine.syncer.profile_path.clone();
+            let point_at = |server: &str| {
+                let mut profile = load_profile(&path).unwrap().unwrap();
+
+                profile.server = server.to_owned();
+                save_profile(&path, &profile).unwrap();
+            };
+            let report = ProfileReport { path: path.clone() };
+
+            assert!(matches!(
+                machine.syncer.exclude("nothing"),
+                Err(SyncError::Plugin(_))
+            ));
+
+            machine.limit(4);
+            point_at("http://127.0.0.1:1");
+
+            assert!(machine.syncer.sync(true).await.is_err());
+
+            let failure = status(&machine.syncer).unwrap().failure.unwrap();
+            let shown = report.view().unwrap().failure.unwrap();
+
+            assert_eq!(shown.reason, failure.reason);
+            assert!(failure.at_ms > 0);
+            assert!(!failure.reason.contains("token-of-first") && !failure.reason.contains(USER));
+
+            point_at(&trio.url);
+            machine.syncer.sync(true).await.unwrap();
+
+            let view = report.view().unwrap();
+
+            assert_eq!(view.failure, None);
+            assert!(view.synced_at_ms.is_some());
+
+            fs::remove_file(&path).unwrap();
+
+            assert_eq!(report.view(), None);
+            assert!(matches!(
+                machine.syncer.include("plain"),
+                Err(SyncError::NotLoggedIn)
+            ));
+
+            fs::remove_dir_all(&trio.root).unwrap();
+        }
+    }
+
+    fn profile_text(extra: &str) -> String {
+        format!(
+            r#"{{"version":1,"server":"https://s","user_id":"123456","token":"tok","key":"k","kdf":{},"base":{{}},"revision":1,"generation":1,"synced_at_ms":5{extra}}}"#,
+            serde_json::to_string(&KdfParams::fresh().unwrap()).unwrap()
+        )
+    }
+
+    #[test]
+    fn a_profile_from_before_failures_and_exclusions_loads_and_saves_unchanged() {
+        let directory =
+            std::env::temp_dir().join(format!("vibecord-profile-{}", random_token().unwrap()));
+        let path = profile_path(&directory);
+
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(&path, profile_text("")).unwrap();
+
+        let mut profile = load_profile(&path).unwrap().unwrap();
+
+        assert_eq!(profile.last_failure, None);
+        assert!(profile.excluded.is_empty() && profile.rejoining.is_empty());
+
+        save_profile(&path, &profile).unwrap();
+
+        assert_eq!(load_profile(&path).unwrap().unwrap(), profile);
+
+        profile.excluded.insert("plain".to_owned());
+        save_profile(&path, &profile).unwrap();
+
+        assert_eq!(
+            load_profile(&path).unwrap().unwrap().version,
+            PROFILE_VERSION
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_recorded_reason_leaves_out_the_answer_and_the_secrets() {
+        let profile: Profile = serde_json::from_str(&profile_text("")).unwrap();
+        let refused = SyncError::Refused {
+            step: "settings save",
+            status: 500,
+            reason: "a body naming 123456".to_owned(),
+        };
+        let naming = SyncError::Http(HttpError::InvalidUrl {
+            url: "https://tok@s/123456".to_owned(),
+        });
+
+        assert_eq!(
+            failure_reason(&refused, &profile),
+            "the sync server refused the settings save with HTTP 500"
+        );
+
+        let scrubbed = failure_reason(&naming, &profile);
+
+        assert!(!scrubbed.contains("tok") && !scrubbed.contains("123456"));
     }
 
     #[test]

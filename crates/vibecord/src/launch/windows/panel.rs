@@ -18,7 +18,7 @@ use vibecord_control::{AboutView, PluginView, Request, Response, Saved};
 use vibecord_proxy::{About, Control, Proxy, Updates};
 
 pub use self::window::runtime_version;
-use crate::{paths::Paths, update};
+use crate::{paths::Paths, sync::ProfileReport, update};
 
 const OPENER: &str = "explorer.exe";
 
@@ -34,6 +34,7 @@ pub(super) fn start(
             version: update::short_version(),
             config_file: paths.config_file.clone(),
             data_dir: paths.data_directory.clone(),
+            sync: Arc::new(ProfileReport::new(&paths.data_directory)),
         },
         updates,
     );
@@ -208,6 +209,13 @@ fn update_state(about: &AboutView) -> Value {
     })
 }
 
+fn sync_state(about: &AboutView, now_ms: i64) -> Value {
+    about
+        .sync
+        .as_ref()
+        .map_or(Value::Null, |sync| json!(sync.description(now_ms)))
+}
+
 fn query(control: &Control, plugin: &str, question: &str) -> Value {
     match control.request(Request::Query {
         plugin: plugin.to_owned(),
@@ -253,7 +261,7 @@ fn loading_quote(plugins: &[PluginView], seed: usize) -> Option<&str> {
 mod tests {
     use std::path::PathBuf;
 
-    use vibecord_control::{UpdateStage, UpdateView};
+    use vibecord_control::{SyncView, UpdateStage, UpdateView};
 
     use super::*;
 
@@ -265,7 +273,17 @@ mod tests {
             config_file: PathBuf::from("config.toml"),
             data_dir: PathBuf::from("data"),
             update: None,
+            sync: None,
         };
+
+        assert_eq!(sync_state(&about, 0), Value::Null);
+
+        about.sync = Some(SyncView {
+            synced_at_ms: Some(0),
+            failure: None,
+        });
+
+        assert_eq!(sync_state(&about, 60_000), json!("Synced 1 min ago"));
 
         assert_eq!(update_state(&about), Value::Null);
 

@@ -185,7 +185,7 @@ which.
 | `vibecord install` / `uninstall` | Install or remove this copy. On Linux this also takes over or gives back Discord's menu entry and links |
 | `vibecord update [--check]` | Build and install the newest version, or only look for one |
 | `vibecord update --back` | Build and install the version the last update replaced |
-| `vibecord sync login <server>` | Sign in to settings sync; also `status`, `now`, `logout` |
+| `vibecord sync login <server>` | Sign in to settings sync; also `status`, `now`, `exclude`, `include`, `logout` |
 
 Set `VIBECORD_LOG` (an `EnvFilter`, such as `info,vibecord_proxy=debug`) for more output. Each
 `vibecord run` also writes it to `vibecord.log`, keeping the previous launch's as

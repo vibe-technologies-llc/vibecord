@@ -225,6 +225,11 @@ function showUpdate(update) {
   $('#update').textContent = update.action || ''
 }
 
+function showSync(sync) {
+  $('#sync').hidden = !sync
+  $('#sync-state').textContent = sync || ''
+}
+
 function notice(text, error = false) {
   clearTimeout(noticeTimeout)
   if (text) noticeTimeout = setTimeout(() => notice(''), error ? 8500 : 5000)
@@ -295,6 +300,7 @@ window.chrome.webview.addEventListener('message', ({ data }) => {
   }
   if ('inject' in data) $('#inject').checked = data.inject
   if ('update' in data) showUpdate(data.update)
+  if ('sync' in data) showSync(data.sync)
   if (data.notice) notice(data.notice, data.notice.startsWith('Could not'))
   if (data.refusal) notice(data.refusal.detail || 'This change was refused.', true)
   if (data.plugins) {
