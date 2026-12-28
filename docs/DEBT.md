@@ -3,32 +3,17 @@
 Code that works but repeats itself or tangles concerns, found by the December 2026 audit of the
 plugin and hook layers. Each entry is a refactor with no change in behaviour unless it says so.
 
-## Host and control socket
-
-- [M] **One in-client entry point per plugin.** `on_query`, `on_action` and `on_control` are
-  three hooks for one idea (code inside Phoenix asking a plugin something), each with its own
-  off and faulted answers in `PluginHost` and the control socket. Direction: fold the first two
-  into `on_control(name, input) -> Result<Value, ControlRefusal>`, keep the wire's `query`, `act`
-  and `control` ops mapped onto it with today's answers, and update the six implementations.
-  **Done when** `Plugin` has one in-client hook and the control tests pass unchanged.
-
 ## In-client hooks
 
 Each step ends with every hook installing under the gdb harness (`inject.md`) on the installed
 Phoenix with the same `inject-status.json`, and a live launch in the test server drawing the
 settings page, platform icons and reaction avatars.
 
-- [S] **The rest of the shared disassembly helpers.** `hooks/asm.rs` now holds `decode`,
-  `decode_at`, `decode_following`, `read_word`, `matches_at` and `last_before`, which fifteen hooks used
-  to copy. Still per hook: the `call_target` readers (`link_trust`, `open_dm_bubble`,
-  `no_call_disconnect`, `text_field`), the `only()` variants (`reaction_avatars`,
-  `file_name_toggle`, `gif_favourites`, `open_dm_bubble`, `pin_prompt`), `rip_target`, the
-  decoders with a fallback or an instruction limit (`settings_view`, `settings_page`), and the
-  helpers other hooks import from `platform_icons` (`function`, `read_usize`, `synced_before`,
-  `until_return`, `gpr`) and `download_trust` (`locations_naming`). Direction: move each into
-  `asm.rs` where its copies agree, and `locations_naming` into `MainImage`. **Done when** no hook
-  imports a disassembly helper from another hook, and a launch installs every hook at the same
-  image-relative address as before.
+- [S] **Disassembly helpers that are still doubled.** Exact copies left over: `is_slot_call` in
+  several hooks, `silent_typing_button::slot_target` (`asm::slot_call_target`),
+  `settings_view::stub_target` (`asm::behind_thunk`) and `pin_prompt::callee`
+  (`message_menu::call_target`). **Done when** each exists once, in `asm.rs`, and
+  `vibecord hooks --check` prints the same addresses.
 - [M] **Shared FFI helpers.** `Scratch`, click vtables, leaked handlers, the naked-stub frame
   entry, checked function pointers, the 34 `*_ORIGINAL` atomics and the interners are repeated
   per hook. Direction: `hooks/ffi.rs` with `Scratch`, `ClickVtable<D>`, `leaked_handler`, a
@@ -49,10 +34,6 @@ settings page, platform icons and reaction avatars.
   installs only by order. Direction: `Hook::requires()`, a `kits::resolve(&MainImage)` pass
   before install, `locate` free of side effects, and a test that `requires` names only earlier
   hooks. **Done when** install order is checked and no kit caches a failure.
-- [S] **Known ids in one place.** Plugin ids, setting keys and query names are string literals
-  on both sides of the control socket. Direction: `vibecord_control::known`, used by the `META`s,
-  the hooks and `config.rs`, with a test tying it to `builtin()`. **Done when** no hook spells a
-  plugin id or key itself.
 - [M] **Split the settings view.** `hooks/settings_view.rs` (about 2500 lines) mixes locating,
   page building, translation helpers and layout. Direction: `locate`, `page` (the `Page`
   builder), `messages`, and a pure, tested `page_model::layout`; the button kit moves from

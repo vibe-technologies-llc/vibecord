@@ -202,6 +202,12 @@ They run with a test window and local plugin host without touching Discord or th
   next real early crash, or a `kill -SEGV` of the client within a minute of starting, shows one
   notification saying the in-client features are off.
 
+- [S] **In-client features after the December 2026 refactors.** One `on_control` hook, shared ids and
+  shared disassembly helpers; `hooks --check` finds every hook at the address it had before, and no
+  launch has run with them. **Done when** in a launch the settings page, platform icons, reaction
+  avatars, call timer, file name switch and Read All button work, and switching Silent Typing,
+  Loading Quotes and Fix Discord on the settings page takes effect.
+
 ## Network layer
 
 - [M] **The second half of the added settings.** Tested on wire shapes only. In the test server
