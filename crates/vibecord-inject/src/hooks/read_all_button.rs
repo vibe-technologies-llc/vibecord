@@ -3,19 +3,17 @@ use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::OnceLock,
-    thread,
-    time::Duration,
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
-use tracing::warn;
-use vibecord_control::{Client, known::read_all};
+use vibecord_control::{Request, known::read_all};
 
 use super::{
     asm::{
         InlinePush, WORD, decode_at, decode_following, decode_up_to, general_register, inline_push,
         offset_from, push_inline, slot_call_target,
     },
+    control_feed::fire,
     ffi::{ClickVtable, Original, Scratch, Shared, function, leaked_handler},
     frames::remember_main_window,
     kits::{KitId, Kits},
@@ -66,8 +64,6 @@ const BUTTON_ID: &str = "rail-vibecord-read-all";
 const LABEL_KEY: &str = "VIBECORD_RAIL_READ_ALL";
 const LABEL_TEXT: &str = "Read All";
 const ICON: &str = "DoubleCheckmark";
-const CONTROL_TIMEOUT: Duration = Duration::from_millis(500);
-const ACTION_THREAD: &str = "vibecord-read-all";
 const ELEMENT_BYTES: usize = 32;
 const LABEL_WORDS: usize = 9;
 const GAP_UNDER_HOME_REMS: f32 = 0.5;
@@ -535,17 +531,14 @@ fn is_home(button: &RailButton, model: *const u8, index: usize) -> bool {
 }
 
 fn send_read_all() {
-    let spawned = thread::Builder::new().name(ACTION_THREAD.into()).spawn(|| {
-        if let Err(error) = Client::from_env(CONTROL_TIMEOUT)
-            .and_then(|mut client| client.act(read_all::ID, read_all::READ_ALL))
-        {
-            warn!(%error, "asking Read All to mark everything read failed");
-        }
-    });
-
-    if let Err(error) = spawned {
-        warn!(%error, "starting the Read All request failed");
-    }
+    fire(
+        "marking everything read",
+        Request::Act {
+            plugin: read_all::ID.to_owned(),
+            action: read_all::READ_ALL.to_owned(),
+        },
+        |_| (),
+    );
 }
 
 extern "C-unwind" fn clicked(

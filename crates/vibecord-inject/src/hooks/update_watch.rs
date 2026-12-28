@@ -1,126 +1,90 @@
 use std::{
-    thread,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
 use tracing::warn;
-use vibecord_control::{AboutView, Client, ClientError, Saved};
+use vibecord_control::{AboutView, Request, Response, Saved};
 
-use super::{
-    main_thread::{self, Job},
-    settings_view,
+use super::control_feed::{Feed, Pace, fire, redraw};
+
+const PACE: Pace = Pace {
+    fresh_for: Duration::from_secs(2),
+    retry_after: Duration::from_secs(2),
 };
-
-const WATCH_THREAD: &str = "vibecord-update-watch";
-const REQUEST_THREAD: &str = "vibecord-update-request";
-const POLL_EVERY: Duration = Duration::from_millis(500);
+const WATCH_EVERY: Duration = Duration::from_millis(500);
 const LINGER_AFTER_A_CLICK: Duration = Duration::from_secs(10);
-const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 
-struct Watch {
-    running: bool,
-    linger_until: Option<Instant>,
+static ABOUT: Feed<AboutView> =
+    Feed::new("about", PACE, || Request::About, told).coming_back(watch_pause);
+static LINGER_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn told(response: Response) -> Option<AboutView> {
+    match response {
+        Response::About { about } => Some(about),
+        _ => None,
+    }
 }
 
-static WATCH: Mutex<Watch> = Mutex::new(Watch {
-    running: false,
-    linger_until: None,
-});
-
-fn keeps_watching(about: &AboutView, lingering: bool) -> bool {
+fn is_watched(about: &AboutView, lingering: bool) -> bool {
     about
         .update
         .as_ref()
         .is_some_and(|update| lingering || update.stage.is_busy())
 }
 
-fn client() -> Result<Client, ClientError> {
-    Client::from_env(CONTROL_TIMEOUT)
+fn watch_pause(about: &AboutView, now: Instant) -> Option<Duration> {
+    let lingering = LINGER_UNTIL.lock().is_some_and(|until| now < until);
+
+    is_watched(about, lingering).then_some(WATCH_EVERY)
 }
 
-fn redraw_page() {
-    main_thread::run_on_main_thread(Job::RefreshMainWindow);
+fn linger() {
+    *LINGER_UNTIL.lock() = Some(Instant::now() + LINGER_AFTER_A_CLICK);
 }
 
 fn publish(about: AboutView) {
-    if settings_view::learn_about(about) {
-        redraw_page();
+    if ABOUT.set(about) {
+        redraw();
     }
 }
 
-fn goes_on(about: Option<&AboutView>) -> bool {
-    let mut watch = WATCH.lock();
-
-    let lingering = watch
-        .linger_until
-        .is_some_and(|until| Instant::now() < until);
-
-    watch.running = about.is_some_and(|about| keeps_watching(about, lingering));
-
-    watch.running
+pub fn about() -> Option<Arc<AboutView>> {
+    ABOUT.latest()
 }
 
-fn poll() {
-    loop {
-        thread::sleep(POLL_EVERY);
-
-        let about = client()
-            .and_then(|mut client| client.about())
-            .inspect_err(|error| warn!(%error, "watching the vibecord update failed"))
-            .ok();
-
-        if let Some(about) = &about {
-            publish(about.clone());
-        }
-
-        if !goes_on(about.as_ref()) {
-            return;
-        }
-    }
-}
-
-pub fn watch() {
-    let mut watch = WATCH.lock();
-
-    if watch.running {
-        return;
-    }
-
-    match thread::Builder::new().name(WATCH_THREAD.into()).spawn(poll) {
-        Ok(_) => watch.running = true,
-        Err(error) => warn!(%error, "starting the vibecord update watch failed"),
-    }
-}
-
-fn after_a_click(send: impl FnOnce() + Send + 'static) {
-    WATCH.lock().linger_until = Some(Instant::now() + LINGER_AFTER_A_CLICK);
-
-    let spawned = thread::Builder::new()
-        .name(REQUEST_THREAD.into())
-        .spawn(move || {
-            send();
-            watch();
-        });
-
-    if let Err(error) = spawned {
-        warn!(%error, "starting a vibecord update request failed");
-    }
+pub fn refresh_in_background() {
+    ABOUT.refresh();
 }
 
 pub fn request_update() {
-    after_a_click(|| match client().and_then(|mut client| client.update()) {
-        Ok(about) => publish(about),
-        Err(error) => warn!(%error, "asking for an update from the vibecord page failed"),
-    });
+    linger();
+
+    fire(
+        "asking for an update",
+        Request::Update,
+        |response| match response.and_then(told) {
+            Some(about) => publish(about),
+            None => ABOUT.expire(),
+        },
+    );
 }
 
 pub fn set_automatic(enabled: bool) {
-    settings_view::show_automatic_updates(enabled);
+    ABOUT.edit(|about| {
+        if let Some(update) = &mut about.update {
+            update.automatic = enabled;
+        }
+    });
 
-    after_a_click(move || {
-        match client().and_then(|mut client| client.set_automatic_updates(enabled)) {
-            Ok((about, saved)) => {
+    linger();
+
+    fire(
+        "changing automatic updates",
+        Request::SetAutomaticUpdates { enabled },
+        |response| match response {
+            Some(Response::UpdatesSet { about, saved }) => {
                 if let Saved::SessionOnly { detail } = saved {
                     warn!(detail, "the automatic updates switch could not be saved");
                 }
@@ -128,13 +92,29 @@ pub fn set_automatic(enabled: bool) {
                 publish(about);
             }
 
-            Err(error) => {
-                warn!(%error, "changing automatic updates from the vibecord page failed");
-                settings_view::show_automatic_updates(!enabled);
-                redraw_page();
+            _ => ABOUT.expire(),
+        },
+    );
+}
+
+pub fn set_inject(enabled: bool) {
+    ABOUT.edit(|about| about.inject = enabled);
+
+    fire(
+        "changing the in-client switch",
+        Request::SetInject { enabled },
+        |response| match response {
+            Some(Response::Injected { about, saved }) => {
+                if let Saved::SessionOnly { detail } = saved {
+                    warn!(detail, "the in-client switch could not be saved");
+                }
+
+                publish(about);
             }
-        }
-    });
+
+            _ => ABOUT.expire(),
+        },
+    );
 }
 
 #[cfg(test)]
@@ -163,9 +143,9 @@ mod tests {
         let current = about(Some(UpdateStage::Current));
         let without = about(None);
 
-        assert!(keeps_watching(&checking, false));
-        assert!(keeps_watching(&current, true));
-        assert!(!keeps_watching(&current, false));
-        assert!(!keeps_watching(&without, true));
+        assert!(is_watched(&checking, false));
+        assert!(is_watched(&current, true));
+        assert!(!is_watched(&current, false));
+        assert!(!is_watched(&without, true));
     }
 }

@@ -21,8 +21,13 @@ use serde_json::Value;
 use tracing::warn;
 use vibecord_control::{AboutView, PluginView};
 
+pub use self::{
+    listing::search_lists_vibecord,
+    locate::{ViewKit, resolve},
+    messages::{MessageDefault, message_hash, static_default, static_id},
+};
 use self::{
-    listing::{about, plugins, send_value},
+    listing::{plugins, plugins_arrived, send_value},
     locate::SearchQuery,
     page::{GridCell, Page},
     rows::{
@@ -30,16 +35,13 @@ use self::{
         updates_row,
     },
 };
-pub use self::{
-    listing::{learn_about, search_lists_vibecord, show_automatic_updates},
-    locate::{ViewKit, resolve},
-    messages::{MessageDefault, message_hash, static_default, static_id},
-};
 use super::{
+    control_feed::settle_owed_redraw,
     ffi::{Original, function},
+    frames::refresh_on_arrival,
     page_model::{self, Drawable, Item, PageLink, PageState, Role},
     text_field::{Handle, TextFieldKit},
-    update_watch,
+    update_watch::{self, about},
 };
 use crate::hook::{HookError, InlineHook};
 
@@ -290,7 +292,15 @@ fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *
     WINDOW.store(window as usize, Ordering::Release);
 
     let app = unsafe { *cx.cast::<*mut c_void>() };
-    let plugins = catch_unwind(plugins).unwrap_or_default();
+    let listing = catch_unwind(plugins).unwrap_or_default();
+
+    settle_owed_redraw();
+
+    if listing.is_none() {
+        refresh_on_arrival(window, plugins_arrived);
+    }
+
+    let plugins = listing.unwrap_or_default();
     let sidebar_query = QUERY.lock().clone();
     let open = OPEN.lock().clone();
 
@@ -317,12 +327,12 @@ fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *
         plugins: &plugins,
         query: &query,
         open: open.as_deref(),
-        about: about.as_ref(),
+        about: about.as_deref(),
         can,
     });
 
     for item in items {
-        draw_item(&mut page, item, &plugins, about.as_ref(), field);
+        draw_item(&mut page, item, &plugins, about.as_deref(), field);
     }
 
     page.finish(out);
@@ -369,10 +379,6 @@ fn draw_item(
 
         Item::UpdatesSwitch(update) => {
             page.add_row(update.automatic, updates_row(update), &UPDATES_VTABLE);
-
-            if update.stage.is_busy() {
-                update_watch::watch();
-            }
         }
 
         Item::SearchField => page.add_search_field(field),

@@ -226,7 +226,7 @@ fn drop_state(drop: StateDrop, mut state: usize) {
 }
 
 fn bypassing() -> bool {
-    catch_unwind(|| plugin_switches::is_on(bypass_pin_prompt::ID)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_on_now(bypass_pin_prompt::ID)).unwrap_or(false)
 }
 
 extern "C-unwind" fn dialog_detour(

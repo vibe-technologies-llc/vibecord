@@ -328,13 +328,16 @@ extern "C-unwind" fn toggle_detour(
     let original = || TOGGLE_ORIGINAL.get();
 
     if kind != CODE
-        || !catch_unwind(|| plugin_switches::is_on(code_block_button::ID)).unwrap_or(false)
+        || !catch_unwind(|| plugin_switches::is_on_now(code_block_button::ID)).unwrap_or(false)
     {
         return original()(out, text, len, anchor, head, kind);
     }
 
     let detect_language = catch_unwind(|| {
-        plugin_switches::is_switched_on(code_block_button::ID, code_block_button::DETECT_LANGUAGE)
+        plugin_switches::is_switched_on_now(
+            code_block_button::ID,
+            code_block_button::DETECT_LANGUAGE,
+        )
     })
     .unwrap_or(false);
 
@@ -358,8 +361,7 @@ extern "C-unwind" fn state_detour(
     kind: u8,
 ) -> bool {
     if kind == CODE
-        && catch_unwind(|| plugin_switches::is_on_without_waiting(code_block_button::ID))
-            .unwrap_or(false)
+        && catch_unwind(|| plugin_switches::is_on(code_block_button::ID)).unwrap_or(false)
     {
         return catch_unwind(|| fence::is_fenced(text_of(text, len), anchor, head))
             .unwrap_or(false);

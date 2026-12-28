@@ -74,7 +74,7 @@ fn looks_the_host_up(code: &[Instruction], getters: &[usize]) -> bool {
 }
 
 pub fn trusts_everything() -> bool {
-    catch_unwind(|| plugin_switches::is_switched_on(always_trust::ID, always_trust::DOMAIN))
+    catch_unwind(|| plugin_switches::is_switched_on_now(always_trust::ID, always_trust::DOMAIN))
         .unwrap_or(false)
 }
 

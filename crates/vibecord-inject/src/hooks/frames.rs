@@ -5,6 +5,7 @@ use std::{
         OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use super::{asm::read_word, ffi::function};
@@ -23,6 +24,7 @@ const ENQUEUE_FRAME: &str = "4c 8b a3 ? ? ? ? 49 83 7c 24 10 00 0f 85 ? ? ? ? \
     4d 89 74 24 28 49 ff 44 24 10 48 8b bb ? ? ? ? 48 8b 83 ? ? ? ? ff 90 ? ? ? ? \
     48 81 c3 ? ? ? ? 48 89 df 48 83 c4 08 5b 41 5c 41 5d 41 5e 41 5f 5d ff 25";
 
+const ARRIVAL_AWAITED_FOR: Duration = Duration::from_secs(2);
 const QUEUE_AT: usize = 0x03;
 const ALLOC_CALL: usize = 0x2c;
 const GROW_CALL: usize = 0x59;
@@ -100,6 +102,7 @@ impl Drop for QueueBorrow {
 
 static FRAMES: OnceLock<Frames> = OnceLock::new();
 static MAIN_WINDOW: AtomicUsize = AtomicUsize::new(0);
+static ARRIVAL: FrameCallback<Arrival> = FrameCallback::new(look_for_arrival);
 static REFRESH_ONCE: FrameCallback<u8> = FrameCallback::new(refresh_once);
 
 pub fn called_through_slot(image: &MainImage, call: usize) -> Option<usize> {
@@ -136,6 +139,42 @@ extern "C-unwind" fn refresh_once(_: *const u8, window: *mut c_void, _app: *mut 
     if let Some(frames) = resolved() {
         let _ = catch_unwind(|| (frames.refresh)(window));
     }
+}
+
+#[derive(Clone, Copy)]
+struct Arrival {
+    has_arrived: fn() -> bool,
+    until: Instant,
+}
+
+pub fn refresh_on_arrival(window: *mut c_void, has_arrived: fn() -> bool) {
+    let arrival = Arrival {
+        has_arrived,
+        until: Instant::now() + ARRIVAL_AWAITED_FOR,
+    };
+
+    if let Some(frames) = resolved() {
+        let _ = catch_unwind(|| unsafe { frames.enqueue(window, &ARRIVAL, arrival) });
+    }
+}
+
+extern "C-unwind" fn look_for_arrival(
+    arrival: *const Arrival,
+    window: *mut c_void,
+    _app: *mut c_void,
+) {
+    let _ = catch_unwind(|| {
+        let arrival = unsafe { arrival.read() };
+        let Some(frames) = resolved() else {
+            return;
+        };
+
+        if (arrival.has_arrived)() {
+            (frames.refresh)(window);
+        } else if Instant::now() < arrival.until {
+            unsafe { frames.enqueue(window, &ARRIVAL, arrival) };
+        }
+    });
 }
 
 impl Frames {

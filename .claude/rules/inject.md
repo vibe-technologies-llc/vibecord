@@ -453,8 +453,7 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
 - **The text field** is a `RichTextState` entity (`mana-gpui`'s `rich_text`), kept one per
   (plugin, setting) for the process (a new one if the page draws into another window); the page
   reads its text on every draw, which a keystroke triggers because the field's element reads the
-  entity during the `UserSettings` render. A changed text is queued, and a `vibecord-text-saver`
-  thread sends `SetValue` once it has been unchanged for a second (one send per setting, the
+  entity during the `UserSettings` render. A changed text is queued, and the control worker (`text_field`'s `TypingSaver`) sends `SetValue` once it has been unchanged for a second (one send per setting, the
   latest text). Saving does not redraw (`Window::refresh` is main-thread only). No setter for a
   state's text was found, so a saved field is renewed instead: once its value is saved, and the
   field still reads what was saved, the entry is forgotten and the next draw creates a fresh,
@@ -582,17 +581,19 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   engine's results, or, for a page without terms, when its title contains the query. A section
   is drawn when one of its rows is. The detour answers the borrowed page with
   `settings_view::search_lists_vibecord`: always with no query, and with one only when
-  `page_model::listed` finds a plugin in the cached list (fetched in the background the first
-  time, the row showing meanwhile). So "message" lists the row with Phoenix's pages and "billing" does not. While a
+  `page_model::listed` finds a plugin in the cached list (asked for the first time, the row showing meanwhile). So "message" lists the row with Phoenix's pages and "billing" does not. While a
   query is typed the borrowed page is kept as it was chosen without one, since the search hides
   every candidate and choosing again would move a staff account's row to Phoenix Dev. The
   closure that filters a selected page's own entries (Account Info and the like, `0xacfdc02` in
   2.0.101321) looks up category keys such as `account_info_category` and is not involved.
-- The plugin list comes from the control socket (`Client::plugins`, 250 ms timeout), cached
-  for two seconds so a change made on the `/vibecord` panel shows on the next render.
+- The plugin list and `about` are feeds of the control worker (`plugin_switches`, `update_watch`), primed
+  when a body hook installs, so a draw never waits. A change made on the `/vibecord` panel redraws the page
+  at most two seconds after its last draw. A page drawn before the first list redraws itself when the list
+  lands (`frames::refresh_on_arrival`).
 - A click on a switch redraws the page by itself: Phoenix re-renders the `UserSettings` view
   within a few milliseconds of `toggle` returning, and `draw` then reads the state
-  `set_enabled` cached. A page link has no such re-render, so `page-links` calls
+  `plugin_switches::set_enabled` wrote before it sent anything. The answer corrects it and redraws only when
+  it differs (a dependent setting now shown); a refused or lost change asks for the list again at once. A page link has no such re-render, so `page-links` calls
   `Window::refresh(&mut Window)`, which is out of line in 2.0.101321: the 70-byte function
   matching `48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 73 ? 0f b6 4f ?
   80 c1 fd 80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9` (unique), whose borrow-panic
@@ -650,20 +651,58 @@ reached the opener and went out as `steam://openurl/<link>` with Open In App on,
 word went out as `https://duckduckgo.com/?q=<word>` with Replace Google Search on and as
 `https://www.google.com/search?q=<word>` with it off.
 
+## Asking vibecord from a hook (`hooks/control_feed.rs`)
+
+One thread, `vibecord-control`, talks to the control socket for every hook, over one kept-open `Client`.
+It starts with the first question; if it cannot start, the last answers stand. Hooks reach it in three ways:
+
+- **`Feed<T>`** (`control_feed/feed.rs`) is one question with one answer: the plugin list, `about`, Call
+  Timer's call, the file marks. `latest()` returns the last answer at once and asks for a newer one when
+  that one passes `Pace::fresh_for`, so the last draw is always followed by one more question. An answer
+  that differs from the last one redraws the main window.
+- **`Source`** is the trait under it, for questions that carry state: `platforms.rs` and
+  `reaction_avatars.rs` (batched ids), `menu_entries.rs`, and `text_field.rs`'s delayed saves. `due` must be
+  quick and must not call `nudge` or `fire`: the worker calls it holding its own lock.
+- **`fire(name, request, done)`** sends one action. `done` gets the response, or `None` when it was refused
+  or lost, which the worker has already logged.
+
+What to know before changing it:
+
+- **Order.** Waiting actions go before any question, then hurried questions, then the one due longest
+  (`schedule::next`). A request in flight is not interrupted: a question holds the line for at most 250 ms,
+  an action 500 ms.
+- **Replies are matched by order alone**, so a client that failed in any way is dropped, never reused. Only
+  a request that hit a closed socket before it was delivered is sent again, on a new one.
+- **A failure** keeps the last answer, is logged once in a row, and is retried after `Pace::retry_after`,
+  three times without a reader. A panic in a parser or a `done` counts as one and stays inside it.
+- **A click edits the feed first** (`Feed::edit`), then fires. An answer to a question asked before the edit
+  is dropped, so it cannot undo the click. `edit`'s closure runs under the feed's lock and must not read
+  another feed: `nudge` takes the worker's lock, and the worker takes the two in the other order.
+- **A redraw** is `Job::RefreshMainWindow`. With no dispatcher yet it is owed, and the next platform, reactor
+  or settings draw pays it (`settle_owed_redraw`).
+
+**What still waits for the socket.** `ask_now` opens a client of its own, so a busy worker cannot delay it.
+
+| Where | Waits at most | Why |
+| --- | --- | --- |
+| `open-link` | 250 ms | The answer is the link to open; runs on Phoenix's worker |
+| Trust checks, pin prompt, middle-click paste, the code button (`is_on_now`, `is_switched_on_now`) | 100 ms, only when the list is over two seconds old | The click's outcome is the return value |
+| `no-call-disconnect` | the same | A timer that asks once, and a wrong answer ends the call |
+| Opening a message menu | 150 ms | No late answer has been seen to reach an open menu |
+| Member list rows | 50 ms, then not again for a second | `Window::refresh` does not rebuild them, so a late answer shows only at the next hover |
+
+The last two are renders. The member row waits on the worker's own hurried question, not on `ask_now`.
+
 ## Plugin switches in hooks (`hooks/plugin_switches.rs`)
 
 A hook that acts only while a plugin is on (a plugin with no wire hooks, such as Always Trust)
 asks `plugin_switches::is_on(id)`, `is_switched_on(id, key)` for a `bool` setting or
-`text_setting(id, key)`. They answer from the last list of running plugins (on and not faulted)
-with their setting values. When that list is older than two seconds, the question first
-refreshes it through the control socket with a 100 ms timeout, so the first click after a plugin
-is turned on elsewhere already sees it; a refresh already running elsewhere is not waited for.
-At install a hook starts a refresh on a background thread instead, since that runs before
-Phoenix's `main`. The settings page feeds the list too: every listing it fetches and every
-plugin its switches change. Before the first answer arrives every plugin counts as off, and a
-failed refresh keeps the last list for another two seconds. A hook on a path that runs every
-frame asks `is_on_without_waiting(id)` (or `is_switched_on_without_waiting(id, key)`) instead, which answers from the last list at once and
-starts a background refresh when it is stale, so the render thread never waits on the socket.
+`text_setting(id, key)`. They answer at once from the plugin list's feed, which the settings page draws
+from too: a plugin counts when it is on and not faulted, and a setting only while it is `shown`, so one
+hidden by its parent's switch is off (or no text). Before the first answer every plugin counts as off; each
+hook primes the feed at install (`refresh_in_background`), which runs before Phoenix's `main`. Where the
+answer decides what a click does, `is_on_now` and `is_switched_on_now` refresh a list older than two seconds
+first, so the first click after a plugin is turned on elsewhere already sees it. Never call those from a render.
 
 ## Trusting every link (`hooks/link_trust.rs`)
 
@@ -836,7 +875,7 @@ loads the favourites and notifies. The picker renders with `render(out, picker, 
 `select_tile` on the Favorites tile before Phoenix draws a picker nobody has moved yet
 (`view` 0 and `result` `0xff`) once its tiles have loaded, so it opens straight on the
 favourites; **Back** then shows the tiles as usual, since `result` no longer reads `0xff`. The
-plugin switch is read with `plugin_switches::is_on_without_waiting`, since the render runs every
+plugin switch is read with `plugin_switches::is_on`, since the render runs every
 frame. Every part is found by decoding with `iced-x86` from string anchors and the picker's own
 stores, since 2.0.101652 changed every byte pattern the first version used (a near `jne` in the
 title, the tiles getter inlined, the `push 3; pop rsi` of the button closure below):
@@ -972,8 +1011,7 @@ call, the hash call and the argument moves, with the lookup's `call [slot]` 0x3a
 the `lea`. The detour calls the real lookup and, for the two connected keys while the plugin
 answers with a call, returns its own `<text> · <elapsed>` from a thread-local buffer, which the
 caller copies at once. When the call started comes from the plugin over the control socket
-(`query`), refreshed on a background thread at most once a second, so the render thread never
-waits on the socket.
+(`query`), as a feed that is fresh for a second.
 
 `call-timer-redraw` hooks the status row and uses its native recompute path while a call timer
 is active. The row is `row(out, model, voice, context, flags: u32, kind: u32, &status, id, id_len,
@@ -1038,7 +1076,7 @@ itself stores to (`PaddingFields` in `flex_style.rs`: the style pointer at `[[di
 `{tag u32, f32}`, so zero pixels is a zero word). No setter of the `flex_col` shape writes one
 side (the 15 in 2.0.101321 are flags, `w_full`, `size_full`, `p_3`, `border_1` and two
 zero-length stores), and a full `p_3` pushed the tile right of Home. The click
-spawns a thread that sends `act read-all read_all` over the control socket. Home is a cached
+fires `act read-all read_all`. Home is a cached
 view, so turning Read All on shows the button only after the rail is rebuilt (a relaunch).
 Seen live on 2.0.101321: the tile under Home, aligned with it, with the gap the rail leaves
 between its items. Seen live on 2.0.101652 (December 2026): the tile under Home, its hover
@@ -1272,7 +1310,7 @@ reached Phoenix for the user's own typing, so a network-side fix cannot reach it
 `55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ? 44 89 4c 24 ? 4d 89 c5 49 89 cc 49 89 d7 89 f3`
 within 0x400 bytes before each `lea` (one in the whole binary; three of the file's `Location`s
 sit in it, the other functions using the file do not have it). While Silent Typing is on
-(`is_on_without_waiting`, since it runs on every keystroke) the detour returns without calling
+(`is_on`, which never waits, since it runs on every keystroke) the detour returns without calling
 it, so the state is never set and no request leaves either; otherwise it calls the original
 with its six arguments unchanged. The function returns nothing, so skipping it needs no answer.
 Seen live (December 2026, test server, composer only, nothing sent): with the plugin on, typing
@@ -1400,46 +1438,35 @@ author of each asked message id (up to 100 ids a question; one the plugin did no
 again after 100 ms: Phoenix draws a channel from its local cache before the channel's page
 reaches the plugin, then draws it again when the page arrives a few hundred milliseconds later,
 and a draw inside the wait asks nothing; with ten seconds chat icons showed that late, and with
-one second only after a hover, seen live). Unlike the other hooks, these ask from the render itself: Phoenix
-redraws a row when it applies a presence change or a new message, and the plugin has seen that
-event before Phoenix has, so a question asked during that redraw gets it. With the answers fetched
-on a background thread at most once a second, rows drew from data older than the change and
-showed it only at the next hover (seen live, December 2026). So a draw asks over one kept-open
-connection (50 ms timeout) when the last answer is 100 ms old, or 20 ms old with message ids
-waiting; a draw that finds the connection in use (the install-time background refresh) uses what
-it has, and after a failure it waits a second and logs only the first failure in a row. The
-answers are deltas since the last version, so a question costs one small round trip.
+one second only after a hover, seen live). The answers are deltas since the last version, so a question
+costs one small round trip. They are asked for by the control worker when the last answer is 100 ms old, or
+20 ms old with message ids waiting.
 
-**Chat catches up by itself.** A message header is rebuilt only when its own data changes, so
-an answer that arrives after its draw (an author whose owner or platforms the plugin learned
-later, or a status change) would otherwise wait for the next hover. Every header draw notes what it
-drew per message (`platforms::drawn_in_chat`, the last 2,000), and each applied answer compares
-that with what the message would show now; on a difference it updates the note and flags chat
-as outdated. The next platform question asked from a render (`refresh_if_due`, on the main
-thread inside a frame) queues one GPUI next-frame callback on the main window
-(`frames::refresh_main_window_after_frame`), which calls `Window::refresh` after the frame,
-since a refresh during a draw does nothing. That rebuilds the chat's headers, which ask again
-and draw the icons. The main window is the one the rail last drew into
-(`read-all-button`'s `rail_item` detour calls `frames::remember_main_window`; GPUI never moves
-a `Window`). The member list's rows are not rebuilt by a refresh, only when Phoenix's own data
-for them changes. Seen live (December 2026, test server, member list shown, with a
-temporary marker in the callback): opening the channel after a relaunch ran one refresh and the
-headers had their icons with the mouse away, and setting the user's status to Online and back
-ran one refresh each, 0.35 and 0.72 seconds after the click, recolouring all their headers
+**A draw must be corrected when its answer lands late.** Phoenix redraws a row when it applies a presence
+change or a new message, and the plugin has seen that event before Phoenix has, but a draw no longer waits
+to hear of it. So each draw notes what it showed, even when that was nothing: per message in chat
+(`platforms_of_author`), per person on the Friends page, in the DM list, on profiles and Active Now
+(`platforms_of`), and which places were asked about (`shows`), each up to 2,000. Every answer is compared
+with those notes and a difference refreshes the main window, which rebuilds the chat's headers (seen live,
+December 2026, before the worker) and, being plain GPUI views, should rebuild the others
+(not yet seen live). A changed person's note is dropped, so someone no longer on screen costs one refresh
+at most. The main window is the one the rail last drew into (`read-all-button`'s `rail_item` detour calls
+`frames::remember_main_window`; GPUI never moves a `Window`).
+
+**Member list rows wait.** They are not rebuilt by a refresh, only when Phoenix's own data for them changes;
+answers fetched in the background left them stale until the next hover (seen live, December 2026). So
+`platforms_in_member_list` puts a hurried question when the last answer is 100 ms old and waits up to 50 ms
+for it. The other rows of the frame then find it fresh. After a wait that ran out no row waits for a second,
+nor after a failure, nor while the plugin or its `member_list` place is off.
+
+**Chat catches up by itself.** With the member list hidden nothing else asks, so while the `messages` place
+is shown, chat has drawn a header and `main-thread` (above) has a dispatcher, the question comes back every
+500 ms without a draw. It also asks again about drawn messages whose author the plugin did not know
+(`Known::take_question`), since a channel drawn from Phoenix's cache before its page reached the plugin
+otherwise kept no icons until a hover. Seen live with the thread this replaced (December 2026, test server,
+member list hidden, pointer still): about 100 seconds after the user went Online the refresh ran, a frame
+drew 7 ms later, and a member's phone icon left their header; after a relaunch the headers had their icons
 without a hover.
-
-With the member list hidden nothing else asks, so a change by someone in chat waited for a
-hover. `message-platforms` therefore starts a `vibecord-chat-icons` thread at install that,
-every 500 ms while the `messages` place is shown, chat has drawn a header and `main-thread`
-(above) has a dispatcher, asks the plugin itself when an answer is due and, when that flags
-chat as outdated, runs `frames::refresh_main_window_after_frame` on the main thread through
-`main_thread::run_on_main_thread`. A question also asks again, every 100 ms, about drawn
-messages whose author the plugin did not know (`Known::take_question`), since a channel drawn
-from Phoenix's cache before its page reached the plugin otherwise kept no icons until a hover.
-Seen live (December 2026, test server, member list hidden, pointer still, with a temporary
-marker in the job): about 100 seconds after the user went Online the job ran, a frame drew
-7 ms later, and a member's phone icon left their header; after a relaunch the headers had
-their icons without a hover.
 
 The plugin's answer also carries `places`, one bit per entry of its `places` list (`member-list`, `messages`,
 `friends-page`, `active-now`, `dm-list`, `profiles`, in that order), and each hook draws only
@@ -1599,12 +1626,12 @@ Reactors come over the control socket (`query` `reactors <ids…>`, answered
 `{messages: [[id, [[key, [[user, name]…]]…], channel, guild]…]}`: per message, each reaction
 whose reactors are known, in reaction order, by the same key Phoenix uses without its `-n`;
 the guild `null` outside a server and `null` for the whole answer while the plugin or its
-`avatars` setting is off). As for the platform icons, a draw asks over a kept-open connection
-(50 ms timeout) when the last question is 100 ms old, batching the ids drawn since. A pill drawn
+`avatars` setting is off). As for the platform icons, the control worker asks when the last
+answer is 100 ms old, batching the ids drawn since, and an answer that changes a message's reactors refreshes
+the main window. A pill drawn
 without reactors (Who Reacted fetches those of a reaction made before the launch in the
-background) is kept waiting for ten seconds: a `vibecord-reactors` thread asks about the
-waiting pills' messages every 500 ms while `main-thread` has a dispatcher, and when reactors
-arrive for one it runs `Job::RefreshMainWindow` on the main thread; the refresh re-renders the
+background) is kept waiting for ten seconds: the question about the waiting pills' messages comes back every 500 ms
+while `main-thread` has a dispatcher. The refresh re-renders the
 kept pill views too. Seen live (December 2026, test server, 2.0.101321, pointer still after
 opening the channel): the test message's 🔥 and 🐸 pills each drew empty at first and then with
 the one reactor's 16 px avatar right after the pill, 4 px from it and 4 px before the next pill,
@@ -1740,8 +1767,9 @@ which gives the sections' stack offset `V` (`0x58`), the `Vec` field layout and 
 the one slot call whose `rdi` is `lea [rsp+S]`, followed at once by a push into `V` that reads
 `[rsp+S]`: the developer section's `build_section` (`0xf9105c7`). That call is redirected
 (`redirect_call`) through a naked stub passing the caller's frame. The detour reads the ids,
-asks the plugins `menu_entries` over the control socket (150 ms timeout, kept per message for
-one second since the menu redraws every frame), builds each entry as a Search with Google item
+asks the plugins `menu_entries` (`hooks/menu_entries.rs`: waiting up to 150 ms when the menu opens, kept per
+message for one second since the menu redraws every frame, and then asked again by the control worker while
+the same menu stays open), builds each entry as a Search with Google item
 whose URL carries the marker `vibecord-menu-<n>`, pushes them into `V` as one section the way
 the inline push does (calling `grow_one` when full), and then calls `build_section`, so they sit
 between **Delete Message** and **Copy Message ID**. Seen live on 2.0.101652 (December 2026,
@@ -1750,8 +1778,7 @@ Log** with a bin in their own section between **Delete Message** and **Copy Mess
 **Edit History** answered in the channel. Labels go
 through translate with an FNV-hashed `VIBECORD_MENU_<PLUGIN>_<COMMAND>` key, which misses the
 catalog and draws the command's name. A click opens the marked URL; `open-link` hands it to
-`message_menu::follow`, which refuses the link and sends `run_message_command` from its own
-thread. Seen live (December 2026, test server): a kept deletion's menu showed **Edit History**
+`message_menu::follow`, which refuses the link and fires `run_message_command`. Seen live (December 2026, test server): a kept deletion's menu showed **Edit History**
 and **Remove From Log** in their own section, a message the logger holds nothing for showed
 none, and **Edit History** answered in the channel.
 
@@ -1811,9 +1838,9 @@ it, so vibecord's handler data is a leaked `FileKey` with a static vtable of siz
   `upload-tile`. While Anonymise File Names is on, the detour builds a button with the remove
   button's id renamed `vibecord-file-name`, `TextLock` (617) and "Keep File Name" for a file to
   be anonymised or `Text` (615) and "Anonymise File Name" for one that keeps its name, pushes it
-  into the bar and then the remove button, so it sits just before it. A click sends `control`
-  `file` with the opposite state (150 ms timeout) and calls `Window::refresh`. The state comes
-  from `query` `marks`, refreshed on a background thread at most once a second, or the plugin's
+  into the bar and then the remove button, so it sits just before it. A click marks the file at once, fires `control`
+  `file` with the opposite state and calls `Window::refresh`. The state comes
+  from `query` `marks`, a feed that is fresh for a second, or the plugin's
   `anonymise_by_default` setting before the first answer. Seen live (December 2026, test
   server): both hooks installed, each tile showed the lock-text button just left of its bin, a
   click turned it into the plain text icon, and the message arrived with that file under its own
@@ -1845,7 +1872,7 @@ While Code Block Button is on, kind 4 is handled in Rust: the selection is fence
 `` ```<tag>\n…\n``` `` on lines of its own (a newline is added before or after when the selection
 sits inside a line) and the returned selection is a caret right after the closing fence, so
 Enter sends the block. `<tag>` is `language::detect` of the selection when the plugin's
-`detect_language` setting is on (read with `plugin_switches::is_switched_on`), else empty: every
+`detect_language` setting is on (read with `plugin_switches::is_switched_on_now`), else empty: every
 language has weighted signs (substrings, line prefixes, whole lines, line endings, a JSON parse),
 a language that refines another (`typescript` over `javascript`, `cpp` over `c`) adds its base's
 score only when one of its own signs shows, and a tag is used only when the best score is at

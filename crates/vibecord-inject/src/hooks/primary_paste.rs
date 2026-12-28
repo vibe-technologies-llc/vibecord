@@ -66,7 +66,7 @@ pub fn middle_click_release(image: &MainImage) -> Located {
 }
 
 fn pastes_nothing() -> bool {
-    catch_unwind(|| plugin_switches::is_on(no_middle_click_paste::ID)).unwrap_or(false)
+    catch_unwind(|| plugin_switches::is_on_now(no_middle_click_paste::ID)).unwrap_or(false)
 }
 
 extern "C-unwind" fn release_detour(editor: usize, pressed: usize, window: usize, cx: usize) {

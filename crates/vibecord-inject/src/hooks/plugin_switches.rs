@@ -1,194 +1,139 @@
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    thread,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
-use parking_lot::Mutex;
 use serde_json::Value;
-use tracing::warn;
-use vibecord_control::{Client, PluginView, SettingView};
+use vibecord_control::{PluginView, Request, Response, SettingView};
 
-const FRESH_FOR: Duration = Duration::from_secs(2);
-const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
-const ASK_TIMEOUT: Duration = Duration::from_millis(100);
-const REFRESH_THREAD: &str = "vibecord-switches";
+use super::control_feed::{Feed, Pace, fire, redraw};
 
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Running {
-    id: String,
-    settings: Vec<(String, Value)>,
-}
+const PACE: Pace = Pace {
+    fresh_for: Duration::from_secs(2),
+    retry_after: Duration::from_secs(2),
+};
+const CLICK_TIMEOUT: Duration = Duration::from_millis(100);
 
-impl Running {
-    fn value(&self, key: &str) -> Option<&Value> {
-        self.settings
-            .iter()
-            .find(|(setting, _)| setting == key)
-            .map(|(_, value)| value)
+static PLUGINS: Feed<Vec<PluginView>> = Feed::new("plugins", PACE, || Request::List, listed);
+
+fn listed(response: Response) -> Option<Vec<PluginView>> {
+    match response {
+        Response::Plugins { plugins } => Some(plugins),
+        _ => None,
     }
 }
 
-struct Known {
-    on: Vec<Running>,
-    fetched: Instant,
-}
-
-static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
-static REFRESHING: AtomicBool = AtomicBool::new(false);
-
-fn running(plugin: &PluginView) -> bool {
-    plugin.enabled && !plugin.faulted
-}
-
-fn summarise(plugin: &PluginView) -> Running {
-    let settings = plugin
-        .settings
-        .iter()
-        .map(|setting| (setting.key.clone(), effective(setting)))
-        .collect();
-
-    Running {
-        id: plugin.id.clone(),
-        settings,
-    }
-}
-
-fn effective(setting: &SettingView) -> Value {
-    match setting.value {
-        Value::Bool(_) if !setting.shown => Value::Bool(false),
-        _ => setting.value.clone(),
-    }
-}
-
-fn running_plugins(plugins: &[PluginView]) -> Vec<Running> {
+fn running<'a>(plugins: &'a [PluginView], id: &str) -> Option<&'a PluginView> {
     plugins
         .iter()
-        .filter(|plugin| running(plugin))
-        .map(summarise)
-        .collect()
+        .find(|plugin| plugin.id == id)
+        .filter(|plugin| plugin.enabled && !plugin.faulted)
 }
 
-fn is_stale() -> bool {
-    KNOWN
-        .lock()
-        .as_ref()
-        .is_none_or(|known| known.fetched.elapsed() >= FRESH_FOR)
+fn shown_setting<'a>(plugins: &'a [PluginView], id: &str, key: &str) -> Option<&'a SettingView> {
+    running(plugins, id)?
+        .settings
+        .iter()
+        .find(|setting| setting.key == key && setting.shown)
 }
 
-fn ask<T: Default>(question: impl FnOnce(&[Running]) -> T) -> T {
-    if is_stale() && !REFRESHING.swap(true, Ordering::AcqRel) {
-        refresh(ASK_TIMEOUT);
-        REFRESHING.store(false, Ordering::Release);
-    }
+fn switched_on(plugins: &[PluginView], id: &str, key: &str) -> bool {
+    shown_setting(plugins, id, key).is_some_and(|setting| setting.value == Value::Bool(true))
+}
 
-    KNOWN
-        .lock()
-        .as_ref()
-        .map(|known| question(&known.on))
-        .unwrap_or_default()
+fn text(plugins: &[PluginView], id: &str, key: &str) -> Option<String> {
+    shown_setting(plugins, id, key)?
+        .value
+        .as_str()
+        .map(str::to_owned)
+}
+
+pub fn plugins() -> Option<Arc<Vec<PluginView>>> {
+    PLUGINS.latest()
 }
 
 pub fn is_on(plugin: &str) -> bool {
-    ask(|on| on.iter().any(|running| running.id == plugin))
-}
-
-pub fn is_on_without_waiting(plugin: &str) -> bool {
-    if is_stale() {
-        refresh_in_background();
-    }
-
-    KNOWN
-        .lock()
-        .as_ref()
-        .is_some_and(|known| known.on.iter().any(|running| running.id == plugin))
-}
-
-pub fn is_switched_on_without_waiting(plugin: &str, setting: &str) -> bool {
-    if is_stale() {
-        refresh_in_background();
-    }
-
-    KNOWN.lock().as_ref().is_some_and(|known| {
-        known.on.iter().any(|running| {
-            running.id == plugin && running.value(setting) == Some(&Value::Bool(true))
-        })
-    })
+    PLUGINS
+        .latest()
+        .is_some_and(|plugins| running(&plugins, plugin).is_some())
 }
 
 pub fn is_switched_on(plugin: &str, setting: &str) -> bool {
-    ask(|on| {
-        on.iter().any(|running| {
-            running.id == plugin && running.value(setting) == Some(&Value::Bool(true))
-        })
-    })
+    PLUGINS
+        .latest()
+        .is_some_and(|plugins| switched_on(&plugins, plugin, setting))
 }
 
 pub fn text_setting(plugin: &str, setting: &str) -> Option<String> {
-    ask(|on| {
-        on.iter()
-            .find(|running| running.id == plugin)
-            .and_then(|running| running.value(setting))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    })
+    text(&PLUGINS.latest()?, plugin, setting)
 }
 
-pub fn learn(plugins: &[PluginView]) {
-    *KNOWN.lock() = Some(Known {
-        on: running_plugins(plugins),
-        fetched: Instant::now(),
-    });
+pub fn is_on_now(plugin: &str) -> bool {
+    PLUGINS
+        .latest_or_ask(CLICK_TIMEOUT)
+        .is_some_and(|plugins| running(&plugins, plugin).is_some())
 }
 
-pub fn learn_one(plugin: &PluginView) {
-    let mut known = KNOWN.lock();
-
-    let Some(known) = known.as_mut() else {
-        return;
-    };
-
-    known.on.retain(|running| running.id != plugin.id);
-
-    if running(plugin) {
-        known.on.push(summarise(plugin));
-    }
+pub fn is_switched_on_now(plugin: &str, setting: &str) -> bool {
+    PLUGINS
+        .latest_or_ask(CLICK_TIMEOUT)
+        .is_some_and(|plugins| switched_on(&plugins, plugin, setting))
 }
 
 pub fn refresh_in_background() {
-    if REFRESHING.swap(true, Ordering::AcqRel) {
-        return;
-    }
+    PLUGINS.refresh();
+}
 
-    let spawned = thread::Builder::new()
-        .name(REFRESH_THREAD.into())
-        .spawn(|| {
-            refresh(CONTROL_TIMEOUT);
-            REFRESHING.store(false, Ordering::Release);
-        });
-
-    if let Err(error) = spawned {
-        warn!(%error, "starting the plugin switch refresh failed");
-        REFRESHING.store(false, Ordering::Release);
+fn replace(plugins: &mut [PluginView], changed: PluginView) {
+    if let Some(known) = plugins.iter_mut().find(|known| known.id == changed.id) {
+        *known = changed;
     }
 }
 
-fn refresh(timeout: Duration) {
-    match Client::from_env(timeout).and_then(|mut client| client.plugins()) {
-        Ok(plugins) => learn(&plugins),
-
-        Err(error) => {
-            warn!(%error, "reading which plugins are on failed, so the last answer stands");
-
-            let mut known = KNOWN.lock();
-            let on = known.take().map(|known| known.on).unwrap_or_default();
-
-            *known = Some(Known {
-                on,
-                fetched: Instant::now(),
-            });
+fn change(name: &'static str, request: Request) {
+    fire(name, request, |response| match response {
+        Some(Response::Changed { plugin, .. }) => {
+            if PLUGINS.edit(|plugins| replace(plugins, plugin)) {
+                redraw();
+            }
         }
-    }
+
+        _ => PLUGINS.expire(),
+    });
+}
+
+pub fn set_enabled(plugin: &str, enabled: bool) {
+    PLUGINS.edit(|plugins| {
+        if let Some(known) = plugins.iter_mut().find(|known| known.id == plugin) {
+            known.enabled = enabled;
+        }
+    });
+
+    change(
+        "switching a plugin",
+        Request::SetEnabled {
+            plugin: plugin.to_owned(),
+            enabled,
+        },
+    );
+}
+
+pub fn set_value(plugin: &str, key: &str, value: Value) {
+    PLUGINS.edit(|plugins| {
+        if let Some(setting) = plugins
+            .iter_mut()
+            .find(|known| known.id == plugin)
+            .and_then(|known| known.settings.iter_mut().find(|setting| setting.key == key))
+        {
+            setting.value.clone_from(&value);
+        }
+    });
+
+    change(
+        "changing a setting",
+        Request::SetValue {
+            plugin: plugin.to_owned(),
+            key: key.to_owned(),
+            value,
+        },
+    );
 }
 
 #[cfg(test)]
@@ -229,12 +174,10 @@ mod tests {
             plugin("message-logger", true, true),
         ];
 
-        let ids: Vec<String> = running_plugins(&plugins)
-            .into_iter()
-            .map(|running| running.id)
-            .collect();
-
-        assert_eq!(ids, ["always-trust"]);
+        assert!(running(&plugins, "always-trust").is_some());
+        assert!(running(&plugins, "bypass-pin-prompt").is_none());
+        assert!(running(&plugins, "message-logger").is_none());
+        assert!(running(&plugins, "missing").is_none());
     }
 
     #[test]
@@ -261,11 +204,60 @@ mod tests {
             ),
         ];
 
-        let running = summarise(&always_trust);
+        let plugins = [always_trust];
 
-        assert_eq!(running.value("domain"), Some(&json!(true)));
-        assert_eq!(running.value("file"), Some(&json!(false)));
-        assert_eq!(running.value("note").and_then(Value::as_str), Some("true"));
-        assert_eq!(running.value("missing"), None);
+        assert!(switched_on(&plugins, "always-trust", "domain"));
+        assert!(!switched_on(&plugins, "always-trust", "file"));
+        assert!(!switched_on(&plugins, "always-trust", "note"));
+        assert!(!switched_on(&plugins, "always-trust", "missing"));
+        assert_eq!(
+            text(&plugins, "always-trust", "note").as_deref(),
+            Some("true")
+        );
+        assert_eq!(text(&plugins, "always-trust", "domain"), None);
+    }
+
+    #[test]
+    fn a_setting_that_is_not_shown_counts_as_off() {
+        let hidden = |setting: SettingView| SettingView {
+            shown: false,
+            ..setting
+        };
+        let mut quotes = plugin("loading-quotes", true, false);
+
+        quotes.settings = vec![
+            hidden(setting(
+                "preset_quotes",
+                SettingKindView::Bool { default: true },
+                json!(true),
+            )),
+            hidden(setting(
+                "custom_quotes",
+                SettingKindView::Text {
+                    default: String::new(),
+                },
+                json!("hello"),
+            )),
+        ];
+
+        let plugins = [quotes];
+
+        assert!(!switched_on(&plugins, "loading-quotes", "preset_quotes"));
+        assert_eq!(text(&plugins, "loading-quotes", "custom_quotes"), None);
+    }
+
+    #[test]
+    fn a_changed_plugin_takes_its_own_place() {
+        let mut plugins = [
+            plugin("always-trust", true, false),
+            plugin("read-all", false, false),
+        ];
+
+        replace(&mut plugins, plugin("read-all", true, false));
+        replace(&mut plugins, plugin("missing", true, false));
+
+        assert!(running(&plugins, "always-trust").is_some());
+        assert!(running(&plugins, "read-all").is_some());
+        assert!(running(&plugins, "missing").is_none());
     }
 }

@@ -1,18 +1,16 @@
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
-    thread,
+    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Condvar, Mutex};
 use serde_json::Value;
-use tracing::warn;
-use vibecord_control::{Client, ClientError, known::platform_indicators};
+use vibecord_control::{Request, Response, known::platform_indicators};
 
 use super::{
-    frames::refresh_main_window_after_frame,
-    main_thread::{self, Job},
+    control_feed::{Answer, Due, Pace, Schedule, Source, nudge, settle_owed_redraw},
+    main_thread,
 };
 
 pub const PLATFORM_COUNT: usize = 4;
@@ -21,17 +19,25 @@ pub const STATUS_COUNT: usize = 3;
 const FIXED_COLOURS: [u32; STATUS_COUNT] = [0x23a5_5aff, 0xf0b2_32ff, 0xf23f_43ff];
 const STATUS_BITS: u32 = 2;
 const STATUS_MASK: u8 = 0b11;
-const FRESH_FOR: Duration = Duration::from_millis(100);
-const PENDING_GAP: Duration = Duration::from_millis(20);
-const FAILED_PAUSE: Duration = Duration::from_secs(1);
+const RETRY_AFTER: Duration = Duration::from_secs(1);
+const DRAWN_PACE: Pace = Pace {
+    fresh_for: Duration::from_millis(100),
+    retry_after: RETRY_AFTER,
+};
+const PENDING_PACE: Pace = Pace {
+    fresh_for: Duration::from_millis(20),
+    retry_after: RETRY_AFTER,
+};
+const WATCH_PACE: Pace = Pace {
+    fresh_for: Duration::from_millis(500),
+    retry_after: RETRY_AFTER,
+};
 const ASK_AGAIN_AFTER: Duration = Duration::from_millis(100);
-const CONTROL_TIMEOUT: Duration = Duration::from_millis(50);
-const REFRESH_THREAD: &str = "vibecord-platforms";
+const ROW_WAITS_AT_MOST: Duration = Duration::from_millis(50);
+const WAIT_AGAIN_AFTER: Duration = Duration::from_secs(1);
 const OWNERS_KEPT: usize = 50_000;
 const ASK_AT_MOST: usize = 100;
 const DRAWN_KEPT: usize = 2_000;
-const WATCH_EVERY: Duration = Duration::from_millis(500);
-const WATCH_THREAD: &str = "vibecord-chat-icons";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -62,24 +68,143 @@ struct Known {
     platforms: Platforms,
     owners: HashMap<u64, Owner>,
     pending: Vec<u64>,
-    fetched: Option<Instant>,
-    failed: bool,
+    asked: Vec<u64>,
+    schedule: Schedule,
+    row_waits: bool,
+    row_gave_up: Option<Instant>,
     drawn_in_chat: HashMap<u64, u8>,
-    chat_outdated: bool,
+    drawn_people: HashMap<u64, u8>,
+    drawn_places: u8,
 }
 
-static KNOWN: RwLock<Option<Known>> = RwLock::new(None);
-static REFRESHING: AtomicBool = AtomicBool::new(false);
-static WATCHING: AtomicBool = AtomicBool::new(false);
-static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+struct PeoplesPlatforms;
+
+static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+static ANSWERED: Condvar = Condvar::new();
+static PEOPLES_PLATFORMS: PeoplesPlatforms = PeoplesPlatforms;
 static COLOURS: [AtomicU32; STATUS_COUNT] = [const { AtomicU32::new(0) }; STATUS_COUNT];
 
 impl Known {
     fn shown_for(&self, message: u64) -> u8 {
         match self.owners.get(&message) {
-            Some(Owner::User(user)) => self.platforms.users.get(user).copied().unwrap_or_default(),
+            Some(Owner::User(user)) => self.platforms.of(*user),
             _ => 0,
         }
+    }
+
+    fn pace(&self) -> Pace {
+        if self.pending.is_empty() {
+            DRAWN_PACE
+        } else {
+            PENDING_PACE
+        }
+    }
+
+    fn is_chat_watched(&self) -> bool {
+        self.platforms.shows(Place::Messages) && !self.drawn_in_chat.is_empty()
+    }
+
+    fn due(&self, can_redraw: bool, now: Instant) -> Option<Due> {
+        if self.schedule.is_asking() {
+            return None;
+        }
+
+        if self.row_waits && !self.schedule.is_failing() {
+            return Some(Due {
+                at: now,
+                hurried: true,
+            });
+        }
+
+        let watched = (can_redraw && self.is_chat_watched())
+            .then(|| self.schedule.rests_until(WATCH_PACE).unwrap_or(now));
+
+        self.schedule
+            .due_at(self.pace(), now)
+            .into_iter()
+            .chain(watched)
+            .min()
+            .map(Due::calmly)
+    }
+
+    fn row_may_wait(&self, now: Instant) -> bool {
+        let may_show = self.schedule.is_unanswered() || self.platforms.shows(Place::MemberList);
+        let is_patient = self
+            .row_gave_up
+            .is_none_or(|gave_up| now.duration_since(gave_up) >= WAIT_AGAIN_AFTER);
+
+        may_show && is_patient && self.schedule.is_stale(self.pace(), now)
+    }
+
+    fn want_the_author(&mut self, message: u64, now: Instant) -> bool {
+        let is_asked = match self.owners.get(&message) {
+            Some(Owner::User(_)) => true,
+            Some(Owner::Unknown(asked)) => now.duration_since(*asked) < ASK_AGAIN_AFTER,
+            None => false,
+        };
+
+        if is_asked || self.pending.contains(&message) || self.asked.contains(&message) {
+            return false;
+        }
+
+        self.pending.push(message);
+
+        self.pending.len() == 1
+    }
+
+    fn drew_in_chat(&mut self, message: u64) -> u8 {
+        let platforms = self.shown_for(message);
+
+        if self.drawn_in_chat.len() >= DRAWN_KEPT && !self.drawn_in_chat.contains_key(&message) {
+            self.drawn_in_chat.clear();
+        }
+
+        self.drawn_in_chat.insert(message, platforms);
+
+        platforms
+    }
+
+    fn drew_a_person(&mut self, user: u64) -> u8 {
+        let platforms = self.platforms.of(user);
+
+        if self.drawn_people.len() >= DRAWN_KEPT && !self.drawn_people.contains_key(&user) {
+            self.drawn_people.clear();
+        }
+
+        self.drawn_people.insert(user, platforms);
+
+        platforms
+    }
+
+    fn drew_a_place(&mut self, place: Place) -> bool {
+        self.drawn_places |= place.bit();
+
+        self.platforms.shows(place)
+    }
+
+    fn catch_up_with_people(&mut self) -> bool {
+        let before = self.drawn_people.len();
+        let platforms = &self.platforms;
+
+        self.drawn_people
+            .retain(|user, drawn| platforms.of(*user) == *drawn);
+
+        self.drawn_people.len() != before
+    }
+
+    fn learn(&mut self, answer: &Value, now: Instant) -> bool {
+        let asked = std::mem::take(&mut self.asked);
+        let places = self.platforms.places;
+
+        self.platforms.apply(answer);
+        apply_owners(&mut self.owners, &asked, answer, now);
+        self.schedule.answered(now);
+
+        let place_outdated = (places ^ self.platforms.places) & self.drawn_places != 0;
+        let chat_outdated = self.catch_up_with_chat();
+        let people_outdated = self.catch_up_with_people();
+
+        place_outdated || chat_outdated || people_outdated
     }
 
     fn drawn_without_an_owner(&self, now: Instant) -> impl Iterator<Item = u64> + '_ {
@@ -130,7 +255,17 @@ impl Known {
     }
 }
 
+impl Place {
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
 impl Platforms {
+    fn of(&self, user: u64) -> u8 {
+        self.users.get(&user).copied().unwrap_or_default()
+    }
+
     pub fn apply(&mut self, answer: &Value) {
         let Some(epoch) = answer.get("epoch").and_then(Value::as_u64) else {
             *self = Self::default();
@@ -162,7 +297,7 @@ impl Platforms {
     }
 
     pub fn shows(&self, place: Place) -> bool {
-        self.places & 1 << place as u8 != 0
+        self.places & place.bit() != 0
     }
 
     pub fn question(&self, asked: &[u64]) -> String {
@@ -207,224 +342,151 @@ pub fn apply_owners(owners: &mut HashMap<u64, Owner>, asked: &[u64], answer: &Va
     }
 }
 
-fn ask(client: &mut Option<Client>, question: &str) -> Result<Value, ClientError> {
-    let connected = match client.take() {
-        Some(connected) => connected,
-        None => Client::from_env(CONTROL_TIMEOUT)?,
-    };
-
-    let connected = client.insert(connected);
-    let answer = connected.query(platform_indicators::ID, question);
-
-    if answer.is_err() {
-        *client = None;
+impl Source for PeoplesPlatforms {
+    fn name(&self) -> &'static str {
+        "people's platforms"
     }
 
-    answer
-}
+    fn due(&self, now: Instant) -> Option<Due> {
+        KNOWN.lock().as_ref()?.due(main_thread::available(), now)
+    }
 
-fn refresh(client: &mut Option<Client>) {
-    let (question, asked) = {
-        let mut known = KNOWN.write();
+    fn question(&self, now: Instant) -> Option<Request> {
+        let mut known = KNOWN.lock();
 
         let known = known.get_or_insert_with(Known::default);
 
-        let asked = known.take_question(Instant::now());
+        known.schedule.begin(now);
+        known.row_waits = false;
+        known.asked = known.take_question(now);
 
-        (known.platforms.question(&asked), asked)
-    };
-
-    let answer = ask(client, &question);
-
-    let mut known = KNOWN.write();
-
-    let known = known.get_or_insert_with(Known::default);
-
-    match &answer {
-        Ok(answer) => {
-            known.platforms.apply(answer);
-            apply_owners(&mut known.owners, &asked, answer, Instant::now());
-
-            if known.catch_up_with_chat() {
-                known.chat_outdated = true;
-            }
-        }
-
-        Err(error) => {
-            if !known.failed {
-                warn!(%error, "asking Platform Indicators for people's platforms failed");
-            }
-
-            known.pending.extend(asked);
-        }
+        Some(Request::Query {
+            plugin: platform_indicators::ID.to_owned(),
+            question: known.platforms.question(&known.asked),
+        })
     }
 
-    known.failed = answer.is_err();
-    known.fetched = Some(Instant::now());
-}
-
-fn due() -> bool {
-    let known = KNOWN.read();
-    let Some(known) = known.as_ref() else {
-        return true;
-    };
-    let Some(fetched) = known.fetched else {
-        return true;
-    };
-
-    let since = fetched.elapsed();
-
-    if known.failed {
-        return since >= FAILED_PAUSE;
-    }
-
-    since >= FRESH_FOR || !known.pending.is_empty() && since >= PENDING_GAP
-}
-
-fn refresh_if_due() {
-    if due()
-        && let Some(mut client) = CLIENT.try_lock()
-    {
-        refresh(&mut client);
-    }
-
-    let flagged = KNOWN
-        .read()
-        .as_ref()
-        .is_some_and(|known| known.chat_outdated);
-
-    if flagged
-        && KNOWN
-            .write()
-            .as_mut()
-            .is_some_and(|known| std::mem::take(&mut known.chat_outdated))
-    {
-        refresh_main_window_after_frame();
-    }
-}
-
-fn chat_needs_watching() -> bool {
-    KNOWN.read().as_ref().is_some_and(|known| {
-        known.platforms.shows(Place::Messages) && !known.drawn_in_chat.is_empty()
-    })
-}
-
-fn watch_chat() {
-    loop {
-        thread::sleep(WATCH_EVERY);
-
-        if !main_thread::available() || !chat_needs_watching() || !due() {
-            continue;
-        }
-
-        refresh(&mut CLIENT.lock());
+    fn answered(&self, now: Instant, response: Response) -> Answer {
+        let Response::Answer { answer } = response else {
+            return Answer::NotUnderstood;
+        };
 
         let outdated = KNOWN
-            .write()
-            .as_mut()
-            .is_some_and(|known| std::mem::take(&mut known.chat_outdated));
+            .lock()
+            .get_or_insert_with(Known::default)
+            .learn(&answer, now);
+
+        ANSWERED.notify_all();
 
         if outdated {
-            main_thread::run_on_main_thread(Job::RefreshMainWindow);
+            Answer::Changed
+        } else {
+            Answer::Unchanged
         }
     }
+
+    fn failed(&self, now: Instant) -> bool {
+        let is_first = {
+            let mut known = KNOWN.lock();
+
+            let known = known.get_or_insert_with(Known::default);
+            let asked = std::mem::take(&mut known.asked);
+
+            known.pending.extend(asked);
+            known.row_waits = false;
+
+            known.schedule.failed(now)
+        };
+
+        ANSWERED.notify_all();
+
+        is_first
+    }
 }
 
-pub fn watch_chat_in_background() {
-    if WATCHING.swap(true, Ordering::AcqRel) {
-        return;
+fn drawing<T>(draw: impl FnOnce(&mut Known) -> (T, bool)) -> T {
+    settle_owed_redraw();
+
+    let (drawn, is_news) = {
+        let mut known = KNOWN.lock();
+
+        let known = known.get_or_insert_with(Known::default);
+
+        let (drawn, asks_more) = draw(known);
+        let newly_wanted = known.schedule.want();
+
+        (drawn, asks_more || newly_wanted)
+    };
+
+    if is_news {
+        nudge(&PEOPLES_PLATFORMS);
     }
 
-    let spawned = thread::Builder::new()
-        .name(WATCH_THREAD.into())
-        .spawn(watch_chat);
-
-    if let Err(error) = spawned {
-        warn!(%error, "starting the chat icon watch failed");
-        WATCHING.store(false, Ordering::Release);
-    }
-}
-
-pub fn drawn_in_chat(message: u64, platforms: u8) {
-    let mut known = KNOWN.write();
-
-    let known = known.get_or_insert_with(Known::default);
-
-    if known.drawn_in_chat.len() >= DRAWN_KEPT && !known.drawn_in_chat.contains_key(&message) {
-        known.drawn_in_chat.clear();
-    }
-
-    known.drawn_in_chat.insert(message, platforms);
+    drawn
 }
 
 pub fn refresh_in_background() {
-    if REFRESHING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-
-    let spawned = thread::Builder::new()
-        .name(REFRESH_THREAD.into())
-        .spawn(|| {
-            refresh(&mut CLIENT.lock());
-            REFRESHING.store(false, Ordering::Release);
-        });
-
-    if let Err(error) = spawned {
-        warn!(%error, "starting the platform refresh failed");
-        REFRESHING.store(false, Ordering::Release);
-    }
+    drawing(|_| ((), false));
 }
 
 pub fn platforms_of(user: u64) -> u8 {
-    refresh_if_due();
-
-    KNOWN
-        .read()
-        .as_ref()
-        .and_then(|known| known.platforms.users.get(&user).copied())
-        .unwrap_or_default()
+    drawing(|known| (known.drew_a_person(user), false))
 }
 
 pub fn shows(place: Place) -> bool {
-    refresh_if_due();
-
-    KNOWN
-        .read()
-        .as_ref()
-        .is_some_and(|known| known.platforms.shows(place))
+    drawing(|known| (known.drew_a_place(place), false))
 }
 
-pub fn owner_of(id: u64) -> Option<u64> {
-    let owner = KNOWN
-        .read()
-        .as_ref()
-        .and_then(|known| known.owners.get(&id).copied());
+pub fn platforms_of_author(message: u64) -> u8 {
+    drawing(|known| {
+        let is_news = known.want_the_author(message, Instant::now());
 
-    match owner {
-        Some(Owner::User(user)) => return Some(user),
-        Some(Owner::Unknown(asked)) if asked.elapsed() < ASK_AGAIN_AFTER => return None,
-        _ => {}
+        (known.drew_in_chat(message), is_news)
+    })
+}
+
+fn wait_for_a_row() {
+    let entered = Instant::now();
+
+    let waits = drawing(|known| {
+        let waits = known.row_may_wait(entered);
+
+        known.row_waits |= waits;
+
+        (waits, waits)
+    });
+
+    if !waits {
+        return;
     }
 
-    {
-        let mut known = KNOWN.write();
+    let mut known = KNOWN.lock();
 
-        let known = known.get_or_insert_with(Known::default);
+    let timed_out = ANSWERED
+        .wait_while_until(
+            &mut known,
+            |known| {
+                known
+                    .as_ref()
+                    .is_some_and(|known| !known.schedule.answers_from(entered))
+            },
+            entered + ROW_WAITS_AT_MOST,
+        )
+        .timed_out();
 
-        if !known.pending.contains(&id) {
-            known.pending.push(id);
-        }
+    if timed_out && let Some(known) = known.as_mut() {
+        known.row_gave_up = Some(Instant::now());
     }
+}
 
-    refresh_if_due();
+pub fn platforms_in_member_list(user: u64) -> u8 {
+    wait_for_a_row();
 
     KNOWN
-        .read()
+        .lock()
         .as_ref()
-        .and_then(|known| match known.owners.get(&id) {
-            Some(Owner::User(user)) => Some(*user),
-            _ => None,
-        })
+        .filter(|known| known.platforms.shows(Place::MemberList))
+        .map_or(0, |known| known.platforms.of(user))
 }
 
 pub fn statuses(platforms: u8) -> impl Iterator<Item = (usize, usize)> {
@@ -556,5 +618,132 @@ mod tests {
         asked.sort_unstable();
 
         assert_eq!(asked, [501, 502]);
+    }
+
+    fn answered(known: &mut Known, answer: Value, now: Instant) -> bool {
+        known.schedule.begin(now);
+        known.asked = known.take_question(now);
+
+        known.learn(&answer, now)
+    }
+
+    fn answer(version: u64, users: Value) -> Value {
+        json!({ "epoch": 1, "version": version, "places": 0b111111, "users": users })
+    }
+
+    #[test]
+    fn only_a_change_to_what_was_drawn_redraws() {
+        let now = Instant::now();
+        let mut known = Known::default();
+
+        assert!(!answered(&mut known, answer(1, json!([[40, 1]])), now));
+
+        assert!(known.drew_a_place(Place::DmList));
+        assert_eq!(known.drew_a_person(40), 1);
+
+        assert!(!answered(&mut known, answer(2, json!([[41, 4]])), now));
+        assert!(answered(&mut known, answer(3, json!([[40, 2]])), now));
+        assert!(!answered(&mut known, answer(4, json!([[40, 1]])), now));
+
+        assert!(answered(&mut known, Value::Null, now));
+    }
+
+    #[test]
+    fn an_author_learned_after_the_draw_redraws_chat() {
+        let now = Instant::now();
+        let mut known = Known::default();
+
+        assert!(known.want_the_author(500, now));
+        assert!(!known.want_the_author(500, now));
+        assert!(!known.want_the_author(501, now));
+        assert_eq!(known.drew_in_chat(500), 0);
+
+        let mut answer = answer(1, json!([[40, 1]]));
+
+        answer["owners"] = json!([[500, 40]]);
+
+        assert!(answered(&mut known, answer, now));
+        assert_eq!(known.drew_in_chat(500), 1);
+        assert!(!known.want_the_author(501, now));
+        assert!(known.want_the_author(501, now + ASK_AGAIN_AFTER));
+    }
+
+    #[test]
+    fn waiting_messages_are_asked_about_sooner_and_watched_chat_without_a_draw() {
+        let now = Instant::now();
+        let mut known = Known::default();
+
+        answered(&mut known, answer(1, json!([])), now);
+
+        assert_eq!(known.due(true, now), None);
+
+        known.schedule.want();
+
+        assert_eq!(
+            known.due(true, now),
+            Some(Due::calmly(now + DRAWN_PACE.fresh_for))
+        );
+
+        known.want_the_author(500, now);
+
+        assert_eq!(
+            known.due(true, now),
+            Some(Due::calmly(now + PENDING_PACE.fresh_for))
+        );
+
+        known.drew_in_chat(500);
+        answered(&mut known, answer(2, json!([])), now);
+
+        assert_eq!(known.due(false, now), None);
+        assert_eq!(
+            known.due(true, now),
+            Some(Due::calmly(now + WATCH_PACE.fresh_for))
+        );
+    }
+
+    #[test]
+    fn a_member_row_is_let_go_when_vibecord_cannot_be_reached() {
+        assert_eq!(platforms_in_member_list(40), 0);
+
+        let known = KNOWN.lock();
+        let known = known.as_ref().unwrap();
+
+        assert!(known.schedule.is_failing());
+        assert!(known.row_gave_up.is_none());
+        assert!(!known.row_waits);
+    }
+
+    #[test]
+    fn a_member_row_waits_only_for_an_old_answer_and_not_again_after_giving_up() {
+        let now = Instant::now();
+        let mut known = Known::default();
+
+        assert!(known.row_may_wait(now));
+
+        known.row_waits = true;
+
+        assert_eq!(
+            known.due(true, now),
+            Some(Due {
+                at: now,
+                hurried: true,
+            })
+        );
+
+        answered(&mut known, answer(1, json!([])), now);
+
+        let later = now + DRAWN_PACE.fresh_for;
+
+        assert!(!known.row_may_wait(now));
+        assert!(known.row_may_wait(later));
+
+        known.row_gave_up = Some(later);
+
+        assert!(!known.row_may_wait(later));
+        assert!(known.row_may_wait(later + WAIT_AGAIN_AFTER));
+
+        known.platforms.places = 0;
+
+        assert!(!known.row_may_wait(later + WAIT_AGAIN_AFTER));
     }
 }

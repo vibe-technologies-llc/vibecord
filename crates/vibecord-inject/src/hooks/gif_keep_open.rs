@@ -193,10 +193,7 @@ pub fn unpack(anchor: u64) -> (f32, f32) {
 
 fn keeps_open() -> bool {
     catch_unwind(|| {
-        plugin_switches::is_switched_on_without_waiting(
-            better_gif_picker::ID,
-            better_gif_picker::KEEP_OPEN,
-        )
+        plugin_switches::is_switched_on(better_gif_picker::ID, better_gif_picker::KEEP_OPEN)
     })
     .unwrap_or(false)
 }

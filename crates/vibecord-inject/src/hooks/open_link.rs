@@ -6,9 +6,11 @@ use std::{
 
 use iced_x86::Register;
 use tracing::{info, warn};
-use vibecord_control::Client;
 
-use super::{asm::first_call_of, ffi::Original, kits::Kits, message_menu, settings_view};
+use super::{
+    asm::first_call_of, control_feed::ask_now, ffi::Original, kits::Kits, message_menu,
+    settings_view,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -57,8 +59,7 @@ fn checks_the_scheme_first(image: &MainImage, function: usize) -> bool {
 }
 
 fn app_link(url: &str) -> Option<String> {
-    let link = Client::from_env(CONTROL_TIMEOUT)
-        .and_then(|mut client| client.open_link(url))
+    let link = ask_now(CONTROL_TIMEOUT, |client| client.open_link(url))
         .inspect_err(
             |error| warn!(%error, "asking the plugins about a link failed, so it opens as it is"),
         )

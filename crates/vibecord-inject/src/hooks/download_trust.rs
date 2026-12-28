@@ -54,7 +54,7 @@ pub fn suspicious_download_check(image: &MainImage) -> Located {
 }
 
 fn trusts_every_file() -> bool {
-    catch_unwind(|| plugin_switches::is_switched_on(always_trust::ID, always_trust::FILE))
+    catch_unwind(|| plugin_switches::is_switched_on_now(always_trust::ID, always_trust::FILE))
         .unwrap_or(false)
 }
 

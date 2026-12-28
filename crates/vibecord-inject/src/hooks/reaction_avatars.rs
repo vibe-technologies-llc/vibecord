@@ -6,24 +6,23 @@ use std::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 use serde_json::Value;
-use tracing::warn;
-use vibecord_control::{Client, ClientError, known::who_reacted};
+use vibecord_control::{Request, Response, known::who_reacted};
 
 use super::{
     asm::{
         WORD, decode, decode_at, decode_up_to, last_before, only, read_word, saved_registers_start,
         slot_call,
     },
+    control_feed::{Answer, Due, Pace, Schedule, Source, nudge, settle_owed_redraw},
     ffi::{ClickVtable, Interner, Original, Scratch, Shared, function, leaked_handler},
     kits::{KitId, Kits},
-    main_thread::{self, Job},
+    main_thread,
     platform_badges::{Places, avatar_builder},
     profile_popout::{self, Place, Popout},
     settings_view::ViewKit,
@@ -68,14 +67,18 @@ const KEY_LEN_LIMIT: usize = 256;
 const PILLS_KEPT: usize = 16_384;
 const SMALLEST_AVATAR: usize = 0;
 const AVATAR_GAP_REMS: f32 = 0.25;
-const FRESH_FOR: Duration = Duration::from_millis(100);
-const FAILED_PAUSE: Duration = Duration::from_secs(1);
-const CONTROL_TIMEOUT: Duration = Duration::from_millis(50);
+const RETRY_AFTER: Duration = Duration::from_secs(1);
+const DRAWN_PACE: Pace = Pace {
+    fresh_for: Duration::from_millis(100),
+    retry_after: RETRY_AFTER,
+};
+const WATCH_PACE: Pace = Pace {
+    fresh_for: Duration::from_millis(500),
+    retry_after: RETRY_AFTER,
+};
 const ASK_AT_MOST: usize = 100;
 const NAMES_KEPT: usize = 10_000;
-const WATCH_EVERY: Duration = Duration::from_millis(500);
 const WAIT_AT_MOST: Duration = Duration::from_secs(10);
-const WATCH_THREAD: &str = "vibecord-reactors";
 const DISCORD_EPOCH_MILLIS: u64 = 1_420_070_400_000;
 const TIMESTAMP_SHIFT: u32 = 22;
 const DAY_MILLIS: u64 = 86_400_000;
@@ -175,21 +178,53 @@ struct Known {
     places: HashMap<u64, Place>,
     waiting: HashMap<(u64, String), Instant>,
     wanted: Vec<u64>,
-    asked: Option<Instant>,
-    failed: bool,
+    asked: Vec<u64>,
+    schedule: Schedule,
 }
 
-impl Known {
-    fn due(&self) -> bool {
-        let pause = if self.failed { FAILED_PAUSE } else { FRESH_FOR };
+struct MessageReactors;
 
-        self.asked.is_none_or(|asked| asked.elapsed() >= pause)
+impl Known {
+    fn is_waiting(&self, now: Instant) -> bool {
+        self.waiting
+            .values()
+            .any(|since| now.duration_since(*since) < WAIT_AT_MOST)
     }
 
-    fn want(&mut self, message: u64) {
+    fn due(&self, can_redraw: bool, now: Instant) -> Option<Due> {
+        if self.schedule.is_asking() {
+            return None;
+        }
+
+        let watched = (can_redraw && self.is_waiting(now))
+            .then(|| self.schedule.rests_until(WATCH_PACE).unwrap_or(now));
+
+        self.schedule
+            .due_at(DRAWN_PACE, now)
+            .into_iter()
+            .chain(watched)
+            .min()
+            .map(Due::calmly)
+    }
+
+    fn begin(&mut self, now: Instant) -> bool {
+        self.still_waiting(now);
+        self.asked = std::mem::take(&mut self.wanted);
+        self.schedule.begin(now);
+
+        if self.asked.is_empty() {
+            self.schedule.answered(now);
+        }
+
+        !self.asked.is_empty()
+    }
+
+    fn want(&mut self, message: u64) -> bool {
         if !self.wanted.contains(&message) && self.wanted.len() < ASK_AT_MOST {
             self.wanted.push(message);
         }
+
+        self.schedule.want()
     }
 
     fn reactors_on(&self, message: u64, key: &str) -> Vec<Reactor> {
@@ -210,30 +245,15 @@ impl Known {
         }
     }
 
-    fn still_waiting(&mut self, now: Instant) -> Vec<(u64, String)> {
+    fn still_waiting(&mut self, now: Instant) {
         self.waiting
             .retain(|_, since| now.duration_since(*since) < WAIT_AT_MOST);
 
-        let waiting: Vec<(u64, String)> = self.waiting.keys().cloned().collect();
+        let waiting: Vec<u64> = self.waiting.keys().map(|(message, _)| *message).collect();
 
-        for (message, _) in &waiting {
-            self.want(*message);
+        for message in waiting {
+            self.want(message);
         }
-
-        waiting
-    }
-
-    fn arrived(&mut self, waited_for: &[(u64, String)]) -> bool {
-        let arrived: Vec<&(u64, String)> = waited_for
-            .iter()
-            .filter(|(message, key)| !self.reactors_on(*message, key).is_empty())
-            .collect();
-
-        for pill in &arrived {
-            self.waiting.remove(*pill);
-        }
-
-        !arrived.is_empty()
     }
 }
 
@@ -268,11 +288,10 @@ static PILLS_SEEN: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Option<Drawn>> = Mutex::new(None);
 static PILLS: Mutex<Option<HashMap<usize, Pill>>> = Mutex::new(None);
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
-static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+static MESSAGE_REACTORS: MessageReactors = MessageReactors;
 static NAMES: Interner = Interner::new(NAMES_KEPT);
 static REACTOR_IDS: Mutex<Option<HashMap<u64, &'static str>>> = Mutex::new(None);
 static REACTOR_DATA: Mutex<Option<HashMap<(u64, u64), &'static ClickData>>> = Mutex::new(None);
-static WATCHING: AtomicBool = AtomicBool::new(false);
 static REACTOR_CLICK: ClickVtable = ClickVtable::new(reactor_clicked);
 
 fn reactor_id(user: u64) -> &'static str {
@@ -734,24 +753,12 @@ fn question(asked: &[u64]) -> String {
     question
 }
 
-fn ask(client: &mut Option<Client>, question: &str) -> Result<Value, ClientError> {
-    let connected = match client.take() {
-        Some(connected) => connected,
-        None => Client::from_env(CONTROL_TIMEOUT)?,
-    };
-    let connected = client.insert(connected);
-
-    let answer = connected.query(who_reacted::ID, question);
-
-    if answer.is_err() {
-        *client = None;
-    }
-
-    answer
-}
-
-fn apply(known: &mut Known, asked: &[u64], answer: &Value) {
+fn apply(known: &mut Known, asked: &[u64], answer: &Value) -> bool {
     let answered = parse_answer(answer);
+    let before: Vec<_> = asked
+        .iter()
+        .map(|id| known.reactors.get(id).cloned().unwrap_or_default())
+        .collect();
 
     if answer.is_null() {
         known.reactors.clear();
@@ -794,61 +801,90 @@ fn apply(known: &mut Known, asked: &[u64], answer: &Value) {
             }
         }
     }
+
+    asked
+        .iter()
+        .zip(before)
+        .any(|(id, before)| known.reactors.get(id).cloned().unwrap_or_default() != before)
 }
 
-fn refresh(client: &mut Option<Client>) {
-    let asked = {
+impl Source for MessageReactors {
+    fn name(&self) -> &'static str {
+        "reactors"
+    }
+
+    fn due(&self, now: Instant) -> Option<Due> {
+        KNOWN.lock().as_ref()?.due(main_thread::available(), now)
+    }
+
+    fn question(&self, now: Instant) -> Option<Request> {
         let mut known = KNOWN.lock();
 
         let known = known.get_or_insert_with(Known::default);
 
-        if !known.due() {
-            return;
-        }
-
-        known.asked = Some(Instant::now());
-        std::mem::take(&mut known.wanted)
-    };
-
-    if asked.is_empty() {
-        return;
+        known.begin(now).then(|| Request::Query {
+            plugin: who_reacted::ID.to_owned(),
+            question: question(&known.asked),
+        })
     }
 
-    let answer = ask(client, &question(&asked));
+    fn answered(&self, now: Instant, response: Response) -> Answer {
+        let Response::Answer { answer } = response else {
+            return Answer::NotUnderstood;
+        };
 
-    let mut known = KNOWN.lock();
+        let mut known = KNOWN.lock();
 
-    let known = known.get_or_insert_with(Known::default);
+        let known = known.get_or_insert_with(Known::default);
+        let asked = std::mem::take(&mut known.asked);
 
-    match &answer {
-        Ok(answer) => apply(known, &asked, answer),
+        known.schedule.answered(now);
 
-        Err(error) => {
-            if !known.failed {
-                warn!(%error, "asking Who Reacted for a message's reactors failed");
-            }
+        if apply(known, &asked, &answer) {
+            Answer::Changed
+        } else {
+            Answer::Unchanged
         }
     }
 
-    known.failed = answer.is_err();
+    fn failed(&self, now: Instant) -> bool {
+        let mut known = KNOWN.lock();
+
+        let known = known.get_or_insert_with(Known::default);
+
+        for message in std::mem::take(&mut known.asked) {
+            known.want(message);
+        }
+
+        known.schedule.failed(now)
+    }
 }
 
 fn reactors_of(drawn: &Drawn) -> Vec<Reactor> {
-    {
+    settle_owed_redraw();
+
+    let (reactors, is_news) = {
         let mut known = KNOWN.lock();
 
-        known.get_or_insert_with(Known::default).want(drawn.message);
+        let known = known.get_or_insert_with(Known::default);
+        let reactors = known.reactors_on(drawn.message, &drawn.key);
+        let is_news = known.want(drawn.message);
+
+        known.drew(
+            drawn.message,
+            &drawn.key,
+            !reactors.is_empty(),
+            Instant::now(),
+        );
+
+        (reactors, is_news)
+    };
+
+    if is_news {
+        nudge(&MESSAGE_REACTORS);
     }
 
-    if let Some(mut client) = CLIENT.try_lock() {
-        refresh(&mut client);
-    }
-
-    KNOWN
-        .lock()
-        .as_ref()
-        .map(|known| known.reactors_on(drawn.message, &drawn.key))
-        .unwrap_or_default()
+    reactors
 }
 
 fn avatar_element(kit: &Kit, reactor: Reactor, message: u64, app: *mut c_void) -> Box<Scratch> {
@@ -890,62 +926,10 @@ fn avatars_for(kit: &Kit, data: *const u8) -> Vec<Box<Scratch>> {
 
     let reactors = reactors_of(&pill.drawn);
 
-    KNOWN.lock().get_or_insert_with(Known::default).drew(
-        pill.drawn.message,
-        &pill.drawn.key,
-        !reactors.is_empty(),
-        Instant::now(),
-    );
-
     reactors
         .into_iter()
         .map(|reactor| avatar_element(kit, reactor, pill.drawn.message, pill.app as *mut c_void))
         .collect()
-}
-
-fn watch_waiting() {
-    loop {
-        thread::sleep(WATCH_EVERY);
-
-        if !main_thread::available() {
-            continue;
-        }
-
-        let waited_for = KNOWN
-            .lock()
-            .get_or_insert_with(Known::default)
-            .still_waiting(Instant::now());
-
-        if waited_for.is_empty() {
-            continue;
-        }
-
-        refresh(&mut CLIENT.lock());
-
-        let arrived = KNOWN
-            .lock()
-            .as_mut()
-            .is_some_and(|known| known.arrived(&waited_for));
-
-        if arrived {
-            main_thread::run_on_main_thread(Job::RefreshMainWindow);
-        }
-    }
-}
-
-fn watch_waiting_in_background() {
-    if WATCHING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-
-    let spawned = thread::Builder::new()
-        .name(WATCH_THREAD.into())
-        .spawn(watch_waiting);
-
-    if let Err(error) = spawned {
-        warn!(%error, "starting the reactor avatar watch failed");
-        WATCHING.store(false, Ordering::Release);
-    }
 }
 
 fn row(kit: &Kit, out: &mut Box<Scratch>, spare: &mut Box<Scratch>) {
@@ -1244,8 +1228,6 @@ impl Hook for ReactionAvatars {
             })
         }?;
 
-        watch_waiting_in_background();
-
         Ok(hook)
     }
 }
@@ -1482,25 +1464,26 @@ mod tests {
         known.drew(9, "🔥", false, start);
         known.drew(10, "🔥", true, start);
 
-        let fire = (9, "🔥".to_owned());
+        assert!(known.begin(start));
+        assert_eq!(known.asked, [9]);
+        assert!(!apply(&mut known, &[9], &json!({ "messages": [] })));
 
-        assert_eq!(known.still_waiting(start), vec![fire.clone()]);
-        assert_eq!(known.wanted, vec![9]);
-        assert!(!known.arrived(std::slice::from_ref(&fire)));
+        known.schedule.answered(start);
 
-        known.reactors.insert(
-            9,
-            vec![(
-                "🔥".to_owned(),
-                vec![Reactor {
-                    id: 7,
-                    name: "Alice",
-                }],
-            )],
+        assert_eq!(
+            known.due(true, start),
+            Some(Due::calmly(start + WATCH_PACE.fresh_for))
         );
+        assert_eq!(known.due(false, start), None);
 
-        assert!(known.arrived(&[fire]));
-        assert!(known.still_waiting(start).is_empty());
+        let arrived = json!({ "messages": [["9", [["🔥", [["7", "Alice"]]]], "50", null]] });
+
+        assert!(apply(&mut known, &[9], &arrived));
+        assert!(!apply(&mut known, &[9], &arrived));
+
+        known.drew(9, "🔥", true, start);
+
+        assert_eq!(known.due(true, start), None);
     }
 
     #[test]
@@ -1511,11 +1494,33 @@ mod tests {
         known.drew(9, "🔥", false, start);
         known.drew(9, "🔥", false, start + WAIT_AT_MOST / 2);
 
-        assert_eq!(
-            known.still_waiting(start + WAIT_AT_MOST / 2),
-            vec![(9, "🔥".to_owned())]
-        );
-        assert!(known.still_waiting(start + WAIT_AT_MOST).is_empty());
+        assert!(known.is_waiting(start + WAIT_AT_MOST / 2));
+        assert!(!known.is_waiting(start + WAIT_AT_MOST));
+        assert!(!known.begin(start + WAIT_AT_MOST));
+    }
+
+    #[test]
+    fn pills_drawn_together_make_one_question() {
+        let now = Instant::now();
+        let mut known = Known::default();
+
+        assert!(known.want(9));
+        assert!(!known.want(10));
+        assert!(!known.want(9));
+        assert_eq!(known.due(true, now), Some(Due::calmly(now)));
+        assert!(known.begin(now));
+        assert_eq!(known.asked, [9, 10]);
+        assert_eq!(known.due(true, now), None);
+    }
+
+    #[test]
+    fn turning_the_plugin_off_takes_drawn_reactors_away() {
+        let mut known = Known::default();
+        let answer = json!({ "messages": [["9", [["🔥", [["7", "Alice"]]]], "50", null]] });
+
+        assert!(apply(&mut known, &[9], &answer));
+        assert!(apply(&mut known, &[9], &Value::Null));
+        assert!(known.reactors_on(9, "🔥").is_empty());
     }
 
     #[test]

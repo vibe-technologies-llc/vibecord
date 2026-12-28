@@ -17,8 +17,9 @@ use super::{
     ffi::{Original, function},
     kits::{KitId, Kits},
     page_model::Role,
-    settings_icon,
+    plugin_switches, settings_icon,
     settings_view::{self, ViewKit},
+    update_watch,
 };
 use crate::{
     hook::{HookError, InlineHook, abs_jmp},
@@ -1003,6 +1004,8 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
             unsafe { InlineHook::redirect_call(target, body_detour::<INDEX> as *const u8) }?;
 
         BODY_READY[INDEX].store(true, Ordering::Release);
+        plugin_switches::refresh_in_background();
+        update_watch::refresh_in_background();
 
         Ok(installed)
     }

@@ -2,12 +2,10 @@ use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::OnceLock,
-    time::Duration,
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
-use tracing::warn;
-use vibecord_control::{Client, Request, Response, known::silent_typing};
+use vibecord_control::known::silent_typing;
 
 use super::{
     asm::{
@@ -51,7 +49,6 @@ const BACK_BUTTON_PIXELS: f32 = 24.0;
 const BACK_ICON_PIXELS: f32 = 20.0;
 const ICON_COLOUR: u32 = 0xb5ba_c1ff;
 const SILENT_COLOUR: u32 = 0xf23f_43ff;
-const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ComposerButton {
@@ -223,22 +220,7 @@ pub fn resolve(image: &MainImage, theme_names: Option<&ThemeNames>) -> Option<Co
 fn flip_silent_typing(window: *mut c_void) {
     let enabled = !plugin_switches::is_on(silent_typing::ID);
 
-    let answer = Client::from_env(CONTROL_TIMEOUT).and_then(|mut client| {
-        client.send(&Request::SetEnabled {
-            plugin: silent_typing::ID.to_owned(),
-            enabled,
-        })
-    });
-
-    match answer {
-        Ok(Response::Changed { plugin, .. }) => plugin_switches::learn_one(&plugin),
-        Ok(other) => warn!(
-            answer = other.name(),
-            "the control socket refused Silent Typing's switch"
-        ),
-        Err(error) => warn!(%error, "switching Silent Typing from the composer failed"),
-    }
-
+    plugin_switches::set_enabled(silent_typing::ID, enabled);
     settings_view::refresh_window(window);
 }
 

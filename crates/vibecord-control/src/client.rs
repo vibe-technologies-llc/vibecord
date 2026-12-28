@@ -42,6 +42,12 @@ pub enum ClientError {
     },
 }
 
+impl ClientError {
+    pub fn is_before_delivery(&self) -> bool {
+        matches!(self, Self::Write(error) if error.kind() == io::ErrorKind::BrokenPipe)
+    }
+}
+
 pub struct Client {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
@@ -61,18 +67,24 @@ impl Client {
             source,
         })?;
 
-        stream
-            .set_read_timeout(Some(timeout))
-            .and_then(|()| stream.set_write_timeout(Some(timeout)))
-            .map_err(ClientError::Timeout)?;
-
         let writer = stream.try_clone().map_err(ClientError::Timeout)?;
 
-        Ok(Self {
+        let client = Self {
             reader: BufReader::new(stream),
             writer,
             line: String::new(),
-        })
+        };
+
+        client.set_timeout(timeout)?;
+
+        Ok(client)
+    }
+
+    pub fn set_timeout(&self, timeout: Duration) -> Result<(), ClientError> {
+        self.writer
+            .set_read_timeout(Some(timeout))
+            .and_then(|()| self.writer.set_write_timeout(Some(timeout)))
+            .map_err(ClientError::Timeout)
     }
 
     pub fn send(&mut self, request: &Request) -> Result<Response, ClientError> {

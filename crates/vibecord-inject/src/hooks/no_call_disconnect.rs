@@ -74,7 +74,7 @@ fn timeout_decision(image: &MainImage) -> Located {
 }
 
 extern "C" fn idle_call(context: *const c_void, channel_filter: u64, channel: u64) -> IdleCall {
-    if catch_unwind(|| plugin_switches::is_on(no_call_disconnect::ID)).unwrap_or(false) {
+    if catch_unwind(|| plugin_switches::is_on_now(no_call_disconnect::ID)).unwrap_or(false) {
         return IdleCall {
             present: 0,
             channel: 0,

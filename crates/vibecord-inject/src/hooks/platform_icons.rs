@@ -13,9 +13,8 @@ use super::{
     ffi::{frame_entry, function},
     kits::{KitId, Kits},
     platforms::{
-        PLATFORM_COUNT, Place, STATUS_COUNT, drawn_in_chat, owner_of, platforms_of,
+        PLATFORM_COUNT, Place, STATUS_COUNT, platforms_in_member_list, platforms_of_author,
         refresh_in_background, remember_colours, shows, status_colour, statuses,
-        watch_chat_in_background,
     },
     settings_icon::{icon_index, icon_names},
     theme_colours::{self, ThemeNames},
@@ -1082,11 +1081,7 @@ fn decorate(kit: &Kit, site: &Site, node: u64, theme: *const u8, frame: *const u
 
     let user = unsafe { frame.add(site.id_slot).cast::<u64>().read_unaligned() };
 
-    if !shows(Place::MemberList) {
-        return node;
-    }
-
-    match platforms_of(user) {
+    match platforms_in_member_list(user) {
         0 => node,
         platforms => append_icons(kit, site, node, platforms),
     }
@@ -1100,9 +1095,7 @@ fn icon_item(kit: &Kit, site: &MessageSite, first: u64, frame: *const u8) -> Opt
     }
 
     let message = unsafe { frame.add(site.message_slot).cast::<u64>().read_unaligned() };
-    let platforms = owner_of(message).map_or(0, platforms_of);
-
-    drawn_in_chat(message, platforms);
+    let platforms = platforms_of_author(message);
 
     if platforms == 0 {
         return None;
@@ -1326,7 +1319,7 @@ impl<const INDEX: usize> Hook for MessagePlatforms<INDEX> {
 
         let installed = unsafe { InlineHook::redirect_call(target, container_entry as *const u8) }?;
 
-        watch_chat_in_background();
+        refresh_in_background();
 
         Ok(installed)
     }

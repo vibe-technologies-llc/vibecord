@@ -19,7 +19,7 @@ use super::{
         silent_typing_button, text_field, update_watch,
     },
     KIT, TEXTS, links_ready,
-    listing::{send_value, set_enabled, set_inject},
+    listing::{send_value, set_enabled},
     messages::{description_key, message_hash, message_key, static_id},
     page::{Page, TEXT_FIELD_PADDING},
 };
@@ -429,7 +429,7 @@ extern "C-unwind" fn flip_inject(
     _window: *mut c_void,
     _cx: *mut c_void,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| set_inject(checked != 0)));
+    let _ = catch_unwind(AssertUnwindSafe(|| update_watch::set_inject(checked != 0)));
 }
 
 extern "C-unwind" fn flip_updates(

@@ -78,7 +78,7 @@ waiting build for the same reason.
 The stage goes to the client through the control socket (`control.md`). Its wording is shared by the
 Linux page and the Windows panel (`vibecord-control/src/update.rs`). On Linux `update_watch.rs` asks
 for `about` every half second while a stage is busy and for ten seconds after a click, and redraws the
-page when it changed; requests leave on their own thread.
+page when it changed; both go through the hooks' control worker (`inject.md`).
 
 ## The installer (`vibecord-installer`)
 

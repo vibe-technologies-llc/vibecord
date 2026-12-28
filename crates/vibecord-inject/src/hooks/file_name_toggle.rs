@@ -2,21 +2,18 @@ use std::{
     cell::Cell,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::{Duration, Instant},
+    sync::OnceLock,
+    time::Duration,
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use tracing::warn;
-use vibecord_control::{Client, known::anonymise_file_names};
+use vibecord_control::{Request, Response, known::anonymise_file_names};
 
 use super::{
     asm::{self, decode, decode_up_to, gpr, is_slot_call, only, slot_call, until_return},
+    control_feed::{Feed, Pace, fire, redraw},
     ffi::{ClickVtable, Original, SCRATCH_BYTES, ScopedCell, Scratch, function},
     kits::{KitId, Kits},
     plugin_switches,
@@ -72,9 +69,10 @@ const ANONYMISE_KEY: &str = "VIBECORD_FILE_NAME_ANONYMISE";
 const ANONYMISE_TEXT: &str = "Anonymise File Name";
 const LONGEST_NAME: usize = 4096;
 const FILES_KEPT: usize = 4096;
-const CONTROL_TIMEOUT: Duration = Duration::from_millis(150);
-const QUERY_TIMEOUT: Duration = Duration::from_millis(250);
-const MARKS_FRESH: Duration = Duration::from_secs(1);
+const PACE: Pace = Pace {
+    fresh_for: Duration::from_secs(1),
+    retry_after: Duration::from_secs(1),
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UploadLayout {
@@ -142,8 +140,8 @@ struct Marked {
     anonymise: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Marks {
-    fetched: Option<Instant>,
     by_default: Option<bool>,
     files: Vec<Marked>,
 }
@@ -161,12 +159,7 @@ static ID_NAME: &str = "vibecord-file-name";
 static KIT: OnceLock<Kit> = OnceLock::new();
 static TILE_ORIGINAL: Original<TileFn> = Original::new();
 static CHILD_ORIGINAL: Original<ChildFn> = Original::new();
-static REFRESHING: AtomicBool = AtomicBool::new(false);
-static MARKS: Mutex<Marks> = Mutex::new(Marks {
-    fetched: None,
-    by_default: None,
-    files: Vec::new(),
-});
+static MARKS: Feed<Marks> = Feed::new("file names", PACE, marks_question, answered_marks);
 static FILES: Mutex<Vec<&'static FileKey>> = Mutex::new(Vec::new());
 
 thread_local! {
@@ -980,23 +973,36 @@ fn interned(file: FileKey) -> Option<&'static FileKey> {
     Some(leaked)
 }
 
-fn by_default(marks: &Marks) -> bool {
-    marks.by_default.unwrap_or_else(|| {
-        plugin_switches::is_switched_on(anonymise_file_names::ID, anonymise_file_names::BY_DEFAULT)
-    })
+impl Marks {
+    fn by_default(&self) -> bool {
+        self.by_default.unwrap_or_else(|| {
+            plugin_switches::is_switched_on(
+                anonymise_file_names::ID,
+                anonymise_file_names::BY_DEFAULT,
+            )
+        })
+    }
+
+    fn anonymises(&self, file: &FileKey) -> bool {
+        self.files
+            .iter()
+            .find(|marked| marked.file == *file)
+            .map_or_else(|| self.by_default(), |marked| marked.anonymise)
+    }
+
+    fn learn(&mut self, file: &FileKey, anonymise: bool, default: bool) {
+        self.files.retain(|marked| marked.file != *file);
+
+        if anonymise != default {
+            self.files.push(Marked {
+                file: file.clone(),
+                anonymise,
+            });
+        }
+    }
 }
 
-fn anonymises(file: &FileKey) -> bool {
-    let marks = MARKS.lock();
-
-    marks
-        .files
-        .iter()
-        .find(|marked| marked.file == *file)
-        .map_or_else(|| by_default(&marks), |marked| marked.anonymise)
-}
-
-fn parse_marks(answer: &Value) -> Option<(bool, Vec<Marked>)> {
+fn parse_marks(answer: &Value) -> Option<Marks> {
     let by_default = answer.get(anonymise_file_names::BY_DEFAULT)?.as_bool()?;
     let files = answer
         .get("files")?
@@ -1013,86 +1019,69 @@ fn parse_marks(answer: &Value) -> Option<(bool, Vec<Marked>)> {
         })
         .collect();
 
-    Some((by_default, files))
+    Some(Marks {
+        by_default: Some(by_default),
+        files,
+    })
 }
 
-fn fetch_marks() {
-    let answer = Client::from_env(QUERY_TIMEOUT)
-        .and_then(|mut client| client.query(anonymise_file_names::ID, anonymise_file_names::MARKS));
-    let mut marks = MARKS.lock();
-
-    marks.fetched = Some(Instant::now());
-
-    match answer.as_ref().ok().and_then(parse_marks) {
-        Some((by_default, files)) => {
-            marks.by_default = Some(by_default);
-            marks.files = files;
-        }
-
-        None => {
-            marks.by_default = None;
-            marks.files.clear();
-        }
+fn marks_question() -> Request {
+    Request::Query {
+        plugin: anonymise_file_names::ID.to_owned(),
+        question: anonymise_file_names::MARKS.to_owned(),
     }
 }
 
-fn refresh_marks_when_stale() {
-    let stale = MARKS
-        .lock()
-        .fetched
-        .is_none_or(|fetched| fetched.elapsed() >= MARKS_FRESH);
-
-    if !stale || REFRESHING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-
-    let spawned = std::thread::Builder::new()
-        .name("vibecord-file-names".to_owned())
-        .spawn(|| {
-            let _ = catch_unwind(fetch_marks);
-
-            REFRESHING.store(false, Ordering::Release);
-        });
-
-    if spawned.is_err() {
-        REFRESHING.store(false, Ordering::Release);
+fn answered_marks(response: Response) -> Option<Marks> {
+    match response {
+        Response::Answer { answer } => Some(parse_marks(&answer).unwrap_or_default()),
+        _ => None,
     }
 }
 
-fn learn(file: &FileKey, anonymise: bool) {
-    let mut marks = MARKS.lock();
+fn anonymises(file: &FileKey) -> bool {
+    MARKS.latest().unwrap_or_default().anonymises(file)
+}
 
-    let default = by_default(&marks);
-
-    marks.files.retain(|marked| marked.file != *file);
-
-    if anonymise != default {
-        marks.files.push(Marked {
-            file: file.clone(),
-            anonymise,
-        });
+fn switched_to(response: Option<Response>) -> Option<bool> {
+    match response? {
+        Response::Answer { answer } => answer.get("anonymise")?.as_bool(),
+        _ => None,
     }
 }
 
-fn switch(file: &FileKey) {
+fn learn(file: &FileKey, anonymise: bool) -> bool {
+    let default = MARKS.latest().unwrap_or_default().by_default();
+
+    MARKS.edit_or_default(|marks| marks.learn(file, anonymise, default))
+}
+
+fn switch(file: &'static FileKey) {
     let anonymise = !anonymises(file);
-    let input = json!({
-        "filename": file.filename,
-        "file_size": file.file_size,
-        "anonymise": anonymise,
-    });
 
-    let answer = Client::from_env(CONTROL_TIMEOUT).and_then(|mut client| {
-        client.control(anonymise_file_names::ID, anonymise_file_names::FILE, input)
-    });
+    learn(file, anonymise);
 
-    match answer {
-        Ok(answer) => match answer.get("anonymise").and_then(Value::as_bool) {
-            Some(anonymise) => learn(file, anonymise),
-            None => warn!("the control socket answered a file name switch without its state"),
+    fire(
+        "switching a file's name",
+        Request::Control {
+            plugin: anonymise_file_names::ID.to_owned(),
+            control: anonymise_file_names::FILE.to_owned(),
+            input: json!({
+                "filename": file.filename,
+                "file_size": file.file_size,
+                "anonymise": anonymise,
+            }),
         },
-        Err(error) => warn!(%error, "switching a file's name from the message box failed"),
-    }
+        |response| match switched_to(response) {
+            Some(anonymise) => {
+                if learn(file, anonymise) {
+                    redraw();
+                }
+            }
+
+            None => MARKS.expire(),
+        },
+    );
 }
 
 extern "C-unwind" fn clicked(
@@ -1130,8 +1119,6 @@ fn build(kit: &Kit, item: usize, remove: *const u8, out: *mut u8) -> bool {
     if !plugin_switches::is_on(anonymise_file_names::ID) {
         return false;
     }
-
-    refresh_marks_when_stale();
 
     let Some(file) = file_of(&kit.layout, item) else {
         return false;
@@ -1304,6 +1291,40 @@ impl Hook for FileNameToggle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn named(filename: &str) -> FileKey {
+        FileKey {
+            filename: filename.to_owned(),
+            file_size: 5,
+        }
+    }
+
+    #[test]
+    fn a_switched_file_is_marked_until_it_is_back_at_the_default() {
+        let mut marks = parse_marks(&json!({
+            "anonymise_by_default": true,
+            "files": [{ "filename": "a.txt", "file_size": 5, "anonymise": false }],
+        }))
+        .unwrap();
+
+        assert!(!marks.anonymises(&named("a.txt")));
+        assert!(marks.anonymises(&named("b.txt")));
+
+        marks.learn(&named("b.txt"), false, true);
+        marks.learn(&named("a.txt"), true, true);
+
+        assert!(marks.anonymises(&named("a.txt")));
+        assert!(!marks.anonymises(&named("b.txt")));
+        assert_eq!(marks.files.len(), 1);
+    }
+
+    #[test]
+    fn a_plugin_that_is_off_leaves_no_marks() {
+        let answered = |answer| answered_marks(Response::Answer { answer });
+
+        assert_eq!(answered(Value::Null), Some(Marks::default()));
+        assert_eq!(answered_marks(Response::Started), None);
+    }
 
     const CLONE_AT: usize = 0x193c1cb0;
     const CLONE: &str = "55 48 89 e5 41 57 41 56 41 54 53 49 89 fe 48 8b 5e 10 48 85 db 74 31 4c 8b 66 08 ff \
@@ -1662,16 +1683,16 @@ mod tests {
 
         assert_eq!(
             parse_marks(&answer),
-            Some((
-                false,
-                vec![Marked {
+            Some(Marks {
+                by_default: Some(false),
+                files: vec![Marked {
                     file: FileKey {
                         filename: "a.png".to_owned(),
                         file_size: 3,
                     },
                     anonymise: true,
-                }]
-            ))
+                }],
+            })
         );
         assert_eq!(parse_marks(&Value::Null), None);
     }

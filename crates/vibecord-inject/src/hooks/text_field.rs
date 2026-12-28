@@ -2,18 +2,19 @@ use std::{
     collections::HashMap,
     ffi::c_void,
     sync::{
-        Once,
+        OnceLock,
         atomic::{AtomicUsize, Ordering, fence},
     },
-    thread,
     time::{Duration, Instant},
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
+use vibecord_control::{Request, Response};
 
 use super::{
     asm::{decode, read_word, rip_target, slot_call, slot_call_target},
+    control_feed::{Answer, Due, Source, nudge},
     ffi::function,
     settings_view::message_hash,
 };
@@ -59,10 +60,10 @@ const READER_SPAN: usize = 64;
 const TYPE_ID_BYTES: usize = 16;
 const SHARED_TEXT_WORDS: usize = 8;
 const SAVE_AFTER: Duration = Duration::from_secs(1);
-const SAVER_TICK: Duration = Duration::from_millis(200);
-const SAVER_THREAD: &str = "vibecord-text-saver";
 
 pub type Save = fn(&str, &str, String);
+
+struct TypingSaver;
 
 struct Field {
     handle: Handle,
@@ -86,7 +87,8 @@ pub struct Typed {
 
 static FIELDS: Mutex<Option<HashMap<(String, String), Field>>> = Mutex::new(None);
 static TYPED: Mutex<Vec<Typed>> = Mutex::new(Vec::new());
-static SAVER: Once = Once::new();
+static SAVE: OnceLock<Save> = OnceLock::new();
+static TYPING_SAVER: TypingSaver = TypingSaver;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldCalls {
@@ -980,15 +982,42 @@ pub fn observe(plugin: &str, key: &str, text: String, save: Save) {
         },
     );
 
-    SAVER.call_once(|| {
-        let spawned = thread::Builder::new()
-            .name(SAVER_THREAD.to_owned())
-            .spawn(move || save_settled(save));
+    SAVE.get_or_init(|| save);
+    nudge(&TYPING_SAVER);
+}
 
-        if let Err(error) = spawned {
-            tracing::warn!(%error, "starting the text setting saver failed");
+impl Source for TypingSaver {
+    fn name(&self) -> &'static str {
+        "typed settings"
+    }
+
+    fn due(&self, _now: Instant) -> Option<Due> {
+        next_save(&TYPED.lock()).map(Due::calmly)
+    }
+
+    fn question(&self, now: Instant) -> Option<Request> {
+        let ready = settled(&mut TYPED.lock(), now);
+        let save = SAVE.get()?;
+
+        for typed in ready {
+            save(&typed.plugin, &typed.key, typed.text.clone());
+            renew_saved(&typed.plugin, &typed.key, &typed.text);
         }
-    });
+
+        None
+    }
+
+    fn answered(&self, _now: Instant, _response: Response) -> Answer {
+        Answer::Unchanged
+    }
+
+    fn failed(&self, _now: Instant) -> bool {
+        false
+    }
+}
+
+fn next_save(typed: &[Typed]) -> Option<Instant> {
+    typed.iter().map(|typed| typed.at + SAVE_AFTER).min()
 }
 
 fn field_name(plugin: &str, key: &str) -> (String, String) {
@@ -1036,19 +1065,6 @@ pub fn settled(typed: &mut Vec<Typed>, now: Instant) -> Vec<Typed> {
     *typed = waiting;
 
     ready
-}
-
-fn save_settled(save: Save) {
-    loop {
-        thread::sleep(SAVER_TICK);
-
-        let ready = settled(&mut TYPED.lock(), Instant::now());
-
-        for typed in ready {
-            save(&typed.plugin, &typed.key, typed.text.clone());
-            renew_saved(&typed.plugin, &typed.key, &typed.text);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1244,12 +1260,18 @@ mod tests {
         remember(&mut waiting, typed("other", "x", 100));
         remember(&mut waiting, typed("marker", "ab", 600));
 
+        assert_eq!(
+            next_save(&waiting),
+            Some(start + Duration::from_millis(1100))
+        );
+
         let early = settled(&mut waiting, start + Duration::from_millis(1100));
         let late = settled(&mut waiting, start + Duration::from_millis(1600));
 
         assert_eq!(early, [typed("other", "x", 100)]);
         assert_eq!(late, [typed("marker", "ab", 600)]);
         assert!(waiting.is_empty());
+        assert_eq!(next_save(&waiting), None);
     }
 
     #[test]

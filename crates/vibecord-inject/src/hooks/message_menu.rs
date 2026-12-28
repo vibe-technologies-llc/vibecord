@@ -1,20 +1,19 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::OnceLock,
-    thread,
-    time::{Duration, Instant},
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
-use tracing::warn;
-use vibecord_control::{Client, MenuEntry, MenuIcon, Request};
+use vibecord_control::{MenuEntry, MenuIcon, Request};
 
 use super::{
     asm::{WORD, call_target, decode, decode_up_to, is_slot_call, slot_call_target},
+    control_feed::fire,
     ffi::{frame_entry, function},
     kits::{KitId, Kits},
+    menu_entries,
     settings_icon::{icon_index, icon_names},
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };
@@ -34,11 +33,6 @@ const PUSH_READS: usize = 16;
 const MENU_DECODE: usize = 0x4000;
 const MARKER: &str = "vibecord-menu-";
 const SEARCH_PREFIX: &str = "https://www.google.com/search?q=";
-const QUERY_TIMEOUT: Duration = Duration::from_millis(150);
-const RUN_TIMEOUT: Duration = Duration::from_millis(500);
-const ENTRIES_FRESH_FOR: Duration = Duration::from_secs(1);
-const REMEMBERED_MESSAGES: usize = 32;
-const RUN_THREAD: &str = "vibecord-menu-entry";
 const REMEMBERED_ENTRIES: usize = 64;
 const ITEM_ALIGN: usize = 8;
 const LABEL_WORDS: usize = 4;
@@ -171,9 +165,6 @@ struct Clicked {
 
 static KIT: OnceLock<MenuKit> = OnceLock::new();
 static CLICKED: Mutex<(u64, VecDeque<Clicked>)> = Mutex::new((0, VecDeque::new()));
-type KnownEntries = HashMap<u64, (Instant, Vec<MenuEntry>)>;
-
-static ENTRIES: Mutex<Option<KnownEntries>> = Mutex::new(None);
 
 type TranslateFn = extern "C-unwind" fn(*mut u8, *const u8, usize, u64, *const MessageDefault);
 type SearchUrlFn = extern "C-unwind" fn(*mut usize, *const u8, usize) -> *mut usize;
@@ -654,39 +645,6 @@ fn target_of(kit: &MenuKit, frame: *mut u8) -> Option<Target> {
     is_target(target).then_some(target)
 }
 
-fn ask(message: u64) -> Vec<MenuEntry> {
-    Client::from_env(QUERY_TIMEOUT)
-        .and_then(|mut client| client.menu_entries(message))
-        .inspect_err(|error| warn!(%error, "asking the plugins for menu entries failed"))
-        .unwrap_or_default()
-}
-
-fn entries_for(message: u64) -> Vec<MenuEntry> {
-    let now = Instant::now();
-
-    if let Some(entries) = ENTRIES.lock().as_ref().and_then(|known| {
-        known
-            .get(&message)
-            .filter(|(asked, _)| now.duration_since(*asked) < ENTRIES_FRESH_FOR)
-            .map(|(_, entries)| entries.clone())
-    }) {
-        return entries;
-    }
-
-    let entries = ask(message);
-    let mut known = ENTRIES.lock();
-
-    let known = known.get_or_insert_with(HashMap::new);
-
-    if known.len() >= REMEMBERED_MESSAGES {
-        known.retain(|_, (asked, _)| now.duration_since(*asked) < ENTRIES_FRESH_FOR);
-    }
-
-    known.insert(message, (now, entries.clone()));
-
-    entries
-}
-
 fn word_at(base: *mut u8, offset: usize) -> *mut usize {
     unsafe { base.add(offset).cast::<usize>() }
 }
@@ -716,7 +674,7 @@ fn add_section(kit: &MenuKit, frame: *mut u8) {
         return;
     };
 
-    let entries = entries_for(target.message);
+    let entries = menu_entries::entries_for(target.message);
 
     if entries.is_empty() {
         return;
@@ -772,12 +730,7 @@ fn run(clicked: Clicked) {
         message: clicked.target.message,
     };
 
-    let ran =
-        Client::from_env(RUN_TIMEOUT).and_then(|mut client| client.run_message_command(request));
-
-    if let Err(error) = ran {
-        warn!(%error, "running a menu entry failed");
-    }
+    fire("running a menu entry", request, |_| ());
 }
 
 pub fn follow(url: &str) -> bool {
@@ -793,13 +746,7 @@ pub fn follow(url: &str) -> bool {
         .cloned();
 
     if let Some(clicked) = clicked {
-        let spawned = thread::Builder::new()
-            .name(RUN_THREAD.to_owned())
-            .spawn(move || run(clicked));
-
-        if let Err(error) = spawned {
-            warn!(%error, "starting a menu entry failed");
-        }
+        run(clicked);
     }
 
     true

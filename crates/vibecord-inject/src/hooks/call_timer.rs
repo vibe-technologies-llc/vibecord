@@ -2,22 +2,17 @@ use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
     panic::catch_unwind,
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::OnceLock,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
-use parking_lot::Mutex;
 use serde_json::Value;
-use tracing::warn;
-use vibecord_control::{Client, known::call_timer};
+use vibecord_control::{Request, Response, known::call_timer};
 
 use super::{
     asm::{decode, gpr},
+    control_feed::{Feed, Pace},
     ffi::{Original, ScopedCell, function},
     frames::{self, FrameCallback, called_through_slot},
     kits::{KitId, Kits},
@@ -39,9 +34,10 @@ const LOOKUP_CALL_AT: usize = 0x3a;
 const MOST_STATUSES: usize = 16;
 const WORD: usize = size_of::<usize>();
 const MILLIS_PER_SECOND: i64 = 1000;
-const FRESH_FOR: Duration = Duration::from_secs(1);
-const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
-const REFRESH_THREAD: &str = "vibecord-call-timer";
+const PACE: Pace = Pace {
+    fresh_for: Duration::from_secs(1),
+    retry_after: Duration::from_secs(1),
+};
 const SEPARATOR: &str = " · ";
 const ROW_PARTS: [&[u8]; 2] = [b"rtc-ping-chip", b"rtc-popout-anchor"];
 const ROW_DECODE: usize = 0x200;
@@ -109,14 +105,8 @@ static FRESH_STATUS: RowStatus = RowStatus {
     tag: RECOMPUTE_STATUS,
 };
 
-struct Known {
-    call: Option<Call>,
-    fetched: Instant,
-}
-
 static STATUS: OnceLock<StatusLookup> = OnceLock::new();
-static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
-static REFRESHING: AtomicBool = AtomicBool::new(false);
+static CALL: Feed<Option<Call>> = Feed::new("call timer", PACE, call_question, answered_call);
 static ROW_ORIGINAL: Original<StatusRow> = Original::new();
 static CALLBACK: FrameCallback<Tick> = FrameCallback::new(redraw_tick);
 
@@ -206,39 +196,17 @@ pub fn read_call(answer: &Value) -> Option<Call> {
     })
 }
 
-fn refresh() {
-    let call = match Client::from_env(CONTROL_TIMEOUT)
-        .and_then(|mut client| client.query(call_timer::ID, call_timer::CALL))
-    {
-        Ok(answer) => read_call(&answer),
-
-        Err(error) => {
-            warn!(%error, "asking the call timer when the call started failed");
-            KNOWN.lock().as_ref().and_then(|known| known.call)
-        }
-    };
-
-    *KNOWN.lock() = Some(Known {
-        call,
-        fetched: Instant::now(),
-    });
+fn call_question() -> Request {
+    Request::Query {
+        plugin: call_timer::ID.to_owned(),
+        question: call_timer::CALL.to_owned(),
+    }
 }
 
-fn refresh_in_background() {
-    if REFRESHING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-
-    let spawned = thread::Builder::new()
-        .name(REFRESH_THREAD.into())
-        .spawn(|| {
-            refresh();
-            REFRESHING.store(false, Ordering::Release);
-        });
-
-    if let Err(error) = spawned {
-        warn!(%error, "starting the call timer refresh failed");
-        REFRESHING.store(false, Ordering::Release);
+fn answered_call(response: Response) -> Option<Option<Call>> {
+    match response {
+        Response::Answer { answer } => Some(read_call(&answer)),
+        _ => None,
     }
 }
 
@@ -247,19 +215,9 @@ fn current_call() -> Option<Call> {
 }
 
 fn call_snapshot() -> (Option<Call>, bool) {
-    let known = KNOWN.lock();
+    let (call, fetching) = CALL.latest_and_fetching();
 
-    if known
-        .as_ref()
-        .is_none_or(|known| known.fetched.elapsed() >= FRESH_FOR)
-    {
-        refresh_in_background();
-    }
-
-    (
-        known.as_ref().and_then(|known| known.call),
-        REFRESHING.load(Ordering::Acquire),
-    )
+    (call.and_then(|call| *call), fetching)
 }
 
 fn now_millis() -> i64 {
@@ -364,7 +322,7 @@ impl Hook for CallTimer {
 
         let installed = unsafe { InlineHook::redirect_call(target, lookup_detour as *const u8) }?;
 
-        refresh_in_background();
+        CALL.refresh();
 
         Ok(installed)
     }
@@ -412,11 +370,7 @@ extern "C-unwind" fn row_detour(
     let (call, fetching) = call_snapshot();
     let now = now_millis();
 
-    let tick = Tick::new(
-        call,
-        plugin_switches::is_on_without_waiting(call_timer::ID),
-        now,
-    );
+    let tick = Tick::new(call, plugin_switches::is_on(call_timer::ID), now);
 
     let status = if call.is_some() {
         &FRESH_STATUS
@@ -444,7 +398,7 @@ extern "C-unwind" fn redraw_tick(tick: *const Tick, window: *mut c_void, _app: *
     let _ = catch_unwind(|| {
         let tick = unsafe { tick.read() };
         let (call, fetching) = call_snapshot();
-        let plugin_on = plugin_switches::is_on_without_waiting(call_timer::ID);
+        let plugin_on = plugin_switches::is_on(call_timer::ID);
 
         let next = Tick::new(call, plugin_on, now_millis());
         let Some(frames) = frames::resolved() else {

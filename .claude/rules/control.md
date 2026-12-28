@@ -31,7 +31,7 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
   `list { default, options }` (a JSON array value), options being `{value, label}`; a missing `default`
   reads as empty or false. `shown` (true when left out) is false while one of the setting's `requires`
   conditions fails: the page leaves the row out, and `plugin_switches` reads such a `bool` as off, as the
-  plugin does. A `set_value` whose `configure` panics is refused as `plugin_off`
+  plugin does, and such a text as missing. A `set_value` whose `configure` panics is refused as `plugin_off`
   (`ControlError::FaultedOnSetting`) and the old value is kept. `set_enabled` with `true` on a
   faulted plugin starts it again (`plugin-host.md`), writing no config when it was already enabled,
   and is refused as `plugin_off` when it cannot.
@@ -80,7 +80,9 @@ since they must keep writing what they wrote when a plugin is renamed.
 The wire types are the contract between two binaries built from the same tree (the CLI and the
 shim, kept in step by the fingerprint check), so the protocol has no version field. `Client` is
 blocking (`std::os::unix::net`) with a caller-chosen timeout, since its user runs inside Phoenix
-with no async runtime; `Client::from_env` reads `VIBECORD_CONTROL_SOCKET`.
+with no async runtime; `Client::from_env` reads `VIBECORD_CONTROL_SOCKET`. A client that returned an error
+must be dropped: replies carry no id, so a late one would answer the next request. The hooks share one
+through their worker (`inject.md`), which sets the timeout per request (`set_timeout`).
 
 ## Server (`vibecord-proxy/src/control.rs`, `control/unix.rs`)
 

@@ -1,6 +1,7 @@
 mod asm;
 mod call_timer;
 mod code_block;
+mod control_feed;
 mod download_trust;
 mod ffi;
 mod file_name_toggle;
@@ -15,6 +16,7 @@ mod link_trust;
 mod loading_quotes;
 mod main_thread;
 mod masked_link_alert;
+mod menu_entries;
 mod message_menu;
 mod no_call_disconnect;
 mod open_dm_bubble;
