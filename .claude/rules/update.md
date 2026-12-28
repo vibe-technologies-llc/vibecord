@@ -43,6 +43,23 @@ was built by hand (`cargo xtask install`).
   stops Cargo.
 - `Updater::install` runs `<new build> install`, so a version installs itself its own way.
 
+## Going back
+
+`history.json` beside `ready.json` (versioned, written through a `.tmp` sibling and a rename, `history.rs`)
+holds the commit the last install `replaced` and the one `skipped`. `Updater::install` records the
+replaced commit whichever caller installs, and `vibecord install` does too, since a version being
+gone back to may predate the record. `vibecord update --back`, `vibecord-installer back` and the
+window's **Go back** build the replaced commit (`build_back`), which marks the installed one as
+skipped before anything is installed. The automatic check offers a skipped commit without building
+it; installing that commit, or an explicit `vibecord update` that looks up the newest, lifts the
+skip. A damaged record is started over; one with a newer format is left alone and reported. A build
+from before this record existed knows nothing of the skip. `vibecord uninstall` removes the record
+with the build directory.
+
+When `vibecord update` cannot look up the newest version and a finished build differs from the
+installed one, it installs that and says why the lookup failed, leaving the skip as it was.
+`--check` names a waiting build.
+
 ## Updating from inside the client (`crates/vibecord/src/update.rs`)
 
 `ClientUpdates` exists only when the running binary is the installed copy; otherwise the client
@@ -65,7 +82,7 @@ page when it changed; requests leave on their own thread.
 
 ## The installer (`vibecord-installer`)
 
-One egui window over `vibecord-update`, plus `install [--commit <sha>]`, `check` and `uninstall`.
+One egui window over `vibecord-update`, plus `install [--commit <sha>]`, `back`, `check` and `uninstall`.
 `state.rs` is the whole state machine, pure and tested; `worker.rs` runs the work on a background
 runtime and answers with events; `gui.rs` only draws. egui rather than GPUI because it links no
 system library. It installs even while Discord runs and then says to

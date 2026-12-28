@@ -2,10 +2,10 @@ use std::future::Future;
 
 use parking_lot::Mutex;
 use tokio::runtime::Runtime;
-use vibecord_update::{Commit, Pace, Progress, Updater};
+use vibecord_update::{Commit, Installed, Pace, Progress, Updater};
 
 use crate::{
-    error::{InstallerError, WorkerError},
+    error::{InstallerError, WorkerError, describe},
     installation,
     state::{Installation, size_text, step_text},
 };
@@ -74,6 +74,48 @@ pub fn check() -> Result<(), InstallerError> {
     })?
 }
 
+fn print_transcript() -> impl Fn(Progress) + Send + Sync {
+    let transcript = Mutex::new(Transcript::default());
+
+    move |progress: Progress| {
+        if let Some(line) = transcript.lock().line(&progress) {
+            println!("{line}");
+        }
+    }
+}
+
+fn warn_if_unrecorded(installed: Installed) {
+    if let Some(error) = installed.unrecorded {
+        println!("{}", describe(&InstallerError::from(error)));
+    }
+}
+
+pub fn back() -> Result<(), InstallerError> {
+    let updater = Updater::new()?;
+
+    block_on(async {
+        let installed = installation::inspect(&updater).await?;
+        let previous = updater.previous(installed.commit())?;
+
+        println!(
+            "Going back to vibecord {}. A build takes several minutes.",
+            previous.short()
+        );
+
+        let report = print_transcript();
+        let built = updater
+            .build_back(&previous, installed.commit(), Pace::Full, &report)
+            .await?;
+
+        warn_if_unrecorded(updater.install(&built, &report).await?);
+        println!(
+            "Installed vibecord {}. If Discord is open, restart it to use this version.",
+            previous.short()
+        );
+        Ok(())
+    })?
+}
+
 pub fn install(commit: Option<Commit>) -> Result<(), InstallerError> {
     let updater = Updater::new()?;
 
@@ -94,16 +136,10 @@ pub fn install(commit: Option<Commit>) -> Result<(), InstallerError> {
             commit.short()
         );
 
-        let transcript = Mutex::new(Transcript::default());
-        let report = |progress: Progress| {
-            if let Some(line) = transcript.lock().line(&progress) {
-                println!("{line}");
-            }
-        };
-
+        let report = print_transcript();
         let built = updater.build(&commit, Pace::Full, &report).await?;
 
-        updater.install(&built, &report).await?;
+        warn_if_unrecorded(updater.install(&built, &report).await?);
         println!(
             "Installed vibecord {}. If Discord is open, restart it to use this version.",
             commit.short()

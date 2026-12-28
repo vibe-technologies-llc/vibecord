@@ -25,6 +25,9 @@ export VIBECORD_XREF_BINARY=~/.config/discord/phoenix-<version>/bin/discord-phoe
 ./target/debug/vibecord-xref words 0x17f3ee58 24
 ```
 
+`strings`, `string-refs` and `refs` show the first 50 matches, 20 matches and 40 data references, end
+with how many they left out, and take `--limit <n>`.
+
 Panic locations name source files: `string-refs <path> --back 0x80` follows the file name into
 the `Location` structs that point at it and on to the functions that use them. Translation keys
 (`USER_SETTINGS_PROFILES`, `DESKTOP_PHOENIX_DEV`) sit next to their English default and name what

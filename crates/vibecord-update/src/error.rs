@@ -22,6 +22,18 @@ pub enum UpdateError {
     LookupUnreadable,
     #[error("no version has passed its checks yet")]
     NothingPublished,
+    #[error("no earlier version has been recorded; one is recorded at each update")]
+    NoPreviousVersion,
+    #[error("the record of earlier versions in {path} could not be read")]
+    HistoryUnreadable { path: PathBuf },
+    #[error(
+        "the record of earlier versions in {path} has format {found}, newer than the {supported} this vibecord reads"
+    )]
+    HistoryTooNew {
+        path: PathBuf,
+        found: u32,
+        supported: u32,
+    },
     #[error("another vibecord build is already running")]
     Busy,
     #[error("downloading {what} failed")]

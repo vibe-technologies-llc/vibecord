@@ -14,6 +14,8 @@ pub struct Paths {
     pub data_directory: PathBuf,
     pub plugin_state: PathBuf,
     pub install_directory: PathBuf,
+    pub log_file: PathBuf,
+    pub previous_log_file: PathBuf,
 }
 
 impl Paths {
@@ -30,6 +32,8 @@ impl Paths {
             config_file,
             plugin_state: data_directory.join("plugins"),
             install_directory: data_directory.join("bin"),
+            log_file: data_directory.join("vibecord.log"),
+            previous_log_file: data_directory.join("vibecord.previous.log"),
             data_directory,
         })
     }
@@ -63,6 +67,8 @@ mod tests {
             config_file: directory.join("config.toml"),
             plugin_state: directory.join("plugins"),
             install_directory: directory.join("bin"),
+            log_file: directory.join("vibecord.log"),
+            previous_log_file: directory.join("vibecord.previous.log"),
             data_directory: directory.clone(),
         };
 

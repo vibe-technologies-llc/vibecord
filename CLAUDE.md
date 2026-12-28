@@ -104,7 +104,7 @@ python3 -I .claude/hooks/no_comments.py --all   # no comments in *.rs or *.toml
 ./target/debug/vibecord-xref --binary <client> string-refs <text>   # find the code behind a string
 ./target/debug/vibecord run -- <phoenix args>
 ./target/debug/vibecord install    # copy to ~/.local/share/vibecord/bin and take over Discord's menu entry
-./target/debug/vibecord update     # build and install the newest commit that passed CI; --check only looks
+./target/debug/vibecord update     # build and install the newest commit that passed CI; --check only looks, --back returns
 cargo run -p vibecord-installer    # the installer window; also install, check, uninstall
 cargo xtask install                # release build of vibecord and the shim, then `vibecord install` (xtask/)
 ./target/debug/vibecord sync login https://<server>   # sign in to settings sync; also status, now, logout

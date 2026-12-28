@@ -9,6 +9,15 @@ pub enum Installation {
     Present(Option<Commit>),
 }
 
+impl Installation {
+    pub fn commit(&self) -> Option<&Commit> {
+        match self {
+            Self::Missing => None,
+            Self::Present(commit) => commit.as_ref(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Activity {
     Idle,
@@ -29,6 +38,7 @@ pub enum Confirmation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
     Installed,
+    WentBack,
     Cancelled,
     Uninstalled,
     Started,
@@ -46,6 +56,7 @@ pub enum Request {
     Inspect,
     LookUp,
     Install(Commit),
+    GoBack(Commit),
     Cancel,
     Uninstall,
     Start,
@@ -68,6 +79,7 @@ pub enum InstallEnd {
 pub enum Event {
     Refresh,
     InstallPressed,
+    GoBackPressed,
     CancelPressed,
     UninstallPressed,
     StartPressed,
@@ -76,6 +88,7 @@ pub enum Event {
     RetryPressed,
     Dismissed,
     Inspected(Result<Installation, String>),
+    Recalled(Result<Commit, String>),
     LookedUp(Result<Release, String>),
     Progressed(Progress),
     InstallEnded(InstallEnd),
@@ -87,13 +100,14 @@ pub enum Event {
 pub struct State {
     pub installation: Option<Installation>,
     pub newest: Option<Release>,
+    pub previous: Option<Result<Commit, String>>,
     pub looking_up: bool,
     pub activity: Activity,
     pub confirmation: Option<Confirmation>,
     pub failure: Option<Failure>,
     pub notice: Option<Notice>,
     start_needs_consent: bool,
-    installing: Option<Commit>,
+    installing: Option<Request>,
 }
 
 impl State {
@@ -101,6 +115,7 @@ impl State {
         Self {
             installation: None,
             newest: None,
+            previous: None,
             looking_up: false,
             activity: Activity::Idle,
             confirmation: None,
@@ -143,6 +158,10 @@ impl State {
         self.idle() && self.is_installed()
     }
 
+    pub fn can_go_back(&self) -> bool {
+        self.can_use_installation() && matches!(self.previous, Some(Ok(_)))
+    }
+
     pub fn can_refresh(&self) -> bool {
         self.idle() && !self.looking_up
     }
@@ -171,15 +190,15 @@ impl State {
         vec![Request::Inspect, Request::LookUp]
     }
 
-    fn install(&mut self, commit: Commit) -> Vec<Request> {
+    fn install(&mut self, request: Request) -> Vec<Request> {
         self.clear_messages();
-        self.installing = Some(commit.clone());
+        self.installing = Some(request.clone());
         self.activity = Activity::Installing {
             progress: None,
             cancelling: false,
         };
 
-        vec![Request::Install(commit)]
+        vec![request]
     }
 
     fn uninstall(&mut self) -> Vec<Request> {
@@ -205,7 +224,7 @@ impl State {
 
         match failure.retry {
             Request::Inspect | Request::LookUp => self.refresh(),
-            Request::Install(commit) => self.install(commit),
+            request @ (Request::Install(_) | Request::GoBack(_)) => self.install(request),
             Request::Uninstall => self.uninstall(),
             Request::Start => self.start(),
             Request::Cancel => Vec::new(),
@@ -213,17 +232,23 @@ impl State {
     }
 
     fn end_install(&mut self, end: InstallEnd) -> Vec<Request> {
-        let commit = self.installing.take();
+        let request = self.installing.take();
 
         self.activity = Activity::Idle;
 
         match end {
-            InstallEnd::Installed => self.notice = Some(Notice::Installed),
+            InstallEnd::Installed => {
+                self.notice = Some(match request {
+                    Some(Request::GoBack(_)) => Notice::WentBack,
+                    _ => Notice::Installed,
+                });
+            }
+
             InstallEnd::Cancelled => self.notice = Some(Notice::Cancelled),
 
             InstallEnd::Failed(text) => {
-                if let Some(commit) = commit {
-                    self.fail(Request::Install(commit), text);
+                if let Some(request) = request {
+                    self.fail(request, text);
                 }
             }
         }
@@ -258,10 +283,20 @@ impl State {
                 Some(release) => {
                     let commit = release.commit.clone();
 
-                    self.install(commit)
+                    self.install(Request::Install(commit))
                 }
 
                 None => Vec::new(),
+            },
+
+            Event::GoBackPressed if self.can_go_back() => match &self.previous {
+                Some(Ok(commit)) => {
+                    let request = Request::GoBack(commit.clone());
+
+                    self.install(request)
+                }
+
+                _ => Vec::new(),
             },
 
             Event::CancelPressed if self.can_cancel() => {
@@ -309,6 +344,11 @@ impl State {
                 Vec::new()
             }
 
+            Event::Recalled(previous) => {
+                self.previous = Some(previous);
+                Vec::new()
+            }
+
             Event::Inspected(Err(text)) => {
                 self.fail(Request::Inspect, text);
                 Vec::new()
@@ -343,6 +383,7 @@ impl State {
 
             Event::Refresh
             | Event::InstallPressed
+            | Event::GoBackPressed
             | Event::CancelPressed
             | Event::UninstallPressed
             | Event::StartPressed => Vec::new(),
@@ -498,6 +539,35 @@ mod tests {
             state.apply(Event::RetryPressed),
             [Request::Inspect, Request::LookUp]
         );
+    }
+
+    #[test]
+    fn going_back_is_offered_only_with_a_recorded_version_and_retries_itself() {
+        let mut state = ready(Installation::Present(Some(commit('b'))));
+
+        state.apply(Event::Recalled(Err("nothing recorded".to_owned())));
+
+        assert!(!state.can_go_back());
+        assert!(state.apply(Event::GoBackPressed).is_empty());
+
+        state.apply(Event::Recalled(Ok(commit('a'))));
+
+        assert_eq!(
+            state.apply(Event::GoBackPressed),
+            [Request::GoBack(commit('a'))]
+        );
+        assert!(state.can_cancel());
+
+        state.apply(Event::InstallEnded(InstallEnd::Failed("broke".to_owned())));
+
+        assert_eq!(
+            state.apply(Event::RetryPressed),
+            [Request::GoBack(commit('a'))]
+        );
+
+        state.apply(Event::InstallEnded(InstallEnd::Installed));
+
+        assert_eq!(state.notice, Some(Notice::WentBack));
     }
 
     #[test]

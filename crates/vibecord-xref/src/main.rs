@@ -17,7 +17,8 @@ use crate::{
 };
 
 const DATA_REFERENCE_LIMIT: usize = 40;
-const STRING_MATCH_LIMIT: usize = 20;
+const STRING_REFERENCE_LIMIT: usize = 20;
+const STRING_LIMIT: usize = 50;
 const MAX_INSTRUCTION_LEN: usize = 15;
 
 #[derive(Debug, thiserror::Error)]
@@ -48,17 +49,26 @@ enum Command {
     Sections,
     Strings {
         text: String,
+        #[arg(long, help = "Show at most this many matches, 50 unless given")]
+        limit: Option<usize>,
     },
     StringRefs {
         text: String,
         #[arg(long, value_parser = hex, default_value = "0")]
         back: u64,
+        #[arg(
+            long,
+            help = "Show at most this many matches, 20 unless given, and data references of each, 40 unless given"
+        )]
+        limit: Option<usize>,
     },
     Refs {
         #[arg(value_parser = hex)]
         address: u64,
         #[arg(value_parser = hex, default_value = "1")]
         len: u64,
+        #[arg(long, help = "Show at most this many data references, 40 unless given")]
+        limit: Option<usize>,
     },
     Function {
         #[arg(value_parser = hex)]
@@ -124,24 +134,52 @@ fn print_reference(
     )
 }
 
+fn first_of<T>(mut items: impl Iterator<Item = T>, limit: usize) -> (Vec<T>, usize) {
+    let shown = items.by_ref().take(limit).collect();
+
+    (shown, items.count())
+}
+
+fn print_left_out(out: &mut impl Write, matches: usize, data: usize) -> io::Result<()> {
+    let left_out: Vec<String> = [(matches, "matches"), (data, "data references")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| format!("{count} more {what}"))
+        .collect();
+
+    if left_out.is_empty() {
+        return Ok(());
+    }
+
+    writeln!(
+        out,
+        "left out: {}; --limit shows more",
+        left_out.join(" and ")
+    )
+}
+
 fn print_references(
     out: &mut impl Write,
     elf: &Elf,
     index: &Index,
     start: u64,
     end: u64,
-) -> io::Result<()> {
+    limit: usize,
+) -> io::Result<usize> {
     for reference in index.to(start, end) {
         print_reference(out, elf, reference, "  code ")?;
     }
 
     let from = elf.relative.partition_point(|entry| entry.0 < start);
 
-    for (pointee, slot) in elf.relative[from..]
-        .iter()
-        .take_while(|entry| entry.0 < end)
-        .take(DATA_REFERENCE_LIMIT)
-    {
+    let (shown, left_out) = first_of(
+        elf.relative[from..]
+            .iter()
+            .take_while(|entry| entry.0 < end),
+        limit,
+    );
+
+    for (pointee, slot) in shown {
         writeln!(
             out,
             "  data {slot:#x} holds {pointee:#x} ({})",
@@ -153,7 +191,7 @@ fn print_references(
         }
     }
 
-    Ok(())
+    Ok(left_out)
 }
 
 fn disassemble(
@@ -195,11 +233,8 @@ fn disassemble(
     Ok(())
 }
 
-fn run(cli: Cli) -> Result<(), XrefError> {
+fn run(cli: Cli, out: &mut impl Write) -> Result<(), XrefError> {
     let elf = Elf::load(cli.binary)?;
-    let mut stdout = io::stdout().lock();
-
-    let out = &mut stdout;
 
     match cli.command {
         Command::Sections => {
@@ -219,46 +254,73 @@ fn run(cli: Cli) -> Result<(), XrefError> {
             )?;
         }
 
-        Command::Strings { text } => {
+        Command::Strings { text, limit } => {
             let rodata = elf.section(".rodata")?;
             let haystack = elf
                 .bytes(rodata.address, rodata.size as usize)
                 .unwrap_or_default();
 
-            for offset in memchr::memmem::find_iter(haystack, text.as_bytes()).take(50) {
+            let (shown, left_out) = first_of(
+                memchr::memmem::find_iter(haystack, text.as_bytes()),
+                limit.unwrap_or(STRING_LIMIT),
+            );
+
+            for offset in shown {
                 let address = rodata.address + offset as u64;
 
                 writeln!(out, "{address:#x} {:?}", elf.text_preview(address))?;
             }
+
+            print_left_out(out, left_out, 0)?;
         }
 
-        Command::StringRefs { text, back } => {
+        Command::StringRefs { text, back, limit } => {
             let index = Index::build(&elf)?;
             let rodata = elf.section(".rodata")?;
             let haystack = elf
                 .bytes(rodata.address, rodata.size as usize)
                 .unwrap_or_default();
 
-            for offset in
-                memchr::memmem::find_iter(haystack, text.as_bytes()).take(STRING_MATCH_LIMIT)
-            {
+            let (shown, left_out) = first_of(
+                memchr::memmem::find_iter(haystack, text.as_bytes()),
+                limit.unwrap_or(STRING_REFERENCE_LIMIT),
+            );
+            let mut data_left_out = 0;
+
+            for offset in shown {
                 let address = rodata.address + offset as u64;
 
                 writeln!(out, "== {address:#x} {:?}", elf.text_preview(address))?;
-                print_references(
+                data_left_out += print_references(
                     out,
                     &elf,
                     &index,
                     address - back,
                     address + text.len() as u64,
+                    limit.unwrap_or(DATA_REFERENCE_LIMIT),
                 )?;
             }
+
+            print_left_out(out, left_out, data_left_out)?;
         }
 
-        Command::Refs { address, len } => {
+        Command::Refs {
+            address,
+            len,
+            limit,
+        } => {
             let index = Index::build(&elf)?;
 
-            print_references(out, &elf, &index, address, address + len)?;
+            let left_out = print_references(
+                out,
+                &elf,
+                &index,
+                address,
+                address + len,
+                limit.unwrap_or(DATA_REFERENCE_LIMIT),
+            )?;
+
+            print_left_out(out, 0, left_out)?;
         }
 
         Command::Function {
@@ -310,7 +372,7 @@ fn run(cli: Cli) -> Result<(), XrefError> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    match run(Cli::parse(), &mut io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.is_closed_output() => ExitCode::SUCCESS,
 
@@ -326,5 +388,56 @@ fn main() -> ExitCode {
 
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output_of(arguments: &[&str]) -> String {
+        let own = std::env::current_exe().unwrap();
+        let mut line = vec!["vibecord-xref", "--binary", own.to_str().unwrap()];
+
+        line.extend(arguments);
+
+        let mut out = Vec::new();
+
+        run(Cli::try_parse_from(line).unwrap(), &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn what_a_limit_cuts_is_counted() {
+        let (shown, left_out) = first_of(0..7, 3);
+
+        let mut line = Vec::new();
+
+        print_left_out(&mut line, left_out, 2).unwrap();
+        print_left_out(&mut line, 0, 0).unwrap();
+
+        assert_eq!(shown, [0, 1, 2]);
+        assert_eq!(
+            String::from_utf8(line).unwrap(),
+            "left out: 4 more matches and 2 more data references; --limit shows more\n"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_common_string_ends_with_the_count_and_a_higher_limit_shows_the_rest() {
+        let cut = output_of(&["strings", "the"]);
+        let last = cut.lines().last().unwrap();
+        let left_out: usize = last
+            .strip_prefix("left out: ")
+            .and_then(|rest| rest.split(' ').next())
+            .unwrap()
+            .parse()
+            .unwrap();
+
+        let all = output_of(&["strings", "the", "--limit", "1000000"]);
+
+        assert_eq!(cut.lines().count(), STRING_LIMIT + 1);
+        assert_eq!(all.lines().count(), STRING_LIMIT + left_out);
     }
 }

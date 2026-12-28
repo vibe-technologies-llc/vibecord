@@ -45,6 +45,12 @@ pub struct Built {
     pub binary: PathBuf,
 }
 
+#[derive(Debug)]
+#[must_use]
+pub struct Installed {
+    pub unrecorded: Option<UpdateError>,
+}
+
 #[derive(Clone)]
 pub struct Updater {
     https: HttpsClient,
@@ -110,8 +116,50 @@ impl Updater {
         Ok(built)
     }
 
-    pub async fn install(&self, built: &Built, report: Report<'_>) -> Result<(), UpdateError> {
+    pub fn previous(&self, installed: Option<&Commit>) -> Result<Commit, UpdateError> {
+        self.workspace.history().previous(installed)
+    }
+
+    pub fn skipped(&self) -> Result<Option<Commit>, UpdateError> {
+        self.workspace.history().skipped()
+    }
+
+    pub fn unskip(&self) -> Result<(), UpdateError> {
+        self.workspace.history().unskip()
+    }
+
+    pub fn remember_replaced(
+        &self,
+        replaced: Option<&Commit>,
+        installed: &Commit,
+    ) -> Result<(), UpdateError> {
+        self.workspace.history().replaced(replaced, installed)
+    }
+
+    pub async fn build_back(
+        &self,
+        commit: &Commit,
+        left: Option<&Commit>,
+        pace: Pace,
+        report: Report<'_>,
+    ) -> Result<Built, UpdateError> {
+        let built = self.build(commit, pace, report).await?;
+
+        if let Some(left) = left {
+            self.workspace.history().skip(left)?;
+        }
+
+        Ok(built)
+    }
+
+    pub async fn install(
+        &self,
+        built: &Built,
+        report: Report<'_>,
+    ) -> Result<Installed, UpdateError> {
         report(Progress::Installing);
+
+        let replaced = self.installed().await.ok().flatten();
 
         let output = Command::new(&built.binary)
             .arg("install")
@@ -129,7 +177,13 @@ impl Updater {
             });
         }
 
-        self.forget_ready()
+        self.forget_ready()?;
+
+        Ok(Installed {
+            unrecorded: self
+                .remember_replaced(replaced.as_ref(), &built.commit)
+                .err(),
+        })
     }
 
     pub fn forget_ready(&self) -> Result<(), UpdateError> {

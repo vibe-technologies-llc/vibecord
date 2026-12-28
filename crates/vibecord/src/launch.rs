@@ -33,6 +33,7 @@ use crate::trust::{self, TrustError};
 use crate::{
     config::{Config, ConfigError},
     effects,
+    log_file::{self, LogFile},
     paths::Paths,
     phoenix::{self, Install, LocateError},
     settings_file::ConfigFileSettings,
@@ -160,7 +161,11 @@ struct Session<'a> {
     updates: Arc<dyn Updates>,
 }
 
-pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, LaunchError> {
+pub async fn run(
+    paths: &Paths,
+    extra_args: &[String],
+    log: &LogFile,
+) -> Result<ExitStatus, LaunchError> {
     let config = Config::load(&paths.config_file)?;
     let mut surface = Surface::from_overrides(&config.surface)?;
     let install = phoenix::locate(&config.phoenix)?;
@@ -187,6 +192,8 @@ pub async fn run(paths: &Paths, extra_args: &[String]) -> Result<ExitStatus, Lau
 
     #[cfg(windows)]
     let _lock = paths.lock().map_err(LaunchError::Lock)?;
+
+    log_file::open_for_launch(log, paths);
 
     let missing = vibecord_proxy::missing_cpu_features();
 

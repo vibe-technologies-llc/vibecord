@@ -57,6 +57,7 @@ With no arguments it opens a window. It also works from a terminal.
 | Command | Does |
 | --- | --- |
 | `vibecord-installer install [--commit <sha>]` | Build and install the newest version, or one commit |
+| `vibecord-installer back` | Go back to the version the installed one replaced, as the window's **Go back** does |
 | `vibecord-installer check` | Show the installed and the newest version |
 | `vibecord-installer uninstall` | Remove vibecord and its build files. Your settings stay |
 
@@ -69,7 +70,9 @@ hours, builds it in the background at low priority, and installs it once you clo
 **Automatic updates** on vibecord's page in Discord's settings shows what it is doing, checks on
 request and turns it off, as does `automatic = false` under `[update]` in the config.
 `vibecord update` does the same from a terminal. A copy you built yourself is only replaced when you
-ask for it.
+ask for it. `vibecord update --back` returns to the version the last update replaced, and automatic
+updates skip the one you left until a newer version passes its checks. Without a network,
+`vibecord update` installs a build that is already finished.
 
 ### Windows
 
@@ -181,9 +184,12 @@ which.
 | `vibecord paths` | Show configuration and data paths for this platform |
 | `vibecord install` / `uninstall` | Install or remove this copy. On Linux this also takes over or gives back Discord's menu entry and links |
 | `vibecord update [--check]` | Build and install the newest version, or only look for one |
+| `vibecord update --back` | Build and install the version the last update replaced |
 | `vibecord sync login <server>` | Sign in to settings sync; also `status`, `now`, `logout` |
 
-Set `VIBECORD_LOG` (an `EnvFilter`, such as `info,vibecord_proxy=debug`) for more output.
+Set `VIBECORD_LOG` (an `EnvFilter`, such as `info,vibecord_proxy=debug`) for more output. Each
+`vibecord run` also writes it to `vibecord.log`, keeping the previous launch's as
+`vibecord.previous.log`; `vibecord paths` shows where both are.
 
 ## Settings sync
 

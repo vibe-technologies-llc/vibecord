@@ -1,4 +1,5 @@
 mod error;
+mod history;
 mod release;
 mod source;
 mod toolchain;
@@ -8,6 +9,6 @@ mod workspace;
 pub use self::{
     error::UpdateError,
     release::{Commit, REPOSITORY, Release},
-    updater::{Built, Pace, Progress, Report, Updater},
+    updater::{Built, Installed, Pace, Progress, Report, Updater},
     workspace::{install_directory, installed_binary},
 };

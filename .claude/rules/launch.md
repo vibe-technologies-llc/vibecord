@@ -20,7 +20,17 @@ proxy) and `launch/linux.rs` the client's start and the wait; Windows is in `win
 `run` (the default with no subcommand; arguments after `--` go to Phoenix), `plugins`, `doctor`,
 `paths`, `hooks`, `install`, `uninstall`, `update` (`update.md`) and `sync` (`login`, `status`, `now`, `logout`;
 `sync.md`). Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
-`info`, and `error` for `hooks` and `doctor`, whose answer is their output). `hooks --check [CLIENT]` tries every hook on a client file without
+`info`, and `error` for `hooks` and `doctor`, whose answer is their output).
+
+`run` also writes the same events, without colour codes, to `vibecord.log` (`log_file.rs`, 0600 on
+Unix, at most 4 MiB and then one line saying it is full), after moving the last launch's to
+`vibecord.previous.log`. Events are held in memory until the launch is certain: a second `run` that
+hands over to a running client never touches the files, and on Unix a lock on the log keeps any
+other vibecord from moving one still being written. A launch that stops with an error opens the log
+too, unless a vibecord is serving, records the error and names the file. A log that cannot be
+opened only warns.
+
+`hooks --check [CLIENT]` tries every hook on a client file without
 starting it, and `hooks --retry` forgets the crashes that held the hooks back (`inject-updates.md`). Any error is printed by `report` with its `caused by:` chain (`errors.md`), and `run`
 exits with Phoenix's own exit code.
 
@@ -42,7 +52,8 @@ always the case on Windows. No plugin id may equal a verb (a test checks).
 Config at `<config dir>/vibecord/config.toml`; data under `<local data dir>/vibecord/`:
 `authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`, `inject-cache.json`
 (the hook engine's scan cache, `inject.md`), `inject-crashes.json` (the crash guard), `plugins/<id>.json`
-for each plugin's saved document, `sync.json` for the settings-sync profile (0600, `sync.md`), and `bin/` for the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`;
+for each plugin's saved document, `sync.json` for the settings-sync profile (0600, `sync.md`), `vibecord.log` and
+`vibecord.previous.log`, and `bin/` for the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`;
 Phoenix's own start-at-login entry is `<config dir>/autostart/discord.desktop`. The control
 socket is `$XDG_RUNTIME_DIR/vibecord/control.sock`, or `control.sock` in the data directory when
 the platform has no runtime directory. The shim is `libvibecord_shim.so` next to the running `vibecord` binary unless `VIBECORD_SHIM` names it, which
@@ -65,7 +76,7 @@ is why `cargo build --workspace`, not `-p vibecord`, is the build.
    vibecord`, which relinks only the CLI, can no longer launch an old shim whose hooks silently
    differ.
    A newer vibecord that was built but not installed yet is installed here, and started in this
-   one's place (`update.md`).
+   one's place (`update.md`). Then the log file is opened.
 3. When settings sync is set up (`sync.json` exists), sync once (5 s, failing open) and reload
    the config if that wrote anything, so changes from other machines apply in this launch.
    Resolve every plugin as on or off from the config, and add the `intercept_hosts` of those

@@ -192,6 +192,10 @@ fn actions(ui: &mut Ui, state: &State, events: &mut Vec<Event>) {
             events.push(Event::InstallPressed);
         }
 
+        if state.can_go_back() && button(ui, true, "Go back") {
+            events.push(Event::GoBackPressed);
+        }
+
         if state.is_installed() {
             if button(ui, state.can_use_installation(), "Start Discord") {
                 events.push(Event::StartPressed);
@@ -202,6 +206,23 @@ fn actions(ui: &mut Ui, state: &State, events: &mut Vec<Event>) {
             }
         }
     });
+
+    if state.is_installed() {
+        match &state.previous {
+            Some(Ok(commit)) => {
+                ui.label(format!(
+                    "Go back builds and installs {}, the version replaced last.",
+                    commit.short()
+                ));
+            }
+
+            Some(Err(reason)) => {
+                ui.label(format!("Going back is not offered: {reason}."));
+            }
+
+            None => {}
+        }
+    }
 
     if state.installation == Some(Installation::Missing) && state.activity == Activity::Idle {
         ui.label(
@@ -267,6 +288,10 @@ fn notice(ui: &mut Ui, state: &State) {
     ui.label(match notice {
         Notice::Installed => {
             "vibecord is installed. If Discord is open, restart it to use this version."
+        }
+
+        Notice::WentBack => {
+            "The earlier version is installed, and automatic updates skip the one you left. If Discord is open, restart it."
         }
 
         Notice::Cancelled => "The build was cancelled.",

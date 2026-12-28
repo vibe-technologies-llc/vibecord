@@ -10,6 +10,7 @@ mod handoff;
 #[cfg_attr(windows, path = "windows/install.rs")]
 mod install;
 mod launch;
+mod log_file;
 #[cfg_attr(windows, path = "windows/paths.rs")]
 mod paths;
 mod phoenix;
@@ -27,12 +28,12 @@ use std::path::PathBuf;
 use std::{error::Error, process::ExitCode};
 
 use clap::{Parser, Subcommand};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 #[cfg(unix)]
 use vibecord_inject::InjectReport;
 use vibecord_surface::Surface;
 
-use crate::{config::Config, doctor::Verdict, paths::Paths};
+use crate::{config::Config, doctor::Verdict, log_file::LogFile, paths::Paths};
 #[cfg(unix)]
 use crate::{crash_guard::CrashGuard, launch::LaunchError, phoenix::LocateError};
 
@@ -125,6 +126,12 @@ enum Command {
     Update {
         #[arg(long, help = "Only say whether there is a newer version")]
         check: bool,
+        #[arg(
+            long,
+            conflicts_with = "check",
+            help = "Build and install the version this one replaced, and leave the current one out of automatic updates"
+        )]
+        back: bool,
     },
     #[command(
         subcommand,
@@ -156,17 +163,37 @@ enum SyncCommand {
     },
 }
 
-fn report(error: &dyn Error) -> ExitCode {
-    eprintln!("error: {error}");
-
+fn describe_error(error: &dyn Error) -> String {
+    let mut text = format!("error: {error}\n");
     let mut source = error.source();
 
     while let Some(cause) = source {
-        eprintln!("  caused by: {cause}");
+        text.push_str(&format!("  caused by: {cause}\n"));
         source = cause.source();
     }
 
+    text
+}
+
+fn report(error: &dyn Error) -> ExitCode {
+    eprint!("{}", describe_error(error));
     ExitCode::FAILURE
+}
+
+fn report_stopped_launch(paths: &Paths, log: &LogFile, error: &dyn Error) -> ExitCode {
+    if !launch::is_running(paths) {
+        log_file::open_for_launch(log, paths);
+    }
+
+    let failed = report(error);
+
+    log.record(&describe_error(error));
+
+    if let Some(path) = log.path() {
+        eprintln!("the log of this launch is {}", path.display());
+    }
+
+    failed
 }
 
 fn run_plugins(
@@ -231,12 +258,15 @@ async fn main() -> ExitCode {
         args: Vec::new(),
     });
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
+    let log = LogFile::default();
+
+    tracing_subscriber::registry()
+        .with(
             EnvFilter::try_from_env(LOG_ENV)
                 .unwrap_or_else(|_| EnvFilter::new(command.default_log_level())),
         )
-        .with_writer(std::io::stderr)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .with(matches!(command, Command::Run { .. }).then(|| log.layer()))
         .init();
 
     let paths = match Paths::discover() {
@@ -256,12 +286,12 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
 
-        Command::Run { args, .. } => match launch::run(&paths, &args).await {
+        Command::Run { args, .. } => match launch::run(&paths, &args, &log).await {
             Ok(status) => status
                 .code()
                 .and_then(|code| u8::try_from(code).ok())
                 .map_or(ExitCode::FAILURE, ExitCode::from),
-            Err(error) => report(&error),
+            Err(error) => report_stopped_launch(&paths, &log, &error),
         },
 
         Command::Plugins {
@@ -283,6 +313,8 @@ async fn main() -> ExitCode {
             println!("config        {}", paths.config_file.display());
             println!("data          {}", paths.data_directory.display());
             println!("installed     {}", paths.install_directory.display());
+            println!("log           {}", paths.log_file.display());
+            println!("previous log  {}", paths.previous_log_file.display());
 
             #[cfg(unix)]
             {
@@ -310,20 +342,9 @@ async fn main() -> ExitCode {
         Command::Hooks { .. } => print_hooks(&paths),
         Command::Sync(command) => run_sync(&paths, command).await,
 
-        Command::Update { check } => match update::from_command_line(&paths, check).await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => report(&error),
-        },
+        Command::Update { check, back } => run_update(&paths, check, back).await,
 
-        Command::Install => match install::install(&paths) {
-            Ok(installed) => {
-                update::forget_ready_build();
-                installed.describe();
-                ExitCode::SUCCESS
-            }
-
-            Err(error) => report(&error),
-        },
+        Command::Install => run_install(&paths).await,
         Command::Uninstall => match install::uninstall(&paths) {
             Ok(uninstalled) if uninstalled.is_empty() => {
                 println!("Nothing to remove; vibecord is not installed.");
@@ -348,6 +369,31 @@ async fn main() -> ExitCode {
 
             Err(error) => report(&error),
         },
+    }
+}
+
+async fn run_update(paths: &Paths, check: bool, back: bool) -> ExitCode {
+    let finished = if back {
+        update::go_back(paths).await
+    } else {
+        update::from_command_line(paths, check).await
+    };
+
+    finished.map_or_else(|error| report(&error), |()| ExitCode::SUCCESS)
+}
+
+async fn run_install(paths: &Paths) -> ExitCode {
+    let replaced = update::installed_commit().await;
+
+    match install::install(paths) {
+        Ok(installed) => {
+            update::forget_ready_build();
+            update::remember_replaced(replaced.as_ref());
+            installed.describe();
+            ExitCode::SUCCESS
+        }
+
+        Err(error) => report(&error),
     }
 }
 

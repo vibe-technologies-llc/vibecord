@@ -5,7 +5,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Built, Commit, UpdateError};
+use crate::{Built, Commit, UpdateError, history::Record};
 
 const APP_DIRECTORY: &str = "vibecord";
 const INSTALL_DIRECTORY: &str = "bin";
@@ -89,6 +89,10 @@ impl Workspace {
 
     fn ready_file(&self) -> PathBuf {
         self.root.join("ready.json")
+    }
+
+    pub fn history(&self) -> Record {
+        Record::at(self.root.join("history.json"))
     }
 
     pub fn lock(&self) -> Result<fs::File, UpdateError> {

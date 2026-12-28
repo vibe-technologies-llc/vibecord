@@ -43,6 +43,10 @@ enum Command {
         )]
         commit: Option<Commit>,
     },
+    #[command(
+        about = "Build and install the version the installed one replaced, and leave that one out of automatic updates"
+    )]
+    Back,
     #[command(about = "Show the installed and the newest version")]
     Check,
     #[command(about = "Remove the installed vibecord and the build files")]
@@ -64,6 +68,7 @@ fn run(command: Command) -> Result<(), InstallerError> {
         Command::Gui {} => gui::run(),
 
         Command::Install { commit } => cli::install(commit),
+        Command::Back => cli::back(),
         Command::Check => cli::check(),
         Command::Uninstall => cli::uninstall(),
     }

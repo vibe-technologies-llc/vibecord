@@ -11,7 +11,9 @@ use tokio::sync::Notify;
 use tracing::{info, warn};
 use vibecord_control::{UpdateStage, UpdateView};
 use vibecord_proxy::Updates;
-use vibecord_update::{Commit, Pace, Progress, Release, UpdateError, Updater, installed_binary};
+use vibecord_update::{
+    Built, Commit, Pace, Progress, Release, UpdateError, Updater, installed_binary,
+};
 
 use crate::{
     launch::{self, report_chain},
@@ -120,14 +122,15 @@ impl State {
             .or_else(|| (self.updates_itself() && !settled).then_some(Turn::Check))
     }
 
-    fn found(&mut self, release: &Release, turn: Turn) -> bool {
+    fn found(&mut self, release: &Release, turn: Turn, skipped: Option<&Commit>) -> bool {
         if self.own.as_ref() == Some(&release.commit) {
             self.stage = UpdateStage::Current;
             return false;
         }
 
         let commit = release.commit.short().to_owned();
-        let worth_trying = self.broken.as_ref() != Some(&release.commit);
+        let worth_trying =
+            self.broken.as_ref() != Some(&release.commit) && skipped != Some(&release.commit);
         let builds = turn == Turn::Build || (self.updates_itself() && worth_trying);
 
         self.stage = if builds {
@@ -241,7 +244,12 @@ impl ClientUpdates {
             .await
             .inspect_err(|error| self.fail(error, None))?;
 
-        if !self.state.lock().found(&release, turn) {
+        let skipped = self.updater.skipped().unwrap_or_else(|error| {
+            warn!(error = %report_chain(&error), "a version left behind may be offered again");
+            None
+        });
+
+        if !self.state.lock().found(&release, turn, skipped.as_ref()) {
             return Ok(());
         }
 
@@ -279,7 +287,8 @@ impl ClientUpdates {
         }
 
         match self.updater.install(&built, &|_| {}).await {
-            Ok(()) => {
+            Ok(installed) => {
+                warn_if_unrecorded(installed.unrecorded);
                 info!(commit = %built.commit, "installed a newer vibecord");
                 true
             }
@@ -310,6 +319,28 @@ pub fn start_new_version() -> io::Result<ExitStatus> {
 #[cfg(windows)]
 pub fn start_new_version() -> io::Result<ExitStatus> {
     new_version()?.status()
+}
+
+fn warn_if_unrecorded(error: Option<UpdateError>) {
+    if let Some(error) = error {
+        warn!(error = %report_chain(&error), "the replaced version could not be recorded, so going back may not be offered");
+    }
+}
+
+pub async fn installed_commit() -> Option<Commit> {
+    Updater::new().ok()?.installed().await.ok().flatten()
+}
+
+pub fn remember_replaced(replaced: Option<&Commit>) {
+    let Some(own) = own_commit() else {
+        return;
+    };
+
+    warn_if_unrecorded(
+        Updater::new()
+            .and_then(|updater| updater.remember_replaced(replaced, &own))
+            .err(),
+    );
 }
 
 pub fn forget_ready_build() {
@@ -346,44 +377,140 @@ fn print_progress(progress: Progress) {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Plan {
+    Current,
+    Report,
+    Build,
+    InstallWaiting,
+}
+
+fn plan(installed: Option<&Commit>, newest: Option<&Commit>, waiting: bool, check: bool) -> Plan {
+    match newest {
+        Some(newest) if installed == Some(newest) => Plan::Current,
+        _ if check => Plan::Report,
+        Some(_) => Plan::Build,
+        None if waiting => Plan::InstallWaiting,
+        None => Plan::Report,
+    }
+}
+
+async fn install_or_wait(
+    paths: &Paths,
+    updater: &Updater,
+    built: &Built,
+) -> Result<(), UpdateError> {
+    if launch::is_running(paths) {
+        println!("\nThe version is built and is installed once Discord closes.");
+        return Ok(());
+    }
+
+    let installed = updater.install(built, &print_progress).await?;
+
+    warn_if_unrecorded(installed.unrecorded);
+    println!("\nThe version {} is installed.", built.commit.short());
+    Ok(())
+}
+
+fn print_installed(installed: Option<&Commit>) {
+    println!(
+        "installed     {}",
+        installed.map_or("none, or built by hand", Commit::short)
+    );
+}
+
 pub async fn from_command_line(paths: &Paths, check: bool) -> Result<(), UpdateError> {
     let updater = Updater::new()?;
     let installed = updater.installed().await?;
-    let release = updater.latest().await?;
 
-    println!(
-        "installed     {}",
-        installed
-            .as_ref()
-            .map_or("none, or built by hand", Commit::short)
-    );
-    println!(
-        "newest        {} {}",
-        release.commit.short(),
-        release.summary
-    );
+    let waiting = updater
+        .ready()
+        .filter(|built| installed.as_ref() != Some(&built.commit));
+    let looked_up = updater.latest().await;
 
-    if installed.as_ref() == Some(&release.commit) {
-        println!("\nThis is the newest version.");
-        return Ok(());
+    let release = match looked_up {
+        Ok(release) => Some(release),
+        Err(error) if waiting.is_none() => return Err(error),
+
+        Err(error) => {
+            println!(
+                "The newest version could not be checked: {}.",
+                report_chain(&error)
+            );
+            None
+        }
+    };
+
+    print_installed(installed.as_ref());
+
+    if let Some(release) = &release {
+        println!(
+            "newest        {} {}",
+            release.commit.short(),
+            release.summary
+        );
     }
 
-    if check {
-        println!("\nRun `vibecord update` to build and install it.");
-        return Ok(());
+    if let Some(built) = &waiting {
+        println!(
+            "waiting       {} built, not installed",
+            built.commit.short()
+        );
     }
+
+    let newest = release.as_ref().map(|release| &release.commit);
+
+    match (
+        plan(installed.as_ref(), newest, waiting.is_some(), check),
+        release.as_ref(),
+        waiting,
+    ) {
+        (Plan::Current, ..) => {
+            println!("\nThis is the newest version.");
+            Ok(())
+        }
+
+        (Plan::Build, Some(release), _) => {
+            warn_if_unrecorded(updater.unskip().err());
+
+            let built = updater
+                .build(&release.commit, Pace::Full, &print_progress)
+                .await?;
+
+            install_or_wait(paths, &updater, &built).await
+        }
+
+        (Plan::InstallWaiting, _, Some(built)) => install_or_wait(paths, &updater, &built).await,
+
+        _ => {
+            println!("\nRun `vibecord update` to build and install it.");
+            Ok(())
+        }
+    }
+}
+
+pub async fn go_back(paths: &Paths) -> Result<(), UpdateError> {
+    let updater = Updater::new()?;
+    let installed = updater.installed().await?;
+
+    let previous = updater.previous(installed.as_ref())?;
+
+    print_installed(installed.as_ref());
+    println!("going back to {}", previous.short());
 
     let built = updater
-        .build(&release.commit, Pace::Full, &print_progress)
+        .build_back(&previous, installed.as_ref(), Pace::Full, &print_progress)
         .await?;
 
-    if launch::is_running(paths) {
-        println!("\nThe new version is built and is installed once Discord closes.");
-        return Ok(());
+    install_or_wait(paths, &updater, &built).await?;
+
+    if let Some(left) = installed {
+        println!(
+            "Automatic updates leave {} out until a newer version passes its checks; `vibecord update` installs it anyway.",
+            left.short()
+        );
     }
 
-    updater.install(&built, &print_progress).await?;
-    println!("\nThe new version is installed.");
     Ok(())
 }
 
@@ -422,10 +549,10 @@ mod tests {
         let mut state = State::new(Some(commit('a')), true);
 
         assert_eq!(state.next_turn(), Some(Turn::Check));
-        assert!(!state.found(&release('a'), Turn::Check));
+        assert!(!state.found(&release('a'), Turn::Check, None));
         assert_eq!(state.stage, UpdateStage::Current);
 
-        assert!(state.found(&release('b'), Turn::Check));
+        assert!(state.found(&release('b'), Turn::Check, None));
         assert!(state.stage.is_busy());
 
         state.built(&commit('b'));
@@ -442,12 +569,12 @@ mod tests {
         assert!(state.ask());
         assert!(!state.ask());
         assert_eq!(state.next_turn(), Some(Turn::Check));
-        assert!(!state.found(&release('b'), Turn::Check));
+        assert!(!state.found(&release('b'), Turn::Check, None));
         assert!(matches!(state.stage, UpdateStage::Available { .. }));
 
         assert!(state.ask());
         assert_eq!(state.next_turn(), Some(Turn::Build));
-        assert!(state.found(&release('b'), Turn::Build));
+        assert!(state.found(&release('b'), Turn::Build, None));
     }
 
     #[test]
@@ -472,14 +599,38 @@ mod tests {
     fn a_version_that_does_not_build_is_not_tried_again_on_its_own() {
         let mut state = State::new(Some(commit('a')), true);
 
-        assert!(state.found(&release('b'), Turn::Check));
+        assert!(state.found(&release('b'), Turn::Check, None));
 
         state.failed(&build_failure(), Some(&commit('b')));
 
         assert!(matches!(state.stage, UpdateStage::Failed { .. }));
         assert_eq!(state.next_turn(), Some(Turn::Check));
-        assert!(!state.found(&release('b'), Turn::Check));
-        assert!(state.found(&release('b'), Turn::Build));
-        assert!(state.found(&release('c'), Turn::Check));
+        assert!(!state.found(&release('b'), Turn::Check, None));
+        assert!(state.found(&release('b'), Turn::Build, None));
+        assert!(state.found(&release('c'), Turn::Check, None));
+    }
+
+    #[test]
+    fn a_version_gone_back_from_is_offered_but_not_built_until_a_newer_one() {
+        let mut state = State::new(Some(commit('a')), true);
+        let skipped = commit('b');
+
+        assert!(!state.found(&release('b'), Turn::Check, Some(&skipped)));
+        assert!(matches!(state.stage, UpdateStage::Available { .. }));
+
+        assert!(state.found(&release('c'), Turn::Check, Some(&skipped)));
+        assert!(state.found(&release('b'), Turn::Build, Some(&skipped)));
+    }
+
+    #[test]
+    fn without_a_lookup_only_a_waiting_build_is_installed() {
+        let (a, b) = (commit('a'), commit('b'));
+
+        assert_eq!(plan(Some(&a), Some(&a), false, false), Plan::Current);
+        assert_eq!(plan(Some(&a), Some(&b), true, false), Plan::Build);
+        assert_eq!(plan(Some(&a), Some(&b), false, true), Plan::Report);
+        assert_eq!(plan(Some(&a), None, true, false), Plan::InstallWaiting);
+        assert_eq!(plan(Some(&a), None, true, true), Plan::Report);
+        assert_eq!(plan(None, None, true, false), Plan::InstallWaiting);
     }
 }

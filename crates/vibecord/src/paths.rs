@@ -36,6 +36,8 @@ pub struct Paths {
     pub control_socket: PathBuf,
     pub plugin_state: PathBuf,
     pub install_directory: PathBuf,
+    pub log_file: PathBuf,
+    pub previous_log_file: PathBuf,
     pub desktop_entry: PathBuf,
     pub autostart_entry: PathBuf,
 }
@@ -80,6 +82,8 @@ impl Paths {
             inject_crashes: data_directory.join("inject-crashes.json"),
             plugin_state: data_directory.join(PLUGIN_STATE_DIRECTORY),
             install_directory: data_directory.join(INSTALL_DIRECTORY),
+            log_file: data_directory.join("vibecord.log"),
+            previous_log_file: data_directory.join("vibecord.previous.log"),
             desktop_entry,
             autostart_entry,
             data_directory,

@@ -14,10 +14,10 @@ use tokio::{
     },
     task::JoinHandle,
 };
-use vibecord_update::{Commit, Pace, Progress, Report, UpdateError, Updater};
+use vibecord_update::{Built, Commit, Pace, Progress, Report, UpdateError, Updater};
 
 use crate::{
-    error::{InstallerError, WorkerError, describe},
+    error::{InstallerError, WorkerError, describe, describe_reason},
     installation,
     state::{Event, InstallEnd, Request},
 };
@@ -101,6 +101,14 @@ async fn serve(updater: Updater, mut requests: UnboundedReceiver<Request>, outbo
                 tokio::spawn(async move {
                     let found = installation::inspect(&updater).await;
 
+                    if let Ok(installation) = &found {
+                        let previous = updater.previous(installation.commit());
+
+                        outbox.send(Event::Recalled(
+                            previous.map_err(|error| describe_reason(&error)),
+                        ));
+                    }
+
                     outbox.send(Event::Inspected(found.map_err(|error| describe(&error))));
                 });
             }
@@ -117,7 +125,24 @@ async fn serve(updater: Updater, mut requests: UnboundedReceiver<Request>, outbo
                 let (sender, cancelled) = oneshot::channel();
 
                 cancel = Some(sender);
-                change = Some(tokio::spawn(install(updater, commit, cancelled, outbox)));
+                change = Some(tokio::spawn(install(
+                    updater,
+                    Target::Newer(commit),
+                    cancelled,
+                    outbox,
+                )));
+            }
+
+            Request::GoBack(commit) => {
+                let (sender, cancelled) = oneshot::channel();
+
+                cancel = Some(sender);
+                change = Some(tokio::spawn(install(
+                    updater,
+                    Target::Back(commit),
+                    cancelled,
+                    outbox,
+                )));
             }
 
             Request::Cancel => {
@@ -153,30 +178,53 @@ async fn serve(updater: Updater, mut requests: UnboundedReceiver<Request>, outbo
     }
 }
 
+enum Target {
+    Newer(Commit),
+    Back(Commit),
+}
+
+async fn build(
+    updater: &Updater,
+    target: &Target,
+    report: Report<'_>,
+) -> Result<Built, UpdateError> {
+    match target {
+        Target::Newer(commit) => updater.build(commit, Pace::Full, report).await,
+
+        Target::Back(commit) => {
+            let left = updater.installed().await?;
+
+            updater
+                .build_back(commit, left.as_ref(), Pace::Full, report)
+                .await
+        }
+    }
+}
+
 async fn build_and_install(
     updater: &Updater,
-    commit: &Commit,
+    target: &Target,
     cancelled: oneshot::Receiver<()>,
     report: Report<'_>,
 ) -> Result<InstallEnd, UpdateError> {
     let built = tokio::select! {
         biased;
         _ = cancelled => return Ok(InstallEnd::Cancelled),
-        built = updater.build(commit, Pace::Full, report) => built?,
+        built = build(updater, target, report) => built?,
     };
 
-    updater.install(&built, report).await?;
+    let _ = updater.install(&built, report).await?;
     Ok(InstallEnd::Installed)
 }
 
 async fn install(
     updater: Updater,
-    commit: Commit,
+    target: Target,
     cancelled: oneshot::Receiver<()>,
     outbox: Outbox,
 ) {
     let report = |progress: Progress| outbox.send(Event::Progressed(progress));
-    let ended = build_and_install(&updater, &commit, cancelled, &report)
+    let ended = build_and_install(&updater, &target, cancelled, &report)
         .await
         .unwrap_or_else(|error| InstallEnd::Failed(describe(&InstallerError::from(error))));
 
