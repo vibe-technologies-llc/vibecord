@@ -6,7 +6,6 @@ use std::{
 
 use serde::Deserialize;
 use tracing::warn;
-use vibecord_control::known::fix_discord;
 use vibecord_plugin_api::{Plugin, PluginSettings, SettingsError, TextRule};
 use vibecord_proxy::HostedPlugin;
 use vibecord_surface::SurfaceOverrides;
@@ -34,6 +33,7 @@ const MUSIC_RICH_PRESENCE: &str = "music-rich-presence";
 const MADE_REQUIRED_IN_VERSION_4: [&str; 2] = ["no-track", "hide-client-mods"];
 const REMOVED_IN_VERSION_5: [&str; 1] = ["platform-spoof"];
 const RETIRED_HIDE_OPEN_DM_BUBBLE: &str = "hide-open-dm-bubble";
+const FIX_DISCORD: &str = "fix-discord";
 const REPLACE_GOOGLE_SEARCH: &str = "replace-google-search";
 const CUSTOM_SEARCH_URL: &str = "custom_url";
 const SEARCH_PLACEHOLDER: &str = "%s";
@@ -99,7 +99,7 @@ fn rename_last_fm_rich_presence(table: &mut toml_edit::Table) {
 }
 
 fn rename_hide_open_dm_bubble(table: &mut toml_edit::Table) {
-    rename_plugin(table, RETIRED_HIDE_OPEN_DM_BUBBLE, fix_discord::ID);
+    rename_plugin(table, RETIRED_HIDE_OPEN_DM_BUBBLE, FIX_DISCORD);
 }
 
 fn settings_as_lists_and_checked_addresses(table: &mut toml_edit::Table) {
