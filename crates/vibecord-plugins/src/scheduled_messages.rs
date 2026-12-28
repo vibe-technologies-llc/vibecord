@@ -345,7 +345,7 @@ impl ScheduledMessages {
 
         let failure = match &fetched.result {
             Ok(response) if response.is_success() => return,
-            Ok(response) => format!("Discord refused it (HTTP {})", response.status),
+            Ok(response) => format!("Not sent, Discord refused it (HTTP {})", response.status),
 
             Err(FetchError::NoDiscordSession | FetchError::Connect { .. })
                 if entry.attempts < MAX_ATTEMPTS =>
@@ -362,13 +362,14 @@ impl ScheduledMessages {
                 return;
             }
 
-            Err(error) => error.to_string(),
+            Err(error @ (FetchError::TimedOut { .. } | FetchError::Exchange { .. })) => {
+                format!("It may not have been sent, {error}")
+            }
+
+            Err(error) => format!("Not sent, {error}"),
         };
 
-        self.notify(format!(
-            "Not sent, {failure}: {}",
-            entry.preview(NOTICE_CHARS)
-        ));
+        self.notify(format!("{failure}: {}", entry.preview(NOTICE_CHARS)));
     }
 }
 
