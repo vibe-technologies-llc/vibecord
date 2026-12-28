@@ -159,10 +159,6 @@ that sends anything to a third party names the host in its description.
   forward (`message_reference` type 1, a 4xx), send the content and attachment links as a plain
   message instead, with an optional `preface`. **Done when** a forward into a channel that
   refuses it arrives as a plain message.
-- [S] **Plus Reacts.** After Equicord's BetterPlusReacts: a send that is only `+…:emoji:` (one `+`
-  per message back) is answered locally with 204 and the reaction is `PUT` on that message,
-  counted from the channel's messages the plugin saw. **Done when** `++:fire:` reacts to the
-  message two up and nothing is sent.
 - [S] **Block Keywords.** After Equicord's BlockKeywords: drop messages whose content matches a
   `keywords` list (words, or regexes with `regex` on) from `MESSAGE_CREATE`/`UPDATE` and message
   pages, as No Blocked Messages does, with `ignore_case` and `skip_own`. **Done when** a message
@@ -216,9 +212,6 @@ that sends anything to a third party names the host in its description.
 - [M] **Global Badges.** After Equicord's GlobalBadges: append other client mods' badges to
   profiles' `badges` from the badge API and answer their icon requests on the CDN, USRBG-style.
   **Done when** a profile with a Vencord badge shows it.
-- [S] **Google That.** After Equicord's GoogleThat: `/googlethat <query>` posts a search link,
-  with Replace Google Search's engine table. **Done when** the command posts the chosen engine's
-  link.
 - [S: blocked Effects that write files or start programs] **Server Expressions Dump.** After
   Equicord's GuildPickerDumper: `/dump-expressions` downloads the server's emojis and stickers
   and writes them to disk. **Done when** the test server's expressions are on disk.
@@ -263,8 +256,6 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Open In mpv.** After Equicord's
   OpenInMpv: an Apps ▸ entry that opens the message's video attachment or embed in mpv. **Done
   when** a video attachment plays in mpv.
-- [S] **Polish Wording.** After Equicord's PolishWording: fix apostrophes, sentence capitals and
-  a final full stop in sent content. **Done when** `dont do that` is sent as `Don't do that.`
 - [M] **Profile Sets.** After Equicord's ProfileSets: `/profile-save <name>` keeps the user's
   display name, bio, pronouns and colours in saved state, `/profile-load` applies them with
   `PATCH users/@me` and `PATCH users/@me/profile`. **Done when** a saved set comes back after
@@ -293,17 +284,12 @@ that sends anything to a third party names the host in its description.
   keeps the message in saved state and `on_timer` posts it through the fetcher, surviving a
   relaunch. **Done when** a message scheduled a minute ahead is sent on time, also across a
   relaunch.
-- [S] **Sed Edit.** After Equicord's SedEnhanced: a send of the form `s/find/replace/flags` is
-  answered locally and `PATCH`es the user's last message in the channel with the regex result.
-  **Done when** `s/teh/the/` corrects the last message and nothing is sent.
 - [S] **Show Message Embeds.** After Equicord's ShowMessageEmbeds: an Apps ▸ entry that asks
   Discord's unfurler for the message's links and pushes a `MESSAGE_UPDATE` with the embeds.
   **Done when** a link without an embed gets one.
 - [S] **Show Song Name.** After Equicord's ShowSongName: set `status_display_type` to details on
   others' Spotify activities in presence events. Whether Phoenix honours it is unknown; check
   first. **Done when** the member list shows the song name, or the entry is ruled out.
-- [S] **Signature.** After Equicord's Signature: append a `signature` text to sent messages, with
-  a list of channels to skip. **Done when** a send carries the signature.
 - [S] **Silence Users.** After Equicord's SilenceUsers: empty `mentions`, `mention_roles` and
   `mention_everyone` on listed users' messages, so they neither ping nor badge. **Done when** a
   listed user's mention arrives without a ping.
@@ -353,8 +339,6 @@ that sends anything to a third party names the host in its description.
 - [M] **Voice Stats.** After Equicord's VoiceStats: accumulate time shared in voice with each
   user from voice states and answer it from an Apps ▸ entry. **Done when** time in a test call
   is counted.
-- [S] **Write Upper Case.** After Equicord's WriteUpperCase: capitalise each sentence of sent
-  content. **Done when** `hi. ok` is sent as `Hi. Ok`.
 - [S] **Zip Preview.** After Equicord's ZipPreview: an Apps ▸ entry that fetches a ZIP attachment
   (as Media Links does) and lists its entries. **Done when** a ZIP lists its files.
 - [L] **File Upload to other hosts.** After Equicord's FileUpload: answer Phoenix's upload `PUT`

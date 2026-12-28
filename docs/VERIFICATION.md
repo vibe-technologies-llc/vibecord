@@ -189,6 +189,16 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [S] **Sed Edit and Plus Reacts in the real client.** Both answer the send with a 204, and what
+  Phoenix does with its pending copy of the message is unknown. In the test channel send
+  `s/teh/the/` after a message holding `teh`, and `++` with an emoji picked and with `:fire:`
+  typed (Plus Reacts reads only the unicode emoji, so a literal shortcode is sent as typed).
+  **Done when** the edit and the reaction land, nothing is posted or left pending or failed, and
+  if a 204 leaves something the answer is changed and `vibecord doctor` or `surface.md` says so.
+- [S] **Polish Wording, Write Upper Case, Signature and Google That in the real client.** Tested on
+  request bodies only. **Done when** `dont do that`, `hi. ok` and a signed message arrive as
+  written by the plugins with no leftover pending copy, a skipped channel stays unsigned, and
+  `/googlethat` posts one link with and without `engine`.
 - [S] **Clear URLs with the ClearURLs rules.** The ruleset, its refresh at READY and the send
   path are unit-tested (`clear_urls.rs`, `clear_urls/rules.rs`); the old hand-written list was
   the one seen live. Not seen: the background fetch of `rules_url` through the real fetcher, and
