@@ -234,6 +234,8 @@ fetch that answers an image with the listed one. Listed image addresses must be 
   auto-completion (they report quest progress that did not happen, against Discord's platform
   manipulation policy).
 - InvisibleChat: Vencord dropped it.
+- Translate+'s Toki Pona, sitelen and Shavian, and Kagi for Translate: the user ruled them out.
+  Toki Pona goes to a server one person runs, and Kagi has no public translation API with a key.
 - Plugins for the web or Electron client that Phoenix has no counterpart of: ArRPC (Phoenix
   serves the `discord-ipc-` socket and `SET_ACTIVITY` itself), ConsoleJanitor, ConsoleShortcuts, CrashHandler,
   DevCompanion, F8Break, NoDevtoolsWarning, NoF1, ReactErrorDecoder, StartupTimings,

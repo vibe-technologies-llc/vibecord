@@ -55,16 +55,14 @@
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.
 
-- [S: blocked decision] **Auto DND While Playing and the plugins that edit activities.**
-  Ignore Activities runs before Auto DND (`builtin()` order), so with `playing` in its
-  `hidden_kinds` the game is gone from the presence before Auto DND looks for it and the status
-  never changes; and a Custom RPC activity of type `playing` counts as a game, so Auto DND keeps
-  Do Not Disturb on for as long as Custom RPC shows it. Recommendation: have Auto DND judge the
-  presence as the client sent it (run it before Ignore Activities, or let it read the activities
-  Ignore Activities removed) and skip activities other plugins added (Custom RPC's and Music Rich
-  Presence's, known by their `application_id`), so only a real game sets the status. **Done when**
-  the user has chosen, and with the choice built a hidden game still sets Do Not Disturb and a
-  Custom RPC "Playing" activity does or does not, as chosen.
+- [S] **Auto DND While Playing and the plugins that edit activities.** Ignore Activities runs
+  before Auto DND (`builtin()` order), so with `playing` in its `hidden_kinds` the game is gone
+  from the presence before Auto DND looks for it and the status never changes; and a Custom RPC
+  activity of type `playing` counts as a game, so Auto DND keeps Do Not Disturb on for as long as
+  Custom RPC shows it. The user ruled (2026-12-28) that only a real game sets the status: judge the
+  presence as the client sent it, and skip activities other plugins added (Custom RPC's and Music
+  Rich Presence's, known by their `application_id`). **Done when** a hidden game still sets Do Not
+  Disturb and a Custom RPC "Playing" activity does not.
 - [L: blocked GPUI theming and message decorations] **Vencord's UI-only plugins.** Every
   Vencord plugin that the wire can reach has a built-in (`.claude/rules/builtin-plugins.md`)
   or an entry above. What is left changes only how Phoenix draws or behaves, so each needs a
@@ -183,13 +181,12 @@ Equicord settings of plugins vibecord already has, from the same comparison. Par
 Phoenix's drawing could do are named at the end of an entry as hook work and left for later.
 
 
-- [S: blocked decision] **Silent Messages: one send.** From Equicord's SilentMessageToggle: turn
-  off after one send. The switch is the plugin's own, already remembered in the config, and a
-  plugin cannot turn itself off. Recommendation: an `Effect` that turns the plugin off through the
-  same path as a settings page, saved to the config, used only when the user turned `one_send` on;
-  it would be the first config write not made by a click. The other way is a separate armed state
-  with a composer button of its own. **Done when** the user has ruled, and the send after a silent
-  one is a normal one.
+- [S] **Silent Messages: one send.** From Equicord's SilentMessageToggle: turn off after one send.
+  The user agreed (2026-12-28) to an `Effect` that turns the plugin off through the same path as a
+  settings page, saved to the config, used only while a `one_send` setting, off by default, is on.
+  It is the first config write not made by a click, so `CLAUDE.md`'s config invariant names it.
+  **Done when** with `one_send` on, the send after a silent one is a normal one and the switch
+  shows off.
 - [M] **Hook work left from the settings.** What the wire could not do of settings already added:
   No Reply Mention's shift inverting and DM toggle, One Ping Per DM always playing the sound,
   Platform Indicators' coloured mobile icon and console icon, Relationship Notifier's in-app
@@ -202,11 +199,6 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   MessageLoggerEnhanced. It waits on whether a plugin may write files of the user's.
   Recommendation: export into `vibecord/` in the downloads directory, never overwriting.
   **Done when** the user has ruled, and an exported log imports on another machine.
-- [S: blocked decision] **Translate to Toki Pona, sitelen and Shavian.** After Equicord's
-  Translate+, which sends Toki Pona to a server one person runs and has word lists for the others;
-  no documented public service was found. Kagi has no public translation API with a key either,
-  only its web app behind a session cookie. Recommendation: rule both out. **Done when** the user
-  has ruled.
 
 ## Platforms
 
@@ -215,11 +207,10 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   decorations, per-file switches and plugins marked Linux only still require the Linux renderer.
   **Done when** Phoenix owns the settings tab and its navigation, the remaining features work
   on Windows and `vibecord doctor` can check their availability.
-- [M: blocked decision] **Trust the authority in Phoenix alone on Windows.** `--temporary-trust`
-  puts the authority in the current user's root store, so every program of that user may trust it
-  while Discord runs, and a killed vibecord leaves it there. The alternative is code loaded into
-  the client vibecord starts, answering its own `crypt32` root lookups with the authority added,
-  as `SSL_CERT_FILE` does on Linux; it would need no consent flag, but looks like injection to
-  antivirus software. **Recommendation:** do it together with **Windows GPUI integration**, which
-  has to load code into the client anyway, and keep the store until then. **Done when** the user
-  has ruled on it.
+- [M: blocked Windows GPUI integration] **Trust the authority in Phoenix alone on Windows.**
+  `--temporary-trust` puts the authority in the current user's root store, so every program of that
+  user may trust it while Discord runs, and a killed vibecord leaves it there. The user ruled
+  (2026-12-28) to keep the store until code is loaded into the client anyway, and then have that
+  code answer the client's own `crypt32` root lookups with the authority added, as `SSL_CERT_FILE`
+  does on Linux. **Done when** Phoenix on Windows trusts the authority with nothing in the user's
+  root store.
