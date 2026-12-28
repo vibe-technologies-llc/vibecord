@@ -20,7 +20,7 @@ use vibecord_control::{
 };
 
 use super::{
-    asm::{self, read_word, slot_call},
+    asm::{self, behind_thunk, read_word, slot_call},
     flex_style::{self, CellSetters},
     page_model::{
         self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, NumberRow, PageLink, Role,
@@ -426,20 +426,6 @@ pub fn site_roles(calls: &[SiteCall], switch: usize, translate: usize) -> SiteRo
     }
 }
 
-fn stub_target(image: &MainImage, function: usize) -> usize {
-    let Some(first) = decode(image, function, 15).into_iter().next() else {
-        return function;
-    };
-
-    let through_slot = first.mnemonic() == Mnemonic::Jmp && first.is_ip_rel_memory_operand();
-
-    through_slot
-        .then(|| read_word(image, first.ip_rel_memory_address() as usize))
-        .flatten()
-        .filter(|target| image.is_code(*target))
-        .unwrap_or(function)
-}
-
 fn call_target(image: &MainImage, instruction: &Instruction) -> Option<usize> {
     if instruction.mnemonic() != Mnemonic::Call {
         return None;
@@ -453,7 +439,7 @@ fn call_target(image: &MainImage, instruction: &Instruction) -> Option<usize> {
         return None;
     };
 
-    image.is_code(target).then(|| stub_target(image, target))
+    image.is_code(target).then(|| behind_thunk(image, target))
 }
 
 fn writes(instruction: &Instruction, register: Register) -> bool {

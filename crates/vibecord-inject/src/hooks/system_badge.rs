@@ -8,7 +8,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use vibecord_control::known::no_system_badge;
 
 use super::{
-    asm::{decode, decode_at, decode_up_to, read_word},
+    asm::{decode, decode_at, decode_up_to, is_slot_call, read_word},
     plugin_switches,
 };
 use crate::{
@@ -42,10 +42,6 @@ type SumFn = extern "C" fn(*mut c_void) -> Badge;
 pub struct BadgeSum {
     pub call: usize,
     pub sum: usize,
-}
-
-fn is_slot_call(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
 }
 
 fn register_move(instruction: &Instruction) -> Option<(Register, Register)> {

@@ -16,7 +16,7 @@ use tracing::warn;
 use vibecord_control::{Client, known::anonymise_file_names};
 
 use super::{
-    asm::{self, decode, decode_up_to, function, gpr, only, until_return},
+    asm::{self, decode, decode_up_to, function, gpr, is_slot_call, only, slot_call, until_return},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
     settings_view::{self, MessageDefault, message_hash, static_default},
@@ -222,14 +222,6 @@ static FILES: Mutex<Vec<&'static FileKey>> = Mutex::new(Vec::new());
 
 thread_local! {
     static CURRENT_TILE: Cell<usize> = const { Cell::new(0) };
-}
-
-fn is_slot_call(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
-}
-
-fn slot_of(instruction: &Instruction) -> Option<usize> {
-    is_slot_call(instruction).then(|| instruction.ip_rel_memory_address() as usize)
 }
 
 fn rip_lea_target(instruction: &Instruction) -> Option<usize> {
@@ -532,7 +524,7 @@ pub fn remove_calls(
     let slot_calls: Vec<usize> = (0..after.len())
         .filter(|&at| is_slot_call(&after[at]))
         .collect();
-    let target = |at: usize| slot_of(&after[at]).and_then(&target_of);
+    let target = |at: usize| slot_call(&after[at]).and_then(&target_of);
 
     let translate_at = *slot_calls
         .iter()
@@ -844,7 +836,7 @@ fn upload_layout(image: &MainImage) -> Option<UploadLayout> {
                 let reader_slot = before
                     .iter()
                     .find(|instruction| instruction.ip() as usize == fields.reader_call)
-                    .and_then(slot_of)?;
+                    .and_then(slot_call)?;
                 let reader = slot_target(image, reader_slot)?;
                 let (name_ptr, name_len) =
                     string_fields(&decode(image.code(reader, READER_DECODE)?, reader))?;
@@ -915,7 +907,7 @@ fn actions_chain(image: &MainImage, tile_body: &[Instruction]) -> Option<Chain> 
         .iter()
         .filter(|instruction| is_slot_call(instruction))
     {
-        let Some(wrapper_slot) = slot_of(call) else {
+        let Some(wrapper_slot) = slot_call(call) else {
             continue;
         };
         let Some(wrapper) = slot_target(image, wrapper_slot) else {
@@ -926,7 +918,7 @@ fn actions_chain(image: &MainImage, tile_body: &[Instruction]) -> Option<Chain> 
             .iter()
             .filter(|instruction| is_slot_call(instruction))
         {
-            let Some(actions_slot) = slot_of(inner) else {
+            let Some(actions_slot) = slot_call(inner) else {
                 continue;
             };
             let Some(actions) = slot_target(image, actions_slot) else {

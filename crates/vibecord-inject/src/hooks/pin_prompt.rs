@@ -12,7 +12,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use vibecord_control::known::bypass_pin_prompt;
 
 use super::{
-    asm::{decode_at, last_before, only, read_word, saved_registers_start},
+    asm::{call_target, decode_at, last_before, only, saved_registers_start},
     plugin_switches,
 };
 use crate::{
@@ -115,21 +115,6 @@ fn points_at(instruction: &Instruction, slot: i64) -> bool {
     lea || at_top
 }
 
-fn callee(image: &MainImage, call: &Instruction) -> Option<usize> {
-    if call.mnemonic() != Mnemonic::Call {
-        return None;
-    }
-
-    if call.op0_kind() == OpKind::NearBranch64 {
-        return Some(call.near_branch64() as usize);
-    }
-
-    call.is_ip_rel_memory_operand()
-        .then(|| read_word(image, call.ip_rel_memory_address() as usize))
-        .flatten()
-        .filter(|&target| image.is_code(target))
-}
-
 fn decrements_count(instructions: &[Instruction], slot: i64) -> Option<bool> {
     let [load, decrement, skip] = instructions else {
         return None;
@@ -185,7 +170,7 @@ pub fn resolve(image: &MainImage) -> Option<PinKit> {
     let shared = only(function_starts(image, SHARED_SOURCE, ThirdArgument::Flag)).part("shared")?;
 
     let drop_state = drop_of_third_argument(&decode_at(image, dialog, BODY_DECODE), |call| {
-        callee(image, call)
+        call_target(image, call)
     })
     .part("drop state")?;
 

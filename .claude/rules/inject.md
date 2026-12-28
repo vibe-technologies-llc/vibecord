@@ -67,7 +67,9 @@ or GOT slots. A hook that can reach its target from a stable string (a translati
 their disassembly helpers (`decode`, `decode_at`, `decode_up_to` for the code leading to a site,
 `decode_following` through direct `jmp`s, `read_word`, `matches_at`, `last_before` for the last
 prologue before a site, `saved_registers_start` to walk back over a prologue's pushes,
-`function_containing` for a function's start from the pointers to it, `until_return` to cut a
+`function_containing` for a function's start from the pointers to it,
+`call_target` and `slot_call_target` for the function a call reaches, `behind_thunk` for the one a
+`jmp [slot]` thunk stands for, `until_return` to cut a
 run at its first `ret`, `gpr` to number a register, `slot_call` for the slot a `call [rip+..]`
 goes through, `rip_target`, `only` for the single match of a search and `only_after_dedup` for
 several sites agreeing on one value) in `hooks/asm.rs`; a hook never imports one from another

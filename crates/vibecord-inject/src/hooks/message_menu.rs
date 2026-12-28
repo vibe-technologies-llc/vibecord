@@ -12,7 +12,7 @@ use tracing::warn;
 use vibecord_control::{Client, MenuEntry, MenuIcon, Request};
 
 use super::{
-    asm::{WORD, decode, decode_up_to, function, read_word},
+    asm::{WORD, call_target, decode, decode_up_to, function, is_slot_call, slot_call_target},
     settings_icon::{icon_index, icon_names},
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };
@@ -182,14 +182,6 @@ type AllocFn = extern "C-unwind" fn(usize, usize) -> *mut u8;
 type GrowFn = extern "C-unwind" fn(*mut u8);
 type BuildSectionFn = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 
-fn is_slot_call(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
-}
-
-fn is_direct_call(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Call && instruction.op0_kind() == OpKind::NearBranch64
-}
-
 fn displacement_from(instruction: &Instruction, base: Register) -> Option<usize> {
     (instruction.memory_base() == base && instruction.memory_index() == Register::None)
         .then(|| usize::try_from(instruction.memory_displacement64()).ok())
@@ -215,20 +207,6 @@ fn immediate_into(instruction: &Instruction, register: Register) -> Option<usize
         && instruction.op0_register() == register
         && instruction.op1_kind() == OpKind::Immediate32)
         .then(|| instruction.immediate32() as usize)
-}
-
-fn slot_target(image: &MainImage, call: &Instruction) -> Option<usize> {
-    read_word(image, call.ip_rel_memory_address() as usize).filter(|&target| image.is_code(target))
-}
-
-fn call_target(image: &MainImage, call: &Instruction) -> Option<usize> {
-    if is_slot_call(call) {
-        slot_target(image, call)
-    } else if is_direct_call(call) {
-        Some(call.near_branch64() as usize)
-    } else {
-        None
-    }
 }
 
 fn last_before<T>(
@@ -424,7 +402,7 @@ fn section_builds(instructions: &[Instruction], push: &Push) -> Vec<usize> {
 pub fn kit_in(image: &MainImage, before: &[Instruction], after: &[Instruction]) -> Option<MenuKit> {
     let (alloc_at, alloc, item_size) = alloc_in(image, before)?;
     let url_at = search_url_call(&before[..alloc_at]).part("search url call")?;
-    let search_url = slot_target(image, &before[url_at])?;
+    let search_url = slot_call_target(image, &before[url_at])?;
     let message = text_holder(before, url_at).part("menu state")?;
 
     let (message_id, channel_id) =
@@ -446,11 +424,11 @@ pub fn kit_in(image: &MainImage, before: &[Instruction], after: &[Instruction]) 
     let set_icon = calls
         .get(3)
         .filter(|&&at| takes_an_icon(&after[set_id_at + 1..at]))
-        .and_then(|&at| slot_target(image, &after[at]));
+        .and_then(|&at| slot_call_target(image, &after[at]));
 
-    let translate = slot_target(image, &after[translate_at])?;
-    let search_item = slot_target(image, &after[item_at])?;
-    let set_id = slot_target(image, &after[set_id_at])?;
+    let translate = slot_call_target(image, &after[translate_at])?;
+    let search_item = slot_call_target(image, &after[item_at])?;
+    let set_id = slot_call_target(image, &after[set_id_at])?;
     let window = last_before(&after[translate_at..item_at], |instruction| {
         read_into(instruction, Register::RSI, Register::RSP)
     })?;
@@ -458,13 +436,13 @@ pub fn kit_in(image: &MainImage, before: &[Instruction], after: &[Instruction]) 
     let push = (set_id_at + 1..after.len())
         .find_map(|at| push_at(after, at))
         .part("sections push")?;
-    let grow = slot_target(image, &after[push.grow_at])?;
+    let grow = slot_call_target(image, &after[push.grow_at])?;
 
     let [build_at] = section_builds(after, &push)[..] else {
         lose("the developer section".to_owned());
         return None;
     };
-    let build_section = slot_target(image, &after[build_at])?;
+    let build_section = slot_call_target(image, &after[build_at])?;
 
     Some(MenuKit {
         site: after[build_at].ip() as usize,

@@ -364,11 +364,18 @@ pub fn direct_call_target(call: &Instruction) -> Option<usize> {
         .then(|| call.near_branch64() as usize)
 }
 
+pub fn is_slot_call(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
+}
+
 pub fn slot_call_target(image: &MainImage, call: &Instruction) -> Option<usize> {
-    (call.mnemonic() == Mnemonic::Call && call.is_ip_rel_memory_operand())
-        .then(|| read_word(image, call.ip_rel_memory_address() as usize))
-        .flatten()
+    slot_call(call)
+        .and_then(|slot| read_word(image, slot))
         .filter(|target| image.is_code(*target))
+}
+
+pub fn call_target(image: &MainImage, call: &Instruction) -> Option<usize> {
+    direct_call_target(call).or_else(|| slot_call_target(image, call))
 }
 
 pub fn behind_thunk(image: &MainImage, function: usize) -> usize {
@@ -650,11 +657,7 @@ pub fn byte_store(instruction: &Instruction) -> Option<ByteStore> {
 }
 
 pub fn slot_call(instruction: &Instruction) -> Option<usize> {
-    let calls_slot = instruction.mnemonic() == Mnemonic::Call
-        && instruction.op0_kind() == OpKind::Memory
-        && instruction.is_ip_rel_memory_operand();
-
-    calls_slot.then(|| instruction.ip_rel_memory_address() as usize)
+    is_slot_call(instruction).then(|| instruction.ip_rel_memory_address() as usize)
 }
 
 pub fn rip_target(image: &MainImage, site: usize) -> Option<usize> {

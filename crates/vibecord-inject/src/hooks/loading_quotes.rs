@@ -7,13 +7,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+use iced_x86::{Instruction, OpKind, Register};
 #[cfg(test)]
 use vibecord_control::PRESET_QUOTES;
 use vibecord_control::{known::loading_quotes, quotes};
 
 use super::{
-    asm::{decode, decode_following, last_before, read_word, saved_registers_start},
+    asm::{decode, decode_following, is_slot_call, last_before, read_word, saved_registers_start},
     plugin_switches,
     settings_view::{MessageDefault, message_hash, static_default, static_id},
 };
@@ -96,10 +96,6 @@ pub fn line_start(code: &[u8]) -> Option<(usize, Register)> {
     let out = decode(&code[copy..], copy).first()?.op0_register();
 
     (start < frame).then_some((start, out))
-}
-
-fn is_slot_call(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
 }
 
 fn stores_text(instructions: &[Instruction], out: Register) -> bool {

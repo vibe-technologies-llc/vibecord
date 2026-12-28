@@ -14,8 +14,8 @@ use vibecord_control::{Client, Request, Response, known::silent_typing};
 
 use super::{
     asm::{
-        InlinePush, decode_at, decode_up_to, function, inline_push, offset_from, push_inline,
-        read_word,
+        InlinePush, decode_at, decode_up_to, function, inline_push, is_slot_call, offset_from,
+        push_inline, slot_call_target,
     },
     plugin_switches,
     settings_icon::{icon_index, icon_names},
@@ -226,17 +226,6 @@ fn read_i32(code: &[u8], at: usize) -> Option<i32> {
     Some(i32::from_le_bytes(code.get(at..at + 4)?.try_into().ok()?))
 }
 
-fn is_slot_call(instruction: &Instruction) -> bool {
-    instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
-}
-
-fn slot_target(image: &MainImage, call: &Instruction) -> Option<usize> {
-    is_slot_call(call)
-        .then(|| read_word(image, call.ip_rel_memory_address() as usize))
-        .flatten()
-        .filter(|target| image.is_code(*target))
-}
-
 fn agreed<T: PartialEq + Copy>(
     image: &MainImage,
     key: &[u8],
@@ -313,7 +302,7 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
         .filter(|&index| is_slot_call(&run[index]))
         .collect();
 
-    let target = |index: usize| slot_target(image, &run[index]);
+    let target = |index: usize| slot_call_target(image, &run[index]);
     let next_slot_call = |after: usize| slot_calls.iter().copied().find(|&index| index > after);
 
     let new = target(*slot_calls.get(BUTTON_NEW_CALL)?)?;
@@ -435,7 +424,7 @@ fn scale_call(image: &MainImage, before_mulss: &[Instruction]) -> Option<ScaleCa
         });
     }
 
-    let function = slot_target(image, call)?;
+    let function = slot_call_target(image, call)?;
     let arguments = &before_mulss
         [before_mulss.len().saturating_sub(KEY_TO_SCALE_CALL + 1)..before_mulss.len() - 1];
 
@@ -487,7 +476,7 @@ fn pushed_by(image: &MainImage, child: usize) -> Option<usize> {
         .iter()
         .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
         .filter(|instruction| is_slot_call(instruction))
-        .filter_map(|instruction| slot_target(image, instruction))
+        .filter_map(|instruction| slot_call_target(image, instruction))
         .collect();
 
     match calls.as_slice() {
@@ -514,7 +503,7 @@ fn sticker_into_any(image: &MainImage, site: usize, button_bytes: u32) -> Option
             .take(LOCATION_TO_CALL)
             .find(|instruction| instruction.mnemonic() == Mnemonic::Call)?;
 
-        let into_any = slot_target(image, call)?;
+        let into_any = slot_call_target(image, call)?;
 
         (copy_size(image, into_any) == Some(button_bytes))
             .then_some((into_any, lea.ip_rel_memory_address() as usize))
@@ -586,7 +575,7 @@ pub fn resolve(image: &MainImage) -> Option<ComposerButton> {
         .into_iter()
         .next()
         .part("children call")?;
-    let children_original = slot_target(image, &children_call).part("children original")?;
+    let children_original = slot_call_target(image, &children_call).part("children original")?;
 
     let mut kit = agreed(image, ATTACH_KEY, |site| attach_run(image, site)).part("kit")?;
 
