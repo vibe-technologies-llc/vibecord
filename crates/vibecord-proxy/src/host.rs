@@ -196,6 +196,18 @@ impl Slot {
         }
     }
 
+    fn ask(
+        &self,
+        hook: &'static str,
+        session: &Session,
+        name: &str,
+        input: &Value,
+    ) -> Option<Result<Value, ControlRefusal>> {
+        self.call(hook, None, |plugin| {
+            Some(plugin.on_control(HookContext::new(session), name, input))
+        })
+    }
+
     fn call<T>(
         &self,
         hook: &'static str,
@@ -941,12 +953,9 @@ impl PluginHost {
         }
 
         let session = self.session();
+        let answer = slot.ask("on_action", &session, action, &Value::Null);
 
-        let answer = slot.call("on_action", None, |plugin| {
-            plugin.on_action(HookContext::new(&session), action)
-        });
-
-        Ok(answer.unwrap_or(Value::Null))
+        Ok(answer.and_then(Result::ok).unwrap_or_default())
     }
 
     pub fn control(&self, id: &str, control: &str, input: &Value) -> Result<Value, ControlError> {
@@ -958,11 +967,7 @@ impl PluginHost {
 
         let session = self.session();
 
-        let answer = slot.call("on_control", None, |plugin| {
-            Some(plugin.on_control(HookContext::new(&session), control, input))
-        });
-
-        match answer {
+        match slot.ask("on_control", &session, control, input) {
             Some(Ok(answer)) => Ok(answer),
             Some(Err(source)) => Err(ControlError::Control {
                 plugin: slot.meta.id,
@@ -981,12 +986,9 @@ impl PluginHost {
         }
 
         let session = self.session.read();
+        let answer = slot.ask("on_query", &session, question, &Value::Null);
 
-        let answer = slot.call("on_query", None, |plugin| {
-            plugin.on_query(HookContext::new(&session), question)
-        });
-
-        Ok(answer.unwrap_or(Value::Null))
+        Ok(answer.and_then(Result::ok).unwrap_or_default())
     }
 
     pub fn request_headers(&self, head: &RequestHead, headers: &mut HeaderMap) {
@@ -1464,6 +1466,27 @@ mod tests {
             host.control("nope", "file", &file),
             Err(ControlError::UnknownPlugin { .. })
         ));
+    }
+
+    #[test]
+    fn questions_and_actions_a_plugin_will_not_take_answer_null() {
+        let host = host(vec![
+            Box::new(vibecord_plugins::AnonymiseFileNames::default()),
+            Box::new(vibecord_plugins::SilentTyping::default()),
+        ]);
+
+        let marks = host.query("anonymise-file-names", "marks");
+        let undeclared = host.act("silent-typing", "read_all");
+        let malformed = host.query("anonymise-file-names", "file");
+
+        host.set_enabled("anonymise-file-names", false).unwrap();
+
+        let off = host.query("anonymise-file-names", "marks");
+
+        assert!(marks.is_ok_and(|answer| !answer.is_null()));
+        assert_eq!(undeclared, Ok(Value::Null));
+        assert_eq!(malformed, Ok(Value::Null));
+        assert_eq!(off, Ok(Value::Null));
     }
 
     #[test]

@@ -445,18 +445,16 @@ impl Plugin for AnonymiseFileNames {
         RequestFlow::Forward
     }
 
-    fn on_query(&mut self, context: HookContext<'_>, question: &str) -> Option<Value> {
-        (question == MARKS_QUESTION).then(|| self.marks_answer(context.now))
-    }
-
     fn on_control(
         &mut self,
         context: HookContext<'_>,
-        control: &str,
+        name: &str,
         input: &Value,
     ) -> Result<Value, ControlRefusal> {
-        if control != FILE_CONTROL {
-            return Err(ControlRefusal::UnknownControl);
+        match name {
+            MARKS_QUESTION => return Ok(self.marks_answer(context.now)),
+            FILE_CONTROL => {}
+            _ => return Err(ControlRefusal::UnknownControl),
         }
 
         let FileInput { file, anonymise } =
@@ -642,7 +640,9 @@ mod tests {
 
         plugin.on_request(context(&session), &mut message);
 
-        let marks = plugin.on_query(context(&session), MARKS_QUESTION).unwrap();
+        let marks = plugin
+            .on_control(context(&session), MARKS_QUESTION, &Value::Null)
+            .unwrap();
 
         assert_eq!(
             names(message, "attachments"),
@@ -835,7 +835,9 @@ mod tests {
         )
         .unwrap();
 
-        let held = plugin.on_query(context(&session), MARKS_QUESTION).unwrap();
+        let held = plugin
+            .on_control(context(&session), MARKS_QUESTION, &Value::Null)
+            .unwrap();
 
         switch(
             &mut plugin,
@@ -844,7 +846,9 @@ mod tests {
         )
         .unwrap();
 
-        let forgotten = plugin.on_query(context(&session), MARKS_QUESTION).unwrap();
+        let forgotten = plugin
+            .on_control(context(&session), MARKS_QUESTION, &Value::Null)
+            .unwrap();
 
         assert_eq!(
             held,
@@ -877,7 +881,10 @@ mod tests {
             ),
             Err(ControlRefusal::InvalidInput)
         );
-        assert_eq!(plugin.on_query(context(&session), "other"), None);
+        assert_eq!(
+            plugin.on_control(context(&session), "other", &Value::Null),
+            Err(ControlRefusal::UnknownControl)
+        );
     }
 
     fn sent_names(plugin: &mut AnonymiseFileNames, files: &[&str]) -> Vec<String> {

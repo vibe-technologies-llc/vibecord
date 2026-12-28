@@ -83,11 +83,12 @@ active slots are asked `wants_*` or run hooks.
 - **Links.** `open_link` hands a link Phoenix is about to open to every active plugin in order,
   each seeing what the one before it left, and returns the result. It has no `wants_*` gate: it
   runs once per click, never on traffic.
-- **Questions.** `query(id, question)` hands an in-client question from the control socket to
-  that plugin's `on_query` under the same panic guard, and answers `null` when it is off or
-  faulted. `act(id, action)` does the same for `on_action`, and then takes the plugin's effects
-  as a hook would, so an action can start background fetches. `control(id, control, input)`
-  hands an in-client control's input to `on_control` under the same guard; unlike a question it
-  is refused (`ControlError::Off`) when the plugin is off or faulted, and a plugin's refusal comes
-  back as `ControlError::Control` carrying its `ControlRefusal`.
+- **In-client requests.** `query`, `act` and `control` all reach the plugin's one `on_control`
+  under the same panic guard, and it takes the plugin's effects as a hook would, so a request can
+  start background fetches. `query` and `act` pass the question or action as the name with a
+  `null` input and answer `null` when the plugin is off, faulted or refuses; `query` reads the
+  session under its lock, the other two take a clone. `control` passes the input through, is
+  refused (`ControlError::Off`) when the plugin is off or faulted, and returns a plugin's refusal
+  as `ControlError::Control` carrying its `ControlRefusal`. A fault keeps the name of the way in
+  (`on_query`, `on_action`, `on_control`).
 - `enabled()` lists the active plugins, which is what the launch log prints.

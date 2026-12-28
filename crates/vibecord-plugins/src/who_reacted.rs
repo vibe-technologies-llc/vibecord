@@ -1,10 +1,10 @@
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext, Invocation,
-    MAX_FETCHES_PER_ROUND, MessageCommand, MessageInvocation, Plugin, PluginMeta, PluginSettings,
-    RequestHead, RestResponse, Session, SettingSpec, Snowflake, Timestamp, TimestampStyle,
-    percent_decode,
+    CommandReply, ControlRefusal, Dispatch, DispatchFlow, Effect, Fetch, Fetched, HookContext,
+    Invocation, MAX_FETCHES_PER_ROUND, MessageCommand, MessageInvocation, Plugin, PluginMeta,
+    PluginSettings, RequestHead, RestResponse, Session, SettingSpec, Snowflake, Timestamp,
+    TimestampStyle, percent_decode,
 };
 
 use crate::{
@@ -691,10 +691,21 @@ impl Plugin for WhoReacted {
         }
     }
 
-    fn on_query(&mut self, context: HookContext<'_>, question: &str) -> Option<Value> {
-        let asks_reactors = question.split_whitespace().next() == Some(REACTORS_QUESTION);
+    fn on_control(
+        &mut self,
+        context: HookContext<'_>,
+        name: &str,
+        _input: &Value,
+    ) -> Result<Value, ControlRefusal> {
+        if name.split_whitespace().next() != Some(REACTORS_QUESTION) {
+            return Err(ControlRefusal::UnknownControl);
+        }
 
-        (self.avatars && asks_reactors).then(|| self.answer(question, context.session, context.now))
+        let answer = self
+            .avatars
+            .then(|| self.answer(name, context.session, context.now));
+
+        Ok(answer.unwrap_or_default())
     }
 
     fn on_background_fetched(
@@ -966,7 +977,9 @@ mod tests {
             &mut reaction("🔥", "MESSAGE_REACTION_ADD", 7, 9),
         );
 
-        plugin.on_query(context(&session), "reactors 9").unwrap()["messages"]
+        plugin
+            .on_control(context(&session), "reactors 9", &Value::Null)
+            .unwrap()["messages"]
             .as_array()
             .unwrap()
             .len()
@@ -1014,7 +1027,9 @@ mod tests {
     fn asked(plugin: &mut WhoReacted, question: &str) -> Value {
         let session = Session::default();
 
-        plugin.on_query(context(&session), question).unwrap()
+        plugin
+            .on_control(context(&session), question, &Value::Null)
+            .unwrap()
     }
 
     #[test]
@@ -1039,8 +1054,8 @@ mod tests {
         );
 
         assert_eq!(
-            plugin.on_query(context(&session), "reactors 9"),
-            Some(json!({ "messages": [["9", [["🔥", [["7", "user7"]]]], "50", "70"]] }))
+            plugin.on_control(context(&session), "reactors 9", &Value::Null),
+            Ok(json!({ "messages": [["9", [["🔥", [["7", "user7"]]]], "50", "70"]] }))
         );
     }
 
@@ -1205,7 +1220,10 @@ mod tests {
         let session = Session::default();
         let mut plugin = configured(WhoReacted::default(), json!({ "avatars": false }));
 
-        assert!(plugin.on_query(context(&session), "reactors 9").is_none());
+        assert_eq!(
+            plugin.on_control(context(&session), "reactors 9", &Value::Null),
+            Ok(Value::Null)
+        );
         assert!(plugin.wants_dispatch("MESSAGE_REACTION_ADD"));
         assert!(!plugin.wants_dispatch("MESSAGE_CREATE"));
     }

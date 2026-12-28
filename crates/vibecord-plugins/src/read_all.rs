@@ -3,9 +3,9 @@ use std::collections::{HashMap, VecDeque};
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched,
-    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, RequestHead, SendFlow, Snowflake,
-    Timestamp,
+    ChatCommand, ChatInvocation, CommandReply, ControlRefusal, Dispatch, DispatchFlow, Effect,
+    Fetch, Fetched, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, RequestHead, SendFlow,
+    Snowflake, Timestamp,
 };
 
 use crate::background;
@@ -554,18 +554,23 @@ impl Plugin for ReadAll {
         }
     }
 
-    fn on_action(&mut self, context: HookContext<'_>, action: &str) -> Option<Value> {
-        if action != READ_ALL_ACTION {
-            return None;
+    fn on_control(
+        &mut self,
+        context: HookContext<'_>,
+        name: &str,
+        _input: &Value,
+    ) -> Result<Value, ControlRefusal> {
+        if name != READ_ALL_ACTION {
+            return Err(ControlRefusal::UnknownControl);
         }
 
         if !self.seen_ready {
-            return Some(json!({ "queued": 0, "logged_in": false }));
+            return Ok(json!({ "queued": 0, "logged_in": false }));
         }
 
         let queued = self.start(context.now);
 
-        Some(json!({ "queued": queued, "logged_in": true }))
+        Ok(json!({ "queued": queued, "logged_in": true }))
     }
 
     fn take_effects(&mut self) -> Vec<Effect> {
@@ -894,15 +899,15 @@ mod tests {
         let session = session();
         let mut plugin = ReadAll::default();
 
-        let before = plugin.on_action(context(&session), READ_ALL_ACTION);
+        let before = plugin.on_control(context(&session), READ_ALL_ACTION, &Value::Null);
 
         dispatch(&mut plugin, "READY", ready());
 
-        let answer = plugin.on_action(context(&session), READ_ALL_ACTION);
+        let answer = plugin.on_control(context(&session), READ_ALL_ACTION, &Value::Null);
         let fetches = sent(&mut plugin);
 
-        assert_eq!(before, Some(json!({ "queued": 0, "logged_in": false })));
-        assert_eq!(answer, Some(json!({ "queued": 3, "logged_in": true })));
+        assert_eq!(before, Ok(json!({ "queued": 0, "logged_in": false })));
+        assert_eq!(answer, Ok(json!({ "queued": 3, "logged_in": true })));
         assert_eq!(fetches.len(), 1);
         assert_eq!(
             fetches[0].target,
@@ -923,7 +928,10 @@ mod tests {
             json!({ "channel_id": "11", "message_id": "60", "read_state_type": 0 })
         );
         assert!(plugin.take_effects().is_empty());
-        assert_eq!(plugin.on_action(context(&session), "other"), None);
+        assert_eq!(
+            plugin.on_control(context(&session), "other", &Value::Null),
+            Err(ControlRefusal::UnknownControl)
+        );
     }
 
     #[test]

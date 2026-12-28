@@ -50,12 +50,11 @@ enabled }`, `set_value { plugin, key, value }`, `open_link { url }`, `about`,
 - `updates_set { about, saved }` answers `set_automatic_updates`, saved as `[update] automatic`.
 - `injected { about, saved }` answers `set_inject`: the change is saved as `[inject] enabled`
   and applies at the next launch; `about.inject` changes only when the save succeeded.
-- `answer { answer }` answers `query` with the named plugin's `on_query` (`PluginHost::query`),
-  `null` when the plugin is off, faulted or has no answer; an unknown plugin is refused. In-client
-  code reads plugin state this way (Call Timer's `call`). It also answers `act` with the
-  plugin's `on_action` (`PluginHost::act`), which may queue effects such as background fetches
-  (Read All's `read_all`, from the rail button); `null` the same way. It answers `control`
-  with the plugin's `on_control` (`PluginHost::control`), a plugin-addressed request for any
+- `answer { answer }` answers `query`, `act` and `control` with what the named plugin's
+  `on_control` says (`PluginHost::query`, `act`, `control`). For `query` and `act` the answer is
+  `null` when the plugin is off, faulted or does not know the name; an unknown plugin is refused.
+  In-client code reads plugin state with `query` (Call Timer's `call`) and triggers work with
+  `act` (Read All's `read_all`, from the rail button). `control` carries an input for any
   in-client control of a plugin's own (Anonymise File Names' `file` switch beside each file in
   the message box, `Client::control`); a plugin that is off or faulted is refused, not `null`.
 - `entries { entries }` answers `menu_entries` with the `MenuEntry { plugin, command, icon }`s (`icon` is `edit`, `delete`, `translate` or `hide`, left out when none, so a peer without it still parses) the

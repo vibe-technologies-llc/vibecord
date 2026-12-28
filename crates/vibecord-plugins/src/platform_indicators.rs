@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Options, Plugin, PluginMeta,
-    PluginSettings, RequestHead, RestResponse, SendFlow, SettingSpec, Snowflake,
+    ControlRefusal, Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Options, Plugin,
+    PluginMeta, PluginSettings, RequestHead, RestResponse, SendFlow, SettingSpec, Snowflake,
 };
 
 use crate::{bounded::Bounded, routes};
@@ -310,22 +310,29 @@ impl Plugin for PlatformIndicators {
         SendFlow::Forward
     }
 
-    fn on_query(&mut self, _context: HookContext<'_>, question: &str) -> Option<Value> {
-        if question == "recent-devices" {
-            return self.draws_on_messages().then(|| self.recent_devices());
+    fn on_control(
+        &mut self,
+        _context: HookContext<'_>,
+        name: &str,
+        _input: &Value,
+    ) -> Result<Value, ControlRefusal> {
+        if name == "recent-devices" {
+            let devices = self.draws_on_messages().then(|| self.recent_devices());
+
+            return Ok(devices.unwrap_or_default());
         }
 
-        let mut words = question.split_whitespace();
+        let mut words = name.split_whitespace();
 
         if words.next() != Some(PLATFORMS_QUESTION) {
-            return None;
+            return Err(ControlRefusal::UnknownControl);
         }
 
         let epoch = words.next().and_then(|word| word.parse().ok()).unwrap_or(0);
         let since = words.next().and_then(|word| word.parse().ok()).unwrap_or(0);
         let asked: Vec<Snowflake> = words.filter_map(|word| word.parse().ok()).collect();
 
-        Some(self.answer(epoch, since, &asked))
+        Ok(self.answer(epoch, since, &asked))
     }
 
     fn wants_response(&self, head: &RequestHead) -> bool {
@@ -411,7 +418,7 @@ mod tests {
         let session = Session::default();
 
         plugin
-            .on_query(HookContext::new(&session), question)
+            .on_control(HookContext::new(&session), question, &Value::Null)
             .unwrap()
     }
 
@@ -652,8 +659,8 @@ mod tests {
         assert_eq!(answer["epoch"], 2);
         assert_eq!(users(&answer), []);
         assert_eq!(
-            plugin.on_query(HookContext::new(&Session::default()), "call"),
-            None
+            plugin.on_control(HookContext::new(&Session::default()), "call", &Value::Null),
+            Err(ControlRefusal::UnknownControl)
         );
     }
 

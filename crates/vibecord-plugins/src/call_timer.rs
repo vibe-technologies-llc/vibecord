@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta,
-    PluginSettings, SendFlow, SettingSpec, Snowflake, Timestamp,
+    ControlRefusal, Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Plugin,
+    PluginMeta, PluginSettings, SendFlow, SettingSpec, Snowflake, Timestamp,
 };
 
 pub const CALL_QUESTION: &str = "call";
@@ -159,18 +159,25 @@ impl Plugin for CallTimer {
         SendFlow::Forward
     }
 
-    fn on_query(&mut self, _context: HookContext<'_>, question: &str) -> Option<Value> {
-        if question != CALL_QUESTION {
-            return None;
+    fn on_control(
+        &mut self,
+        _context: HookContext<'_>,
+        name: &str,
+        _input: &Value,
+    ) -> Result<Value, ControlRefusal> {
+        if name != CALL_QUESTION {
+            return Err(ControlRefusal::UnknownControl);
         }
 
-        self.call.map(|call| {
+        let answer = self.call.map(|call| {
             json!({
                 "channel_id": call.channel.to_string(),
                 "started_at": call.started.unix_millis,
                 "seconds": self.seconds,
             })
-        })
+        });
+
+        Ok(answer.unwrap_or_default())
     }
 }
 
@@ -232,7 +239,8 @@ mod tests {
 
     fn started(plugin: &mut CallTimer, session: &Session) -> Option<i64> {
         plugin
-            .on_query(at(session, 0), CALL_QUESTION)
+            .on_control(at(session, 0), CALL_QUESTION, &Value::Null)
+            .ok()
             .and_then(|answer| answer.get("started_at").and_then(Value::as_i64))
     }
 
@@ -409,6 +417,9 @@ mod tests {
         }
 
         assert_eq!(started(&mut plugin, &session), Some(1_000));
-        assert_eq!(plugin.on_query(at(&session, 0), "other"), None);
+        assert_eq!(
+            plugin.on_control(at(&session, 0), "other", &Value::Null),
+            Err(ControlRefusal::UnknownControl)
+        );
     }
 }
