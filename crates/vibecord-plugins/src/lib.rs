@@ -13,6 +13,7 @@ mod better_gif_picker;
 mod better_sessions;
 mod block_keywords;
 mod blur_nsfw;
+mod borrowed_images;
 mod bounded;
 mod bypass_dnd;
 mod bypass_pin_prompt;
@@ -30,6 +31,7 @@ mod copy_user_urls;
 mod custom_idle;
 mod custom_rpc;
 mod dearrow;
+mod decor;
 mod disable_cameras;
 mod edit_users;
 mod emoji;
@@ -48,6 +50,7 @@ mod friends_since;
 mod gif_provider_switcher;
 mod github;
 mod github_repos;
+mod global_badges;
 mod google_that;
 mod greet_sticker_picker;
 mod hide_attachments;
@@ -140,6 +143,7 @@ mod unindent;
 mod unit_converter;
 mod unsuppress_embeds;
 mod user_messages_pronouns;
+mod userpfp;
 mod usrbg;
 mod valid_reply;
 mod valid_user;
@@ -172,31 +176,31 @@ pub use self::{
     content_warning::ContentWarning, copy_emoji_markdown::CopyEmojiMarkdown,
     copy_profile_colors::CopyProfileColors, copy_status_urls::CopyStatusUrls,
     copy_user_urls::CopyUserUrls, custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow,
-    disable_cameras::DisableCameras, edit_users::EditUsers, exit_sounds::ExitSounds,
+    decor::Decor, disable_cameras::DisableCameras, edit_users::EditUsers, exit_sounds::ExitSounds,
     experiments::Experiments, expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
     fake_profile_themes::FakeProfileThemes, find_reply::FindReply, fix_discord::FixDiscord,
     fix_file_extensions::FixFileExtensions, friend_invites::FriendInvites,
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
-    github_repos::GithubRepos, google_that::GoogleThat, greet_sticker_picker::GreetStickerPicker,
-    hide_attachments::HideAttachments, hide_client_mods::HideClientMods,
-    hide_messages::HideMessages, hide_profile_cosmetics::HideProfileCosmetics,
-    hide_quests::HideQuests, i_love_spam::ILoveSpam, ignore_activities::IgnoreActivities,
-    ignore_calls::IgnoreCalls, in_role::InRole, jump_to_top::JumpToTop,
-    keyword_notify::KeywordNotify, last_active::LastActive, loading_quotes::LoadingQuotes,
-    media_links::MediaLinks, message_burst::MessageBurst, message_link_embeds::MessageLinkEmbeds,
-    message_logger::MessageLogger, message_notifier::MessageNotifier, message_tags::MessageTags,
-    more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
-    mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
-    no_blocked_messages::NoBlockedMessages, no_call_disconnect::NoCallDisconnect,
-    no_middle_click_paste::NoMiddleClickPaste, no_profile_themes::NoProfileThemes,
-    no_reply_mention::NoReplyMention, no_screenshare_preview::NoScreensharePreview,
-    no_system_badge::NoSystemBadge, no_track::NoTrack,
-    normalize_message_links::NormalizeMessageLinks, nsfw_gate_bypass::NsfwGateBypass,
-    one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp, original_images::OriginalImages,
-    override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
-    permissions_viewer::PermissionsViewer, petpet::Petpet, ping_notifications::PingNotifications,
-    platform_indicators::PlatformIndicators, plus_reacts::PlusReacts,
-    polish_wording::PolishWording, questify::Questify, read_all::ReadAll,
+    github_repos::GithubRepos, global_badges::GlobalBadges, google_that::GoogleThat,
+    greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
+    hide_client_mods::HideClientMods, hide_messages::HideMessages,
+    hide_profile_cosmetics::HideProfileCosmetics, hide_quests::HideQuests, i_love_spam::ILoveSpam,
+    ignore_activities::IgnoreActivities, ignore_calls::IgnoreCalls, in_role::InRole,
+    jump_to_top::JumpToTop, keyword_notify::KeywordNotify, last_active::LastActive,
+    loading_quotes::LoadingQuotes, media_links::MediaLinks, message_burst::MessageBurst,
+    message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
+    message_notifier::MessageNotifier, message_tags::MessageTags, more_kaomoji::MoreKaomoji,
+    music_rich_presence::MusicRichPresence, mutual_group_dms::MutualGroupDms,
+    new_guild_settings::NewGuildSettings, no_blocked_messages::NoBlockedMessages,
+    no_call_disconnect::NoCallDisconnect, no_middle_click_paste::NoMiddleClickPaste,
+    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention,
+    no_screenshare_preview::NoScreensharePreview, no_system_badge::NoSystemBadge,
+    no_track::NoTrack, normalize_message_links::NormalizeMessageLinks,
+    nsfw_gate_bypass::NsfwGateBypass, one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp,
+    original_images::OriginalImages, override_forum_defaults::OverrideForumDefaults,
+    pause_invites_forever::PauseInvitesForever, permissions_viewer::PermissionsViewer,
+    petpet::Petpet, ping_notifications::PingNotifications, platform_indicators::PlatformIndicators,
+    plus_reacts::PlusReacts, polish_wording::PolishWording, questify::Questify, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, repeat_messages::RepeatMessages,
     replace_google_search::ReplaceGoogleSearch, reply_ping_control::ReplyPingControl,
     reverse_image_search::ReverseImageSearch, review_db::ReviewDb,
@@ -207,8 +211,8 @@ pub use self::{
     spotify_share_commands::SpotifyShareCommands, status_while_in_voice::StatusWhileInVoice,
     sticker_blocker::StickerBlocker, text_replace::TextReplace, translate::Translate,
     unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
-    user_messages_pronouns::UserMessagesPronouns, usrbg::Usrbg, valid_reply::ValidReply,
-    valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw,
+    user_messages_pronouns::UserMessagesPronouns, userpfp::UserPfp, usrbg::Usrbg,
+    valid_reply::ValidReply, valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw,
     voice_channel_log::VoiceChannelLog, voice_chat_utilities::VoiceChatUtilities,
     voice_join_messages::VoiceJoinMessages, voice_stats::VoiceStats, who_reacted::WhoReacted,
     write_upper_case::WriteUpperCase,
@@ -229,6 +233,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ClientSideBlock::default()),
         Box::new(ContentWarning::default()),
         Box::new(StickerBlocker::default()),
+        Box::new(Decor::new(surface)),
         Box::new(HideProfileCosmetics::default()),
         Box::new(CleanChannelNames::default()),
         Box::new(IgnoreCalls::default()),
@@ -305,6 +310,8 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ValidReply::default()),
         Box::new(ValidUser::default()),
         Box::new(Usrbg::new(surface)),
+        Box::new(UserPfp::new(surface)),
+        Box::new(GlobalBadges::new(surface)),
         Box::new(AlwaysTrust),
         Box::new(BypassPinPrompt),
         Box::new(ReplaceGoogleSearch::default()),
@@ -413,6 +420,17 @@ mod tests {
         ] {
             assert!(position(earlier) < position("voice-join-messages"));
         }
+    }
+
+    #[test]
+    fn decorations_from_decor_can_still_be_hidden() {
+        let ids: Vec<_> = builtin(&Surface::default())
+            .iter()
+            .map(|plugin| plugin.meta().id)
+            .collect();
+        let position = |wanted: &str| ids.iter().position(|id| *id == wanted).unwrap();
+
+        assert!(position("decor") < position("hide-profile-cosmetics"));
     }
 
     #[test]

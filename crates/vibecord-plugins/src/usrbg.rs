@@ -4,26 +4,27 @@ use http::Method;
 use serde::Deserialize;
 use serde_json::Value;
 use vibecord_plugin_api::{
-    Dispatch, DispatchFlow, Effect, Fetch, FetchTarget, Fetched, HookContext, Plugin, PluginMeta,
-    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SettingSpec, Snowflake,
-    SyntheticResponse, Timestamp,
+    Dispatch, DispatchFlow, Effect, Fetched, HookContext, Plugin, PluginMeta, PluginSettings,
+    RequestFlow, RequestHead, RestRequest, RestResponse, SettingSpec, Snowflake, Timestamp,
 };
 use vibecord_surface::Surface;
 
-use crate::{background, routes};
+use crate::{
+    background,
+    borrowed_images::{self, HASH_LENGTH, Listing},
+    routes,
+};
 
 const DEFAULT_DATABASE: &str = "https://usrbg.is-hardly.online/users";
 const DATABASE_TAG: &str = "database";
-const IMAGE_TAG: &str = "image";
 const HASH_MARK: &str = "7573726267";
-const HASH_LENGTH: usize = 32;
 const MAX_ETAG_DIGITS: usize = HASH_LENGTH - HASH_MARK.len();
-const FALLBACK_TYPE: &str = "image/png";
+const MAX_ENTRIES: usize = 500_000;
 
 static META: PluginMeta = PluginMeta {
     id: "usrbg",
     name: "USRBG",
-    description: "Shows the profile banners people set through USRBG (usrbg.is-hardly.online), so anyone can have one without Nitro. The list of banners is downloaded from that site at each launch and banner images come from it. Has the client's image host pass through vibecord, from the next launch.",
+    description: "Shows the profile banners people set through USRBG (usrbg.is-hardly.online), so anyone can have one without Nitro. The list of banners is downloaded from that site at each launch and daily after and banner images come from it. Has the client's image host pass through vibecord, from the next launch.",
     authors: &["vibecord"],
     enabled_by_default: false,
     required: false,
@@ -66,11 +67,7 @@ impl Etag {
     }
 
     fn banner_hash(self) -> String {
-        format!(
-            "{HASH_MARK}{:0width$x}",
-            self.value,
-            width = MAX_ETAG_DIGITS
-        )
+        borrowed_images::padded_hash(HASH_MARK, self.value)
     }
 }
 
@@ -99,6 +96,7 @@ impl Database {
             .users
             .iter()
             .filter_map(|(id, etag)| Some((id.parse().ok()?, Etag::parse(etag)?)))
+            .take(MAX_ENTRIES)
             .collect();
 
         Some(Self {
@@ -120,19 +118,15 @@ impl Database {
 fn banner_request(head: &RequestHead) -> Option<(Snowflake, &str)> {
     let rest = head.path.strip_prefix("/banners/")?;
     let (user, file) = rest.split_once('/')?;
-    let hash = file.split_once('.').map_or(file, |(hash, _)| hash);
+    let hash = borrowed_images::made_up_file(file, HASH_MARK)?;
 
-    (hash.len() == HASH_LENGTH && hash.starts_with(HASH_MARK))
-        .then(|| Some((user.parse().ok()?, hash)))
-        .flatten()
+    Some((user.parse().ok()?, hash))
 }
 
 pub struct Usrbg {
     cdn: String,
-    database_url: String,
     nitro_first: bool,
-    database: Option<Database>,
-    loading_since: Option<Timestamp>,
+    database: Listing<Database>,
     effects: Vec<Effect>,
 }
 
@@ -140,33 +134,21 @@ impl Usrbg {
     pub fn new(surface: &Surface) -> Self {
         Self {
             cdn: surface.media.cdn.clone(),
-            database_url: DEFAULT_DATABASE.to_owned(),
             nitro_first: true,
-            database: None,
-            loading_since: None,
+            database: Listing::new(DATABASE_TAG, DEFAULT_DATABASE),
             effects: Vec::new(),
         }
     }
 
     fn load(&mut self, now: Timestamp) {
-        let loading = self
-            .loading_since
-            .is_some_and(|since| background::in_flight(since, now));
-
-        if self.database.is_some() || loading {
-            return;
+        if let Some(fetch) = self.database.due(now) {
+            background::queue(&mut self.effects, vec![fetch]);
         }
-
-        self.loading_since = Some(now);
-        background::queue(
-            &mut self.effects,
-            vec![Fetch::web(Method::GET, self.database_url.clone()).tagged(DATABASE_TAG)],
-        );
     }
 
     fn banner_for(&self, user: &Value) -> Option<String> {
         let id = Snowflake::field(user, "id")?;
-        let etag = *self.database.as_ref()?.users.get(&id)?;
+        let etag = *self.database.entries()?.users.get(&id)?;
         let has_own = user.get("banner").and_then(Value::as_str).is_some();
 
         (!has_own || !self.nitro_first).then(|| etag.banner_hash())
@@ -179,14 +161,7 @@ impl Plugin for Usrbg {
     }
 
     fn configure(&mut self, settings: &PluginSettings) {
-        let database_url = settings.address("database_url").to_owned();
-
-        if database_url != self.database_url {
-            self.database = None;
-            self.loading_since = None;
-        }
-
-        self.database_url = database_url;
+        self.database.point_at(settings.address("database_url"));
         self.nitro_first = settings.bool("nitro_first");
     }
 
@@ -242,14 +217,14 @@ impl Plugin for Usrbg {
 
     fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
         let image = banner_request(&request.head).and_then(|(user, hash)| {
-            let database = self.database.as_ref()?;
+            let database = self.database.entries()?;
             let etag = *database.users.get(&user)?;
 
             (etag.banner_hash() == hash).then(|| database.image(user, etag))
         });
 
         match image {
-            Some(url) => RequestFlow::Fetch(vec![Fetch::web(Method::GET, url).tagged(IMAGE_TAG)]),
+            Some(url) => borrowed_images::fetch_image(url),
             None => RequestFlow::Forward,
         }
     }
@@ -260,33 +235,15 @@ impl Plugin for Usrbg {
         _request: &mut RestRequest,
         fetched: &[Fetched],
     ) -> RequestFlow {
-        let image = Fetched::tagged(fetched, IMAGE_TAG)
-            .and_then(Fetched::response)
-            .filter(|response| response.is_success() && !response.body.is_empty());
-
-        match image {
-            Some(image) => RequestFlow::Respond(SyntheticResponse::bytes(
-                200,
-                image.content_type.as_deref().unwrap_or(FALLBACK_TYPE),
-                image.body.clone(),
-            )),
-            None => RequestFlow::Forward,
-        }
+        borrowed_images::answer_image(fetched)
     }
 
     fn on_background_fetched(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         fetched: &[Fetched],
     ) -> Vec<Dispatch> {
-        if let Some(answer) = Fetched::tagged(fetched, DATABASE_TAG).filter(|answer| {
-            matches!(&answer.fetch.target, FetchTarget::Web { url } if *url == self.database_url)
-        }) {
-            self.loading_since = None;
-            self.database = answer
-                .success()
-                .and_then(|response| Database::parse(&response.body));
-        }
+        self.database.settle(context.now, fetched, Database::parse);
 
         Vec::new()
     }
@@ -295,7 +252,7 @@ impl Plugin for Usrbg {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
+    use vibecord_plugin_api::{Fetch, FetchResponse, FetchTarget, Session, SyntheticResponse};
 
     use super::*;
     use crate::testing::{NOW, configured, context, fetches, head};

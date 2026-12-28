@@ -309,6 +309,9 @@ described in [docs/sync-server.md](docs/sync-server.md).
   and server tags.
 - **Fake Profile Themes**: reads and makes profile theme colours hidden in a bio.
 - **USRBG**: shows profile banners set through USRBG.
+- **UserPFP**: shows avatars submitted to UserPFP, animated ones too.
+- **Global Badges**: adds other client mods' badges to profiles.
+- **Decor**: shows avatar decorations picked in Decor.
 - **Custom RPC**: an activity of your own on your profile.
 - **Music Rich Presence**: your Last.fm or ListenBrainz scrobbles as your activity.
 - **Auto DND While Playing**: Do Not Disturb while you play a game.
@@ -372,7 +375,9 @@ described in [docs/sync-server.md](docs/sync-server.md).
 
 Everything stays between Phoenix and Discord except where a plugin says otherwise, and those
 plugins are off until you turn them on: Translate and Auto Translate (Google Translate or DeepL), ReviewDB, DeArrow, Music Rich
-Presence (Last.fm or ListenBrainz), GIF Provider Switcher (Tenor or Giphy), USRBG, GitHub Repos
+Presence (Last.fm or ListenBrainz), GIF Provider Switcher (Tenor or Giphy), USRBG, UserPFP (userpfp.github.io and
+raw.githubusercontent.com), Global Badges (badges.equicord.org and the badge icons' hosts), Decor (decor.fieryflames.dev, which is sent the ids
+of people you see), GitHub Repos
 (api.github.com), Show Connections when its GitHub organisations are turned on (api.github.com), Song Link (api.song.link) and Petpet (its frames from GitHub). Clear URLs, on by default, fetches its rule list from GitHub once per
 launch unless its `rules_url` is emptied.
 

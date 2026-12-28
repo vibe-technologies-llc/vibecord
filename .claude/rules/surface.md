@@ -152,6 +152,9 @@ name constraints.
 - Profile banners load from the CDN as `banners/<user>/<hash>.png?size=` (the strings sit
   beside `avatars/` and `.png?size=`), as on the web; not yet seen on the wire. USRBG answers
   them (the `banners` doctor probe).
+- The binary also holds `/avatars/`, `/avatar-decoration-presets/`, `/badge-icons/` and
+  `avatar_decoration_data`, the routes and field UserPFP, Decor and Global Badges rely on, as on
+  the web; not yet seen on the wire (the `avatars`, `decorations` and `badges` doctor probes).
 - The message menu's **Search with Google** (`SEARCH_WITH_GOOGLE`) opens
   `https://www.google.com/search?q=` followed by the encoded text, through the same opener as a
   clicked link, so `on_open_link` sees it (the `web-search` doctor probe).

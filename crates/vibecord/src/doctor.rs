@@ -165,6 +165,9 @@ const HALF_IMMEDIATE: usize = 4;
 const REPLY_NEEDLES: &[&[u8]] = &[b"REPLY_QUOTE_MESSAGE_NOT_LOADED", b"referenced_message"];
 const MENTION_NEEDLE: &[u8] = b"UNKNOWN_USER_MENTION_PLACEHOLDER";
 const BANNER_NEEDLES: &[&[u8]] = &[b"/banners", b".png?size="];
+const AVATAR_NEEDLES: &[&[u8]] = &[b"/avatars/", b".png?size="];
+const DECORATION_NEEDLES: &[&[u8]] = &[b"/avatar-decoration-presets/", b"avatar_decoration_data"];
+const BADGE_NEEDLES: &[&[u8]] = &[b"/badge-icons/"];
 const WEB_SEARCH_NEEDLES: &[&[u8]] = &[b"SEARCH_WITH_GOOGLE", b"https://www.google.com/search?q="];
 const PLATFORM_NEEDLES: &[&[u8]] = &[b"client_status", b"GUILD_MEMBER_LIST_UPDATE"];
 const ROLE_NEEDLES: &[&[u8]] = &[b"merged_members", b"GUILD_MEMBER_UPDATE"];
@@ -283,6 +286,9 @@ fn probe_binary(
     needles.extend(REPLY_NEEDLES);
     needles.push(MENTION_NEEDLE);
     needles.extend(BANNER_NEEDLES);
+    needles.extend(AVATAR_NEEDLES);
+    needles.extend(DECORATION_NEEDLES);
+    needles.extend(BADGE_NEEDLES);
     needles.extend(WEB_SEARCH_NEEDLES);
     needles.extend(PLATFORM_NEEDLES);
     needles.extend(ROLE_NEEDLES);
@@ -627,6 +633,48 @@ fn probe_binary(
             "banners",
             Verdict::Warn,
             "client no longer mentions /banners or .png?size=; USRBG may stop showing banners",
+        )
+    });
+
+    findings.push(if AVATAR_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "avatars",
+            Verdict::Pass,
+            "client loads avatars from the CDN's /avatars/<id>/<hash>.png?size=, which UserPFP answers",
+        )
+    } else {
+        Finding::new(
+            "avatars",
+            Verdict::Warn,
+            "client no longer mentions /avatars/ or .png?size=; UserPFP may stop showing avatars",
+        )
+    });
+
+    findings.push(if DECORATION_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "decorations",
+            Verdict::Pass,
+            "client reads avatar_decoration_data and loads /avatar-decoration-presets/, which Decor fills in and answers",
+        )
+    } else {
+        Finding::new(
+            "decorations",
+            Verdict::Warn,
+            "client no longer mentions avatar_decoration_data or /avatar-decoration-presets/; Decor may stop showing decorations",
+        )
+    });
+
+    findings.push(if BADGE_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "badges",
+            Verdict::Pass,
+            "client loads profile badge icons from the CDN's /badge-icons/, which Global Badges answers",
+        )
+    } else {
+        Finding::new(
+            "badges",
+            Verdict::Warn,
+            "client no longer mentions /badge-icons/; Global Badges may stop showing badges",
         )
     });
 
@@ -1272,6 +1320,9 @@ mod tests {
             GIF_NEEDLES,
             REPLY_NEEDLES,
             BANNER_NEEDLES,
+            AVATAR_NEEDLES,
+            DECORATION_NEEDLES,
+            BADGE_NEEDLES,
             WEB_SEARCH_NEEDLES,
             PLATFORM_NEEDLES,
             ROLE_NEEDLES,
@@ -1330,6 +1381,13 @@ mod tests {
         assert!(findings.iter().any(|finding| finding.probe == "replies"));
         assert!(findings.iter().any(|finding| finding.probe == "mentions"));
         assert!(findings.iter().any(|finding| finding.probe == "banners"));
+        assert!(findings.iter().any(|finding| finding.probe == "avatars"));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.probe == "decorations")
+        );
+        assert!(findings.iter().any(|finding| finding.probe == "badges"));
         assert!(findings.iter().any(|finding| finding.probe == "web-search"));
         assert!(findings.iter().any(|finding| finding.probe == "platforms"));
         assert!(findings.iter().any(|finding| finding.probe == "roles"));
