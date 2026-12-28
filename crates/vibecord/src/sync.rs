@@ -1,3 +1,6 @@
+mod devices;
+mod passphrase;
+
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
@@ -23,10 +26,18 @@ use vibecord_proxy::{SettingsChange, SyncReport};
 use vibecord_sync::{
     ACCOUNT_ROUTE, Contents, CryptoError, Documents, Envelope, ErrorBody, HttpError, HttpsClient,
     KdfParams, LOGIN_ROUTE, LOOPBACK_CALLBACK_PATH, SETTINGS_ROUTE, SavedDocument, Snapshot,
-    StoreRequest, Stored, SyncKey, TOKEN_ROUTE, TokenAnswer, TokenRequest, challenge_of, changes,
-    encode, is_loopback_host, merge, open, random_token, seal, sha256,
+    StoreRequest, Stored, TOKEN_ROUTE, TokenAnswer, TokenRequest, challenge_of, changes, encode,
+    is_device_id, is_loopback_host, merge, random_token, seal, sha256,
 };
 
+pub use self::{
+    devices::Device,
+    passphrase::{Entered, change_passphrase, enter_passphrase},
+};
+use self::{
+    devices::ask_device_name,
+    passphrase::{PendingKey, Shared, ask_existing_passphrase, ask_new_passphrase},
+};
 use crate::{
     config::{Config, ConfigError},
     plugins::{PluginsError, unknown_plugin},
@@ -34,7 +45,10 @@ use crate::{
 };
 
 const PROFILE_FILE: &str = "sync.json";
-const PROFILE_VERSION: u32 = 2;
+const LOCK_EXTENSION: &str = "lock";
+const PROFILE_VERSION: u32 = CHANGING_PASSPHRASE_PROFILE_VERSION;
+const CHANGING_PASSPHRASE_PROFILE_VERSION: u32 = 3;
+const RESTRICTED_PROFILE_VERSION: u32 = 2;
 const UNRESTRICTED_PROFILE_VERSION: u32 = 1;
 const LONGEST_REASON: usize = 240;
 const NO_ANSWER: &str = "the sync server did not answer in time";
@@ -69,6 +83,12 @@ pub enum SyncError {
     },
     #[error("the sync profile {path} is at version {found}, newer than this vibecord reads")]
     ProfileVersion { path: PathBuf, found: u32 },
+    #[error("locking the sync profile through {path} failed")]
+    ProfileLock {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("writing the sync profile {path} failed")]
     ProfileWrite {
         path: PathBuf,
@@ -115,6 +135,28 @@ pub enum SyncError {
     PassphrasesDiffer,
     #[error("the passphrase does not open the settings stored for this account")]
     WrongPassphrase,
+    #[error("that is the passphrase already in use")]
+    PassphraseUnchanged,
+    #[error(
+        "the sync passphrase was changed on another device; run `vibecord sync passphrase --enter` and type the new one"
+    )]
+    PassphraseChanged,
+    #[error(
+        "the sync server returned settings sealed with a passphrase that has been replaced; nothing was changed. If the server was restored from a backup, run `vibecord sync login` again"
+    )]
+    RetiredPassphrase,
+    #[error(
+        "the server did not confirm the new passphrase, so either may be in use; this device keeps both, and `vibecord sync passphrase` finds out which one is current"
+    )]
+    PassphraseUnconfirmed(#[source] HttpError),
+    #[error(
+        "the sync server is too old to list or sign out single devices; update vibecord-server"
+    )]
+    ServerTooOld,
+    #[error("this account has no device with that id; `vibecord sync devices` lists them")]
+    UnknownDevice,
+    #[error("that is this device; run `vibecord sync logout` to sign it out")]
+    OwnDevice,
     #[error(transparent)]
     Plugin(#[from] PluginsError),
     #[error("writing the synced saved state of {plugin} failed")]
@@ -145,6 +187,12 @@ struct Profile {
     excluded: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     rejoining: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending: Vec<PendingKey>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    retired_salts: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -155,10 +203,12 @@ pub struct Failure {
 
 impl Profile {
     fn needed_version(&self) -> u32 {
-        if self.excluded.is_empty() && self.rejoining.is_empty() {
+        if !self.pending.is_empty() {
+            CHANGING_PASSPHRASE_PROFILE_VERSION
+        } else if self.excluded.is_empty() && self.rejoining.is_empty() {
             UNRESTRICTED_PROFILE_VERSION
         } else {
-            PROFILE_VERSION
+            RESTRICTED_PROFILE_VERSION
         }
     }
 
@@ -203,6 +253,35 @@ fn now_ms() -> i64 {
         .map_or(0, |elapsed| {
             i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
         })
+}
+
+fn lock_profile(path: &Path) -> Result<fs::File, SyncError> {
+    let lock = path.with_extension(LOCK_EXTENSION);
+    let failed = |source| SyncError::ProfileLock {
+        path: lock.clone(),
+        source,
+    };
+
+    if let Some(directory) = lock.parent() {
+        fs::create_dir_all(directory).map_err(failed)?;
+    }
+
+    let mut options = fs::OpenOptions::new();
+
+    #[cfg(unix)]
+    options.mode(PRIVATE_FILE);
+
+    let file = options
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock)
+        .map_err(failed)?;
+
+    match file.lock() {
+        Err(error) if error.kind() != io::ErrorKind::Unsupported => Err(failed(error)),
+        _ => Ok(file),
+    }
 }
 
 fn load_profile(path: &Path) -> Result<Option<Profile>, SyncError> {
@@ -259,10 +338,19 @@ fn save_profile(path: &Path, profile: &Profile) -> Result<(), SyncError> {
         .create(true)
         .truncate(true)
         .open(&partial)
-        .and_then(|mut file| io::Write::write_all(&mut file, &bytes))
+        .and_then(|mut file| io::Write::write_all(&mut file, &bytes).and_then(|()| file.sync_all()))
         .map_err(failed)?;
 
-    fs::rename(&partial, path).map_err(failed)
+    fs::rename(&partial, path).map_err(failed)?;
+
+    #[cfg(unix)]
+    if let Some(directory) = path.parent() {
+        fs::File::open(directory)
+            .and_then(|directory| directory.sync_all())
+            .map_err(failed)?;
+    }
+
+    Ok(())
 }
 
 pub fn server_url(text: &str) -> Result<String, SyncError> {
@@ -465,6 +553,7 @@ fn failure_reason(error: &SyncError, profile: &Profile) -> String {
     };
     let scrubbed = [&profile.token, &profile.key, &profile.user_id]
         .into_iter()
+        .chain(profile.pending.iter().map(|pending| &pending.key))
         .filter(|secret| !secret.is_empty())
         .fold(described, |text, secret| text.replace(secret.as_str(), "…"));
 
@@ -536,15 +625,6 @@ async fn fetch(client: &HttpsClient, profile: &Profile) -> Result<Stored, SyncEr
     answer.json().ok_or(SyncError::Unreadable {
         step: "settings read",
     })
-}
-
-fn opened(profile: &Profile, envelope: Option<&Envelope>) -> Result<Contents, SyncError> {
-    let Some(envelope) = envelope else {
-        return Ok(Contents::default());
-    };
-    let key = SyncKey::from_encoded(&profile.key)?;
-
-    Ok(open(&key, &profile.user_id, envelope)?)
 }
 
 pub struct Syncer {
@@ -716,6 +796,9 @@ impl Syncer {
     }
 
     fn record_failure(&self, describe: impl FnOnce(&Profile) -> String) {
+        let Ok(_lock) = lock_profile(&self.profile_path) else {
+            return;
+        };
         let Ok(Some(mut profile)) = load_profile(&self.profile_path) else {
             return;
         };
@@ -734,15 +817,23 @@ impl Syncer {
         self.record_failure(|profile| failure_reason(error, profile));
     }
 
-    fn save_synced(
-        &self,
-        mut profile: Profile,
-        rejoined: &BTreeSet<String>,
-    ) -> Result<(), SyncError> {
-        if let Some(current) = load_profile(&self.profile_path)? {
-            profile.rejoining = current.rejoining.difference(rejoined).cloned().collect();
-            profile.excluded = current.excluded;
-        }
+    fn save_synced(&self, synced: Profile, rejoined: &BTreeSet<String>) -> Result<(), SyncError> {
+        let _lock = lock_profile(&self.profile_path)?;
+        let Some(current) =
+            load_profile(&self.profile_path)?.filter(|current| current.token == synced.token)
+        else {
+            return Ok(());
+        };
+        let mut profile = Profile {
+            base: synced.base,
+            documents_base: synced.documents_base,
+            revision: synced.revision.max(current.revision),
+            generation: synced.generation.max(current.generation),
+            synced_at_ms: synced.synced_at_ms,
+            last_failure: synced.last_failure,
+            rejoining: current.rejoining.difference(rejoined).cloned().collect(),
+            ..current
+        };
 
         for plugin in profile.excluded.clone() {
             profile.forget(&plugin);
@@ -751,7 +842,29 @@ impl Syncer {
         save_profile(&self.profile_path, &profile)
     }
 
+    async fn store_envelope(
+        &self,
+        profile: &Profile,
+        if_revision: u64,
+        envelope: Envelope,
+    ) -> Result<vibecord_sync::Incoming, HttpError> {
+        self.client
+            .send(
+                vibecord_sync::Outgoing::new(
+                    Method::PUT,
+                    format!("{}{SETTINGS_ROUTE}", profile.server),
+                )
+                .bearer(&profile.token)
+                .json(&StoreRequest {
+                    if_revision,
+                    envelope,
+                }),
+            )
+            .await
+    }
+
     pub fn exclude(&self, plugin: &str) -> Result<bool, SyncError> {
+        let _lock = lock_profile(&self.profile_path)?;
         let mut profile = self.profile_naming(plugin)?;
 
         let added = profile.excluded.insert(plugin.to_owned());
@@ -764,6 +877,7 @@ impl Syncer {
     }
 
     pub fn include(&self, plugin: &str) -> Result<bool, SyncError> {
+        let _lock = lock_profile(&self.profile_path)?;
         let mut profile = self.profile_naming(plugin)?;
 
         let removed = profile.excluded.remove(plugin);
@@ -797,23 +911,18 @@ impl Syncer {
     }
 
     async fn exchange(&self, may_write_documents: bool) -> Result<Outcome, SyncError> {
-        let mut profile = load_profile(&self.profile_path)?.ok_or(SyncError::NotLoggedIn)?;
-
-        let key = SyncKey::from_encoded(&profile.key)?;
         let mut outcome = Outcome::default();
-        let excluded = profile.excluded.clone();
-        let rejoining = profile.rejoining.clone();
 
         for _ in 0..CONFLICT_ATTEMPTS {
-            let stored = fetch(&self.client, &profile).await?;
-            let remote = opened(&profile, stored.envelope.as_ref())?;
-
-            if remote.generation < profile.generation {
-                return Err(SyncError::Rollback {
-                    found: remote.generation,
-                    known: profile.generation,
-                });
-            }
+            let Shared {
+                mut profile,
+                key,
+                revision: read_revision,
+                is_empty,
+                contents: remote,
+            } = self.read_shared().await?;
+            let excluded = profile.excluded.clone();
+            let rejoining = profile.rejoining.clone();
 
             let file = without(file_snapshot(&Config::load(&self.config_path)?), &excluded);
             let base = without(profile.base.clone(), &excluded);
@@ -858,12 +967,9 @@ impl Syncer {
             outcome.skipped = skipped;
 
             let mut generation = remote.generation;
-            let mut revision = stored.revision;
+            let mut revision = read_revision;
 
-            if sent != remote.plugins
-                || sent_documents != remote.documents
-                || stored.envelope.is_none()
-            {
+            if sent != remote.plugins || sent_documents != remote.documents || is_empty {
                 generation = remote.generation.max(profile.generation) + 1;
 
                 let sealed = seal(
@@ -877,25 +983,12 @@ impl Syncer {
                         documents: sent_documents,
                     },
                 )?;
-                let answer = self
-                    .client
-                    .send(
-                        vibecord_sync::Outgoing::new(
-                            Method::PUT,
-                            format!("{}{SETTINGS_ROUTE}", profile.server),
-                        )
-                        .bearer(&profile.token)
-                        .json(&StoreRequest {
-                            if_revision: stored.revision,
-                            envelope: sealed,
-                        }),
-                    )
-                    .await?;
+                let answer = self.store_envelope(&profile, read_revision, sealed).await?;
 
                 if answer.status == 409 {
                     profile.base = shared;
                     profile.documents_base = documents.unsent_base;
-                    self.save_synced(profile.clone(), &BTreeSet::new())?;
+                    self.save_synced(profile, &BTreeSet::new())?;
                     continue;
                 }
 
@@ -1114,47 +1207,6 @@ fn open_in_browser(url: &str) {
     }
 }
 
-fn ask_existing_passphrase(user_id: &str, envelope: &Envelope) -> Result<String, SyncError> {
-    for _ in 0..PASSPHRASE_ATTEMPTS {
-        let passphrase =
-            rpassword::prompt_password("Sync passphrase: ").map_err(SyncError::Passphrase)?;
-        let key = envelope.kdf.derive(&passphrase)?;
-
-        match open(&key, user_id, envelope) {
-            Ok(_) => return Ok(key.encoded()),
-
-            Err(CryptoError::Decrypt) => {
-                println!("That passphrase does not open the stored settings.")
-            }
-
-            Err(error) => return Err(error.into()),
-        }
-    }
-
-    Err(SyncError::WrongPassphrase)
-}
-
-fn ask_new_passphrase() -> Result<String, SyncError> {
-    println!(
-        "Choose a passphrase for your synced settings. They are encrypted with it on this machine, and the server never sees it; every device you sign in asks for it, and it cannot be recovered."
-    );
-
-    let first =
-        rpassword::prompt_password("New sync passphrase: ").map_err(SyncError::Passphrase)?;
-
-    if first.chars().count() < SHORTEST_PASSPHRASE {
-        return Err(SyncError::PassphraseTooShort);
-    }
-
-    let second = rpassword::prompt_password("Repeat it: ").map_err(SyncError::Passphrase)?;
-
-    if first != second {
-        return Err(SyncError::PassphrasesDiffer);
-    }
-
-    Ok(first)
-}
-
 pub async fn login(
     syncer: &Syncer,
     server: &str,
@@ -1212,32 +1264,56 @@ pub async fn login(
         last_failure: None,
         excluded,
         rejoining: BTreeSet::new(),
+        device_id: signed.device.filter(|device| is_device_id(device)),
+        pending: Vec::new(),
+        retired_salts: BTreeSet::new(),
     };
 
     let stored = fetch(&syncer.client, &profile).await?;
 
-    match &stored.envelope {
+    let key = match &stored.envelope {
         Some(envelope) => {
-            profile.key = ask_existing_passphrase(&profile.user_id, envelope)?;
             profile.kdf = envelope.kdf.clone();
+            ask_existing_passphrase(&profile.user_id, envelope)?
         }
 
         None => {
             let passphrase = ask_new_passphrase()?;
 
             println!("Deriving the key…");
-            profile.key = profile.kdf.derive(&passphrase)?.encoded();
+            profile.kdf.derive(&passphrase)?
         }
+    };
+
+    profile.key = key.encoded();
+
+    {
+        let _lock = lock_profile(&syncer.profile_path)?;
+
+        save_profile(&syncer.profile_path, &profile)?;
     }
 
-    save_profile(&syncer.profile_path, &profile)?;
+    if let Some(device) = &profile.device_id
+        && let Some(name) = ask_device_name()
+        && let Err(error) = syncer.name_device(&profile, &key, device, &name).await
+    {
+        println!("The name was not saved, so this device shows as unnamed: {error}.");
+    }
 
     let outcome = syncer.sync(may_write_documents).await?;
 
     Ok((signed.user_id, outcome))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum LogoutOutcome {
+    Forgotten,
+    Revoked,
+    TokenLeft { device: Option<String> },
+}
+
 pub struct Status {
+    pub device: Option<String>,
     pub server: String,
     pub user_id: String,
     pub revision: u64,
@@ -1254,6 +1330,7 @@ pub fn status(syncer: &Syncer) -> Result<Status, SyncError> {
 
     Ok(Status {
         pending: syncer.local_differs()?,
+        device: profile.device_id,
         server: profile.server,
         user_id: profile.user_id,
         revision: profile.revision,
@@ -1265,7 +1342,7 @@ pub fn status(syncer: &Syncer) -> Result<Status, SyncError> {
     })
 }
 
-pub async fn logout(syncer: &Syncer, forget: bool) -> Result<bool, SyncError> {
+pub async fn logout(syncer: &Syncer, forget: bool) -> Result<LogoutOutcome, SyncError> {
     let profile = load_profile(&syncer.profile_path)?.ok_or(SyncError::NotLoggedIn)?;
     let route = if forget { ACCOUNT_ROUTE } else { TOKEN_ROUTE };
     let answer = syncer
@@ -1283,6 +1360,8 @@ pub async fn logout(syncer: &Syncer, forget: bool) -> Result<bool, SyncError> {
         Err(_) => false,
     };
 
+    let _lock = lock_profile(&syncer.profile_path)?;
+
     match fs::remove_file(&syncer.profile_path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -1295,13 +1374,20 @@ pub async fn logout(syncer: &Syncer, forget: bool) -> Result<bool, SyncError> {
         }
     }
 
-    Ok(reached)
+    Ok(match (forget, reached) {
+        (true, _) => LogoutOutcome::Forgotten,
+        (false, true) => LogoutOutcome::Revoked,
+        (false, false) => LogoutOutcome::TokenLeft {
+            device: profile.device_id,
+        },
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
     use vibecord_plugin_api::SettingSpec;
+    use vibecord_sync::{SyncKey, open};
 
     use super::*;
 
@@ -1420,7 +1506,7 @@ mod tests {
         assert_eq!(first.write.len(), 1);
     }
 
-    mod two_machines {
+    pub(in crate::sync) mod two_machines {
         use std::sync::Arc;
 
         use tokio::net::TcpListener;
@@ -1430,10 +1516,10 @@ mod tests {
 
         use super::*;
 
-        const USER: &str = "123456789012345678";
+        pub(in crate::sync) const USER: &str = "123456789012345678";
 
-        struct Machine {
-            syncer: Syncer,
+        pub(in crate::sync) struct Machine {
+            pub(in crate::sync) syncer: Syncer,
             settings: ConfigFileSettings,
             config: PathBuf,
             state: PathBuf,
@@ -1508,6 +1594,9 @@ mod tests {
                     last_failure: None,
                     excluded: BTreeSet::new(),
                     rejoining: BTreeSet::new(),
+                    device_id: None,
+                    pending: Vec::new(),
+                    retired_salts: BTreeSet::new(),
                 },
             )
             .unwrap();
@@ -1639,17 +1728,17 @@ mod tests {
             fs::remove_dir_all(root).unwrap();
         }
 
-        struct Trio {
-            root: PathBuf,
-            url: String,
-            app: Arc<App>,
-            key: SyncKey,
-            first: Machine,
-            second: Machine,
-            third: Machine,
+        pub(in crate::sync) struct Trio {
+            pub(in crate::sync) root: PathBuf,
+            pub(in crate::sync) url: String,
+            pub(in crate::sync) app: Arc<App>,
+            pub(in crate::sync) key: SyncKey,
+            pub(in crate::sync) first: Machine,
+            pub(in crate::sync) second: Machine,
+            pub(in crate::sync) third: Machine,
         }
 
-        async fn trio() -> Trio {
+        pub(in crate::sync) async fn trio() -> Trio {
             let root =
                 std::env::temp_dir().join(format!("vibecord-sync-{}", random_token().unwrap()));
             let (url, app) = server(&root).await;
@@ -1676,7 +1765,18 @@ mod tests {
         }
 
         impl Machine {
-            fn limit(&self, value: i64) {
+            pub(in crate::sync) fn profile(&self) -> Profile {
+                load_profile(&self.syncer.profile_path).unwrap().unwrap()
+            }
+
+            pub(in crate::sync) fn point_at(&self, server: &str) {
+                let mut profile = self.profile();
+
+                profile.server = server.to_owned();
+                save_profile(&self.syncer.profile_path, &profile).unwrap();
+            }
+
+            pub(in crate::sync) fn limit(&self, value: i64) {
                 self.settings
                     .apply(SettingsChange::Value {
                         plugin: "plain",
@@ -1686,7 +1786,7 @@ mod tests {
                     .unwrap();
             }
 
-            fn enable(&self, plugin: &str) {
+            pub(in crate::sync) fn enable(&self, plugin: &str) {
                 self.settings
                     .apply(SettingsChange::Enabled {
                         plugin,
@@ -1695,15 +1795,15 @@ mod tests {
                     .unwrap();
             }
 
-            fn values(&self) -> Snapshot {
+            pub(in crate::sync) fn values(&self) -> Snapshot {
                 file_snapshot(&Config::load(&self.config).unwrap())
             }
 
-            fn note(&self, text: &str) {
+            pub(in crate::sync) fn note(&self, text: &str) {
                 crate::effects::save(&self.state, "plain", &json!({ "note": text })).unwrap();
             }
 
-            fn noted(&self) -> Value {
+            pub(in crate::sync) fn noted(&self) -> Value {
                 serde_json::from_slice::<Value>(&fs::read(self.state.join("plain.json")).unwrap())
                     .unwrap()["note"]
                     .clone()
@@ -1711,20 +1811,20 @@ mod tests {
         }
 
         impl Trio {
-            fn shared(&self) -> Contents {
+            pub(in crate::sync) fn shared(&self) -> Contents {
                 let envelope = self.app.store.settings(USER).unwrap().envelope.unwrap();
 
                 open(&self.key, USER, &envelope).unwrap()
             }
 
-            async fn round(&self) {
+            pub(in crate::sync) async fn round(&self) {
                 for machine in [&self.first, &self.second, &self.third, &self.first] {
                     machine.syncer.sync(true).await.unwrap();
                 }
             }
         }
 
-        async fn relay_saving_first(server: &str, other: Syncer) -> String {
+        pub(in crate::sync) async fn relay_saving_first(server: &str, other: Syncer) -> String {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let upstream = server.trim_start_matches("http://").to_owned();
@@ -1961,7 +2061,7 @@ mod tests {
 
         assert_eq!(
             load_profile(&path).unwrap().unwrap().version,
-            PROFILE_VERSION
+            RESTRICTED_PROFILE_VERSION
         );
 
         fs::remove_dir_all(directory).unwrap();

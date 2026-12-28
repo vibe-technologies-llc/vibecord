@@ -7,8 +7,9 @@ use hyper::body::Incoming;
 use serde::Serialize;
 use tracing::{info, warn};
 use vibecord_sync::{
-    ACCOUNT_ROUTE, CALLBACK_ROUTE, Conflict, ErrorBody, LOGIN_ROUTE, LOOPBACK_CALLBACK_PATH,
-    SETTINGS_ROUTE, StoreRequest, Stored, TOKEN_ROUTE, TokenAnswer, TokenRequest, form_encode,
+    ACCOUNT_ROUTE, CALLBACK_ROUTE, Conflict, DEVICES_ROUTE, DeviceList, ErrorBody, LOGIN_ROUTE,
+    LOOPBACK_CALLBACK_PATH, NAME_SEGMENT, NameRequest, OWN_DEVICE, SETTINGS_ROUTE, StoreRequest,
+    Stored, TOKEN_ROUTE, TokenAnswer, TokenRequest, UNKNOWN_DEVICE, form_encode, is_device_id,
     random_token,
 };
 
@@ -16,10 +17,11 @@ use crate::{
     config::ServerConfig,
     logins::Logins,
     oauth::Discord,
-    store::{Saved, Store},
+    store::{Revocation, Saved, SignedIn, Store},
 };
 
 const BODY_LIMIT: usize = 1024 * 1024;
+const NAME_BODY_LIMIT: usize = 4 * 1024;
 const BEARER: &str = "Bearer ";
 
 pub struct App {
@@ -33,7 +35,22 @@ type Answer = Response<Full<Bytes>>;
 
 struct Signed {
     token: String,
-    user_id: String,
+    account: SignedIn,
+}
+
+enum DeviceTarget<'a> {
+    Device(&'a str),
+    Name(&'a str),
+}
+
+fn device_target(path: &str) -> Option<DeviceTarget<'_>> {
+    let rest = path.strip_prefix(DEVICES_ROUTE)?.strip_prefix('/')?;
+
+    match rest.split_once('/') {
+        None => Some(DeviceTarget::Device(rest)),
+        Some((device, NAME_SEGMENT)) => Some(DeviceTarget::Name(device)),
+        Some(_) => None,
+    }
 }
 
 fn respond(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Answer {
@@ -137,8 +154,11 @@ fn bearer(request: &Request<Incoming>) -> Option<String> {
         .map(str::to_owned)
 }
 
-async fn body<T: serde::de::DeserializeOwned>(request: Request<Incoming>) -> Option<T> {
-    let bytes = Limited::new(request.into_body(), BODY_LIMIT)
+async fn body<T: serde::de::DeserializeOwned>(
+    request: Request<Incoming>,
+    limit: usize,
+) -> Option<T> {
+    let bytes = Limited::new(request.into_body(), limit)
         .collect()
         .await
         .ok()?
@@ -172,7 +192,25 @@ impl App {
                 Ok(signed) => self.forget(&signed),
                 Err(refused) => refused,
             },
-            _ => error(StatusCode::NOT_FOUND, "not_found"),
+            (Method::GET, DEVICES_ROUTE) => match self.authorise(&request) {
+                Ok(signed) => self.devices(&signed),
+                Err(refused) => refused,
+            },
+            (method, path) => match (method, device_target(path)) {
+                (Method::DELETE, Some(DeviceTarget::Device(device))) => {
+                    match self.authorise(&request) {
+                        Ok(signed) => self.revoke_device(&signed, device),
+                        Err(refused) => refused,
+                    }
+                }
+
+                (Method::PUT, Some(DeviceTarget::Name(device))) => match self.authorise(&request) {
+                    Ok(signed) => self.name_device(request, &signed, device).await,
+                    Err(refused) => refused,
+                },
+
+                _ => error(StatusCode::NOT_FOUND, "not_found"),
+            },
         };
 
         Ok(answer)
@@ -246,7 +284,7 @@ impl App {
     }
 
     async fn token(&self, request: Request<Incoming>) -> Answer {
-        let Some(asked) = body::<TokenRequest>(request).await else {
+        let Some(asked) = body::<TokenRequest>(request, BODY_LIMIT).await else {
             return error(StatusCode::BAD_REQUEST, "malformed_request");
         };
 
@@ -266,13 +304,24 @@ impl App {
             }
         };
 
-        if let Err(failure) = self.store.add_token(&token, &user_id) {
-            warn!(error = %failure, "saving a token failed");
-            return error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed");
-        }
+        let device = match self.store.add_token(&token, &user_id) {
+            Ok(device) => device,
+
+            Err(failure) => {
+                warn!(error = %failure, "saving a token failed");
+                return error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed");
+            }
+        };
 
         info!("a device signed in");
-        json(StatusCode::OK, &TokenAnswer { token, user_id })
+        json(
+            StatusCode::OK,
+            &TokenAnswer {
+                token,
+                user_id,
+                device: Some(device),
+            },
+        )
     }
 
     fn authorise(&self, request: &Request<Incoming>) -> Result<Signed, Answer> {
@@ -280,13 +329,107 @@ impl App {
             return Err(error(StatusCode::UNAUTHORIZED, "missing_token"));
         };
 
-        match self.store.user_of(&token) {
-            Ok(Some(user_id)) if self.config.allows(&user_id) => Ok(Signed { token, user_id }),
+        self.recognise(token)
+    }
+
+    fn recognise(&self, token: String) -> Result<Signed, Answer> {
+        match self.store.signed_in(&token) {
+            Ok(Some(account)) if self.config.allows(&account.user_id) => {
+                if let Err(failure) = self.store.mark_used(&token) {
+                    warn!(error = %failure, "recording a device's use failed");
+                }
+
+                Ok(Signed { token, account })
+            }
+
             Ok(_) => Err(error(StatusCode::UNAUTHORIZED, "invalid_token")),
 
             Err(failure) => {
                 warn!(error = %failure, "reading the tokens failed");
                 Err(error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed"))
+            }
+        }
+    }
+
+    async fn signed_body<T: serde::de::DeserializeOwned>(
+        &self,
+        request: Request<Incoming>,
+        signed: &Signed,
+        limit: usize,
+    ) -> Result<T, Answer> {
+        let asked = body(request, limit)
+            .await
+            .ok_or_else(|| error(StatusCode::BAD_REQUEST, "malformed_request"))?;
+
+        self.recognise(signed.token.clone())?;
+
+        Ok(asked)
+    }
+
+    fn devices(&self, signed: &Signed) -> Answer {
+        match self.store.devices(&signed.account) {
+            Ok(devices) => json(StatusCode::OK, &DeviceList { devices }),
+
+            Err(failure) => {
+                warn!(error = %failure, "reading the devices failed");
+                error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed")
+            }
+        }
+    }
+
+    async fn name_device(
+        &self,
+        request: Request<Incoming>,
+        signed: &Signed,
+        device: &str,
+    ) -> Answer {
+        let asked = match self
+            .signed_body::<NameRequest>(request, signed, NAME_BODY_LIMIT)
+            .await
+        {
+            Ok(asked) => asked,
+            Err(refused) => return refused,
+        };
+
+        if !asked.name.is_storable() {
+            return error(StatusCode::BAD_REQUEST, "malformed_request");
+        }
+
+        if !is_device_id(device) {
+            return error(StatusCode::NOT_FOUND, UNKNOWN_DEVICE);
+        }
+
+        match self
+            .store
+            .name_device(&signed.account.user_id, device, asked.name)
+        {
+            Ok(true) => respond(StatusCode::NO_CONTENT, "application/json", ""),
+            Ok(false) => error(StatusCode::NOT_FOUND, UNKNOWN_DEVICE),
+
+            Err(failure) => {
+                warn!(error = %failure, "naming a device failed");
+                error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed")
+            }
+        }
+    }
+
+    fn revoke_device(&self, signed: &Signed, device: &str) -> Answer {
+        if !is_device_id(device) {
+            return error(StatusCode::NOT_FOUND, UNKNOWN_DEVICE);
+        }
+
+        match self.store.revoke_device(&signed.account, device) {
+            Ok(Revocation::Revoked) => {
+                info!("a device was signed out by another");
+                respond(StatusCode::NO_CONTENT, "application/json", "")
+            }
+
+            Ok(Revocation::Unknown) => error(StatusCode::NOT_FOUND, UNKNOWN_DEVICE),
+            Ok(Revocation::OwnDevice) => error(StatusCode::CONFLICT, OWN_DEVICE),
+
+            Err(failure) => {
+                warn!(error = %failure, "revoking a device failed");
+                error(StatusCode::INTERNAL_SERVER_ERROR, "store_failed")
             }
         }
     }
@@ -303,8 +446,15 @@ impl App {
     }
 
     fn read(&self, signed: &Signed) -> Answer {
-        match self.store.settings(&signed.user_id) {
-            Ok(stored) => json(StatusCode::OK, &stored),
+        match self.store.settings(&signed.account.user_id) {
+            Ok(settings) => json(
+                StatusCode::OK,
+                &Stored {
+                    revision: settings.revision,
+                    envelope: settings.envelope,
+                    device: Some(signed.account.device.clone()),
+                },
+            ),
 
             Err(failure) => {
                 warn!(error = %failure, "reading settings failed");
@@ -314,19 +464,24 @@ impl App {
     }
 
     async fn write(&self, request: Request<Incoming>, signed: &Signed) -> Answer {
-        let Some(asked) = body::<StoreRequest>(request).await else {
-            return error(StatusCode::BAD_REQUEST, "malformed_request");
+        let asked = match self
+            .signed_body::<StoreRequest>(request, signed, BODY_LIMIT)
+            .await
+        {
+            Ok(asked) => asked,
+            Err(refused) => return refused,
         };
 
         match self
             .store
-            .save_settings(&signed.user_id, asked.if_revision, asked.envelope)
+            .save_settings(&signed.account.user_id, asked.if_revision, asked.envelope)
         {
             Ok(Saved::Stored(revision)) => json(
                 StatusCode::OK,
                 &Stored {
                     revision,
                     envelope: None,
+                    device: None,
                 },
             ),
             Ok(Saved::Conflict(revision)) => json(StatusCode::CONFLICT, &Conflict { revision }),
@@ -339,7 +494,7 @@ impl App {
     }
 
     fn forget(&self, signed: &Signed) -> Answer {
-        match self.store.forget_account(&signed.user_id) {
+        match self.store.forget_account(&signed.account.user_id) {
             Ok(()) => {
                 info!("an account was forgotten");
                 respond(StatusCode::NO_CONTENT, "application/json", "")

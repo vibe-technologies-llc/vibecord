@@ -38,6 +38,7 @@ use crate::{config::Config, doctor::Verdict, log_file::LogFile, paths::Paths};
 use crate::{crash_guard::CrashGuard, launch::LaunchError, phoenix::LocateError};
 
 const LOG_ENV: &str = "VIBECORD_LOG";
+const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
 #[derive(Parser)]
 #[command(
@@ -141,6 +142,15 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum DevicesCommand {
+    #[command(about = "Sign another device out, so that it can no longer sync")]
+    Revoke {
+        #[arg(help = "The device's id, as `vibecord sync devices` lists it")]
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum SyncCommand {
     #[command(
         about = "Sign in to a vibecord-server with your Discord account and sync for the first time"
@@ -162,6 +172,19 @@ enum SyncCommand {
     Include {
         #[arg(help = "The plugin's id, as `vibecord plugins` lists it")]
         plugin: String,
+    },
+    #[command(about = "List the devices signed in to this account, or sign one of them out")]
+    Devices {
+        #[command(subcommand)]
+        action: Option<DevicesCommand>,
+    },
+    #[command(about = "Change the sync passphrase, or enter the one another device changed it to")]
+    Passphrase {
+        #[arg(
+            long,
+            help = "Enter the new passphrase after it was changed on another device"
+        )]
+        enter: bool,
     },
     #[command(about = "Sign this machine out of settings sync")]
     Logout {
@@ -492,6 +515,10 @@ async fn run_sync(paths: &Paths, command: SyncCommand) -> ExitCode {
         SyncCommand::Status => sync::status(&syncer).map(|status| {
             println!("server        {}", status.server);
             println!("account       Discord user {}", status.user_id);
+            println!(
+                "device id     {}",
+                status.device.as_deref().unwrap_or("unknown")
+            );
             println!("revision      {} (generation {})", status.revision, status.generation);
             println!("plugins       {}", status.plugins);
             println!("last synced   {}", describe_time(status.synced_at_ms));
@@ -518,18 +545,103 @@ async fn run_sync(paths: &Paths, command: SyncCommand) -> ExitCode {
                 }
             );
         }),
-        SyncCommand::Logout { forget } => sync::logout(&syncer, forget).await.map(|reached| {
-            match (forget, reached) {
-                (true, _) => println!("Signed out; the server deleted the stored settings and every sign-in."),
-                (false, true) => println!("Signed out; the server revoked this machine's token."),
-                (false, false) => println!(
-                    "Signed out here; the server could not be reached, so its token for this machine stays until `vibecord sync login` and `logout` run again."
-                ),
-            }
+
+        SyncCommand::Devices { action: None } => {
+            syncer.devices().await.map(|devices| print_devices(&devices))
+        }
+
+        SyncCommand::Devices {
+            action: Some(DevicesCommand::Revoke { id }),
+        } => syncer.revoke_device(&id).await.map(|()| {
+            println!(
+                "Signed that device out; it can no longer sync. It keeps the settings it already has and the passphrase's key, so if it was lost, also run `vibecord sync passphrase`."
+            );
         }),
+
+        SyncCommand::Passphrase { enter: false } => {
+            sync::change_passphrase(&syncer, discord_closed).await.map(|outcome| {
+                println!("Synced: {}.", describe_outcome(&outcome));
+                println!(
+                    "The passphrase is changed. Every other device stops syncing until you run `vibecord sync passphrase --enter` on it; nothing on it is lost."
+                );
+                println!(
+                    "No device was signed out. `vibecord sync devices` lists them, and `vibecord sync devices revoke <id>` signs out one you no longer have."
+                );
+            })
+        }
+
+        SyncCommand::Passphrase { enter: true } => {
+            sync::enter_passphrase(&syncer, discord_closed).await.map(|entered| match entered {
+                sync::Entered::AlreadyCurrent => {
+                    println!("This device already uses the account's current passphrase.");
+                }
+
+                sync::Entered::Synced(outcome) => {
+                    println!("The new passphrase works here. Synced: {}.", describe_outcome(&outcome));
+                }
+            })
+        }
+
+        SyncCommand::Logout { forget } => sync::logout(&syncer, forget)
+            .await
+            .map(|outcome| print_logout(&outcome)),
     };
 
     finished.map_or_else(|error| report(&error), |()| ExitCode::SUCCESS)
+}
+
+fn print_logout(outcome: &sync::LogoutOutcome) {
+    match outcome {
+        sync::LogoutOutcome::Forgotten => {
+            println!("Signed out; the server deleted the stored settings and every sign-in.");
+        }
+
+        sync::LogoutOutcome::Revoked => {
+            println!("Signed out; the server revoked this machine's token.");
+        }
+
+        sync::LogoutOutcome::TokenLeft { device: Some(id) } => println!(
+            "Signed out here, but the server did not confirm it, so its sign-in for this machine may remain. To remove it, run `vibecord sync devices revoke {id}` on another signed-in machine, or here after signing in again."
+        ),
+
+        sync::LogoutOutcome::TokenLeft { device: None } => println!(
+            "Signed out here, but the server did not confirm it, so its sign-in for this machine may remain. This machine never learned its device id: on another signed-in machine, or here after signing in again, find it in `vibecord sync devices` by its name and last use, and remove it with `vibecord sync devices revoke <id>`."
+        ),
+    }
+}
+
+fn print_devices(devices: &[sync::Device]) {
+    println!(
+        "{:<16}  {:<10}  {:<10}  name",
+        "id", "signed in", "last used"
+    );
+
+    for device in devices {
+        println!(
+            "{}  {:<10}  {:<10}  {}{}",
+            device.id,
+            describe_day(device.signed_in_at / SECONDS_PER_DAY),
+            device
+                .last_used_day
+                .map_or_else(|| "unknown".to_owned(), describe_day),
+            device.name.as_ref().map_or("unnamed", |name| name.as_str()),
+            if device.current {
+                " (this machine)"
+            } else {
+                ""
+            }
+        );
+    }
+}
+
+fn describe_day(day: u64) -> String {
+    i64::try_from(day.saturating_mul(SECONDS_PER_DAY))
+        .ok()
+        .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
+        .map_or_else(
+            || "unknown".to_owned(),
+            |time| time.strftime("%Y-%m-%d").to_string(),
+        )
 }
 
 fn describe_time(milliseconds: i64) -> String {

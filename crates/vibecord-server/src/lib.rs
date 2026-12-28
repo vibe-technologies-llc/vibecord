@@ -170,8 +170,8 @@ mod flow {
     use hyper::body::Incoming;
     use serde_json::json;
     use vibecord_sync::{
-        Contents, KdfParams, Outgoing, StoreRequest, Stored, TokenAnswer, TokenRequest,
-        challenge_of, open, seal,
+        Contents, DeviceList, KdfParams, NameRequest, Outgoing, SealedName, StoreRequest, Stored,
+        TokenAnswer, TokenRequest, challenge_of, open, seal,
     };
 
     use super::*;
@@ -434,6 +434,146 @@ mod flow {
         assert_eq!(after.status, 401);
         assert_eq!(text(&after), r#"{"error":"invalid_token"}"#);
         assert!(started.body.is_empty());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn device_routes_stay_inside_the_account_of_a_live_token() {
+        const OTHER: &str = "223456789012345678";
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "vibecord-server-devices-{}",
+            vibecord_sync::random_token().unwrap()
+        ));
+        let config = ServerConfig::parse(
+            Path::new("devices.toml"),
+            &format!(
+                r#"
+                listen = "{address}"
+                public_url = "http://{address}"
+                data_dir = {}
+                allowed_users = ["{USER}", "{OTHER}"]
+
+                [discord]
+                client_id = "42"
+                client_secret_file = "/nonexistent"
+                "#,
+                toml::Value::String(root.display().to_string())
+            ),
+        )
+        .unwrap();
+        let client = HttpsClient::new().unwrap();
+        let store = Store::open(&root).unwrap();
+
+        let mine = store.add_token("mine", USER).unwrap();
+        let lost = store.add_token("lost", USER).unwrap();
+        let foreign = store.add_token("foreign", OTHER).unwrap();
+
+        let app = Arc::new(App {
+            discord: Discord::new(client.clone(), &config, "secret".into()),
+            store,
+            logins: Logins::default(),
+            config,
+        });
+
+        tokio::spawn(accept(listener, Arc::clone(&app), None));
+
+        let base = format!("http://{address}/v1/devices");
+        let sealed = |ciphertext: &str| NameRequest {
+            name: SealedName {
+                nonce: "AAAA".into(),
+                ciphertext: ciphertext.into(),
+            },
+        };
+        let named = |device: &str, name: NameRequest| {
+            client.send(
+                Outgoing::new(Method::PUT, format!("{base}/{device}/name"))
+                    .bearer("mine")
+                    .json(&name),
+            )
+        };
+        let revoked = |device: &str| {
+            client.send(Outgoing::new(Method::DELETE, format!("{base}/{device}")).bearer("mine"))
+        };
+
+        let unsigned = client
+            .send(Outgoing::new(Method::GET, &base))
+            .await
+            .unwrap();
+
+        assert_eq!(unsigned.status, 401);
+        assert_eq!(named(&lost, sealed("AAAA")).await.unwrap().status, 204);
+        assert_eq!(
+            named(&lost, sealed(&"A".repeat(1024)))
+                .await
+                .unwrap()
+                .status,
+            400
+        );
+        assert_eq!(
+            named(&lost, sealed(&"A".repeat(8192)))
+                .await
+                .unwrap()
+                .status,
+            400
+        );
+        assert_eq!(named(&foreign, sealed("AAAA")).await.unwrap().status, 404);
+
+        let listing = client
+            .send(Outgoing::new(Method::GET, &base).bearer("mine"))
+            .await
+            .unwrap();
+        let listed = listing.json::<DeviceList>().unwrap().devices;
+
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[1].name, Some(sealed("AAAA").name));
+        assert!(!text(&listing).contains(&foreign) && !text(&listing).contains("hash"));
+
+        let other_account = revoked(&foreign).await.unwrap();
+        let unknown = revoked("0123456789abcdef").await.unwrap();
+        let own = revoked(&mine).await.unwrap();
+
+        assert_eq!(other_account.status, 404);
+        assert_eq!(
+            (unknown.status, &unknown.body),
+            (other_account.status, &other_account.body)
+        );
+        assert_eq!(
+            (own.status, text(&own).as_str()),
+            (409, r#"{"error":"own_device"}"#)
+        );
+
+        let mut slow = tokio::net::TcpStream::connect(address).await.unwrap();
+        let body = serde_json::to_string(&sealed("BBBB")).unwrap();
+
+        tokio::io::AsyncWriteExt::write_all(
+            &mut slow,
+            format!(
+                "PUT /v1/devices/{mine}/name HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer lost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert_eq!(revoked(&lost).await.unwrap().status, 204);
+
+        let mut answer = String::new();
+
+        tokio::io::AsyncWriteExt::write_all(&mut slow, body.as_bytes())
+            .await
+            .unwrap();
+        tokio::io::AsyncReadExt::read_to_string(&mut slow, &mut answer)
+            .await
+            .unwrap();
+
+        assert!(answer.starts_with("HTTP/1.1 401"));
+        assert!(app.store.signed_in("foreign").unwrap().is_some());
 
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -3,6 +3,7 @@ paths:
   - crates/vibecord-sync/**
   - crates/vibecord-server/**
   - crates/vibecord/src/sync.rs
+  - crates/vibecord/src/sync/**
   - crates/vibecord/src/settings_file.rs
   - docs/sync-server.md
 ---
@@ -19,9 +20,9 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
 
 | Crate | Holds |
 |---|---|
-| `vibecord-sync` | What both sides share: the wire types and routes (`protocol.rs`), the envelope (`envelope.rs`), the three-way merge (`merge.rs`), base64url, randomness and SHA-256 on graviola (`encoding.rs`), and a small rustls-on-graviola HTTP/1.1 client (`https.rs`) |
+| `vibecord-sync` | What both sides share: the wire types and routes (`protocol.rs`), the envelope (`envelope.rs`), the three-way merge (`merge.rs`), device ids and sealed device names (`device.rs`), base64url, randomness and SHA-256 on graviola (`encoding.rs`), and a small rustls-on-graviola HTTP/1.1 client (`https.rs`) |
 | `vibecord-server` | A library (config, store, logins, Discord OAuth, routes, `serve`, `accept`) and a thin `main.rs`; the CLI's tests run the real server from it |
-| `vibecord` | `sync.rs`: the profile, `Syncer`, the login flow, `ProfileReport`; `settings_file.rs` writes and removes the keys |
+| `vibecord` | `sync.rs`: the profile, `Syncer`, the login flow, `ProfileReport`; `sync/devices.rs`: listing, naming and signing out devices; `sync/passphrase.rs`: reading the shared copy (`read_shared`), changing and entering the passphrase; `settings_file.rs` writes and removes the keys |
 
 ## Privacy and security
 
@@ -47,7 +48,8 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
   token; a code is gone after one try, right or wrong, so the code alone is worth nothing.
 - **Device tokens** are 32 random bytes; the server stores their SHA-256 only (`tokens.json`),
   so its data directory does not hold usable credentials. `DELETE /v1/token` revokes one,
-  `DELETE /v1/account` deletes the settings and every token of the account.
+  `DELETE /v1/account` deletes the settings and every token of the account. A request with a body
+  has its token checked again once the body is in, so a token revoked meanwhile writes nothing.
 - **Transport.** The client speaks plain http only to loopback hosts (`is_loopback_host`) and
   https with webpki roots otherwise. The server refuses a `public_url` that is not https (loopback
   aside) and a non-loopback `listen` without `[tls]`, so it is either behind a TLS reverse proxy
@@ -56,9 +58,59 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
 - **Files.** The server's data directory is 0700 and every file 0600, written through a
   `.partial` sibling and a rename. The CLI's profile `~/.local/share/vibecord/sync.json` is
   0600 and holds the server, user id, device token, the derived key (never the passphrase), the
-  last synced snapshot, the time of the last finished sync, the last failure and the plugins left
-  out; whoever reads it can read and change the synced settings, like the
+  last synced snapshot, the time of the last finished sync, the last failure, the plugins left
+  out, this device's id, the salts of replaced passphrases and, during a passphrase change, the key
+  it is changing to; whoever reads it can read and change the synced settings, like the
   config file itself.
+
+## Devices
+
+- Each record of `tokens.json` has a random public `id` (16 hex digits, unrelated to the token or
+  its hash), the day it was last used and a sealed name. Records from before ids get one when the
+  store opens, written back once. An answer never carries a token, a hash or another account's
+  records.
+- `GET /v1/devices` lists the account's devices and marks the asking one, `PUT
+  /v1/devices/<id>/name` stores a sealed name for any of them, `DELETE /v1/devices/<id>` revokes
+  one. An unknown id and one of another account get the same `404 unknown_device`; the asking
+  device's own id gets `409 own_device`, and the CLI points to `logout`.
+- `POST /v1/token` and `GET /v1/settings` also name the asking device's id, which the profile
+  keeps, so an offline `logout` can say which id to revoke elsewhere. Both fields are optional: old
+  clients ignore them, and an old server leaves them out. A `404` other than `unknown_device`
+  from a device route means `ServerTooOld`; syncing goes on.
+- A name is typed at login and nothing is ever suggested. It is padded to 64 bytes and sealed with
+  the sync key under `vibecord-sync/device-name/1/<user id>/<device id>`, which no settings
+  envelope's associated data can equal. One that does not open is shown as `unnamed`. Names take no
+  control characters and ids from the server must be 16 hex digits, since both reach a terminal.
+
+## Changing the passphrase (`sync/passphrase.rs`)
+
+- `vibecord sync passphrase` syncs, asks the current passphrase and the new one twice, and seals the
+  shared contents exactly as read, under a fresh salt and key, with a higher generation and
+  `if_revision`; a 409 starts over from a fresh read with the same new key.
+- **Both keys are on disk while either may be current.** The new key goes into the profile's
+  `pending` list, with the `if_revision` of its save, and is synced to disk before the PUT. `key`
+  stays the old one until the server is known to hold the new envelope. Every read of the shared
+  copy (`settle`) picks the key by the envelope's salt: the current one, or a pending one, which it
+  then adopts. So a crash or lost answer is settled by the next sync. A pending key is dropped only
+  when the server's revision is past its `if_revision`, since its save can then never land. A
+  profile with a pending key is version 3, which an older build refuses instead of losing the key.
+- **Any other salt is `PassphraseChanged`.** The machine writes no setting and keeps its sign-in,
+  base, exclusions and unsent changes. `vibecord sync passphrase --enter` opens the stored envelope
+  with what was typed, checks its generation, saves the key and syncs.
+- **Replaced passphrases stay replaced.** A machine that adopts a new salt, or only sees one it
+  cannot open, puts its former salt in `retired_salts` and refuses envelopes under it
+  (`RetiredPassphrase`), so replaying the old copy fails even where the generation would pass. A
+  machine that has not synced since the change cannot tell. After a server is restored from a
+  backup made before the change, machines sign in again, as with any rollback.
+- **Device names** are sealed again, by the machine that changes the passphrase and by any that
+  enters it, wherever they still open under the old key. This happens after the new key is saved
+  and is best effort: a name missed by a crash shows as `unnamed`.
+- No device is revoked. One that is lost keeps its token, the old key and what it read; until
+  revoked it can still overwrite or delete the stored copy, but not read the new one.
+- Passphrases are read only from the terminal, never from arguments or the environment.
+- Every read-change-write of `sync.json` holds the lock file `sync.lock`, never across network use,
+  and `save_synced` writes only what a sync decides, so a sync under way in `vibecord run` cannot
+  bring an old key back or restore a profile that `logout` removed.
 
 ## Merge (`merge.rs`, `sync.rs`)
 
@@ -102,7 +154,8 @@ passphrase the server never sees. Deploying it is `docs/sync-server.md`.
   shared one wins (unlike a first sync, where this machine wins). A document held because Discord
   is running keeps a hash of the local one as its base, so the shared one still wins later.
 - A profile with an excluded or rejoining plugin is written as version 2, which an older build
-  refuses instead of syncing what was left out; otherwise it stays version 1.
+  refuses instead of syncing what was left out; otherwise it stays version 1 (3 during a passphrase
+  change).
 - A sync rereads the list when it saves the profile, so an `exclude` made while it was on the
   network is kept.
 
@@ -112,21 +165,23 @@ A sync that ends in an error or times out records `last_failure` (reason and Uni
 `sync.json`; the next finished sync clears it. The reason is the error chain, except that a refusal
 keeps only its step and HTTP status (never the server's body), a config error only says to run
 `vibecord plugins` (parse errors quote the file), and a decryption error keeps no source; the
-token, key and user id are also replaced, and it is capped at 240 characters. `sync status` prints
+token, keys and user id are also replaced, and it is capped at 240 characters. `sync status` prints
 it with the excluded plugins. `ProfileReport` reads the file each time `About` is asked for and
 gives it as `AboutView::sync` (`control.md`); nothing else polls it.
 
 ## When it runs
 
 - `vibecord sync login <server>` signs in, asks for the passphrase (an existing account's is
-  checked by opening the stored copy; a new one needs 12 characters and a repeat), and syncs.
+  checked by opening the stored copy; a new one needs 12 characters and a repeat), offers to name
+  the device, and syncs.
   On a first sync the union of both sides is kept, this machine winning clashes.
 - `vibecord run` syncs before the plugins are built (5 s, failing open to the local settings),
   so pulled changes take effect in that launch. During the session a task checks every 30 s
   whether the file's plugin settings differ from the last synced snapshot and syncs when they
   do, and once more (5 s) after Phoenix exits. Changes another machine makes mid-session reach
   this one's file at its next sync but its running plugins only at the next launch.
-- `vibecord sync now`, `status`, `exclude`, `include` and `logout [--forget]`. Without a profile nothing syncs and
+- `vibecord sync now`, `status`, `exclude`, `include`, `devices [revoke <id>]`,
+  `passphrase [--enter]` and `logout [--forget]`. Without a profile nothing syncs and
   nothing is asked of any server.
 
 ## Not synced

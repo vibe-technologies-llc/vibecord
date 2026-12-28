@@ -175,41 +175,28 @@ fn associated_data(user_id: &str, kdf: &KdfParams) -> Vec<u8> {
     format!("vibecord-sync/{FORMAT}/{user_id}/{}", kdf.salt).into_bytes()
 }
 
-pub fn seal(
+pub(crate) fn encrypt(
     key: &SyncKey,
-    kdf: &KdfParams,
-    user_id: &str,
-    contents: &Contents,
-) -> Result<Envelope, CryptoError> {
+    associated_data: &[u8],
+    mut plaintext: Vec<u8>,
+) -> Result<(String, String), RandomError> {
     let nonce = random_bytes::<NONCE_BYTES>()?;
-    let mut sealed = serde_json::to_vec(contents).map_err(CryptoError::Contents)?;
     let mut tag = [0; TAG_BYTES];
 
-    XChaCha20Poly1305::new(key.0).encrypt(
-        &nonce,
-        &associated_data(user_id, kdf),
-        &mut sealed,
-        &mut tag,
-    );
-    sealed.extend_from_slice(&tag);
+    XChaCha20Poly1305::new(key.0).encrypt(&nonce, associated_data, &mut plaintext, &mut tag);
+    plaintext.extend_from_slice(&tag);
 
-    Ok(Envelope {
-        format: FORMAT,
-        kdf: kdf.clone(),
-        nonce: encode(&nonce),
-        ciphertext: encode(&sealed),
-    })
+    Ok((encode(&nonce), encode(&plaintext)))
 }
 
-pub fn open(key: &SyncKey, user_id: &str, envelope: &Envelope) -> Result<Contents, CryptoError> {
-    if envelope.format != FORMAT {
-        return Err(CryptoError::UnknownFormat {
-            found: envelope.format,
-        });
-    }
-
-    let nonce: [u8; NONCE_BYTES] = exact("nonce", &envelope.nonce)?;
-    let mut sealed = decode(&envelope.ciphertext).map_err(|source| CryptoError::Encoding {
+pub(crate) fn decrypt(
+    key: &SyncKey,
+    associated_data: &[u8],
+    nonce: &str,
+    ciphertext: &str,
+) -> Result<Vec<u8>, CryptoError> {
+    let nonce: [u8; NONCE_BYTES] = exact("nonce", nonce)?;
+    let mut sealed = decode(ciphertext).map_err(|source| CryptoError::Encoding {
         field: "ciphertext",
         source,
     })?;
@@ -221,15 +208,44 @@ pub fn open(key: &SyncKey, user_id: &str, envelope: &Envelope) -> Result<Content
     let tag = sealed.split_off(sealed.len() - TAG_BYTES);
 
     XChaCha20Poly1305::new(key.0)
-        .decrypt(
-            &nonce,
-            &associated_data(user_id, &envelope.kdf),
-            &mut sealed,
-            &tag,
-        )
+        .decrypt(&nonce, associated_data, &mut sealed, &tag)
         .map_err(|_| CryptoError::Decrypt)?;
 
-    serde_json::from_slice(&sealed).map_err(CryptoError::Contents)
+    Ok(sealed)
+}
+
+pub fn seal(
+    key: &SyncKey,
+    kdf: &KdfParams,
+    user_id: &str,
+    contents: &Contents,
+) -> Result<Envelope, CryptoError> {
+    let plaintext = serde_json::to_vec(contents).map_err(CryptoError::Contents)?;
+    let (nonce, ciphertext) = encrypt(key, &associated_data(user_id, kdf), plaintext)?;
+
+    Ok(Envelope {
+        format: FORMAT,
+        kdf: kdf.clone(),
+        nonce,
+        ciphertext,
+    })
+}
+
+pub fn open(key: &SyncKey, user_id: &str, envelope: &Envelope) -> Result<Contents, CryptoError> {
+    if envelope.format != FORMAT {
+        return Err(CryptoError::UnknownFormat {
+            found: envelope.format,
+        });
+    }
+
+    let plaintext = decrypt(
+        key,
+        &associated_data(user_id, &envelope.kdf),
+        &envelope.nonce,
+        &envelope.ciphertext,
+    )?;
+
+    serde_json::from_slice(&plaintext).map_err(CryptoError::Contents)
 }
 
 #[cfg(test)]

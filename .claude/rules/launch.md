@@ -18,8 +18,8 @@ proxy) and `launch/linux.rs` the client's start and the wait; Windows is in `win
 ## Commands
 
 `run` (the default with no subcommand; arguments after `--` go to Phoenix), `plugins`, `doctor`,
-`paths`, `hooks`, `install`, `uninstall`, `update` (`update.md`) and `sync` (`login`, `status`, `now`, `logout`;
-`sync.md`). Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
+`paths`, `hooks`, `install`, `uninstall`, `update` (`update.md`) and `sync` (`login`, `status`,
+`now`, `devices`, `passphrase`, `logout`; `sync.md`). Logging goes to stderr through `VIBECORD_LOG` (an `EnvFilter`, default
 `info`, and `error` for `hooks` and `doctor`, whose answer is their output).
 
 `run` also writes the same events, without colour codes, to `vibecord.log` (`log_file.rs`, 0600 on
@@ -52,7 +52,7 @@ always the case on Windows. No plugin id may equal a verb (a test checks).
 Config at `<config dir>/vibecord/config.toml`; data under `<local data dir>/vibecord/`:
 `authority.key.pem`, `authority.pem`, `trust-bundle.pem`, `inject-status.json`, `inject-cache.json`
 (the hook engine's scan cache, `inject.md`), `inject-crashes.json` (the crash guard), `plugins/<id>.json`
-for each plugin's saved document, `sync.json` for the settings-sync profile (0600, `sync.md`), `vibecord.log` and
+for each plugin's saved document, `sync.json` for the settings-sync profile (0600, `sync.md`; `sync.lock` guards its writes), `vibecord.log` and
 `vibecord.previous.log`, and `bin/` for the installed copy. The menu entry `install` writes is `<data dir>/applications/discord.desktop`;
 Phoenix's own start-at-login entry is `<config dir>/autostart/discord.desktop`. The control
 socket is `$XDG_RUNTIME_DIR/vibecord/control.sock`, or `control.sock` in the data directory when

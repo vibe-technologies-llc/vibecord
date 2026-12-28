@@ -185,7 +185,7 @@ which.
 | `vibecord install` / `uninstall` | Install or remove this copy. On Linux this also takes over or gives back Discord's menu entry and links |
 | `vibecord update [--check]` | Build and install the newest version, or only look for one |
 | `vibecord update --back` | Build and install the version the last update replaced |
-| `vibecord sync login <server>` | Sign in to settings sync; also `status`, `now`, `exclude`, `include`, `logout` |
+| `vibecord sync login <server>` | Sign in to settings sync; also `status`, `now`, `exclude`, `include`, `devices`, `passphrase`, `logout` |
 
 Set `VIBECORD_LOG` (an `EnvFilter`, such as `info,vibecord_proxy=debug`) for more output. Each
 `vibecord run` also writes it to `vibecord.log`, keeping the previous launch's as
@@ -197,6 +197,10 @@ Set `VIBECORD_LOG` (an `EnvFilter`, such as `info,vibecord_proxy=debug`) for mor
 host yourself. You sign in with Discord; settings are encrypted on each machine with a passphrase
 the server never sees, so the server learns nothing but your Discord user id. Setting up a server is
 described in [docs/sync-server.md](docs/sync-server.md).
+
+`vibecord sync devices` lists the machines signed in, and `vibecord sync devices revoke <id>` signs
+one out. `vibecord sync passphrase` changes the passphrase; run it with `--enter` on every other
+machine afterwards.
 
 ## Plugins
 
