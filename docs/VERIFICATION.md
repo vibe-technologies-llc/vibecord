@@ -36,6 +36,18 @@ They run with a test window and local plugin host without touching Discord or th
   the panel's **Automatic updates** row follows a check, and a newer version replaces the running
   `vibecord.exe` after Discord closes.
 
+- [S] **Plugin notices as Windows toasts.** Registered without a shortcut, which one Microsoft page
+  allows and another denies (`windows.md`). **Done when** a Better Sessions notice, or any other
+  plugin's, shows on the desktop as a toast named vibecord, a click on it does nothing, and
+  `vibecord uninstall` removes the registration.
+- [M] **Phoenix restarts and updates on Windows.** The job object, admission and following ran under
+  Wine with stand-in processes, replacing a client that lost the proxy argument only as decision
+  logic. Unknown: whether Phoenix's updater leaves the job, goes through `Update.exe` or keeps
+  `--proxy-server`, and whether a helper outlives the client. **Done when** plugins and the panel
+  work in the client a Phoenix update starts, the root is removed when it quits, a normal quit ends
+  vibecord within seconds, Ctrl+C and closing the terminal stop Phoenix before and after a restart,
+  and a browser opened from Discord stays open.
+
 ## In-client layer
 
 - [S] **List settings and dependent rows on the plugin views.** Lists (`SettingKind::List`)

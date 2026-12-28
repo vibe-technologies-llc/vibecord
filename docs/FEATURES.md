@@ -216,12 +216,6 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 
 ## Platforms
 
-- [M] **Plugin notices on Windows.** `Notifier::show` (`effects.rs`) only prints to the terminal
-  there, so Relationship Notifier, Better Sessions, New Guild Settings and Questify tell the user
-  nothing they are likely to see. Direction: a Windows toast through the `windows` crate, checking
-  first which application id one needs without a Start menu shortcut (`windows.md`: `install`
-  writes none), with the panel's notice line as the fallback. **Done when** a Better Sessions notice
-  shows on the Windows desktop.
 - [L] **Windows GPUI integration.** The launcher hosts a settings panel over the Windows
   client. The title bar, Devices and Read All cover some in-client features. Inline message
   decorations, per-file switches and plugins marked Linux only still require the Linux renderer.
@@ -235,6 +229,3 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   antivirus software. **Recommendation:** do it together with **Windows GPUI integration**, which
   has to load code into the client anyway, and keep the store until then. **Done when** the user
   has ruled on it.
-- [M] **Windows restarts and updates.** The Windows proxy authorizes only the child it started
-  and stops when the child exits. **Done when** an update can restart Phoenix with plugins and
-  the temporary root is removed when the last managed client exits.
