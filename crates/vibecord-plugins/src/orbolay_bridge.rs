@@ -229,6 +229,10 @@ impl OrbolayBridge {
             READY => {
                 self.friend_nicks.clear();
 
+                if let Some(user) = data.get("user") {
+                    self.learn_user(user);
+                }
+
                 for user in items(data, "users") {
                     self.learn_user(user);
                 }
@@ -737,6 +741,28 @@ mod tests {
             })
         );
         assert_eq!(messages[2]["states"][0]["avatarUrl"], json!("a1"));
+    }
+
+    #[test]
+    fn the_users_own_name_is_known_in_a_call_without_a_server() {
+        let mut plugin = connected();
+
+        event(
+            &mut plugin,
+            "READY",
+            json!({ "user": { "id": "1", "username": "me", "avatar": "a1" } }),
+        );
+        event(
+            &mut plugin,
+            "VOICE_STATE_UPDATE",
+            json!({ "user_id": "1", "channel_id": "300", "session_id": "mine" }),
+        );
+
+        let messages = sent(&mut plugin);
+        let joined = messages.last().unwrap();
+
+        assert_eq!(joined["cmd"], json!("CHANNEL_JOINED"));
+        assert_eq!(joined["states"][0]["username"], json!("me"));
     }
 
     #[test]
