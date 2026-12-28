@@ -8,7 +8,7 @@ use vibecord_plugin_api::{
     RequestHead, RestRequest, SettingSpec, Timestamp,
 };
 
-use crate::routes;
+use crate::{file_names, routes};
 
 const SPOILER_PREFIX: &str = "SPOILER_";
 const UPLOAD_CAPACITY: usize = 64;
@@ -281,7 +281,9 @@ impl AnonymiseFileNames {
                 .as_ref()
                 .is_some_and(|file| file.filename == filename)
         };
-        let went_up_as = |upload: &Upload| stored == Some(upload.stored.as_str());
+        let went_up_as = |upload: &Upload| {
+            stored.is_some_and(|stored| file_names::same_upload(stored, &upload.stored))
+        };
 
         let found = self
             .uploads

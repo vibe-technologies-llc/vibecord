@@ -1,6 +1,7 @@
-use serde_json::Value;
-use vibecord_plugin_api::{Fetched, RestRequest};
+use serde_json::{Value, json};
+use vibecord_plugin_api::{FetchError, Fetched, RequestFlow, RestRequest, SyntheticResponse};
 
+const BAD_GATEWAY: u16 = 502;
 const EPHEMERAL: u64 = 1 << 6;
 const NOT_TEXT: &[&str] = &["attachments", "sticker_ids", "poll"];
 
@@ -25,6 +26,19 @@ pub fn is_ephemeral(message: &Value) -> bool {
         .get("flags")
         .and_then(Value::as_u64)
         .is_some_and(|flags| flags & EPHEMERAL != 0)
+}
+
+pub fn unsure_whether_sent(fetched: &Fetched) -> Option<RequestFlow> {
+    matches!(
+        fetched.result,
+        Err(FetchError::TimedOut { .. } | FetchError::Exchange { .. })
+    )
+    .then(|| {
+        RequestFlow::Respond(SyntheticResponse::json(
+            BAD_GATEWAY,
+            json!({ "message": "vibecord could not tell whether this was sent" }),
+        ))
+    })
 }
 
 pub fn succeeded(fetched: &[Fetched], tag: &str) -> bool {

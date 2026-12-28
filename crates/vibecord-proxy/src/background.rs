@@ -12,6 +12,37 @@ use crate::{Shared, fetch::Fetcher, host::BackgroundWork};
 pub(crate) const QUEUE_DEPTH: usize = 64;
 const CONCURRENT_REQUESTS: usize = 4;
 
+struct Limited {
+    running: Arc<Semaphore>,
+    admitted: Arc<Semaphore>,
+}
+
+impl Limited {
+    fn new(concurrent: usize, waiting: usize) -> Self {
+        Self {
+            running: Arc::new(Semaphore::new(concurrent)),
+            admitted: Arc::new(Semaphore::new(concurrent + waiting)),
+        }
+    }
+
+    fn spawn(&self, job: impl Future<Output = ()> + Send + 'static) -> bool {
+        let Ok(place) = Arc::clone(&self.admitted).try_acquire_owned() else {
+            return false;
+        };
+        let running = Arc::clone(&self.running);
+
+        tokio::spawn(async move {
+            if let Ok(_slot) = running.acquire_owned().await {
+                job.await;
+            }
+
+            drop(place);
+        });
+
+        true
+    }
+}
+
 async fn fetch(
     shared: Arc<Shared>,
     plugin: &'static str,
@@ -48,7 +79,7 @@ async fn fetch(
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<BackgroundWork>) {
-    let slots = Arc::new(Semaphore::new(CONCURRENT_REQUESTS));
+    let fetching = Limited::new(CONCURRENT_REQUESTS, QUEUE_DEPTH);
 
     while let Some(work) = requests.recv().await {
         match work {
@@ -57,15 +88,14 @@ pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<Backgr
                 generation,
                 fetches,
             } => {
-                let Ok(slot) = Arc::clone(&slots).acquire_owned().await else {
-                    break;
-                };
-                let shared = Arc::clone(&shared);
+                let job = fetch(Arc::clone(&shared), plugin, generation, fetches);
 
-                tokio::spawn(async move {
-                    fetch(shared, plugin, generation, fetches).await;
-                    drop(slot);
-                });
+                if !fetching.spawn(job) {
+                    warn!(
+                        plugin,
+                        "too many background fetches are waiting; dropping these"
+                    );
+                }
             }
 
             BackgroundWork::Gateway { plugin, command } => {
@@ -90,5 +120,34 @@ pub(crate) async fn run(shared: Arc<Shared>, mut requests: mpsc::Receiver<Backgr
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::sync::oneshot;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn busy_slots_hold_back_jobs_without_holding_back_the_caller() {
+        let limited = Limited::new(1, 1);
+        let (release, held) = oneshot::channel::<()>();
+        let (done, mut finished) = mpsc::channel(2);
+
+        let first = limited.spawn(async move {
+            let _ = held.await;
+        });
+        let second = limited.spawn(async move {
+            let _ = done.send(()).await;
+        });
+        let third = limited.spawn(async {});
+
+        assert!(first && second && !third);
+        assert!(finished.try_recv().is_err());
+
+        let _ = release.send(());
+
+        assert_eq!(finished.recv().await, Some(()));
     }
 }

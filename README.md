@@ -237,6 +237,10 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Write Upper Case**: capitalises each sentence you send.
 - **Signature**: adds your signature under the messages you send.
 - **Sed Edit**: `s/find/replace/` corrects your last message.
+- **Message Burst**: a quick second message is added to your last one.
+- **Split Large Messages**: sends a message over your length limit in several parts.
+- **Better Forwards**: sends a refused forward as an ordinary message.
+- **Fix File Extensions**: renames files such as `.mkv` so they show inline.
 - **Plus Reacts**: `+:emoji:` reacts to the last message, `++` to the one above it.
 - **Message Tags**: saves messages under a name and sends them with `/tag`, with placeholders.
 - **More Kaomoji**: `/smug`, `/happy` and friends, like `/shrug`.
@@ -304,6 +308,14 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Custom RPC**: an activity of your own on your profile.
 - **Music Rich Presence**: your Last.fm or ListenBrainz scrobbles as your activity.
 - **Auto DND While Playing**: Do Not Disturb while you play a game.
+
+**Voice**
+
+- **Voice Channel Log**: `/voice-log`, who joined, left, muted or streamed in a voice channel.
+- **Voice Stats**: the time you have shared voice with each person (also `/voice-stats`).
+- **Voice Chat Utilities**: `/voice-move`, `/voice-mute`, `/voice-unmute` and `/voice-disconnect`
+  for everyone else in your channel.
+- **Exit Sounds**: plays a soundboard sound of your choice as you leave a voice channel.
 
 **Servers and notifications**
 

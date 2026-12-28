@@ -1,17 +1,16 @@
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    Fetch, FetchError, Fetched, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow,
-    RequestHead, RestRequest, SettingSpec, Snowflake, SyntheticResponse,
+    Fetch, Fetched, HookContext, Plugin, PluginMeta, PluginSettings, RequestFlow, RequestHead,
+    RestRequest, SettingSpec, Snowflake, SyntheticResponse,
 };
 
-use crate::routes;
+use crate::{routes, typed_send};
 
 const GREET_ROUTE: &[&str] = &["channels", "*", "greet"];
 const STICKER_IDS: &str = "sticker_ids";
 const AS_MESSAGE: &str = "message";
 const SEND_TAG: &str = "greet-message";
-const BAD_GATEWAY: u16 = 502;
 
 static META: PluginMeta = PluginMeta {
     id: "greet-sticker-picker",
@@ -93,30 +92,27 @@ impl Plugin for GreetStickerPicker {
         _request: &mut RestRequest,
         fetched: &[Fetched],
     ) -> RequestFlow {
-        match Fetched::tagged(fetched, SEND_TAG).map(|sent| &sent.result) {
-            Some(Ok(response)) if response.is_success() => match response.json() {
-                Some(message) => {
-                    RequestFlow::Respond(SyntheticResponse::json(response.status, message))
-                }
+        let Some(sent) = Fetched::tagged(fetched, SEND_TAG) else {
+            return RequestFlow::Forward;
+        };
 
-                None => RequestFlow::Respond(SyntheticResponse::no_content()),
-            },
+        match sent.success() {
+            Some(response) => RequestFlow::Respond(
+                response
+                    .json()
+                    .map_or_else(SyntheticResponse::no_content, |message| {
+                        SyntheticResponse::json(response.status, message)
+                    }),
+            ),
 
-            Some(Err(FetchError::TimedOut { .. } | FetchError::Exchange { .. })) => {
-                RequestFlow::Respond(SyntheticResponse::json(
-                    BAD_GATEWAY,
-                    json!({ "message": "vibecord could not tell whether the greeting was sent" }),
-                ))
-            }
-
-            _ => RequestFlow::Forward,
+            None => typed_send::unsure_whether_sent(sent).unwrap_or(RequestFlow::Forward),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
+    use vibecord_plugin_api::{FetchError, FetchResponse, FetchTarget, Session};
 
     use super::*;
     use crate::testing::{configured, context, head, request};
@@ -224,7 +220,7 @@ mod tests {
         );
         assert!(matches!(
             plugin.on_request_fetched(context(&session), &mut waved, &lost),
-            RequestFlow::Respond(response) if response.status == BAD_GATEWAY
+            RequestFlow::Respond(response) if response.status == 502
         ));
     }
 

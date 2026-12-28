@@ -6,6 +6,7 @@ mod automod_context;
 mod avatar;
 mod background;
 mod base64_decoder;
+mod better_forwards;
 mod better_gif_picker;
 mod better_sessions;
 mod block_keywords;
@@ -30,12 +31,15 @@ mod disable_cameras;
 mod edit_users;
 mod emoji;
 mod encoding;
+mod exit_sounds;
 mod experiments;
 mod expression_cloner;
 mod fake_nitro;
 mod fake_profile_themes;
+mod file_names;
 mod find_reply;
 mod fix_discord;
+mod fix_file_extensions;
 mod friend_invites;
 mod friends_since;
 mod gif_provider_switcher;
@@ -43,6 +47,7 @@ mod github;
 mod github_repos;
 mod google_that;
 mod greet_sticker_picker;
+mod guild_state;
 mod hide_attachments;
 mod hide_client_mods;
 mod hide_messages;
@@ -59,6 +64,7 @@ mod local_hide;
 mod logged_images;
 mod markdown;
 mod media_links;
+mod message_burst;
 mod message_link_embeds;
 mod message_logger;
 mod message_search;
@@ -112,6 +118,7 @@ mod silence_users;
 mod silent_messages;
 mod silent_typing;
 mod song_link;
+mod split_large_messages;
 mod spotify_share_commands;
 mod sticker_blocker;
 mod target;
@@ -128,6 +135,10 @@ mod valid_reply;
 mod valid_user;
 mod view_icons;
 mod view_raw;
+mod voice_channel_log;
+mod voice_chat_utilities;
+mod voice_rooms;
+mod voice_stats;
 mod who_reacted;
 mod write_upper_case;
 mod youtube;
@@ -141,25 +152,26 @@ use vibecord_surface::Surface;
 pub use self::{
     always_trust::AlwaysTrust, anonymise_file_names::AnonymiseFileNames,
     auto_dnd_while_playing::AutoDndWhilePlaying, automod_context::AutomodContext,
-    base64_decoder::Base64Decoder, better_gif_picker::BetterGifPicker,
-    better_sessions::BetterSessions, block_keywords::BlockKeywords, blur_nsfw::BlurNsfw,
-    bypass_pin_prompt::BypassPinPrompt, call_timer::CallTimer,
-    clean_channel_names::CleanChannelNames, clear_urls::ClearUrls,
+    base64_decoder::Base64Decoder, better_forwards::BetterForwards,
+    better_gif_picker::BetterGifPicker, better_sessions::BetterSessions,
+    block_keywords::BlockKeywords, blur_nsfw::BlurNsfw, bypass_pin_prompt::BypassPinPrompt,
+    call_timer::CallTimer, clean_channel_names::CleanChannelNames, clear_urls::ClearUrls,
     client_side_block::ClientSideBlock, code_block_button::CodeBlockButton,
     content_warning::ContentWarning, copy_emoji_markdown::CopyEmojiMarkdown,
     copy_profile_colors::CopyProfileColors, copy_status_urls::CopyStatusUrls,
     copy_user_urls::CopyUserUrls, custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow,
-    disable_cameras::DisableCameras, edit_users::EditUsers, experiments::Experiments,
-    expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
+    disable_cameras::DisableCameras, edit_users::EditUsers, exit_sounds::ExitSounds,
+    experiments::Experiments, expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
     fake_profile_themes::FakeProfileThemes, find_reply::FindReply, fix_discord::FixDiscord,
-    friend_invites::FriendInvites, friends_since::FriendsSince,
-    gif_provider_switcher::GifProviderSwitcher, github_repos::GithubRepos, google_that::GoogleThat,
-    greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
-    hide_client_mods::HideClientMods, hide_messages::HideMessages,
-    hide_profile_cosmetics::HideProfileCosmetics, hide_quests::HideQuests, i_love_spam::ILoveSpam,
-    ignore_activities::IgnoreActivities, ignore_calls::IgnoreCalls, in_role::InRole,
-    jump_to_top::JumpToTop, last_active::LastActive, loading_quotes::LoadingQuotes,
-    media_links::MediaLinks, message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
+    fix_file_extensions::FixFileExtensions, friend_invites::FriendInvites,
+    friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
+    github_repos::GithubRepos, google_that::GoogleThat, greet_sticker_picker::GreetStickerPicker,
+    hide_attachments::HideAttachments, hide_client_mods::HideClientMods,
+    hide_messages::HideMessages, hide_profile_cosmetics::HideProfileCosmetics,
+    hide_quests::HideQuests, i_love_spam::ILoveSpam, ignore_activities::IgnoreActivities,
+    ignore_calls::IgnoreCalls, in_role::InRole, jump_to_top::JumpToTop, last_active::LastActive,
+    loading_quotes::LoadingQuotes, media_links::MediaLinks, message_burst::MessageBurst,
+    message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
     mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
     no_blocked_messages::NoBlockedMessages, no_call_disconnect::NoCallDisconnect,
@@ -177,12 +189,13 @@ pub use self::{
     send_timestamps::SendTimestamps, server_info::ServerInfo, show_connections::ShowConnections,
     show_me_your_name::ShowMeYourName, signature::Signature, silence_users::SilenceUsers,
     silent_messages::SilentMessages, silent_typing::SilentTyping, song_link::SongLink,
-    spotify_share_commands::SpotifyShareCommands, sticker_blocker::StickerBlocker,
-    text_replace::TextReplace, translate::Translate, unindent::Unindent,
-    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
+    split_large_messages::SplitLargeMessages, spotify_share_commands::SpotifyShareCommands,
+    sticker_blocker::StickerBlocker, text_replace::TextReplace, translate::Translate,
+    unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
     user_messages_pronouns::UserMessagesPronouns, usrbg::Usrbg, valid_reply::ValidReply,
-    valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw, who_reacted::WhoReacted,
-    write_upper_case::WriteUpperCase,
+    valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw,
+    voice_channel_log::VoiceChannelLog, voice_chat_utilities::VoiceChatUtilities,
+    voice_stats::VoiceStats, who_reacted::WhoReacted, write_upper_case::WriteUpperCase,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -297,6 +310,14 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(InRole),
         Box::new(HideMessages::default()),
         Box::new(RepeatMessages::default()),
+        Box::new(VoiceChannelLog::default()),
+        Box::new(VoiceStats::default()),
+        Box::new(VoiceChatUtilities::default()),
+        Box::new(ExitSounds::default()),
+        Box::new(BetterForwards::default()),
+        Box::new(MessageBurst::default()),
+        Box::new(SplitLargeMessages::default()),
+        Box::new(FixFileExtensions),
     ]
 }
 

@@ -13,6 +13,14 @@ pub fn author_of(invocation: &MessageInvocation<'_>) -> Option<Snowflake> {
         .and_then(|author: &Value| Snowflake::field(author, "id"))
 }
 
+pub fn channel_id(text: &str) -> Option<Snowflake> {
+    text.trim()
+        .trim_start_matches("<#")
+        .trim_end_matches('>')
+        .parse()
+        .ok()
+}
+
 pub fn message_link(
     host: &str,
     guild: Option<Snowflake>,

@@ -1,12 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use vibecord_plugin_api::{
     Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings, SettingSpec, Snowflake,
 };
 
 use crate::{
-    permissions::{MANAGE_CHANNELS, Member, channel_permissions, server_permissions},
+    guild_state::Guilds,
+    permissions::{MANAGE_CHANNELS, channel_permissions},
     terms,
 };
 
@@ -40,15 +41,9 @@ static META: PluginMeta = PluginMeta {
 };
 
 #[derive(Default)]
-struct Guild {
-    info: Value,
-    own_roles: Option<Vec<Snowflake>>,
-}
-
-#[derive(Default)]
 pub struct CleanChannelNames {
     skip: HashSet<Snowflake>,
-    guilds: HashMap<Snowflake, Guild>,
+    guilds: Guilds,
 }
 
 fn is_emoji(c: char) -> bool {
@@ -138,100 +133,9 @@ fn items<'a>(object: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mut V
         .flatten()
 }
 
-fn property<'a>(guild: &'a Value, key: &str) -> Option<&'a Value> {
-    guild.get(key).or_else(|| guild.get("properties")?.get(key))
-}
-
-fn roles_of(member: &Value) -> Vec<Snowflake> {
-    member
-        .get("roles")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Snowflake::from_json)
-        .collect()
-}
-
-fn own_roles<'a>(
-    own: Snowflake,
-    members: impl IntoIterator<Item = &'a Value>,
-) -> Option<Vec<Snowflake>> {
-    members
-        .into_iter()
-        .find(|member| {
-            Snowflake::field(member, "user_id").or_else(|| {
-                member
-                    .get("user")
-                    .and_then(|user| Snowflake::field(user, "id"))
-            }) == Some(own)
-        })
-        .map(roles_of)
-}
-
 impl CleanChannelNames {
-    fn learn_guild(&mut self, own: Option<Snowflake>, guild: &Value, merged: Option<&Value>) {
-        let Some(id) = Snowflake::field(guild, "id") else {
-            return;
-        };
-        let known = self.guilds.entry(id).or_default();
-
-        if !known.info.is_object() {
-            known.info = json!({});
-        }
-
-        for key in ["owner_id", "roles"] {
-            if let Some(value) = property(guild, key) {
-                known.info[key] = value.clone();
-            }
-        }
-
-        let members = [guild.get("members"), merged]
-            .into_iter()
-            .filter_map(|list| list?.as_array())
-            .flatten();
-
-        if let Some(roles) = own.and_then(|own| own_roles(own, members)) {
-            known.own_roles = Some(roles);
-        }
-    }
-
-    fn change_role(&mut self, data: &Value, deleted: bool) {
-        let Some(guild) =
-            Snowflake::field(data, "guild_id").and_then(|id| self.guilds.get_mut(&id))
-        else {
-            return;
-        };
-        let Some(role) = Snowflake::field(data, "role_id").or_else(|| {
-            data.get("role")
-                .and_then(|role| Snowflake::field(role, "id"))
-        }) else {
-            return;
-        };
-        let Some(roles) = guild.info.get_mut("roles").and_then(Value::as_array_mut) else {
-            return;
-        };
-
-        roles.retain(|known| Snowflake::field(known, "id") != Some(role));
-
-        if !deleted && let Some(role) = data.get("role") {
-            roles.push(role.clone());
-        }
-    }
-
     fn may_manage(&self, own: Snowflake, guild: Snowflake, channel: &Value) -> Option<bool> {
-        let known = self.guilds.get(&guild)?;
-
-        if Snowflake::field(&known.info, "owner_id") == Some(own) {
-            return Some(true);
-        }
-
-        known.info.get("roles")?;
-
-        let member = Member {
-            id: own,
-            roles: known.own_roles.clone()?,
-        };
-        let base = server_permissions(&known.info, guild, &member);
+        let (base, member) = self.guilds.server_permissions(own, guild)?;
 
         Some(channel_permissions(base, channel, guild, &member) & MANAGE_CHANNELS != 0)
     }
@@ -249,7 +153,7 @@ impl CleanChannelNames {
     }
 
     fn on_guild(&mut self, own: Snowflake, guild: &mut Value, merged: Option<&Value>) {
-        self.learn_guild(Some(own), guild, merged);
+        self.guilds.learn(Some(own), guild, merged);
 
         let Some(id) = Snowflake::field(guild, "id") else {
             return;
@@ -299,23 +203,11 @@ impl Plugin for CleanChannelNames {
         match event.name.as_str() {
             "READY" => self.on_ready(own, data),
             "GUILD_CREATE" => self.on_guild(own, data, None),
-            "GUILD_UPDATE" => self.learn_guild(Some(own), data, None),
-            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.change_role(data, false),
-            "GUILD_ROLE_DELETE" => self.change_role(data, true),
+            "GUILD_UPDATE" => self.guilds.learn(Some(own), data, None),
+            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.guilds.change_role(data, false),
+            "GUILD_ROLE_DELETE" => self.guilds.change_role(data, true),
 
-            "GUILD_MEMBER_UPDATE" => {
-                let is_self = data
-                    .get("user")
-                    .and_then(|user| Snowflake::field(user, "id"))
-                    == Some(own);
-
-                if is_self
-                    && let Some(guild) =
-                        Snowflake::field(data, "guild_id").and_then(|id| self.guilds.get_mut(&id))
-                {
-                    guild.own_roles = Some(roles_of(data));
-                }
-            }
+            "GUILD_MEMBER_UPDATE" => self.guilds.update_member(own, data),
 
             _ => {
                 if let Some(guild) = Snowflake::field(data, "guild_id") {
@@ -330,6 +222,7 @@ impl Plugin for CleanChannelNames {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use vibecord_plugin_api::Session;
 
     use super::*;

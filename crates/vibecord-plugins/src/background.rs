@@ -2,7 +2,7 @@ use std::{collections::HashMap, hash::Hash};
 
 use serde_json::Value;
 use vibecord_plugin_api::{
-    Dispatch, Effect, Fetch, Fetched, MAX_FETCHES_PER_ROUND, Snowflake, Timestamp,
+    Dispatch, Effect, Fetch, FetchResponse, Fetched, MAX_FETCHES_PER_ROUND, Snowflake, Timestamp,
 };
 
 use crate::bounded::Bounded;
@@ -10,6 +10,9 @@ use crate::bounded::Bounded;
 const TOO_MANY_REQUESTS: u16 = 429;
 const FIRST_SERVER_ERROR: u16 = 500;
 const IN_FLIGHT_MILLIS: i64 = 60_000;
+const DEFAULT_RETRY_MILLIS: i64 = 5_000;
+const SHORTEST_RETRY_MILLIS: i64 = 250;
+const LONGEST_RETRY_MILLIS: i64 = 60_000;
 const UPDATE_EVENT: &str = "MESSAGE_UPDATE";
 
 pub fn queue(effects: &mut Vec<Effect>, fetches: Vec<Fetch>) {
@@ -26,6 +29,16 @@ pub fn retry_later(fetched: &Fetched) -> bool {
 
         None => true,
     }
+}
+
+pub fn retry_delay(fetched: &Fetched) -> i64 {
+    fetched
+        .response()
+        .and_then(FetchResponse::json)
+        .and_then(|body| body.get("retry_after").and_then(Value::as_f64))
+        .map(|seconds| (seconds * 1000.0).ceil() as i64)
+        .unwrap_or(DEFAULT_RETRY_MILLIS)
+        .clamp(SHORTEST_RETRY_MILLIS, LONGEST_RETRY_MILLIS)
 }
 
 pub fn in_flight(since: Timestamp, now: Timestamp) -> bool {

@@ -132,8 +132,9 @@ loading message. A plugin turned off meanwhile answers that it stopped.
 
 Any other hook asks for requests with `Effect::Fetch(fetches)`. The host queues them (64
 deep) to `background::run`, which keeps at most 4 effects in flight at once (one slow host
-does not hold up the others, nor a flood of them the proxy), runs at most 8 fetches per effect
-concurrently and passes the results to the plugin's `on_background_fetched`; the dispatches it returns are published to the client
+does not hold up the others, nor a flood of them the proxy; 64 more may wait for a slot, and
+waiting never delays the gateway commands and timers queued behind them), runs at most 8 fetches
+per effect concurrently and passes the results to the plugin's `on_background_fetched`; the dispatches it returns are published to the client
 like a command's. There is no interaction to borrow a session from, so Discord fetches use the
 headers of the last API request Phoenix sent with an `Authorization` header (`Shared::
 latest_session`, recorded by the exchange after the header hooks); before the first one they

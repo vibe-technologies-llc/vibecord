@@ -3,9 +3,9 @@ use std::collections::{HashMap, VecDeque};
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch,
-    FetchResponse, Fetched, GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, RequestHead,
-    SendFlow, Snowflake, Timestamp,
+    ChatCommand, ChatInvocation, CommandReply, Dispatch, DispatchFlow, Effect, Fetch, Fetched,
+    GatewayCommand, HookContext, Opcode, Plugin, PluginMeta, RequestHead, SendFlow, Snowflake,
+    Timestamp,
 };
 
 use crate::background;
@@ -16,9 +16,6 @@ const ACK_BULK_ROUTE: &str = "/read-states/ack-bulk";
 const ACK_ROUTE: &[&str] = &["channels", "*", "messages", "*", "ack"];
 const CHUNK: usize = 100;
 const CHANNEL_READ_STATE: u64 = 0;
-const DEFAULT_RETRY_MILLIS: i64 = 5_000;
-const SHORTEST_RETRY_MILLIS: i64 = 250;
-const LONGEST_RETRY_MILLIS: i64 = 60_000;
 const ATTEMPTS_PER_CHUNK: u32 = 5;
 const WATCHED: &[&str] = &[
     "READY",
@@ -193,7 +190,7 @@ impl Outbox {
 
             if self.failures < ATTEMPTS_PER_CHUNK {
                 self.resume_at = Some(Timestamp::from_unix_millis(
-                    now.unix_millis + retry_delay(fetched),
+                    now.unix_millis + background::retry_delay(fetched),
                 ));
 
                 return Settled::Waiting;
@@ -220,16 +217,6 @@ impl Outbox {
 
         Settled::Refused
     }
-}
-
-fn retry_delay(fetched: &Fetched) -> i64 {
-    fetched
-        .response()
-        .and_then(FetchResponse::json)
-        .and_then(|body| body.get("retry_after").and_then(Value::as_f64))
-        .map(|seconds| (seconds * 1000.0).ceil() as i64)
-        .unwrap_or(DEFAULT_RETRY_MILLIS)
-        .clamp(SHORTEST_RETRY_MILLIS, LONGEST_RETRY_MILLIS)
 }
 
 #[derive(Default)]
@@ -609,6 +596,8 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, FetchTarget, Session};
 
     use super::*;
+
+    const LONGEST_RETRY_MILLIS: i64 = 60_000;
     use crate::testing::{NOW, context, fetches as sent, head};
 
     fn session() -> Session {
