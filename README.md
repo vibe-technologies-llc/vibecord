@@ -207,11 +207,18 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **No Screenshare Preview**: uploads no thumbnail of your screen share.
 - **Custom Idle**: stops Discord from setting you Idle on its own.
 - **Ignore Activities**: keeps chosen activities or whole kinds of them off your status.
+- **Disable Cameras**: joins calls with your camera off.
 
 **Messages**
 
 - **Message Logger**: keeps deleted messages and earlier versions of edits in view, across restarts.
 - **No Blocked Messages**: hides blocked users' messages entirely.
+- **Block Keywords**: hides messages containing words you list.
+- **Client-side Block**: hides chosen people's messages, typing, voice and member list rows.
+- **Content Warning**: puts words you list behind spoilers.
+- **Sticker Blocker**: hides stickers you list.
+- **Reply Ping Control**: always or never pings you for replies to your messages.
+- **Silence Users**: chosen people's messages never ping or badge.
 - **iLoveSpam**: shows messages Discord hides as likely spam.
 - **No Reply Mention**: replies without a ping by default.
 - **Silent Messages**: sends every message as `@silent`.
@@ -284,6 +291,8 @@ described in [docs/sync-server.md](docs/sync-server.md).
 
 - **Platform Indicators**: which devices people are online from (*in-client*).
 - **No Profile Themes**: draws others' profiles without their Nitro theme.
+- **Hide Profile Cosmetics**: removes others' avatar decorations, nameplates, profile effects
+  and server tags.
 - **Fake Profile Themes**: reads and makes profile theme colours hidden in a bio.
 - **USRBG**: shows profile banners set through USRBG.
 - **Custom RPC**: an activity of your own on your profile.
@@ -295,6 +304,8 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Read All**: `/read-all` and a Read All button under Home (*in-client*).
 - **Relationship Notifier**: tells you when a friend removes you or you are removed from a server.
 - **New Guild Settings**: applies your notification settings to every server you join.
+- **Clean Channel Names**: strips emojis and decoration from channel names.
+- **Ignore Calls**: chosen people and group chats do not ring you.
 - **Override Forum Defaults**: opens every forum in the layout and order you choose.
 - **Greet Sticker Picker**: welcomes new members with the sticker you choose.
 

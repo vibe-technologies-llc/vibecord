@@ -4,7 +4,7 @@ use vibecord_plugin_api::{
     RestResponse, SettingSpec, Snowflake,
 };
 
-use crate::routes;
+use crate::{carriers, routes};
 
 const USER_NICK: &str = "user-nick";
 const NICK_USER: &str = "nick-user";
@@ -158,10 +158,8 @@ impl Plugin for ShowMeYourName {
         _head: &RequestHead,
         response: &mut RestResponse,
     ) {
-        if let Some(Value::Array(page)) = response.body.as_mut() {
-            for message in page {
-                self.rename_message(context, message);
-            }
+        for message in carriers::page_messages(response) {
+            self.rename_message(context, message);
         }
     }
 }

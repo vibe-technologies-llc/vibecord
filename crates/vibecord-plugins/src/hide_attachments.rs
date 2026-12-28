@@ -6,7 +6,7 @@ use vibecord_plugin_api::{
     Plugin, PluginMeta, RequestHead, RestResponse, Snowflake,
 };
 
-use crate::routes;
+use crate::{carriers, routes};
 
 const TOGGLE: &str = "Hide Attachments";
 const HIDDEN_VERSION: u64 = 1;
@@ -125,10 +125,8 @@ impl Plugin for HideAttachments {
         _head: &RequestHead,
         response: &mut RestResponse,
     ) {
-        if let Some(Value::Array(page)) = response.body.as_mut() {
-            for message in page {
-                self.strip_if_hidden(message);
-            }
+        for message in carriers::page_messages(response) {
+            self.strip_if_hidden(message);
         }
     }
 

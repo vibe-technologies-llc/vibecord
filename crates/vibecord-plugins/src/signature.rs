@@ -6,7 +6,7 @@ use vibecord_plugin_api::{
     SettingSpec, Snowflake,
 };
 
-use crate::{markdown, prose, routes};
+use crate::{markdown, prose, routes, terms};
 
 const SIGNATURE: &str = "signature";
 const SKIP_CHANNELS: &str = "skip_channels";
@@ -64,11 +64,7 @@ impl Plugin for Signature {
         } else {
             signature.to_owned()
         };
-        self.skip = settings
-            .text(SKIP_CHANNELS)
-            .split(',')
-            .filter_map(|id| id.trim().parse().ok())
-            .collect();
+        self.skip = terms::ids(settings.text(SKIP_CHANNELS));
     }
 
     fn wants_request(&self, head: &RequestHead) -> bool {

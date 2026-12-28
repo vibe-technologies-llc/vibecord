@@ -5,7 +5,7 @@ use vibecord_plugin_api::{
     Plugin, PluginMeta, RequestFlow, RequestHead, RestRequest,
 };
 
-use crate::{markdown, routes};
+use crate::{markdown, routes, terms};
 
 const ADD: &str = "text-replace-add";
 const LIST: &str = "text-replace-list";
@@ -17,7 +17,6 @@ const ONLY_IF_INCLUDES: &str = "only_if_includes";
 const NUMBER: &str = "number";
 const RULES_VERSION: u64 = 1;
 const MAX_RULES: usize = 100;
-const REGEX_SIZE_LIMIT: usize = 1 << 20;
 const JS_FLAGS: &str = "gimsuy";
 
 static META: PluginMeta = PluginMeta {
@@ -131,7 +130,7 @@ fn compile(rule: Rule) -> Result<Compiled, regex::Error> {
     };
 
     let regex = RegexBuilder::new(&pattern)
-        .size_limit(REGEX_SIZE_LIMIT)
+        .size_limit(terms::REGEX_SIZE_LIMIT)
         .build()?;
 
     Ok(Compiled {

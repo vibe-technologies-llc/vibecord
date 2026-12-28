@@ -6,7 +6,7 @@ use vibecord_plugin_api::{
     Snowflake,
 };
 
-use crate::routes;
+use crate::{carriers, routes};
 
 const SPOILER_PREFIX: &str = "SPOILER_";
 const SPOILER_FLAG: u64 = 1 << 3;
@@ -192,10 +192,8 @@ impl Plugin for BlurNsfw {
             return;
         }
 
-        if let Some(Value::Array(page)) = response.body.as_mut() {
-            for message in page {
-                spoil(message);
-            }
+        for message in carriers::page_messages(response) {
+            spoil(message);
         }
     }
 }

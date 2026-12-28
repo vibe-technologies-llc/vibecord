@@ -1,10 +1,9 @@
 use serde_json::Value;
 use vibecord_plugin_api::{
     HookContext, Plugin, PluginMeta, PluginSettings, RequestHead, RestResponse, SettingSpec,
-    Snowflake,
 };
 
-use crate::routes;
+use crate::{carriers, routes};
 
 const PROFILE_SECTIONS: &[&str] = &["user_profile", "guild_member_profile"];
 const THEME_FIELD: &str = "theme_colors";
@@ -31,21 +30,6 @@ pub struct NoProfileThemes {
     hide_effects: bool,
 }
 
-impl NoProfileThemes {
-    fn is_own(context: HookContext<'_>, head: &RequestHead, body: &Value) -> bool {
-        let route_user = routes::profile_user(head);
-        let body_user = body
-            .get("user")
-            .and_then(|user| Snowflake::field(user, "id"));
-
-        route_user.is_none()
-            || [route_user, body_user]
-                .into_iter()
-                .flatten()
-                .any(|id| context.session.is_self(id))
-    }
-}
-
 impl Plugin for NoProfileThemes {
     fn meta(&self) -> &'static PluginMeta {
         &META
@@ -69,7 +53,7 @@ impl Plugin for NoProfileThemes {
             return;
         };
 
-        if Self::is_own(context, head, body) {
+        if carriers::is_own_profile(context, head, body) {
             return;
         }
 
@@ -97,7 +81,7 @@ impl Plugin for NoProfileThemes {
 mod tests {
     use http::Method;
     use serde_json::json;
-    use vibecord_plugin_api::Session;
+    use vibecord_plugin_api::{Session, Snowflake};
 
     use super::*;
     use crate::testing::{configured, context, head};

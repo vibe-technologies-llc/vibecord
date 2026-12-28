@@ -6,7 +6,7 @@ use vibecord_plugin_api::{
     Effect, HookContext, Plugin, PluginMeta, RequestHead, RestResponse, Snowflake,
 };
 
-use crate::routes;
+use crate::{carriers, routes};
 
 const EDIT_USER: &str = "edit-user";
 const EDITED_USERS: &str = "edited-users";
@@ -15,25 +15,6 @@ const NAME: &str = "name";
 const SAVED_VERSION: u64 = 1;
 const MAX_NAME_CHARS: usize = 32;
 const MAX_EDITED: usize = 200;
-const WATCHED: &[&str] = &[
-    "READY",
-    "READY_SUPPLEMENTAL",
-    "GUILD_CREATE",
-    "GUILD_MEMBER_ADD",
-    "GUILD_MEMBER_UPDATE",
-    "GUILD_MEMBERS_CHUNK",
-    "MESSAGE_CREATE",
-    "MESSAGE_UPDATE",
-    "PRESENCE_UPDATE",
-    "RELATIONSHIP_ADD",
-    "RELATIONSHIP_UPDATE",
-    "CHANNEL_CREATE",
-    "CHANNEL_RECIPIENT_ADD",
-    "TYPING_START",
-    "VOICE_STATE_UPDATE",
-    "THREAD_MEMBERS_UPDATE",
-];
-
 static META: PluginMeta = PluginMeta {
     id: "edit-users",
     name: "Edit Users",
@@ -76,10 +57,6 @@ pub struct EditUsers {
     effects: Vec<Effect>,
 }
 
-fn is_member(object: &Map<String, Value>) -> bool {
-    object.contains_key("roles") || object.contains_key("joined_at")
-}
-
 impl EditUsers {
     fn name_by_id(&self, id: Option<&Value>) -> Option<&String> {
         id.and_then(Snowflake::from_json)
@@ -91,46 +68,31 @@ impl EditUsers {
     }
 
     fn rename(&self, value: &mut Value) {
-        match value {
-            Value::Object(object) => {
-                let as_user = object
-                    .contains_key("username")
-                    .then(|| self.name_by_id(object.get("id")))
-                    .flatten()
-                    .cloned();
-                let as_member = is_member(object)
-                    .then(|| self.name_of(object.get("user")))
-                    .flatten()
-                    .cloned();
-                let as_author = self.name_of(object.get("author")).cloned();
+        carriers::each_object(value, &mut |object, _| {
+            let as_user = object
+                .contains_key("username")
+                .then(|| self.name_by_id(object.get("id")))
+                .flatten()
+                .cloned();
+            let as_member = carriers::is_member(object)
+                .then(|| self.name_of(object.get("user")))
+                .flatten()
+                .cloned();
+            let as_author = self.name_of(object.get("author")).cloned();
 
-                if let Some(name) = as_user {
-                    object.insert("global_name".into(), json!(name));
-                }
-
-                if let Some(name) = as_member {
-                    object.insert("nick".into(), json!(name));
-                }
-
-                if let (Some(name), Some(Value::Object(member))) =
-                    (as_author, object.get_mut("member"))
-                {
-                    member.insert("nick".into(), json!(name));
-                }
-
-                for nested in object.values_mut() {
-                    self.rename(nested);
-                }
+            if let Some(name) = as_user {
+                object.insert("global_name".into(), json!(name));
             }
 
-            Value::Array(items) => {
-                for item in items {
-                    self.rename(item);
-                }
+            if let Some(name) = as_member {
+                object.insert("nick".into(), json!(name));
             }
 
-            _ => {}
-        }
+            if let (Some(name), Some(Value::Object(member))) = (as_author, object.get_mut("member"))
+            {
+                member.insert("nick".into(), json!(name));
+            }
+        });
     }
 
     fn save(&mut self) {
@@ -216,7 +178,7 @@ impl Plugin for EditUsers {
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
-        !self.names.is_empty() && WATCHED.contains(&name)
+        !self.names.is_empty() && carriers::USER_EVENTS.contains(&name)
     }
 
     fn on_dispatch(&mut self, _context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
