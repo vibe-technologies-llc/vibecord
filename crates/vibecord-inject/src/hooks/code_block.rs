@@ -1,12 +1,10 @@
-use std::{
-    panic::catch_unwind,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::panic::catch_unwind;
 
 use vibecord_control::known::code_block_button;
 
 use super::{
     asm::{matches_at, read_word},
+    ffi::Original,
     frames,
     kits::{KitId, Kits},
     plugin_switches,
@@ -37,8 +35,8 @@ const MARKERS: [&[u8]; 6] = [b"**", b"*", b"__", b"~~", b"`", b"||"];
 const CODE: u8 = 4;
 const NO_EDIT: usize = usize::MAX;
 
-static TOGGLE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static STATE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static TOGGLE_ORIGINAL: Original<ToggleFn> = Original::new();
+static STATE_ORIGINAL: Original<StateFn> = Original::new();
 
 #[repr(C)]
 struct Edit {
@@ -327,9 +325,7 @@ extern "C-unwind" fn toggle_detour(
     head: usize,
     kind: u8,
 ) -> *mut Edit {
-    let original = || unsafe {
-        std::mem::transmute::<usize, ToggleFn>(TOGGLE_ORIGINAL.load(Ordering::Acquire))
-    };
+    let original = || TOGGLE_ORIGINAL.get();
 
     if kind != CODE
         || !catch_unwind(|| plugin_switches::is_on(code_block_button::ID)).unwrap_or(false)
@@ -369,8 +365,7 @@ extern "C-unwind" fn state_detour(
             .unwrap_or(false);
     }
 
-    let original =
-        unsafe { std::mem::transmute::<usize, StateFn>(STATE_ORIGINAL.load(Ordering::Acquire)) };
+    let original = STATE_ORIGINAL.get();
 
     original(text, len, anchor, head, kind)
 }
@@ -404,7 +399,7 @@ impl Hook for CodeBlockToggle {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, toggle_detour as *const u8, |trampoline| {
-                TOGGLE_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                TOGGLE_ORIGINAL.set(trampoline as usize);
             })
         }?;
 
@@ -441,7 +436,7 @@ impl Hook for CodeBlockState {
     ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, state_detour as *const u8, |trampoline| {
-                STATE_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                STATE_ORIGINAL.set(trampoline as usize);
             })
         }
     }

@@ -4,7 +4,7 @@ use std::{
     panic::catch_unwind,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -18,6 +18,7 @@ use vibecord_control::{Client, known::call_timer};
 
 use super::{
     asm::{decode, gpr},
+    ffi::{Original, function},
     frames::{self, FrameCallback, called_through_slot},
     kits::{KitId, Kits},
     plugin_switches,
@@ -116,7 +117,7 @@ struct Known {
 static STATUS: OnceLock<StatusLookup> = OnceLock::new();
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
-static ROW_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static ROW_ORIGINAL: Original<StatusRow> = Original::new();
 static CALLBACK: FrameCallback<Tick> = FrameCallback::new(redraw_tick);
 
 thread_local! {
@@ -282,7 +283,7 @@ fn substitute(key: *const u8, key_len: usize, text: Text) -> Option<Text> {
         return None;
     }
 
-    let (call, now) = if ROW_ORIGINAL.load(Ordering::Acquire) == 0 {
+    let (call, now) = if !ROW_ORIGINAL.is_set() {
         (current_call()?, now_millis())
     } else {
         ROW_TIME.get()?
@@ -311,7 +312,7 @@ extern "C-unwind" fn lookup_detour(
     hash_high: u64,
 ) -> Text {
     let lookup = STATUS.get().map_or(0, |status| status.lookup);
-    let original = unsafe { std::mem::transmute::<usize, LookupFn>(lookup) };
+    let original = function::<LookupFn>(lookup);
 
     let text = original(catalog, key, key_len, hash_low, hash_high);
 
@@ -415,8 +416,7 @@ extern "C-unwind" fn row_detour(
     window: *mut c_void,
     app: *mut c_void,
 ) -> *mut c_void {
-    let original =
-        unsafe { std::mem::transmute::<usize, StatusRow>(ROW_ORIGINAL.load(Ordering::Acquire)) };
+    let original = ROW_ORIGINAL.get();
     let (call, fetching) = call_snapshot();
     let now = now_millis();
 
@@ -665,7 +665,7 @@ impl Hook for Redraw {
     ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, row_detour as *const u8, |trampoline| {
-                ROW_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                ROW_ORIGINAL.set(trampoline as usize);
             })
         }
     }

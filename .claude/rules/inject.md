@@ -44,10 +44,30 @@ skips it with a warning.
 a `call rel32` at a stub within ±2 GB that jumps on to the detour.
 - `registry.rs`: runs every `Hook` with panic isolation and records a `HookReport`.
 - `hooks/kits.rs`: every search more than one hook or a detour needs (the kits), below.
+- `hooks/ffi.rs`: the FFI pieces hooks share, with nothing of GPUI in it, below.
 - `memo.rs`: the scan cache (below), `inject-cache.json` at `VIBECORD_INJECT_CACHE`.
 - `status.rs`: the JSON report the launcher clears before launch and the client writes; `doctor`/`hooks` read it.
   A state it does not know, or none at all, reads as `Unknown`, since another build may have
   written the file.
+
+## What a hook takes from `ffi.rs`
+
+A new hook defines none of these itself:
+
+- `Original<F>`: the `static` holding what a detour calls on to, `set` before the call site or
+  prologue can reach the detour; `F` must be pointer sized, checked at compile time.
+- `function::<F>(address)`: the only place an address becomes a function pointer.
+- `frame_entry!(name, [before..], register, detour)`: the naked stub that passes the caller's stack
+  in `register` (`lea register, [rsp+8]`), after any fixed instructions that read registers or the
+  return address, and jumps to `detour`.
+- `Scratch`: zeroed, 16-byte aligned space Phoenix's builders write elements into
+  (`Scratch::new()` is 0x1000 bytes, `Scratch::<N>::zeroed()` another size).
+- `ClickVtable` (`new` for a pointer-sized handler value, `zero_sized` for data Phoenix must not
+  copy) and `leaked_handler(value)`, a reference-counted block whose counts never reach zero.
+- `Interner::new(limit)`: leaks each distinct string once and answers `None` when full. A string
+  Phoenix keeps is never leaked per call. `settings_view::static_id` then answers `None` and its
+  caller leaves the item out (Phoenix's own loading line, no menu entry, no text box), and a page
+  heading reads "vibecord".
 
 ## Kits and install order
 
@@ -375,7 +395,9 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   heading)`, the two calls after the translate that follows the one `lea` of
   `DESKTOP_PHOENIX_FOLDERS` (`0xa5fa5c0` and `0x13efe180` in 2.0.101652). Phoenix's column styles are flex flags with no gap, and a heading
   has no top margin, so a heading with a single space stands before a section as its spacing.
-  Heading texts are leaked once per distinct text under `VIBECORD_PAGE_HEADING_<hash>` keys.
+  Heading texts are leaked once per distinct text under `VIBECORD_PAGE_HEADING_<hash>` keys,
+  in an interner bounded far above what a session draws, since search queries and relative times
+  make new headings.
   Without the heading the page falls back to one column, each plugin row followed by its
   setting rows. The overview (`page_model.rs` holds its texts and links, unit-tested) is:
   1. A status heading, `vibecord <version> · <on> of <total> plugins on`, naming a plugin that

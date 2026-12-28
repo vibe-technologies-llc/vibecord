@@ -1,7 +1,7 @@
 use std::{
     ffi::c_void,
     panic::catch_unwind,
-    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
@@ -9,6 +9,7 @@ use vibecord_control::known::better_gif_picker;
 
 use super::{
     asm::{decode_at, read_word},
+    ffi::Original,
     kits::{KitId, Kits},
     plugin_switches,
 };
@@ -55,8 +56,8 @@ type SendFn = extern "C-unwind" fn(
     *mut c_void,
 ) -> usize;
 
-static OPEN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static SEND_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static OPEN_ORIGINAL: Original<OpenFn> = Original::new();
+static SEND_ORIGINAL: Original<SendFn> = Original::new();
 static ANCHOR: AtomicU64 = AtomicU64::new(0);
 static ANCHORED: AtomicBool = AtomicBool::new(false);
 
@@ -201,7 +202,7 @@ fn keeps_open() -> bool {
 }
 
 fn open_original() -> OpenFn {
-    unsafe { std::mem::transmute::<usize, OpenFn>(OPEN_ORIGINAL.load(Ordering::Acquire)) }
+    OPEN_ORIGINAL.get()
 }
 
 extern "C-unwind" fn open_detour(
@@ -230,8 +231,7 @@ extern "C-unwind" fn send_detour(
     window: *mut c_void,
     cx: *mut c_void,
 ) -> usize {
-    let original: SendFn =
-        unsafe { std::mem::transmute::<usize, SendFn>(SEND_ORIGINAL.load(Ordering::Acquire)) };
+    let original = SEND_ORIGINAL.get();
 
     let sent = original(pane, gif, query, source, flag, window, cx);
 
@@ -277,7 +277,7 @@ impl Hook for GifPickerAnchor {
     ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, open_detour as *const u8, |trampoline| {
-                OPEN_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                OPEN_ORIGINAL.set(trampoline as usize);
             })
         }
     }
@@ -314,7 +314,7 @@ impl Hook for GifPickerKeepOpen {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, send_detour as *const u8, |trampoline| {
-                SEND_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                SEND_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

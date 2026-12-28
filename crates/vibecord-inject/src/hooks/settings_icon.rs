@@ -1,10 +1,9 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use iced_x86::{Instruction, Mnemonic};
 use parking_lot::Mutex;
 
 use super::{
     asm::{decode_at, direct_call_target},
+    ffi::Original,
     kits::{KitId, Kits},
     page_model::Role,
     settings_page::role_of,
@@ -39,7 +38,7 @@ struct IconTable {
 unsafe impl Send for IconTable {}
 
 static TABLE: Mutex<Option<IconTable>> = Mutex::new(None);
-static BADGE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static BADGE_ORIGINAL: Original<BadgeFn> = Original::new();
 
 #[repr(C)]
 struct Badge {
@@ -262,8 +261,7 @@ extern "C" fn badge_detour(page: u8) -> Badge {
         };
     }
 
-    let original: BadgeFn =
-        unsafe { std::mem::transmute::<usize, BadgeFn>(BADGE_ORIGINAL.load(Ordering::Acquire)) };
+    let original = BADGE_ORIGINAL.get();
 
     original(page)
 }
@@ -302,7 +300,7 @@ impl Hook for SettingsBadge {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        BADGE_ORIGINAL.store(lookup, Ordering::Release);
+        BADGE_ORIGINAL.set(lookup);
 
         unsafe { InlineHook::redirect_call(target, badge_detour as *const u8) }
     }

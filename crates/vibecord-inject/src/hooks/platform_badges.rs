@@ -2,16 +2,14 @@ use std::{
     collections::HashSet,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{
-        OnceLock,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::OnceLock,
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::{decode, decode_up_to, function, gpr, is_stack_read, read_word, slot_call, until_return},
+    asm::{decode, decode_up_to, gpr, is_stack_read, read_word, slot_call, until_return},
+    ffi::{Original, Scratch, frame_entry, function},
     kits::{KitId, Kits},
     platform_icons::{PLATFORM_ICONS, UiScale, crown_call, stored_by},
     platforms::{
@@ -65,7 +63,6 @@ const ID_KEY_AT: usize = 8;
 const ICON_PIXELS: f32 = 16.0;
 const UNSCALED: f32 = 1.0;
 const ICON_GAP_REMS: f32 = 0.25;
-const SCRATCH_BYTES: usize = 0x1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Parent {
@@ -130,9 +127,6 @@ struct IconPath {
     len: usize,
 }
 
-#[repr(C, align(16))]
-struct Scratch([u8; SCRATCH_BYTES]);
-
 type MakeFn = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
 type RestyleFn = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type ChildFn = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
@@ -144,18 +138,8 @@ type ProfileFn = extern "C-unwind" fn(*mut u8, *mut u8, usize, usize, usize, usi
 type ElementFn = extern "C-unwind" fn(*mut u8, *mut u8, usize, usize) -> *mut u8;
 
 static KIT: OnceLock<Kit> = OnceLock::new();
-static PROFILE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static CARD_NAME_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-
-impl Scratch {
-    fn new() -> Box<Self> {
-        Box::new(Self([0; SCRATCH_BYTES]))
-    }
-
-    fn at(&mut self) -> *mut u8 {
-        self.0.as_mut_ptr()
-    }
-}
+static PROFILE_ORIGINAL: Original<ProfileFn> = Original::new();
+static CARD_NAME_ORIGINAL: Original<ElementFn> = Original::new();
 
 fn first_slot_target(image: &MainImage, function: usize) -> Option<usize> {
     let code = image.code(function, CALLEE_DECODE)?;
@@ -745,7 +729,7 @@ extern "C-unwind" fn child_detour(
     index: usize,
     frame: *const u8,
 ) -> *mut u8 {
-    let original = function::<ChildFn>(CHILD_ORIGINALS[index].load(Ordering::Acquire));
+    let original = CHILD_ORIGINALS[index].get();
 
     let mut wrapped =
         catch_unwind(AssertUnwindSafe(|| wrapped_child(index, element, frame))).unwrap_or_default();
@@ -754,27 +738,11 @@ extern "C-unwind" fn child_detour(
     original(out, parent, element)
 }
 
-static CHILD_ORIGINALS: [AtomicUsize; CHILD_SITES] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+static CHILD_ORIGINALS: [Original<ChildFn>; CHILD_SITES] = [const { Original::new() }; CHILD_SITES];
 
-#[unsafe(naked)]
-extern "C" fn dm_entry() {
-    std::arch::naked_asm!(
-        "xor ecx, ecx",
-        "lea r8, [rsp + 8]",
-        "jmp {detour}",
-        detour = sym child_detour,
-    )
-}
+frame_entry!(dm_entry, ["xor ecx, ecx"], r8, child_detour);
 
-#[unsafe(naked)]
-extern "C" fn friend_entry() {
-    std::arch::naked_asm!(
-        "mov ecx, 1",
-        "lea r8, [rsp + 8]",
-        "jmp {detour}",
-        detour = sym child_detour,
-    )
-}
+frame_entry!(friend_entry, ["mov ecx, 1"], r8, child_detour);
 
 fn profile_platforms(name: *const u8) -> u8 {
     let Some(site) = kit().and_then(|kit| kit.profile) else {
@@ -802,7 +770,7 @@ extern "C-unwind" fn profile_detour(
     fifth: usize,
     sixth: usize,
 ) -> *mut u8 {
-    let original = function::<ProfileFn>(PROFILE_ORIGINAL.load(Ordering::Acquire));
+    let original = PROFILE_ORIGINAL.get();
 
     let platforms = catch_unwind(AssertUnwindSafe(|| profile_platforms(name))).unwrap_or(0);
 
@@ -837,7 +805,7 @@ extern "C-unwind" fn card_name_detour(
     third: usize,
     fourth: usize,
 ) -> *mut u8 {
-    let original = function::<ElementFn>(CARD_NAME_ORIGINAL.load(Ordering::Acquire));
+    let original = CARD_NAME_ORIGINAL.get();
 
     let platforms = catch_unwind(AssertUnwindSafe(|| card_platforms(component))).unwrap_or(0);
 
@@ -888,7 +856,7 @@ impl<const INDEX: usize> Hook for ListPlatforms<INDEX> {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        CHILD_ORIGINALS[INDEX].store(site.original, Ordering::Release);
+        CHILD_ORIGINALS[INDEX].set(site.original);
 
         let entry = [dm_entry as *const u8, friend_entry as *const u8][INDEX];
         let installed = unsafe { InlineHook::redirect_call(target, entry) }?;
@@ -933,7 +901,7 @@ impl Hook for ProfilePlatforms {
 
         let installed = unsafe {
             InlineHook::install_with(target, profile_detour as *const u8, |trampoline| {
-                PROFILE_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                PROFILE_ORIGINAL.set(trampoline as usize);
             })
         }?;
 
@@ -975,7 +943,7 @@ impl Hook for ActiveNowPlatforms {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        CARD_NAME_ORIGINAL.store(site.original, Ordering::Release);
+        CARD_NAME_ORIGINAL.set(site.original);
 
         let installed =
             unsafe { InlineHook::redirect_call(target, card_name_detour as *const u8) }?;

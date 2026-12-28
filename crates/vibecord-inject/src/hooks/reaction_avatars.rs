@@ -1,10 +1,10 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -18,15 +18,16 @@ use vibecord_control::{Client, ClientError, known::who_reacted};
 
 use super::{
     asm::{
-        WORD, decode, decode_at, decode_up_to, function, last_before, only, read_word,
-        saved_registers_start, slot_call,
+        WORD, decode, decode_at, decode_up_to, last_before, only, read_word, saved_registers_start,
+        slot_call,
     },
+    ffi::{ClickVtable, Interner, Original, Scratch, Shared, function, leaked_handler},
     kits::{KitId, Kits},
     main_thread::{self, Job},
     platform_badges::{Places, avatar_builder},
     profile_popout::{self, Place, Popout},
     settings_view::ViewKit,
-    silent_typing_button::{ClickVtable, ElementButton, element_button},
+    silent_typing_button::{ElementButton, element_button},
 };
 use crate::{
     hook::{HookError, InlineHook},
@@ -65,7 +66,6 @@ const RC_COUNTS: usize = 2 * size_of::<usize>();
 const NORMAL_SUFFIX: &str = "-n";
 const KEY_LEN_LIMIT: usize = 256;
 const PILLS_KEPT: usize = 16_384;
-const SCRATCH_BYTES: usize = 0x1000;
 const SMALLEST_AVATAR: usize = 0;
 const AVATAR_GAP_REMS: f32 = 0.25;
 const FRESH_FOR: Duration = Duration::from_millis(100);
@@ -82,7 +82,6 @@ const DAY_MILLIS: u64 = 86_400_000;
 const NO_GUILD: usize = 0;
 const NO_FLAG: usize = 0;
 const SET_FLAG: usize = 1;
-const SHARED_FOREVER: usize = 1 << 40;
 const BUTTON_LABEL_KEY: &str = "VIBECORD_REACTOR_OPEN_PROFILE";
 const BUTTON_LABEL_TEXT: &str = "Open profile";
 const AVATAR_PIXELS: f32 = 16.0;
@@ -141,19 +140,6 @@ pub struct Kit {
     view: ViewKit,
     centre: Option<usize>,
     popout: Option<Popout>,
-}
-
-#[repr(C, align(16))]
-struct Scratch([u8; SCRATCH_BYTES]);
-
-impl Scratch {
-    fn new() -> Box<Self> {
-        Box::new(Self([0; SCRATCH_BYTES]))
-    }
-
-    fn at(&mut self) -> *mut u8 {
-        self.0.as_mut_ptr()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,16 +260,16 @@ type RestyleFn = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type ChildFn = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 
 static KIT: OnceLock<Kit> = OnceLock::new();
-static ID_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static BUILD_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static ID_ORIGINAL: Original<WriteFn> = Original::new();
+static BUILD_ORIGINAL: Original<BuildFn> = Original::new();
+static RENDER_ORIGINAL: Original<RenderFn> = Original::new();
 static IDS_SEEN: AtomicBool = AtomicBool::new(false);
 static PILLS_SEEN: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Option<Drawn>> = Mutex::new(None);
 static PILLS: Mutex<Option<HashMap<usize, Pill>>> = Mutex::new(None);
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
-static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+static NAMES: Interner = Interner::new(NAMES_KEPT);
 static REACTOR_IDS: Mutex<Option<HashMap<u64, &'static str>>> = Mutex::new(None);
 static REACTOR_DATA: Mutex<Option<HashMap<(u64, u64), &'static ClickData>>> = Mutex::new(None);
 static WATCHING: AtomicBool = AtomicBool::new(false);
@@ -297,21 +283,14 @@ fn reactor_id(user: u64) -> &'static str {
         .or_insert_with(|| Box::leak(format!("vibecord-reactor-{user}").into_boxed_str()))
 }
 
-type ClickData = [usize; 4];
+type ClickData = Shared<[usize; 2]>;
 
 fn reactor_data(user: u64, message: u64) -> &'static ClickData {
     REACTOR_DATA
         .lock()
         .get_or_insert_with(HashMap::new)
         .entry((user, message))
-        .or_insert_with(|| {
-            Box::leak(Box::new([
-                SHARED_FOREVER,
-                SHARED_FOREVER,
-                user as usize,
-                message as usize,
-            ]))
-        })
+        .or_insert_with(|| leaked_handler([user as usize, message as usize]))
 }
 
 fn place_of(message: u64) -> Place {
@@ -351,7 +330,7 @@ fn clickable(avatar: *mut u8, user: u64, message: u64, out: *mut u8) -> bool {
             label_key: BUTTON_LABEL_KEY,
             label_text: BUTTON_LABEL_TEXT,
             size: AVATAR_PIXELS,
-            data: reactor_data(user, message).as_ptr(),
+            data: std::ptr::from_ref(reactor_data(user, message)).cast(),
             vtable: &REACTOR_CLICK,
         },
     )
@@ -691,23 +670,7 @@ pub fn normal_key(phoenix_key: &str) -> Option<&str> {
 }
 
 fn interned(name: &str) -> &'static str {
-    let mut names = NAMES.lock();
-
-    let names = names.get_or_insert_with(HashSet::new);
-
-    if let Some(known) = names.get(name) {
-        return known;
-    }
-
-    if names.len() >= NAMES_KEPT {
-        return "";
-    }
-
-    let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
-
-    names.insert(leaked);
-
-    leaked
+    NAMES.get(name).unwrap_or("")
 }
 
 fn snowflake(value: Option<&Value>) -> Option<u64> {
@@ -1075,7 +1038,7 @@ fn note_id(hasher: *const u8, text: *const u8, len: usize) {
 }
 
 extern "C-unwind" fn id_detour(hasher: *mut u8, text: *const u8, len: usize) -> usize {
-    let original = function::<WriteFn>(ID_ORIGINAL.load(Ordering::Acquire));
+    let original = ID_ORIGINAL.get();
 
     let _ = catch_unwind(AssertUnwindSafe(|| note_id(hasher, text, len)));
 
@@ -1116,7 +1079,7 @@ extern "C-unwind" fn build_detour(
     closure: *const usize,
     app: usize,
 ) -> usize {
-    let original = function::<BuildFn>(BUILD_ORIGINAL.load(Ordering::Acquire));
+    let original = BUILD_ORIGINAL.get();
 
     let _ = catch_unwind(AssertUnwindSafe(|| note_pill(closure, app)));
 
@@ -1129,7 +1092,7 @@ extern "C-unwind" fn render_detour(
     window: *mut c_void,
     cx: *mut c_void,
 ) -> *mut u8 {
-    let original = function::<RenderFn>(RENDER_ORIGINAL.load(Ordering::Acquire));
+    let original = RENDER_ORIGINAL.get();
 
     let Some(kit) = kit() else {
         return original(out, data, window, cx);
@@ -1185,7 +1148,7 @@ impl Hook for ReactionIds {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        ID_ORIGINAL.store(kit.id_original, Ordering::Release);
+        ID_ORIGINAL.set(kit.id_original);
 
         let hook = unsafe { InlineHook::redirect_call(target, id_detour as *const u8) }?;
 
@@ -1229,7 +1192,7 @@ impl Hook for ReactionPills {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        BUILD_ORIGINAL.store(kit.build, Ordering::Release);
+        BUILD_ORIGINAL.set(kit.build);
 
         let hook = unsafe { InlineHook::redirect_call(target, build_detour as *const u8) }?;
 
@@ -1277,7 +1240,7 @@ impl Hook for ReactionAvatars {
 
         let hook = unsafe {
             InlineHook::install_with(target, render_detour as *const u8, |trampoline| {
-                RENDER_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                RENDER_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

@@ -1,12 +1,8 @@
-use std::{
-    collections::BTreeSet,
-    panic::catch_unwind,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::{collections::BTreeSet, panic::catch_unwind};
 
 use vibecord_control::known::no_middle_click_paste;
 
-use super::{asm::matches_at, kits::Kits, plugin_switches};
+use super::{asm::matches_at, ffi::Original, kits::Kits, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -22,7 +18,7 @@ const DISPATCH: &str = "48 8d 15 ? ? ? ? be 01 00 00 00 4c 89 ff 4c 89 f1 49 89 
 const PROLOGUE: &str = "55 41 57 41 56 53 48 83 ec ? 48 89 cb 49 89 d6 89 f5 49 89 ff";
 const PROLOGUE_SEARCH: usize = 0x100;
 
-static RELEASE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static RELEASE_ORIGINAL: Original<ReleaseFn> = Original::new();
 
 type ReleaseFn = extern "C-unwind" fn(usize, usize, usize, usize);
 
@@ -78,9 +74,7 @@ extern "C-unwind" fn release_detour(editor: usize, pressed: usize, window: usize
         return;
     }
 
-    let original: ReleaseFn = unsafe {
-        std::mem::transmute::<usize, ReleaseFn>(RELEASE_ORIGINAL.load(Ordering::Acquire))
-    };
+    let original = RELEASE_ORIGINAL.get();
 
     original(editor, pressed, window, cx)
 }
@@ -109,7 +103,7 @@ impl Hook for PrimaryPaste {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, release_detour as *const u8, |trampoline| {
-                RELEASE_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                RELEASE_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

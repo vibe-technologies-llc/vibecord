@@ -5,9 +5,11 @@ use std::{
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
-use super::asm::{
-    decode_at, decode_up_to, function, general_register, last_before, offset_from, read_word,
-    slot_call,
+use super::{
+    asm::{
+        decode_at, decode_up_to, general_register, last_before, offset_from, read_word, slot_call,
+    },
+    ffi::function,
 };
 use crate::{image::MainImage, parts::Part, scan::Pattern};
 

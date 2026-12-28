@@ -4,7 +4,7 @@ use std::{
     panic::catch_unwind,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 
 use super::{
     asm::{self, decode_following, read_word},
+    ffi::{Original, function},
     kits::{KitId, Kits},
     page_model::Role,
     settings_icon,
@@ -179,11 +180,11 @@ struct SectionState {
 }
 
 static RESOLVED: OnceLock<SettingsPages> = OnceLock::new();
-static TITLE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static VISIBLE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static TITLE_ORIGINAL: Original<TitleFn> = Original::new();
+static VISIBLE_ORIGINAL: Original<VisibleFn> = Original::new();
 static BORROWED: AtomicU16 = AtomicU16::new(NO_PAGE);
 static BODY_READY: [AtomicBool; CANDIDATES] = [const { AtomicBool::new(false) }; CANDIDATES];
-static BODY_ORIGINAL: [AtomicUsize; CANDIDATES] = [const { AtomicUsize::new(0) }; CANDIDATES];
+static BODY_ORIGINAL: [Original<ProviderFn>; CANDIDATES] = [const { Original::new() }; CANDIDATES];
 static SECTION: Mutex<Option<SectionState>> = Mutex::new(None);
 static ARMS: Mutex<Option<ArmPatch>> = Mutex::new(None);
 static OPENED_PAGE: AtomicU8 = AtomicU8::new(u8::MAX);
@@ -805,8 +806,7 @@ extern "C" fn title_detour(out: *mut c_void, page: u8) -> *mut c_void {
     if let Some(role) = role_of(page)
         && let Some(pages) = resolved()
     {
-        let translate: TranslateFn =
-            unsafe { std::mem::transmute::<usize, TranslateFn>(pages.translate) };
+        let translate = function::<TranslateFn>(pages.translate);
         let (key, text) = (role.title_key(), role.title());
         let default = MessageDefault {
             text: text.as_ptr(),
@@ -824,16 +824,13 @@ extern "C" fn title_detour(out: *mut c_void, page: u8) -> *mut c_void {
         );
     }
 
-    let original: TitleFn =
-        unsafe { std::mem::transmute::<usize, TitleFn>(TITLE_ORIGINAL.load(Ordering::Acquire)) };
+    let original = TITLE_ORIGINAL.get();
 
     original(out, page)
 }
 
 fn original_visible(filter: *const c_void, page: u8) -> bool {
-    let original: VisibleFn = unsafe {
-        std::mem::transmute::<usize, VisibleFn>(VISIBLE_ORIGINAL.load(Ordering::Acquire))
-    };
+    let original = VISIBLE_ORIGINAL.get();
 
     original(filter, &page)
 }
@@ -915,9 +912,7 @@ extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {
         return Provider { data, build };
     }
 
-    let original: ProviderFn = unsafe {
-        std::mem::transmute::<usize, ProviderFn>(BODY_ORIGINAL[INDEX].load(Ordering::Acquire))
-    };
+    let original = BODY_ORIGINAL[INDEX].get();
 
     original(cx)
 }
@@ -950,7 +945,7 @@ impl Hook for SettingsTitle {
     ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, title_detour as *const u8, |trampoline| {
-                TITLE_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                TITLE_ORIGINAL.set(trampoline as usize);
             })
         }
     }
@@ -1002,7 +997,7 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        BODY_ORIGINAL[INDEX].store(candidate.provider.getter, Ordering::Release);
+        BODY_ORIGINAL[INDEX].set(candidate.provider.getter);
 
         let installed =
             unsafe { InlineHook::redirect_call(target, body_detour::<INDEX> as *const u8) }?;
@@ -1207,7 +1202,7 @@ impl Hook for SettingsSidebarEntry {
     ) -> Result<InlineHook, HookError> {
         unsafe {
             InlineHook::install_with(target, visible_detour as *const u8, |trampoline| {
-                VISIBLE_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                VISIBLE_ORIGINAL.set(trampoline as usize);
             })
         }
     }

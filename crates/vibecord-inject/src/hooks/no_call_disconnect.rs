@@ -1,12 +1,8 @@
-use std::{
-    ffi::c_void,
-    panic::catch_unwind,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::{ffi::c_void, panic::catch_unwind};
 
 use vibecord_control::known::no_call_disconnect;
 
-use super::{kits::Kits, plugin_switches};
+use super::{ffi::Original, kits::Kits, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -22,7 +18,7 @@ const SEARCH_BACK: usize = 0x200;
 const DECISION_ENTRY: &str = "41 57 41 56 41 54 53 48 83 ec ? 49 89 fe 48 89 74 24 ? \
                               48 89 54 24 ? 48 8d 15";
 
-static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL: Original<DecisionFn> = Original::new();
 
 #[repr(C)]
 struct IdleCall {
@@ -85,8 +81,7 @@ extern "C" fn idle_call(context: *const c_void, channel_filter: u64, channel: u6
         };
     }
 
-    let original =
-        unsafe { std::mem::transmute::<usize, DecisionFn>(ORIGINAL.load(Ordering::Acquire)) };
+    let original = ORIGINAL.get();
 
     original(context, channel_filter, channel)
 }
@@ -117,7 +112,7 @@ impl Hook for NoCallDisconnect {
 
         let original = call_target(site, code).ok_or(HookError::Unresolved { ip: site as u64 })?;
 
-        ORIGINAL.store(original, Ordering::Release);
+        ORIGINAL.set(original);
 
         unsafe { InlineHook::redirect_direct_call(target, idle_call as *const u8) }
     }

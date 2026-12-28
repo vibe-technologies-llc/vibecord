@@ -1,14 +1,11 @@
-use std::{
-    ffi::c_void,
-    panic::catch_unwind,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::{ffi::c_void, panic::catch_unwind};
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use vibecord_control::known::no_system_badge;
 
 use super::{
     asm::{decode, decode_at, decode_up_to, is_slot_call, read_word},
+    ffi::Original,
     kits::Kits,
     plugin_switches,
 };
@@ -26,7 +23,7 @@ const DOT_TEST_REACH: usize = 24;
 const COUNT_KIND: u64 = 2;
 const DOT_KIND: u64 = 1;
 
-static SUM_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static SUM_ORIGINAL: Original<SumFn> = Original::new();
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,8 +147,7 @@ fn hides_the_badge() -> bool {
 }
 
 extern "C" fn sum_detour(units: *mut c_void) -> Badge {
-    let original: SumFn =
-        unsafe { std::mem::transmute::<usize, SumFn>(SUM_ORIGINAL.load(Ordering::Acquire)) };
+    let original = SUM_ORIGINAL.get();
 
     let badge = original(units);
 
@@ -191,7 +187,7 @@ impl Hook for SystemBadge {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        SUM_ORIGINAL.store(sum, Ordering::Release);
+        SUM_ORIGINAL.set(sum);
 
         let installed = unsafe { InlineHook::redirect_call(target, sum_detour as *const u8) }?;
 

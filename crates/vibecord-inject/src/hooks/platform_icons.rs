@@ -7,9 +7,10 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
     asm::{
-        GPRS, behind_thunk, decode, decode_up_to, function, gpr, is_stack_read, read_word,
-        slot_call, until_return,
+        GPRS, behind_thunk, decode, decode_up_to, gpr, is_stack_read, read_word, slot_call,
+        until_return,
     },
+    ffi::{frame_entry, function},
     kits::{KitId, Kits},
     platforms::{
         PLATFORM_COUNT, Place, STATUS_COUNT, drawn_in_chat, owner_of, platforms_of,
@@ -1136,15 +1137,7 @@ fn icon_item(kit: &Kit, site: &MessageSite, first: u64, frame: *const u8) -> Opt
     })
 }
 
-#[unsafe(naked)]
-extern "C" fn crown_entry() {
-    std::arch::naked_asm!(
-        "mov rdx, [rsp]",
-        "lea rcx, [rsp + 8]",
-        "jmp {detour}",
-        detour = sym crown_detour,
-    )
-}
+frame_entry!(crown_entry, ["mov rdx, [rsp]"], rcx, crown_detour);
 
 extern "C-unwind" fn crown_detour(
     node: u64,
@@ -1170,15 +1163,7 @@ extern "C-unwind" fn crown_detour(
     catch_unwind(AssertUnwindSafe(|| decorate(kit, site, node, theme, frame))).unwrap_or(node)
 }
 
-#[unsafe(naked)]
-extern "C" fn container_entry() {
-    std::arch::naked_asm!(
-        "mov r8, [rsp]",
-        "lea r9, [rsp + 8]",
-        "jmp {detour}",
-        detour = sym container_detour,
-    )
-}
+frame_entry!(container_entry, ["mov r8, [rsp]"], r9, container_detour);
 
 extern "C-unwind" fn container_detour(
     first: u64,

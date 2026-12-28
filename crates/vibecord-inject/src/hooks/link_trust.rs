@@ -1,15 +1,11 @@
-use std::{
-    collections::BTreeSet,
-    ffi::c_void,
-    panic::catch_unwind,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::{collections::BTreeSet, ffi::c_void, panic::catch_unwind};
 
 use iced_x86::{Instruction, Register};
 use vibecord_control::known::always_trust;
 
 use super::{
     asm::{direct_call_target, first_call_of},
+    ffi::Original,
     kits::Kits,
     plugin_switches,
 };
@@ -23,7 +19,7 @@ const TRUSTED_KEY: &[u8] = b"libdiscord.masked_link.trusted";
 const SEARCH_RADIUS: usize = 0x20000;
 const GETTER_LEA_WITHIN: usize = 0x20;
 
-static TRUST_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static TRUST_ORIGINAL: Original<TrustFn> = Original::new();
 
 type TrustFn = extern "C" fn(*const c_void, *const u8, usize) -> bool;
 
@@ -87,8 +83,7 @@ extern "C" fn trust_detour(store: *const c_void, url: *const u8, len: usize) -> 
         return true;
     }
 
-    let original: TrustFn =
-        unsafe { std::mem::transmute::<usize, TrustFn>(TRUST_ORIGINAL.load(Ordering::Acquire)) };
+    let original = TRUST_ORIGINAL.get();
 
     original(store, url, len)
 }
@@ -116,7 +111,7 @@ impl Hook for LinkTrust {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, trust_detour as *const u8, |trampoline| {
-                TRUST_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                TRUST_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

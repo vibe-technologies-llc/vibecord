@@ -13,6 +13,7 @@ use vibecord_control::known::bypass_pin_prompt;
 
 use super::{
     asm::{call_target, decode_at, last_before, only, saved_registers_start},
+    ffi::{Original, function},
     kits::{KitId, Kits},
     plugin_switches,
 };
@@ -46,7 +47,7 @@ pub struct PinKit {
 }
 
 static KIT: OnceLock<PinKit> = OnceLock::new();
-static DIALOG_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static DIALOG_ORIGINAL: Original<DialogFn> = Original::new();
 
 type DialogFn = extern "C-unwind" fn(*mut c_void, *mut c_void, usize, *mut c_void, *mut c_void);
 type SharedFn = extern "C-unwind" fn(*mut c_void, *mut c_void, bool, *mut c_void, *mut c_void);
@@ -189,7 +190,7 @@ pub fn resolve(image: &MainImage) -> Option<PinKit> {
 fn drop_state(drop: StateDrop, mut state: usize) {
     match drop {
         StateDrop::Whole(whole) => {
-            let whole: DropFn = unsafe { std::mem::transmute::<usize, DropFn>(whole) };
+            let whole = function::<DropFn>(whole);
 
             whole(&mut state);
         }
@@ -216,7 +217,7 @@ fn drop_state(drop: StateDrop, mut state: usize) {
             };
 
             if last {
-                let slow: DropFn = unsafe { std::mem::transmute::<usize, DropFn>(slow) };
+                let slow = function::<DropFn>(slow);
 
                 slow(&mut state);
             }
@@ -238,7 +239,7 @@ extern "C-unwind" fn dialog_detour(
     if bypassing()
         && let Some(kit) = KIT.get()
     {
-        let pin: SharedFn = unsafe { std::mem::transmute::<usize, SharedFn>(kit.shared) };
+        let pin = function::<SharedFn>(kit.shared);
 
         drop_state(kit.drop_state, state);
         pin(window, message, true, extra, cx);
@@ -246,8 +247,7 @@ extern "C-unwind" fn dialog_detour(
         return;
     }
 
-    let original: DialogFn =
-        unsafe { std::mem::transmute::<usize, DialogFn>(DIALOG_ORIGINAL.load(Ordering::Acquire)) };
+    let original = DIALOG_ORIGINAL.get();
 
     original(window, message, state, extra, cx)
 }
@@ -280,7 +280,7 @@ impl Hook for PinPrompt {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, dialog_detour as *const u8, |trampoline| {
-                DIALOG_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                DIALOG_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

@@ -2,10 +2,7 @@ use std::{
     collections::BTreeMap,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{
-        OnceLock,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::OnceLock,
     thread,
     time::Duration,
 };
@@ -16,9 +13,10 @@ use vibecord_control::{Client, known::read_all};
 
 use super::{
     asm::{
-        InlinePush, WORD, decode_at, decode_following, decode_up_to, function, general_register,
-        inline_push, offset_from, push_inline, slot_call_target,
+        InlinePush, WORD, decode_at, decode_following, decode_up_to, general_register, inline_push,
+        offset_from, push_inline, slot_call_target,
     },
+    ffi::{ClickVtable, Original, Scratch, Shared, function, leaked_handler},
     frames::remember_main_window,
     kits::{KitId, Kits},
     plugin_switches,
@@ -70,8 +68,6 @@ const LABEL_TEXT: &str = "Read All";
 const ICON: &str = "DoubleCheckmark";
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(500);
 const ACTION_THREAD: &str = "vibecord-read-all";
-const SHARED_FOREVER: usize = 1 << 40;
-const SCRATCH_BYTES: usize = 0x1000;
 const ELEMENT_BYTES: usize = 32;
 const LABEL_WORDS: usize = 9;
 const GAP_UNDER_HOME_REMS: f32 = 0.5;
@@ -125,30 +121,6 @@ struct Frame {
     lost: bool,
 }
 
-#[repr(C, align(16))]
-struct Scratch([u8; SCRATCH_BYTES]);
-
-impl Scratch {
-    fn new() -> Box<Self> {
-        Box::new(Self([0; SCRATCH_BYTES]))
-    }
-
-    fn at(&mut self) -> *mut u8 {
-        self.0.as_mut_ptr()
-    }
-}
-
-#[repr(C)]
-struct ClickVtable {
-    drop: extern "C" fn(*mut usize),
-    size: usize,
-    align: usize,
-    call_once: Click,
-    call_mut: Click,
-    call: Click,
-}
-
-type Click = extern "C-unwind" fn(*const usize, *const c_void, *mut c_void, *mut c_void);
 type RailItemFn = extern "C-unwind" fn(
     *mut u8,
     *mut u8,
@@ -177,19 +149,10 @@ type Combine = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 type Translate =
     extern "C-unwind" fn(*mut u8, *const u8, usize, u64, *const MessageDefault) -> *mut u8;
 
-extern "C" fn keep(_: *mut usize) {}
-
-static CLICK_VTABLE: ClickVtable = ClickVtable {
-    drop: keep,
-    size: size_of::<usize>(),
-    align: align_of::<usize>(),
-    call_once: clicked,
-    call_mut: clicked,
-    call: clicked,
-};
+static CLICK_VTABLE: ClickVtable = ClickVtable::new(clicked);
 static NOT_SELECTED: u8 = 0;
 static BUTTON: OnceLock<RailButton> = OnceLock::new();
-static RAIL_ITEM_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static RAIL_ITEM_ORIGINAL: Original<RailItemFn> = Original::new();
 static HANDLER: OnceLock<usize> = OnceLock::new();
 
 fn full_register(register: Register) -> Register {
@@ -595,12 +558,7 @@ extern "C-unwind" fn clicked(
 }
 
 fn handler() -> *const usize {
-    *HANDLER.get_or_init(|| {
-        let shared: &'static mut [usize; 3] =
-            Box::leak(Box::new([SHARED_FOREVER, SHARED_FOREVER, 0]));
-
-        shared.as_ptr() as usize
-    }) as *const usize
+    *HANDLER.get_or_init(|| leaked_handler(0_usize) as *mut Shared<usize> as usize) as *const usize
 }
 
 fn read_all_tile(
@@ -736,7 +694,7 @@ extern "C-unwind" fn rail_item_detour(
     window: *mut c_void,
     cx: *mut c_void,
 ) -> *mut u8 {
-    let original = function::<RailItemFn>(RAIL_ITEM_ORIGINAL.load(Ordering::Acquire));
+    let original = RAIL_ITEM_ORIGINAL.get();
 
     remember_main_window(window);
 
@@ -804,7 +762,7 @@ impl Hook for ReadAllButton {
 
         let installed = unsafe {
             InlineHook::install_with(target, rail_item_detour as *const u8, |trampoline| {
-                RAIL_ITEM_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                RAIL_ITEM_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

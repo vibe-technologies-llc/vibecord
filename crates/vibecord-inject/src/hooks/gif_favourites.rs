@@ -1,12 +1,4 @@
-use std::{
-    ffi::c_void,
-    ops::RangeInclusive,
-    panic::catch_unwind,
-    sync::{
-        OnceLock,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::{ffi::c_void, ops::RangeInclusive, panic::catch_unwind, sync::OnceLock};
 
 use iced_x86::{Instruction, MemorySize, Mnemonic, OpKind, Register};
 use vibecord_control::known::better_gif_picker;
@@ -16,6 +8,7 @@ use super::{
         byte_store, decode, decode_at, last_before, only_after_dedup, register_copy,
         unindexed_displacement,
     },
+    ffi::{Original, function},
     kits::{KitId, Kits},
     plugin_switches,
 };
@@ -103,7 +96,7 @@ struct TileRead {
 }
 
 static KIT: OnceLock<PickerKit> = OnceLock::new();
-static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static RENDER_ORIGINAL: Original<RenderFn> = Original::new();
 
 type RenderFn = extern "C-unwind" fn(*mut c_void, *mut u8, *mut c_void, *mut c_void) -> usize;
 type SelectTileFn = extern "C-unwind" fn(*mut u8, usize, *mut c_void, *mut c_void);
@@ -506,14 +499,12 @@ extern "C-unwind" fn render_detour(
         && let Some(index) = unsafe { favourites_to_open(kit, picker) }
         && opens_on_favourites()
     {
-        let select: SelectTileFn =
-            unsafe { std::mem::transmute::<usize, SelectTileFn>(kit.select_tile) };
+        let select = function::<SelectTileFn>(kit.select_tile);
 
         select(picker, index, window, cx);
     }
 
-    let original: RenderFn =
-        unsafe { std::mem::transmute::<usize, RenderFn>(RENDER_ORIGINAL.load(Ordering::Acquire)) };
+    let original = RENDER_ORIGINAL.get();
 
     original(out, picker, window, cx)
 }
@@ -547,7 +538,7 @@ impl Hook for GifFavourites {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, render_detour as *const u8, |trampoline| {
-                RENDER_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                RENDER_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

@@ -21,6 +21,7 @@ use vibecord_control::{
 
 use super::{
     asm::{self, behind_thunk, read_word, slot_call},
+    ffi::{Interner, Original, Scratch, Shared, function, keep, leaked_handler},
     flex_style::{self, CellSetters},
     page_model::{
         self, BACK_ARGUMENT, CONFIG_ARGUMENT, DATA_ARGUMENT, NumberRow, PageLink, Role,
@@ -83,9 +84,10 @@ const MIN_VOTES: usize = 2;
 
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 const PLUGINS_FRESH_FOR: Duration = Duration::from_secs(2);
-const SHARED_FOREVER: usize = 1 << 40;
-const SCRATCH_BYTES: usize = 0x1000;
 const BACK_GAP_REMS: f32 = 0.5;
+const IDS_KEPT: usize = 0x1_0000;
+const HEADING_STRINGS_KEPT: usize = 0x2_0000;
+const HEADING_WHEN_FULL: (&str, &str) = ("VIBECORD_PAGE_HEADING", "vibecord");
 const SEARCH_FIELD_OWNER: &str = "";
 const SEARCH_FIELD_KEY: &str = "plugin-search";
 const SEARCH_FIELD_ID: &str = "vibecord-plugin-search";
@@ -847,9 +849,9 @@ static KIT: OnceLock<ViewKit> = OnceLock::new();
 static PLUGINS: Mutex<Option<Listing>> = Mutex::new(None);
 static TEXTS: Mutex<Option<HashMap<String, &'static RowText>>> = Mutex::new(None);
 static QUERY: Mutex<String> = Mutex::new(String::new());
-static SEARCH_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static HEADINGS: Mutex<Option<HashMap<String, (&'static str, &'static str)>>> = Mutex::new(None);
-static IDS: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+static SEARCH_ORIGINAL: Original<SearchFn> = Original::new();
+static HEADINGS: Interner = Interner::new(HEADING_STRINGS_KEPT);
+static IDS: Interner = Interner::new(IDS_KEPT);
 static OPEN: Mutex<Option<String>> = Mutex::new(None);
 static LINKS_READY: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
@@ -906,13 +908,6 @@ struct MessageArgument {
 }
 
 #[repr(C)]
-struct Shared<T> {
-    strong: usize,
-    weak: usize,
-    value: T,
-}
-
-#[repr(C)]
 struct ToggleVtable {
     drop_in_place: extern "C" fn(*mut usize),
     size: usize,
@@ -923,8 +918,6 @@ struct ToggleVtable {
 }
 
 type Toggle = extern "C-unwind" fn(*const usize, u8, *mut c_void, *mut c_void);
-
-extern "C" fn keep(_: *mut usize) {}
 
 static TOGGLE_VTABLE: ToggleVtable = ToggleVtable {
     drop_in_place: keep,
@@ -997,20 +990,8 @@ fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
-pub fn static_id(text: String) -> &'static str {
-    let mut ids = IDS.lock();
-
-    let ids = ids.get_or_insert_with(HashMap::new);
-
-    if let Some(known) = ids.get(&text) {
-        return known;
-    }
-
-    let leaked = leak(text.clone());
-
-    ids.insert(text, leaked);
-
-    leaked
+pub fn static_id(text: String) -> Option<&'static str> {
+    IDS.get(&text)
 }
 
 pub fn message_hash(key: &str) -> u64 {
@@ -1259,11 +1240,7 @@ fn row_text(spec: RowSpec, handler_value: impl FnOnce() -> usize) -> &'static Ro
         return known;
     }
 
-    let handler = Box::leak(Box::new(Shared {
-        strong: SHARED_FOREVER,
-        weak: SHARED_FOREVER,
-        value: handler_value(),
-    }));
+    let handler = leaked_handler(handler_value());
 
     let text: &'static RowText = Box::leak(Box::new(RowText {
         switch_id: leak(spec.switch_id),
@@ -1777,19 +1754,6 @@ extern "C-unwind" fn toggle(
     let _ = catch_unwind(AssertUnwindSafe(|| set_enabled(index, checked != 0)));
 }
 
-#[repr(C, align(16))]
-struct Scratch([u8; SCRATCH_BYTES]);
-
-impl Scratch {
-    fn new() -> Box<Self> {
-        Box::new(Self([0; SCRATCH_BYTES]))
-    }
-
-    fn at(&mut self) -> *mut u8 {
-        self.0.as_mut_ptr()
-    }
-}
-
 type Make = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
 type Restyle = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type NewSwitch = extern "C-unwind" fn(*mut u8, *const u8, usize, bool) -> *mut u8;
@@ -1815,12 +1779,6 @@ pub fn static_default(text: &'static str) -> MessageDefault {
         tag: STATIC_TEXT_TAG,
         reserved: 0,
     }
-}
-
-fn function<T: Copy>(address: usize) -> T {
-    assert_eq!(size_of::<T>(), size_of::<usize>());
-
-    unsafe { std::mem::transmute_copy::<usize, T>(&address) }
 }
 
 struct Page {
@@ -2165,9 +2123,9 @@ impl Page {
 
         self.add_row(checked, text, &VALUE_VTABLE);
 
-        let id = static_id(format!("vibecord-text-{}-{}", plugin.id, setting.key));
-
-        self.add_field(fields, id, &handle, TEXT_FIELD_PADDING);
+        if let Some(id) = static_id(format!("vibecord-text-{}-{}", plugin.id, setting.key)) {
+            self.add_field(fields, id, &handle, TEXT_FIELD_PADDING);
+        }
     }
 
     fn add_search_field(&mut self, field: Option<(TextFieldKit, &Handle)>) {
@@ -2250,20 +2208,12 @@ impl Page {
 }
 
 fn heading_text(text: &str) -> (&'static str, &'static str) {
-    let mut headings = HEADINGS.lock();
+    let key = format!("VIBECORD_PAGE_HEADING_{:016X}", message_hash(text));
 
-    let headings = headings.get_or_insert_with(HashMap::new);
-
-    if let Some(known) = headings.get(text) {
-        return *known;
-    }
-
-    let key = leak(format!("VIBECORD_PAGE_HEADING_{:016X}", message_hash(text)));
-    let leaked = (key, leak(text.to_owned()));
-
-    headings.insert(text.to_owned(), leaked);
-
-    leaked
+    HEADINGS
+        .get(&key)
+        .zip(HEADINGS.get(text))
+        .unwrap_or(HEADING_WHEN_FULL)
 }
 
 #[repr(C)]
@@ -2308,7 +2258,7 @@ extern "C-unwind" fn search_detour(
         }
     }
 
-    let original: SearchFn = function(SEARCH_ORIGINAL.load(Ordering::Acquire));
+    let original = SEARCH_ORIGINAL.get();
 
     original(out, settings, cx, fourth, fifth, sixth)
 }
@@ -2316,7 +2266,7 @@ extern "C-unwind" fn search_detour(
 pub unsafe fn install_search(target: *mut u8) -> Result<InlineHook, HookError> {
     unsafe {
         InlineHook::install_with(target, search_detour as *const u8, |trampoline| {
-            SEARCH_ORIGINAL.store(trampoline as usize, Ordering::Release);
+            SEARCH_ORIGINAL.set(trampoline as usize);
         })
     }
 }

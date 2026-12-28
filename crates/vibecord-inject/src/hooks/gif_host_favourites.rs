@@ -1,16 +1,11 @@
-use std::{
-    ffi::c_void,
-    sync::{
-        OnceLock,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::{ffi::c_void, sync::OnceLock};
 
 use iced_x86::{Instruction, MemorySize, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 
 use super::{
     asm::{self, WORD, byte_store, only_after_dedup, register_copy},
+    ffi::{Original, function},
     gif_favourites::{self, MOST_TILES, SWITCH_LEN, read_at},
     kits::{KitId, Kits},
     plugin_switches,
@@ -108,7 +103,7 @@ struct Seen {
 struct Event([u8; EVENT_LEN]);
 
 static KIT: OnceLock<HostKit> = OnceLock::new();
-static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static RENDER_ORIGINAL: Original<RenderFn> = Original::new();
 static VISIT: Mutex<Visit> = Mutex::new(Visit::to(NO_PICKER));
 
 type RenderFn = extern "C-unwind" fn(*mut u8, *mut c_void) -> usize;
@@ -491,7 +486,7 @@ unsafe fn open_favourites(kit: &HostKit, picker: *mut u8, context: *mut c_void) 
         return;
     };
 
-    let handle: HandleFn = unsafe { std::mem::transmute::<usize, HandleFn>(kit.handle) };
+    let handle = function::<HandleFn>(kit.handle);
 
     handle(picker, &kit.event.at(tile), context);
 
@@ -505,8 +500,7 @@ extern "C-unwind" fn render_detour(picker: *mut u8, context: *mut c_void) -> usi
         unsafe { open_favourites(kit, picker, context) };
     }
 
-    let original: RenderFn =
-        unsafe { std::mem::transmute::<usize, RenderFn>(RENDER_ORIGINAL.load(Ordering::Acquire)) };
+    let original = RENDER_ORIGINAL.get();
 
     original(picker, context)
 }
@@ -539,7 +533,7 @@ impl Hook for GifHostFavourites {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, render_detour as *const u8, |trampoline| {
-                RENDER_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                RENDER_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

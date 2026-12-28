@@ -4,7 +4,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -16,7 +16,8 @@ use tracing::warn;
 use vibecord_control::{Client, known::anonymise_file_names};
 
 use super::{
-    asm::{self, decode, decode_up_to, function, gpr, is_slot_call, only, slot_call, until_return},
+    asm::{self, decode, decode_up_to, gpr, is_slot_call, only, slot_call, until_return},
+    ffi::{ClickVtable, Original, SCRATCH_BYTES, Scratch, function},
     kits::{KitId, Kits},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
@@ -62,7 +63,6 @@ const LEAST_CHILD_COPIES: usize = 2;
 const ID_BYTES: usize = 0x28;
 const LABEL_WORDS: usize = 3;
 const LABEL_LAST_WORD: usize = LABEL_WORDS - 1;
-const SCRATCH_BYTES: usize = 0x1000;
 const REMOVE_ICON: &str = "Trash";
 const ANONYMISED_ICON: &str = "TextLock";
 const OWN_NAME_ICON: &str = "Text";
@@ -148,33 +148,6 @@ struct Marks {
     files: Vec<Marked>,
 }
 
-#[repr(C)]
-struct ClickVtable {
-    drop: extern "C" fn(*const FileKey),
-    size: usize,
-    align: usize,
-    call_once: Click,
-    call_mut: Click,
-    call: Click,
-}
-
-#[repr(C, align(16))]
-struct Scratch([u8; SCRATCH_BYTES]);
-
-impl Scratch {
-    fn new() -> Box<Self> {
-        Box::new(Self([0; SCRATCH_BYTES]))
-    }
-
-    fn at(&mut self) -> *mut u8 {
-        self.0.as_mut_ptr()
-    }
-
-    fn put(&mut self, at: usize, bytes: &[u8]) {
-        self.0[at..at + bytes.len()].copy_from_slice(bytes);
-    }
-}
-
 struct Drawing(usize);
 
 impl Drawing {
@@ -189,29 +162,19 @@ impl Drop for Drawing {
     }
 }
 
-type Click = extern "C-unwind" fn(*const FileKey, *const c_void, *mut c_void, *mut c_void);
 type TileFn =
     extern "C-unwind" fn(*mut u8, *const u8, usize, usize, usize, usize, usize, usize) -> *mut u8;
 type ChildFn = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 type OnClickFn =
-    extern "C-unwind" fn(*mut u8, *mut u8, *const FileKey, *const ClickVtable) -> *mut u8;
+    extern "C-unwind" fn(*mut u8, *mut u8, *const FileKey, *const ClickVtable<FileKey>) -> *mut u8;
 type Translate =
     extern "C-unwind" fn(*mut usize, *const u8, usize, u64, *const MessageDefault) -> *mut u8;
 
-extern "C" fn keep(_: *const FileKey) {}
-
-static CLICK_VTABLE: ClickVtable = ClickVtable {
-    drop: keep,
-    size: 0,
-    align: 1,
-    call_once: clicked,
-    call_mut: clicked,
-    call: clicked,
-};
+static CLICK_VTABLE: ClickVtable<FileKey> = ClickVtable::zero_sized(clicked);
 static ID_NAME: &str = "vibecord-file-name";
 static KIT: OnceLock<Kit> = OnceLock::new();
-static TILE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static CHILD_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static TILE_ORIGINAL: Original<TileFn> = Original::new();
+static CHILD_ORIGINAL: Original<ChildFn> = Original::new();
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 static MARKS: Mutex<Marks> = Mutex::new(Marks {
     fetched: None,
@@ -1238,14 +1201,14 @@ extern "C-unwind" fn tile_detour(
     seventh: usize,
     eighth: usize,
 ) -> *mut u8 {
-    let original = function::<TileFn>(TILE_ORIGINAL.load(Ordering::Acquire));
+    let original = TILE_ORIGINAL.get();
     let _drawing = Drawing::enter(item as usize);
 
     original(out, item, third, fourth, fifth, sixth, seventh, eighth)
 }
 
 extern "C-unwind" fn child_detour(out: *mut u8, bar: *mut u8, remove: *mut u8) -> *mut u8 {
-    let original = function::<ChildFn>(CHILD_ORIGINAL.load(Ordering::Acquire));
+    let original = CHILD_ORIGINAL.get();
     let item = CURRENT_TILE.with(Cell::get);
 
     if let Some(kit) = KIT.get()
@@ -1302,7 +1265,7 @@ impl Hook for UploadTile {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, tile_detour as *const u8, |trampoline| {
-                TILE_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                TILE_ORIGINAL.set(trampoline as usize);
             })
         }?;
 
@@ -1342,7 +1305,7 @@ impl Hook for FileNameToggle {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        CHILD_ORIGINAL.store(kit.calls.child, Ordering::Release);
+        CHILD_ORIGINAL.set(kit.calls.child);
 
         let installed = unsafe { InlineHook::redirect_call(target, child_detour as *const u8) }?;
 

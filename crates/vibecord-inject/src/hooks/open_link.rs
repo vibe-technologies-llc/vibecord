@@ -1,7 +1,6 @@
 use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
 
@@ -9,7 +8,7 @@ use iced_x86::Register;
 use tracing::{info, warn};
 use vibecord_control::Client;
 
-use super::{asm::first_call_of, kits::Kits, message_menu, settings_view};
+use super::{asm::first_call_of, ffi::Original, kits::Kits, message_menu, settings_view};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -20,7 +19,7 @@ const OPENER_ANCHOR: &[u8] = b"the OpenURI portal didn't open a link";
 const KEPT_ARGUMENTS: [Register; 4] = [Register::RSI, Register::RDX, Register::RCX, Register::R8];
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 
-static OPEN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static OPEN_ORIGINAL: Original<OpenFn> = Original::new();
 
 const REFUSED_LINK: &str = "";
 
@@ -94,8 +93,7 @@ extern "C" fn open_detour(
     token_len: usize,
     launcher: *const c_void,
 ) -> OpenOutcome {
-    let original: OpenFn =
-        unsafe { std::mem::transmute::<usize, OpenFn>(OPEN_ORIGINAL.load(Ordering::Acquire)) };
+    let original = OPEN_ORIGINAL.get();
 
     if catch_unwind(AssertUnwindSafe(|| page_link(url, len))).unwrap_or(false) {
         return original(
@@ -148,7 +146,7 @@ impl Hook for OpenLink {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, open_detour as *const u8, |trampoline| {
-                OPEN_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                OPEN_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

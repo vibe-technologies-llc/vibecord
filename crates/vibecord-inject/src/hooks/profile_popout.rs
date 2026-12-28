@@ -2,9 +2,11 @@ use std::{ffi::c_void, sync::OnceLock};
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
-use super::asm::{
-    WORD, decode, decode_up_to, function, function_containing, gpr, read_word, slot_call,
-    until_return,
+use super::{
+    asm::{
+        WORD, decode, decode_up_to, function_containing, gpr, read_word, slot_call, until_return,
+    },
+    ffi::function,
 };
 use crate::{image::MainImage, parts::Part, scan::Pattern};
 

@@ -2,6 +2,7 @@ mod asm;
 mod call_timer;
 mod code_block;
 mod download_trust;
+mod ffi;
 mod file_name_toggle;
 mod flex_style;
 mod frames;

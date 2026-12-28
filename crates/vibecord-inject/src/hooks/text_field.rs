@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 
 use super::{
     asm::{decode, read_word, rip_target, slot_call, slot_call_target},
+    ffi::function,
     settings_view::message_hash,
 };
 use crate::{image::MainImage, parts::Part, scan::Pattern};
@@ -804,12 +805,6 @@ pub fn resolve(image: &MainImage) -> Option<TextFieldKit> {
         with_placeholder: resolve_with_placeholder(image, create),
         reader,
     })
-}
-
-fn function<T: Copy>(address: usize) -> T {
-    assert_eq!(size_of::<T>(), size_of::<usize>());
-
-    unsafe { std::mem::transmute_copy(&address) }
 }
 
 pub fn create(kit: &TextFieldKit, app: *mut c_void, window: *mut c_void) -> Handle {

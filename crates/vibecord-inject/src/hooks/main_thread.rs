@@ -10,6 +10,7 @@ use std::{
 use tracing::debug;
 
 use super::{
+    ffi::Original,
     kits::Kits,
     task_layout::{CLOSED, COMPLETED, TASK_WORDS, TaskLayout, VTABLE_WORDS},
 };
@@ -57,7 +58,7 @@ static LOCATION: PhoenixLocation = PhoenixLocation {
 };
 static TASK: OnceLock<Task> = OnceLock::new();
 static DISPATCHER: AtomicUsize = AtomicUsize::new(0);
-static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL: Original<DispatchFn> = Original::new();
 static QUEUED: AtomicBool = AtomicBool::new(false);
 static JOBS: AtomicU32 = AtomicU32::new(0);
 
@@ -101,28 +102,26 @@ extern "C-unwind" fn run_jobs(_: *const Task) -> bool {
 }
 
 pub fn available() -> bool {
-    DISPATCHER.load(Ordering::Acquire) != 0 && ORIGINAL.load(Ordering::Acquire) != 0
+    DISPATCHER.load(Ordering::Acquire) != 0 && ORIGINAL.is_set()
 }
 
 pub fn run_on_main_thread(job: Job) -> bool {
     let dispatcher = DISPATCHER.load(Ordering::Acquire);
-    let original = ORIGINAL.load(Ordering::Acquire);
+    let original = ORIGINAL.is_set().then(|| ORIGINAL.get());
 
     let Some(task) = TASK.get() else {
         return false;
     };
 
-    if dispatcher == 0 || original == 0 {
+    let Some(dispatch) = original.filter(|_| dispatcher != 0) else {
         return false;
-    }
+    };
 
     JOBS.fetch_or(job as u32, Ordering::AcqRel);
 
     if QUEUED.swap(true, Ordering::AcqRel) {
         return true;
     }
-
-    let dispatch = unsafe { std::mem::transmute::<usize, DispatchFn>(original) };
 
     dispatch(dispatcher as *mut c_void, task, MEDIUM_PRIORITY);
 
@@ -134,8 +133,7 @@ extern "C-unwind" fn dispatch_detour(
     runnable: *const Task,
     priority: u32,
 ) -> usize {
-    let original =
-        unsafe { std::mem::transmute::<usize, DispatchFn>(ORIGINAL.load(Ordering::Acquire)) };
+    let original = ORIGINAL.get();
 
     DISPATCHER.store(dispatcher as usize, Ordering::Release);
 
@@ -181,7 +179,7 @@ impl Hook for MainThread {
 
         unsafe {
             InlineHook::install_with(target, dispatch_detour as *const u8, |trampoline| {
-                ORIGINAL.store(trampoline as usize, Ordering::Release);
+                ORIGINAL.set(trampoline as usize);
             })
         }
     }

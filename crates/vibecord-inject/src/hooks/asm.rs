@@ -1,5 +1,6 @@
 use iced_x86::{Decoder, DecoderOptions, Instruction, MemorySize, Mnemonic, OpKind, Register};
 
+use super::ffi::function;
 use crate::{image::MainImage, scan::Pattern};
 
 pub const WORD: usize = size_of::<usize>();
@@ -516,7 +517,7 @@ pub unsafe fn push_inline(push: &InlinePush, vec: *mut u8, element: *const u8) {
 
     unsafe {
         if word(push.layout.len).read() == word(push.layout.capacity).read() {
-            let grow: GrowFn = std::mem::transmute::<usize, GrowFn>(push.grow);
+            let grow = function::<GrowFn>(push.grow);
 
             grow(vec);
         }
@@ -585,10 +586,6 @@ pub fn until_return(instructions: Vec<Instruction>) -> Vec<Instruction> {
         .map_or(instructions.len(), |at| at + 1);
 
     instructions.into_iter().take(end).collect()
-}
-
-pub fn function<T: Copy>(address: usize) -> T {
-    unsafe { std::mem::transmute_copy::<usize, T>(&address) }
 }
 
 pub fn gpr(register: Register) -> Option<usize> {

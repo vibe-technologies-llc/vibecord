@@ -1,12 +1,8 @@
-use std::{
-    collections::BTreeSet,
-    panic::catch_unwind,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::{collections::BTreeSet, panic::catch_unwind};
 
 use vibecord_control::known::always_trust;
 
-use super::{kits::Kits, plugin_switches};
+use super::{ffi::Original, kits::Kits, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -20,7 +16,7 @@ const PROLOGUE_SEARCH: usize = 0x1000;
 const WRITES_NOTHING_SUSPICIOUS: [u8; 7] = [0x48, 0xc7, 0x03, 0xff, 0xff, 0xff, 0xff];
 const NOTHING_SUSPICIOUS: usize = usize::MAX;
 
-static CHECK_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static CHECK_ORIGINAL: Original<CheckFn> = Original::new();
 
 type CheckFn = extern "C" fn(*mut usize, *const u8, usize) -> *mut usize;
 
@@ -69,8 +65,7 @@ extern "C" fn check_detour(out: *mut usize, url: *const u8, len: usize) -> *mut 
         return out;
     }
 
-    let original: CheckFn =
-        unsafe { std::mem::transmute::<usize, CheckFn>(CHECK_ORIGINAL.load(Ordering::Acquire)) };
+    let original = CHECK_ORIGINAL.get();
 
     original(out, url, len)
 }
@@ -99,7 +94,7 @@ impl Hook for DownloadTrust {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, check_detour as *const u8, |trampoline| {
-                CHECK_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                CHECK_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

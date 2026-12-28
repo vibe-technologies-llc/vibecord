@@ -1,12 +1,9 @@
-use std::{
-    panic::catch_unwind,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::panic::catch_unwind;
 
 use iced_x86::Register;
 use vibecord_control::known::silent_typing;
 
-use super::{asm::first_call_of, kits::Kits, plugin_switches};
+use super::{asm::first_call_of, ffi::Original, kits::Kits, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -22,7 +19,7 @@ const KEPT_ARGUMENTS: [Register; 5] = [
     Register::R9,
 ];
 
-static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL: Original<StartTypingFn> = Original::new();
 
 type StartTypingFn = extern "C" fn(usize, usize, usize, usize, usize, usize);
 
@@ -67,8 +64,7 @@ extern "C" fn start_typing_detour(
         return;
     }
 
-    let original =
-        unsafe { std::mem::transmute::<usize, StartTypingFn>(ORIGINAL.load(Ordering::Acquire)) };
+    let original = ORIGINAL.get();
 
     original(client, kind, channel, first, second, flag)
 }
@@ -97,7 +93,7 @@ impl Hook for OwnTyping {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, start_typing_detour as *const u8, |trampoline| {
-                ORIGINAL.store(trampoline as usize, Ordering::Release);
+                ORIGINAL.set(trampoline as usize);
             })
         }?;
 

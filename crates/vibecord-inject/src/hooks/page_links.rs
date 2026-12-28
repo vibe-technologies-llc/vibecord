@@ -1,7 +1,6 @@
 use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
@@ -9,6 +8,7 @@ use parking_lot::Mutex;
 
 use super::{
     asm::{first_call_of, last_before, read_word},
+    ffi::{Original, Scratch, function},
     kits::{KitId, Kits},
     settings_view,
 };
@@ -39,15 +39,12 @@ const ROUTER: &str = "41 57 41 56 41 55 41 54 53 48 83 ec 10 48 89 cb 49 89 d7 4
 const REFUSED_LINK: &str = "";
 const SPAWNED_TASK_BYTES: usize = 0x1000;
 
-static OPEN_URL_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static OPEN_URL_ORIGINAL: Original<usize> = Original::new();
 static OPENER: Mutex<Option<UrlOpener>> = Mutex::new(None);
 
 type SpawningOpen = extern "C" fn(*mut u8, *const c_void, *const u8, usize) -> *mut u8;
 type RoutedOpen = extern "C-unwind" fn(*const u8, usize, *mut c_void, *mut c_void);
 type PlatformOpen = extern "C" fn(*mut c_void, *const u8, usize);
-
-#[repr(C, align(16))]
-struct SpawnedTask([u8; SPAWNED_TASK_BYTES]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UrlOpener {
@@ -65,14 +62,14 @@ impl UrlOpener {
     pub fn open(self, app: *mut c_void, url: *const u8, len: usize) {
         match self {
             Self::Spawning { entry } => {
-                let spawned = Box::leak(Box::new(SpawnedTask([0; SPAWNED_TASK_BYTES])));
-                let open = unsafe { std::mem::transmute::<usize, SpawningOpen>(entry) };
+                let spawned = Box::leak(Scratch::<SPAWNED_TASK_BYTES>::zeroed());
+                let open = function::<SpawningOpen>(entry);
 
-                open(spawned.0.as_mut_ptr(), app, url, len);
+                open(spawned.at(), app, url, len);
             }
 
             Self::Routed { platform, .. } => {
-                let open = unsafe { std::mem::transmute::<usize, PlatformOpen>(platform) };
+                let open = function::<PlatformOpen>(platform);
 
                 open(app, url, len);
             }
@@ -292,9 +289,7 @@ extern "C-unwind" fn routed_detour(
         return;
     }
 
-    let original = unsafe {
-        std::mem::transmute::<usize, RoutedOpen>(OPEN_URL_ORIGINAL.load(Ordering::Acquire))
-    };
+    let original = function::<RoutedOpen>(OPEN_URL_ORIGINAL.get());
 
     original(url, len, window, app);
 }
@@ -305,9 +300,7 @@ extern "C" fn spawning_detour(
     url: *const u8,
     len: usize,
 ) -> *mut u8 {
-    let original = unsafe {
-        std::mem::transmute::<usize, SpawningOpen>(OPEN_URL_ORIGINAL.load(Ordering::Acquire))
-    };
+    let original = function::<SpawningOpen>(OPEN_URL_ORIGINAL.get());
 
     if follows_page_link(url, len) {
         return original(out, app, REFUSED_LINK.as_ptr(), REFUSED_LINK.len());
@@ -353,7 +346,7 @@ impl Hook for PageLinks {
 
         let installed = unsafe {
             InlineHook::install_with(target, detour, |trampoline| {
-                OPEN_URL_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                OPEN_URL_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

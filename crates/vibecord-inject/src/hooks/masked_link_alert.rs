@@ -8,6 +8,7 @@ use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
     asm::{decode, read_word, slot_call},
+    ffi::Original,
     kits::{KitId, Kits},
     link_trust::trusts_everything,
     page_links::located_opener,
@@ -44,7 +45,7 @@ pub struct AlertSite {
 
 type ClosureFn = extern "C-unwind" fn(*mut u8, *mut c_void);
 
-static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL: Original<ClosureFn> = Original::new();
 static URL_AT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn url_field(closure: &[Instruction]) -> Option<usize> {
@@ -133,8 +134,7 @@ fn open_directly(closure: *mut u8, app: *mut c_void) -> bool {
 }
 
 extern "C-unwind" fn alert_detour(closure: *mut u8, app: *mut c_void) {
-    let original =
-        unsafe { std::mem::transmute::<usize, ClosureFn>(ORIGINAL.load(Ordering::Acquire)) };
+    let original = ORIGINAL.get();
 
     if catch_unwind(AssertUnwindSafe(|| open_directly(closure, app))).unwrap_or(false) {
         return;
@@ -182,7 +182,7 @@ impl Hook for MaskedLinkAlert {
 
         let installed = unsafe {
             InlineHook::install_with(target, alert_detour as *const u8, |trampoline| {
-                ORIGINAL.store(trampoline as usize, Ordering::Release);
+                ORIGINAL.set(trampoline as usize);
             })
         }?;
 

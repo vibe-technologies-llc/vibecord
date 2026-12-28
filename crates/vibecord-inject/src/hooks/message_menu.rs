@@ -12,7 +12,8 @@ use tracing::warn;
 use vibecord_control::{Client, MenuEntry, MenuIcon, Request};
 
 use super::{
-    asm::{WORD, call_target, decode, decode_up_to, function, is_slot_call, slot_call_target},
+    asm::{WORD, call_target, decode, decode_up_to, is_slot_call, slot_call_target},
+    ffi::{frame_entry, function},
     kits::{KitId, Kits},
     settings_icon::{icon_index, icon_names},
     settings_view::{MessageDefault, message_hash, static_default, static_id},
@@ -556,7 +557,7 @@ fn number_for(entry: MenuEntry, target: Target) -> u64 {
     *next
 }
 
-fn label_key(entry: &MenuEntry) -> &'static str {
+fn label_key(entry: &MenuEntry) -> Option<&'static str> {
     let id: String = format!("{}_{}", entry.plugin, entry.command)
         .chars()
         .map(|c| {
@@ -582,9 +583,17 @@ fn build_item(
     target: Target,
     into: *mut u8,
 ) -> bool {
-    let key = label_key(&entry);
-    let id = static_id(format!("vibecord-{}-{}", entry.plugin, entry.command));
-    let default = static_default(static_id(entry.command.clone()));
+    let Some(key) = label_key(&entry) else {
+        return false;
+    };
+    let Some(id) = static_id(format!("vibecord-{}-{}", entry.plugin, entry.command)) else {
+        return false;
+    };
+    let Some(command) = static_id(entry.command.clone()) else {
+        return false;
+    };
+
+    let default = static_default(command);
     let icon = entry
         .icon
         .and_then(|icon| kit.icons.id(icon))
@@ -738,14 +747,7 @@ fn add_section(kit: &MenuKit, frame: *mut u8) {
     push_section(kit, frame, items, capacity, len);
 }
 
-#[unsafe(naked)]
-extern "C" fn build_section_entry() {
-    std::arch::naked_asm!(
-        "lea rdx, [rsp + 8]",
-        "jmp {detour}",
-        detour = sym build_section_detour,
-    )
-}
+frame_entry!(build_section_entry, [], rdx, build_section_detour);
 
 extern "C-unwind" fn build_section_detour(
     out: *mut u8,

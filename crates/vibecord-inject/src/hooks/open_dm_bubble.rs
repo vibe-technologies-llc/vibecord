@@ -3,7 +3,7 @@ use std::{
     ffi::c_void,
     ops::RangeInclusive,
     panic::catch_unwind,
-    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
@@ -11,6 +11,7 @@ use vibecord_control::known::fix_discord;
 
 use super::{
     asm::{decode_at, decode_up_to, direct_call_target, gpr},
+    ffi::Original,
     frames::called_through_slot,
     kits::Kits,
     plugin_switches,
@@ -39,8 +40,8 @@ const LOOKUP_REACH: usize = 0x100;
 const LOOKUP_ARGUMENTS_WITHIN: usize = 4;
 const GUILDLESS_PLACES: RangeInclusive<u64> = 2..=4;
 
-static APPLY_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static LOOKUP_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static APPLY_ORIGINAL: Original<ApplyFn> = Original::new();
+static LOOKUP_ORIGINAL: Original<LookupFn> = Original::new();
 static OPEN_PRIVATE_CHANNEL: AtomicU64 = AtomicU64::new(0);
 
 type ApplyFn = extern "C" fn(*mut c_void, *const u64, *mut c_void) -> usize;
@@ -254,8 +255,7 @@ fn hides_open_dm_bubble() -> bool {
 extern "C" fn apply_detour(model: *mut c_void, place: *const u64, cx: *mut c_void) -> usize {
     remember_place(place);
 
-    let original: ApplyFn =
-        unsafe { std::mem::transmute::<usize, ApplyFn>(APPLY_ORIGINAL.load(Ordering::Acquire)) };
+    let original = APPLY_ORIGINAL.get();
 
     original(model, place, cx)
 }
@@ -267,8 +267,7 @@ extern "C" fn lookup_detour(set: *const c_void, channel: *const u64) -> bool {
         return false;
     }
 
-    let original: LookupFn =
-        unsafe { std::mem::transmute::<usize, LookupFn>(LOOKUP_ORIGINAL.load(Ordering::Acquire)) };
+    let original = LOOKUP_ORIGINAL.get();
 
     original(set, channel)
 }
@@ -301,7 +300,7 @@ impl Hook for OpenPlace {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, apply_detour as *const u8, |trampoline| {
-                APPLY_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                APPLY_ORIGINAL.set(trampoline as usize);
             })
         }?;
 
@@ -349,7 +348,7 @@ impl Hook for RailDmBubble {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        LOOKUP_ORIGINAL.store(lookup, Ordering::Release);
+        LOOKUP_ORIGINAL.set(lookup);
 
         let installed = unsafe { InlineHook::redirect_call(target, lookup_detour as *const u8) }?;
 

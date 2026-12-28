@@ -1,10 +1,7 @@
 use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{
-        OnceLock,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -14,9 +11,10 @@ use vibecord_control::{Client, Request, Response, known::silent_typing};
 
 use super::{
     asm::{
-        InlinePush, decode_at, decode_up_to, function, inline_push, is_slot_call, offset_from,
-        push_inline, slot_call_target,
+        InlinePush, decode_at, decode_up_to, inline_push, is_slot_call, offset_from, push_inline,
+        slot_call_target,
     },
+    ffi::{ClickVtable, Original, Scratch, Shared, frame_entry, function, leaked_handler},
     kits::{KitId, Kits},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
@@ -69,8 +67,6 @@ const BACK_ICON_PIXELS: f32 = 20.0;
 const ICON_COLOUR: u32 = 0xb5ba_c1ff;
 const SILENT_COLOUR: u32 = 0xf23f_43ff;
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
-const SHARED_FOREVER: usize = 1 << 40;
-const SCRATCH_BYTES: usize = 0x1000;
 const LABEL_WORDS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,42 +124,6 @@ struct IconButton {
     vtable: &'static ClickVtable,
 }
 
-#[repr(C, align(16))]
-struct Scratch([u8; SCRATCH_BYTES]);
-
-impl Scratch {
-    fn new() -> Box<Self> {
-        Box::new(Self([0; SCRATCH_BYTES]))
-    }
-
-    fn at(&mut self) -> *mut u8 {
-        self.0.as_mut_ptr()
-    }
-}
-
-#[repr(C)]
-pub struct ClickVtable {
-    drop: extern "C" fn(*mut usize),
-    size: usize,
-    align: usize,
-    call_once: Click,
-    call_mut: Click,
-    call: Click,
-}
-
-impl ClickVtable {
-    pub const fn new(call: Click) -> Self {
-        Self {
-            drop: keep,
-            size: size_of::<usize>(),
-            align: align_of::<usize>(),
-            call_once: call,
-            call_mut: call,
-            call,
-        }
-    }
-}
-
 pub struct ElementButton {
     pub id: &'static str,
     pub label_key: &'static str,
@@ -179,7 +139,6 @@ struct IconPath {
     len: usize,
 }
 
-pub type Click = extern "C-unwind" fn(*const usize, *const c_void, *mut c_void, *mut c_void);
 type ChildrenFn = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 type PushFn = extern "C-unwind" fn(*mut u8, *mut u8);
 type NewFn = extern "C-unwind" fn(*mut u8, *const u8, usize, *mut u8) -> *mut u8;
@@ -197,13 +156,11 @@ type IntoAnyFn = extern "C-unwind" fn(*mut u8, *mut u8, *const c_void) -> *mut u
 type Translate =
     extern "C-unwind" fn(*mut u8, *const u8, usize, u64, *const MessageDefault) -> *mut u8;
 
-extern "C" fn keep(_: *mut usize) {}
-
 static CLICK_VTABLE: ClickVtable = ClickVtable::new(clicked);
 static BACK_VTABLE: ClickVtable = ClickVtable::new(back_clicked);
 static BUTTON: OnceLock<ComposerButton> = OnceLock::new();
 static SCALE: OnceLock<ScaleCall> = OnceLock::new();
-static CHILDREN_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static CHILDREN_ORIGINAL: Original<ChildrenFn> = Original::new();
 static HANDLER: OnceLock<usize> = OnceLock::new();
 
 extern "C-unwind" fn current_scale() -> f32 {
@@ -608,12 +565,7 @@ pub fn resolve(image: &MainImage, theme_names: Option<&ThemeNames>) -> Option<Co
 }
 
 fn handler() -> *const usize {
-    *HANDLER.get_or_init(|| {
-        let shared: &'static mut [usize; 3] =
-            Box::leak(Box::new([SHARED_FOREVER, SHARED_FOREVER, 0]));
-
-        shared.as_ptr() as usize
-    }) as *const usize
+    *HANDLER.get_or_init(|| leaked_handler(0_usize) as *mut Shared<usize> as usize) as *const usize
 }
 
 fn flip_silent_typing(window: *mut c_void) {
@@ -864,14 +816,7 @@ fn icon_colour(button: &ComposerButton, frame: *const u8, silent: bool) -> u32 {
         .unwrap_or(fixed)
 }
 
-#[unsafe(naked)]
-extern "C" fn children_entry() {
-    std::arch::naked_asm!(
-        "lea rcx, [rsp + 8]",
-        "jmp {detour}",
-        detour = sym children_detour,
-    )
-}
+frame_entry!(children_entry, [], rcx, children_detour);
 
 extern "C-unwind" fn children_detour(
     out: *mut u8,
@@ -879,7 +824,7 @@ extern "C-unwind" fn children_detour(
     buttons: *mut u8,
     frame: *const u8,
 ) -> *mut u8 {
-    let original = function::<ChildrenFn>(CHILDREN_ORIGINAL.load(Ordering::Acquire));
+    let original = CHILDREN_ORIGINAL.get();
 
     if let Some(button) = BUTTON.get() {
         let mut element = Scratch::new();
@@ -924,7 +869,7 @@ impl Hook for SilentTypingButton {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        CHILDREN_ORIGINAL.store(button.children_original, Ordering::Release);
+        CHILDREN_ORIGINAL.set(button.children_original);
 
         let installed = unsafe { InlineHook::redirect_call(target, children_entry as *const u8) }?;
 
@@ -936,7 +881,10 @@ impl Hook for SilentTypingButton {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::asm::decode, *};
+    use super::{
+        super::{asm::decode, ffi::SHARED_FOREVER},
+        *,
+    };
 
     #[test]
     fn the_click_store_parses() {

@@ -1,13 +1,8 @@
-use std::{
-    collections::BTreeSet,
-    ffi::c_void,
-    panic::catch_unwind,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::{collections::BTreeSet, ffi::c_void, panic::catch_unwind};
 
 use vibecord_control::known::fix_discord;
 
-use super::{kits::Kits, plugin_switches};
+use super::{ffi::Original, kits::Kits, plugin_switches};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -22,7 +17,7 @@ const LEA_LEN: usize = 7;
 const SATURATING_SUM: &str = "48 89 df ff 15 ? ? ? ? 01 e8 b9 ff ff ff ff 0f 42 c1";
 const NO_COUNT: u32 = 0;
 
-static BADGE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static BADGE_ORIGINAL: Original<BadgeFn> = Original::new();
 
 type BadgeFn = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> u32;
 
@@ -77,8 +72,7 @@ extern "C" fn badge_detour(cx: *mut c_void, unused: *mut c_void, store: *mut c_v
         return NO_COUNT;
     }
 
-    let original: BadgeFn =
-        unsafe { std::mem::transmute::<usize, BadgeFn>(BADGE_ORIGINAL.load(Ordering::Acquire)) };
+    let original = BADGE_ORIGINAL.get();
 
     original(cx, unused, store)
 }
@@ -107,7 +101,7 @@ impl Hook for HomeBadge {
     ) -> Result<InlineHook, HookError> {
         let installed = unsafe {
             InlineHook::install_with(target, badge_detour as *const u8, |trampoline| {
-                BADGE_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                BADGE_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use super::asm::read_word;
+use super::{asm::read_word, ffi::function};
 use crate::{
     hooks::page_links::window_refresh,
     image::{Located, MainImage},
@@ -169,10 +169,10 @@ impl Frames {
             platform,
             schedule: offset(SCHEDULE_AT)?,
             invalidator: offset(INVALIDATOR_AT)?,
-            allocate: unsafe { std::mem::transmute::<usize, Alloc>(target(ALLOC_CALL)?) },
-            grow: unsafe { std::mem::transmute::<usize, Grow>(target(GROW_CALL)?) },
-            wake: unsafe { std::mem::transmute::<usize, WindowFn>(target(WAKE_JUMP)?) },
-            refresh: unsafe { std::mem::transmute::<usize, WindowFn>(refresh) },
+            allocate: function::<Alloc>(target(ALLOC_CALL)?),
+            grow: function::<Grow>(target(GROW_CALL)?),
+            wake: function::<WindowFn>(target(WAKE_JUMP)?),
+            refresh: function::<WindowFn>(refresh),
         })
     }
 

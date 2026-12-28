@@ -2,14 +2,15 @@ use std::{
     collections::HashMap,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::{KEPT_REGISTERS, function, general_register, slot_call_target, writes_its_first_operand},
+    asm::{KEPT_REGISTERS, general_register, slot_call_target, writes_its_first_operand},
+    ffi::{Original, function},
     kits::Kits,
 };
 use crate::{
@@ -58,7 +59,7 @@ type RenderFn = extern "C-unwind" fn(*mut u8, *const RenderArgs) -> *mut u8;
 type PathOfFn = extern "C-unwind" fn(*const u8) -> PathText;
 
 static RENDER: OnceLock<SvgRender> = OnceLock::new();
-static RENDER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static RENDER_ORIGINAL: Original<RenderFn> = Original::new();
 static SERVING: AtomicBool = AtomicBool::new(false);
 
 pub fn icon(path: &[u8]) -> Option<&'static str> {
@@ -204,7 +205,7 @@ fn served(render: &SvgRender, args: &RenderArgs) -> Option<&'static str> {
 }
 
 extern "C-unwind" fn render_detour(out: *mut u8, args: *const RenderArgs) -> *mut u8 {
-    let original = function::<RenderFn>(RENDER_ORIGINAL.load(Ordering::Acquire));
+    let original = RENDER_ORIGINAL.get();
 
     let Some(render) = RENDER.get() else {
         return original(out, args);
@@ -269,7 +270,7 @@ impl Hook for SvgAssets {
 
         let installed = unsafe {
             InlineHook::install_with(target, render_detour as *const u8, |trampoline| {
-                RENDER_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                RENDER_ORIGINAL.set(trampoline as usize);
             })
         }?;
 

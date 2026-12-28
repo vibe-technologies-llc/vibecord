@@ -1,9 +1,6 @@
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{
-        OnceLock,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -14,6 +11,7 @@ use vibecord_control::{known::loading_quotes, quotes};
 
 use super::{
     asm::{decode, decode_following, is_slot_call, last_before, read_word, saved_registers_start},
+    ffi::{Original, function},
     kits::Kits,
     plugin_switches,
     settings_view::{MessageDefault, message_hash, static_default, static_id},
@@ -59,7 +57,7 @@ pub enum Pick {
 }
 
 static LINE: OnceLock<LoadingLine> = OnceLock::new();
-static LINE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static LINE_ORIGINAL: Original<LineFn> = Original::new();
 static SEED: OnceLock<usize> = OnceLock::new();
 
 type LineFn = extern "C-unwind" fn(*mut u64, usize) -> *mut u64;
@@ -193,17 +191,19 @@ fn chosen_quote(index: usize, line: &LoadingLine) -> Option<&'static str> {
     let discord_lines = with_discord.then_some(line.discord_lines);
 
     match pick(index, seed(), quotes.len(), discord_lines) {
-        Pick::Quote(chosen) => Some(static_id(quotes[chosen].to_owned())),
+        Pick::Quote(chosen) => static_id(quotes[chosen].to_owned()),
         Pick::Phoenix => None,
     }
 }
 
-fn write_quote(out: *mut u64, quote: &'static str, line: &LoadingLine) {
-    let key = static_id(format!(
+fn write_quote(out: *mut u64, quote: &'static str, line: &LoadingLine) -> bool {
+    let Some(key) = static_id(format!(
         "VIBECORD_LOADING_QUOTE_{:016X}",
         message_hash(quote)
-    ));
-    let translate = unsafe { std::mem::transmute::<usize, TranslateFn>(line.translate) };
+    )) else {
+        return false;
+    };
+    let translate = function::<TranslateFn>(line.translate);
     let mut scratch = [0_u64; SCRATCH_WORDS];
 
     translate(
@@ -219,18 +219,19 @@ fn write_quote(out: *mut u64, quote: &'static str, line: &LoadingLine) {
         out.add(1)
             .copy_from_nonoverlapping(scratch.as_ptr(), TEXT_WORDS);
     }
+
+    true
 }
 
 extern "C-unwind" fn line_detour(out: *mut u64, index: usize) -> *mut u64 {
     if let Some(line) = LINE.get()
         && let Ok(Some(quote)) = catch_unwind(|| chosen_quote(index, line))
-        && catch_unwind(AssertUnwindSafe(|| write_quote(out, quote, line))).is_ok()
+        && let Ok(true) = catch_unwind(AssertUnwindSafe(|| write_quote(out, quote, line)))
     {
         return out;
     }
 
-    let original: LineFn =
-        unsafe { std::mem::transmute::<usize, LineFn>(LINE_ORIGINAL.load(Ordering::Acquire)) };
+    let original = LINE_ORIGINAL.get();
 
     original(out, index)
 }
@@ -274,7 +275,7 @@ impl Hook for LoadingQuotes {
 
         let installed = unsafe {
             InlineHook::install_with(target, line_detour as *const u8, |trampoline| {
-                LINE_ORIGINAL.store(trampoline as usize, Ordering::Release);
+                LINE_ORIGINAL.set(trampoline as usize);
             })
         }?;
 
