@@ -1,8 +1,8 @@
 use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
-    Effect, Fetch, GatewayCommand, HookContext, Notice, Plugin, PluginSettings, RequestHead,
-    RestRequest, Session, Timestamp,
+    Effect, Fetch, FetchResponse, Fetched, GatewayCommand, HookContext, Notice, Plugin,
+    PluginSettings, RequestHead, RestRequest, Session, Timestamp,
 };
 
 pub const NOW: Timestamp = Timestamp::from_unix_millis(1_765_400_000_000);
@@ -87,6 +87,17 @@ pub fn queued(plugin: &mut impl Plugin) -> Queued {
 
 pub fn fetches(plugin: &mut impl Plugin) -> Vec<Fetch> {
     queued(plugin).fetches
+}
+
+pub fn fetched(fetch: Fetch, status: u16) -> Fetched {
+    Fetched {
+        fetch,
+        result: Ok(FetchResponse {
+            status,
+            content_type: None,
+            body: Vec::new(),
+        }),
+    }
 }
 
 pub fn saved(plugin: &mut impl Plugin) -> Option<Value> {

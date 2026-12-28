@@ -218,6 +218,11 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Normalize Message Links**: turns PTB, Canary and discordapp.com message links into discord.com.
 - **Send Timestamps**: turns `<14:30>` into a Discord timestamp.
 - **Text Replace**: rewrites text you send by your own plain or regex rules.
+- **Polish Wording**: adds missing apostrophes, sentence capitals and a final full stop.
+- **Write Upper Case**: capitalises each sentence you send.
+- **Signature**: adds your signature under the messages you send.
+- **Sed Edit**: `s/find/replace/` corrects your last message.
+- **Plus Reacts**: `+:emoji:` reacts to the last message, `++` to the one above it.
 - **Message Tags**: saves messages under a name and sends them with `/tag`, with placeholders.
 - **More Kaomoji**: `/smug`, `/happy` and friends, like `/shrug`.
 - **Fake Nitro**: sends emojis and stickers you cannot use as links.
@@ -254,6 +259,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 **Commands**
 
 - **Server Info**: `/server-info`.
+- **Google That**: `/googlethat`, a search link posted as your message.
 - **Better Sessions**: `/sessions` and `/session-name`, and a notice about new logins.
 - **Friend Invites**: create, list and revoke friend invite links.
 - **Pause Invites Forever**: pause a server's invites with no end date.

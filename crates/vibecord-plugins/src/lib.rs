@@ -29,6 +29,7 @@ mod fix_discord;
 mod friend_invites;
 mod friends_since;
 mod gif_provider_switcher;
+mod google_that;
 mod greet_sticker_picker;
 mod hide_attachments;
 mod hide_client_mods;
@@ -66,7 +67,10 @@ mod pause_invites_forever;
 mod permissions_viewer;
 mod petpet;
 mod platform_indicators;
+mod plus_reacts;
+mod polish_wording;
 mod presence;
+mod prose;
 mod questify;
 mod raster;
 mod read_all;
@@ -75,15 +79,19 @@ mod replace_google_search;
 mod reverse_image_search;
 mod review_db;
 mod routes;
+mod search_engines;
+mod sed_edit;
 mod send_timestamps;
 mod server_info;
 mod show_connections;
 mod show_me_your_name;
+mod signature;
 mod silent_messages;
 mod silent_typing;
 mod spotify_share_commands;
 mod text_replace;
 mod translate;
+mod typed_send;
 mod unindent;
 mod unit_converter;
 mod unsuppress_embeds;
@@ -94,6 +102,7 @@ mod valid_user;
 mod view_icons;
 mod view_raw;
 mod who_reacted;
+mod write_upper_case;
 mod youtube;
 
 #[cfg(test)]
@@ -112,29 +121,32 @@ pub use self::{
     edit_users::EditUsers, experiments::Experiments, expression_cloner::ExpressionCloner,
     fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes, fix_discord::FixDiscord,
     friend_invites::FriendInvites, friends_since::FriendsSince,
-    gif_provider_switcher::GifProviderSwitcher, greet_sticker_picker::GreetStickerPicker,
-    hide_attachments::HideAttachments, hide_client_mods::HideClientMods, hide_quests::HideQuests,
-    i_love_spam::ILoveSpam, ignore_activities::IgnoreActivities, jump_to_top::JumpToTop,
-    loading_quotes::LoadingQuotes, media_links::MediaLinks, message_link_embeds::MessageLinkEmbeds,
-    message_logger::MessageLogger, message_tags::MessageTags, more_kaomoji::MoreKaomoji,
-    music_rich_presence::MusicRichPresence, mutual_group_dms::MutualGroupDms,
-    new_guild_settings::NewGuildSettings, no_blocked_messages::NoBlockedMessages,
-    no_call_disconnect::NoCallDisconnect, no_middle_click_paste::NoMiddleClickPaste,
-    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention,
-    no_screenshare_preview::NoScreensharePreview, no_system_badge::NoSystemBadge,
-    no_track::NoTrack, normalize_message_links::NormalizeMessageLinks,
-    nsfw_gate_bypass::NsfwGateBypass, one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp,
-    original_images::OriginalImages, override_forum_defaults::OverrideForumDefaults,
-    pause_invites_forever::PauseInvitesForever, permissions_viewer::PermissionsViewer,
-    petpet::Petpet, platform_indicators::PlatformIndicators, questify::Questify, read_all::ReadAll,
+    gif_provider_switcher::GifProviderSwitcher, google_that::GoogleThat,
+    greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
+    hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
+    ignore_activities::IgnoreActivities, jump_to_top::JumpToTop, loading_quotes::LoadingQuotes,
+    media_links::MediaLinks, message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
+    message_tags::MessageTags, more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
+    mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
+    no_blocked_messages::NoBlockedMessages, no_call_disconnect::NoCallDisconnect,
+    no_middle_click_paste::NoMiddleClickPaste, no_profile_themes::NoProfileThemes,
+    no_reply_mention::NoReplyMention, no_screenshare_preview::NoScreensharePreview,
+    no_system_badge::NoSystemBadge, no_track::NoTrack,
+    normalize_message_links::NormalizeMessageLinks, nsfw_gate_bypass::NsfwGateBypass,
+    one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp, original_images::OriginalImages,
+    override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
+    permissions_viewer::PermissionsViewer, petpet::Petpet, platform_indicators::PlatformIndicators,
+    plus_reacts::PlusReacts, polish_wording::PolishWording, questify::Questify, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, replace_google_search::ReplaceGoogleSearch,
-    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, send_timestamps::SendTimestamps,
-    server_info::ServerInfo, show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
-    silent_messages::SilentMessages, silent_typing::SilentTyping,
-    spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace, translate::Translate,
-    unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
+    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, sed_edit::SedEdit,
+    send_timestamps::SendTimestamps, server_info::ServerInfo, show_connections::ShowConnections,
+    show_me_your_name::ShowMeYourName, signature::Signature, silent_messages::SilentMessages,
+    silent_typing::SilentTyping, spotify_share_commands::SpotifyShareCommands,
+    text_replace::TextReplace, translate::Translate, unindent::Unindent,
+    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
     user_messages_pronouns::UserMessagesPronouns, usrbg::Usrbg, valid_reply::ValidReply,
     valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw, who_reacted::WhoReacted,
+    write_upper_case::WriteUpperCase,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -143,6 +155,8 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(HideQuests),
         Box::new(Questify::default()),
         Box::new(HideClientMods::default()),
+        Box::new(SedEdit::default()),
+        Box::new(PlusReacts::default()),
         Box::new(SilentTyping),
         Box::new(MessageLogger::new(surface)),
         Box::new(NoBlockedMessages),
@@ -168,7 +182,11 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ViewIcons::new(surface)),
         Box::new(FriendInvites::new(surface)),
         Box::new(TextReplace::default()),
+        Box::new(PolishWording::default()),
+        Box::new(WriteUpperCase),
         Box::new(SendTimestamps::new()),
+        Box::new(Signature::default()),
+        Box::new(GoogleThat::default()),
         Box::new(MessageTags::default()),
         Box::new(ILoveSpam),
         Box::new(IgnoreActivities::default()),

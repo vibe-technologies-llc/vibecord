@@ -22,7 +22,7 @@ impl Emoji {
     }
 }
 
-fn parse_tag(tag: &str) -> Option<Emoji> {
+pub fn parse_tag(tag: &str) -> Option<Emoji> {
     let (animated, rest) = match tag.strip_prefix("a:") {
         Some(rest) => (true, rest),
         None => (false, tag.strip_prefix(':')?),

@@ -2,10 +2,11 @@ use vibecord_plugin_api::{
     Condition, HookContext, Options, Plugin, PluginMeta, PluginSettings, SettingSpec, TextRule,
 };
 
+use crate::search_engines::{QUERY_PLACEHOLDER, TEMPLATES};
+
 const ENGINE: &str = "engine";
 const CUSTOM_URL: &str = "custom_url";
 const CUSTOM: &str = "custom";
-const QUERY_PLACEHOLDER: &str = "%s";
 const GOOGLE_SEARCH: &str = "https://www.google.com/search?q=";
 
 const ENGINE_OPTIONS: Options = &[
@@ -19,18 +20,6 @@ const ENGINE_OPTIONS: Options = &[
     ("yandex", "Yandex"),
     ("github", "GitHub"),
     (CUSTOM, "Custom"),
-];
-
-const ENGINE_TEMPLATES: [&str; 9] = [
-    "https://duckduckgo.com/?q=%s",
-    "https://search.brave.com/search?q=%s",
-    "https://www.bing.com/search?q=%s",
-    "https://www.startpage.com/do/search?query=%s",
-    "https://www.ecosia.org/search?q=%s",
-    "https://kagi.com/search?q=%s",
-    "https://search.yahoo.com/search?p=%s",
-    "https://yandex.com/search/?text=%s",
-    "https://github.com/search?q=%s",
 ];
 
 static META: PluginMeta = PluginMeta {
@@ -70,8 +59,8 @@ pub struct ReplaceGoogleSearch {
 }
 
 fn template_for(engine: usize, custom: &str) -> Option<String> {
-    match ENGINE_TEMPLATES.get(engine) {
-        Some(template) => Some((*template).to_owned()),
+    match TEMPLATES.get(engine) {
+        Some((_, template)) => Some((*template).to_owned()),
         None => Some(custom.trim().to_owned()).filter(|custom| !custom.is_empty()),
     }
 }
@@ -184,7 +173,15 @@ mod tests {
 
     #[test]
     fn every_engine_but_custom_has_a_template() {
-        assert_eq!(ENGINE_TEMPLATES.len() + 1, ENGINE_OPTIONS.len());
+        assert!(
+            TEMPLATES
+                .iter()
+                .map(|(name, _)| name)
+                .eq(ENGINE_OPTIONS[..TEMPLATES.len()]
+                    .iter()
+                    .map(|(value, _)| value))
+        );
+        assert_eq!(TEMPLATES.len() + 1, ENGINE_OPTIONS.len());
         assert_eq!(ENGINE_OPTIONS.last().map(|(value, _)| *value), Some(CUSTOM));
     }
 }
