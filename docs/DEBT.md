@@ -9,11 +9,6 @@ Each step ends with every hook installing under the gdb harness (`inject.md`) on
 Phoenix with the same `inject-status.json`, and a live launch in the test server drawing the
 settings page, platform icons and reaction avatars.
 
-- [M] **Shared FFI helpers.** `Scratch`, click vtables, leaked handlers, the naked-stub frame
-  entry, checked function pointers, the 34 `*_ORIGINAL` atomics and the interners are repeated
-  per hook. Direction: `hooks/ffi.rs` with `Scratch`, `ClickVtable<D>`, `leaked_handler`, a
-  `frame_entry!` macro, a typed `Original<F>` and one bounded interner. **Done when** the hooks
-  use them and nothing else changes.
 - [M] **One control-socket worker for hooks.** Sixteen hooks each refresh their answer over the
   control socket with their own thread, client and freshness rules (the message menu waits up to
   150 ms on render). Direction: one worker with one kept `Client`, a `Feed<T>` (question,
