@@ -1,5 +1,6 @@
 mod interaction;
 mod panel;
+mod search;
 mod store;
 
 use std::{
@@ -18,10 +19,13 @@ use vibecord_plugin_api::{
     RequestHead, Session, SettingValue, Snowflake, Timestamp,
 };
 
-use self::panel::{Action, Modal, Panel};
 pub use self::{
     interaction::{Interaction, Origin},
     store::{SessionOnlySettings, SettingsChange, SettingsStore, StoreError},
+};
+use self::{
+    panel::{Action, Modal, Panel},
+    search::Search,
 };
 use crate::{ControlError, PluginHost, PluginState};
 
@@ -112,7 +116,7 @@ impl App {
         let plugins = host.plugins();
 
         push(object, "applications", application());
-        push(object, "application_commands", settings_command(&plugins));
+        push(object, "application_commands", settings_command());
 
         for (id, _, command) in catalog(&plugins)
             .into_iter()
@@ -166,11 +170,7 @@ impl App {
                     .find(|(option, _)| option == PLUGIN_OPTION)
                     .and_then(|(_, value)| value.as_str());
 
-                let panel =
-                    match chosen.and_then(|id| plugins.iter().find(|state| state.meta.id == id)) {
-                        Some(state) => panel::plugin(state, &plugins, None),
-                        None => panel::overview(&plugins, None),
-                    };
+                let panel = opened(&plugins, chosen);
 
                 Answer::now(reply.created(
                     self.mint(now),
@@ -269,7 +269,7 @@ impl App {
                     None => reply.updated(*message_id, self.act(host, Action::Open { plugin })),
                 },
                 Some(action) => reply.updated(*message_id, self.act(host, action)),
-                None => reply.updated(*message_id, panel::overview(&host.plugins(), None)),
+                None => reply.updated(*message_id, panel::overview(&host.plugins(), 0, None)),
             }),
             Interaction::ModalSubmit {
                 custom_id, fields, ..
@@ -283,7 +283,7 @@ impl App {
                     CHAT_INPUT_MESSAGE,
                     SETTINGS_COMMAND,
                     CHAT_INPUT,
-                    panel::overview(&host.plugins(), Some("That form is out of date.")),
+                    panel::overview(&host.plugins(), 0, Some("That form is out of date.")),
                 ),
             }),
         }
@@ -417,8 +417,10 @@ impl App {
         let plugins_now = || host.plugins();
 
         let (plugin, notice) = match action {
-            Action::Home | Action::Save { .. } | Action::Edit { .. } => {
-                return panel::overview(&plugins_now(), None);
+            Action::Page { page } => return panel::overview(&plugins_now(), page, None),
+
+            Action::Save { .. } | Action::Edit { .. } => {
+                return panel::overview(&plugins_now(), 0, None);
             }
 
             Action::Open { plugin } => (plugin, None),
@@ -475,7 +477,11 @@ impl App {
 
         match plugins.iter().find(|state| state.meta.id == plugin) {
             Some(state) => panel::plugin(state, &plugins, notice.as_deref()),
-            None => panel::overview(&plugins, Some(&format!("There is no plugin `{plugin}`."))),
+            None => panel::overview(
+                &plugins,
+                0,
+                Some(&format!("There is no plugin `{plugin}`.")),
+            ),
         }
     }
 
@@ -490,6 +496,7 @@ impl App {
         let Ok(before) = host.plugin(plugin) else {
             return panel::overview(
                 &host.plugins(),
+                0,
                 Some(&format!("There is no plugin `{plugin}`.")),
             );
         };
@@ -528,7 +535,7 @@ impl App {
 
         match plugins.iter().find(|state| state.meta.id == plugin) {
             Some(state) => panel::plugin(state, &plugins, Some(&notice)),
-            None => panel::overview(&plugins, None),
+            None => panel::overview(&plugins, 0, None),
         }
     }
 
@@ -581,6 +588,17 @@ impl App {
 
     fn mint(&self, now: Timestamp) -> Snowflake {
         Snowflake::minted(now, self.minted.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+fn opened(plugins: &[PluginState], query: Option<&str>) -> Panel {
+    let Some(query) = query.map(str::trim).filter(|query| !query.is_empty()) else {
+        return panel::overview(plugins, 0, None);
+    };
+
+    match Search::of(plugins, query) {
+        Search::Found(state) => panel::plugin(state, plugins, None),
+        missed => panel::overview(plugins, 0, missed.notice(query).as_deref()),
     }
 }
 
@@ -1011,19 +1029,15 @@ fn command_base(id: Snowflake, kind: u64, name: &str) -> Value {
     })
 }
 
-fn settings_command(plugins: &[PluginState]) -> Value {
+fn settings_command() -> Value {
     let mut command = command_base(SETTINGS_COMMAND_ID, CHAT_INPUT, SETTINGS_COMMAND);
 
     command["description"] = json!("Open vibecord's plugin settings");
     command["options"] = json!([{
         "type": STRING_OPTION,
         "name": PLUGIN_OPTION,
-        "description": "Go straight to one plugin",
+        "description": "Go straight to one plugin by its name",
         "required": false,
-        "choices": plugins.iter().take(MAX_OPTION_CHOICES).map(|state| json!({
-            "name": state.meta.name,
-            "value": state.meta.id,
-        })).collect::<Vec<_>>(),
     }]);
     command
 }

@@ -29,7 +29,7 @@ Every command is `integration_types: [1]` (user install) and `contexts: [0, 1, 2
 
 Phoenix fetches `GET /users/@me/application-command-index` when the composer opens the command
 picker (observed live, December 2026). The exchange buffers that response and appends the
-application and its commands: `/vibecord` with a `plugin` choice per plugin, one type-3
+application and its commands: `/vibecord` with an optional free-text `plugin` option, one type-3
 command per `MessageCommand` of each running plugin, which show under **Apps ▸** in the message
 context menu (those a plugin names in `menu_commands` also show at the top level of the menu,
 drawn by the `message-menu` hook and run over the control socket, `control.md`), and one type-1 command per `ChatCommand` of each running plugin, its options mapped
@@ -146,7 +146,21 @@ warning.
 
 Rendering is pure: `overview` and `plugin` build the content and at most five action rows; a
 `custom_id` is `vibecord:<verb>[:plugin[:key]]` and `Action::parse` reads it back, so the panel
-keeps no state of its own. Bools are toggle buttons, choices are selects showing their labels,
+keeps no state of its own.
+
+Plugins come in pages of 25 (what a select holds), in `builtin()` order. The overview lists and
+offers only its page, names it and the total, and adds **Previous** / **Next**
+(`vibecord:page:<n>`, out of range clamping, `vibecord:home` meaning the first) when there is
+more than one. Each line and the notice are clipped so that any page fits the 4000 characters of
+a message. A plugin's view offers the picker of the page holding it and **All plugins** returns
+there; it has no page buttons, which would cost it a row of controls.
+
+The command's `plugin` option (`search.rs`) takes an exact id, else a name ignoring case, else a
+part of an id or name that only one plugin has. Otherwise the overview says that nothing matches
+or names up to ten that do. It is plain text, not autocomplete: whether Phoenix asks a local
+application for completions is unknown.
+
+Bools are toggle buttons, choices are selects showing their labels,
 and a list is a select taking any number of its options (`vibecord:pick:<plugin>:<key>`,
 `min_values` 0). Integers and text go through the **Edit values** modal, five to a modal: a
 plugin with more gets one button per page (`vibecord:edit:<plugin>:<page>`, at most three pages,

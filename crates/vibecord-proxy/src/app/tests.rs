@@ -6,6 +6,7 @@ use vibecord_plugin_api::{
     ChatCommand, ChatOption, ChatOptionKind, CommandReply, FetchResponse, HookContext, Plugin,
     PluginSettings, SettingSpec,
 };
+use vibecord_surface::Surface;
 
 use super::*;
 use crate::HostedPlugin;
@@ -102,8 +103,13 @@ fn command_index_gains_the_app_and_its_commands() {
     assert_eq!(index["applications"][1]["id"], APPLICATION_ID.json());
     assert_eq!(index["application_commands"][0]["name"], json!("vibecord"));
     assert_eq!(
-        index["application_commands"][0]["options"][0]["choices"][0]["value"],
-        json!("echo")
+        index["application_commands"][0]["options"][0]["type"],
+        json!(3)
+    );
+    assert!(
+        index["application_commands"][0]["options"][0]
+            .get("choices")
+            .is_none()
     );
     assert_eq!(index["application_commands"][1]["name"], json!("Echo It"));
     assert_eq!(index["application_commands"][1]["type"], json!(3));
@@ -752,4 +758,150 @@ fn unknown_chat_commands_answer_with_a_hint() {
             .unwrap()
             .starts_with("No running plugin offers `/lookup`")
     );
+}
+
+fn builtin_fixture() -> (App, PluginHost) {
+    let hosted = vibecord_plugins::builtin(&Surface::default())
+        .into_iter()
+        .map(|plugin| HostedPlugin {
+            settings: PluginSettings::defaults(plugin.meta().settings),
+            enabled: false,
+            plugin,
+        })
+        .collect();
+
+    (
+        App::new(Box::new(SessionOnlySettings)),
+        PluginHost::new(hosted),
+    )
+}
+
+fn run_settings_command(app: &App, host: &PluginHost, query: Option<&str>) -> Value {
+    let interaction = Interaction::ChatCommand {
+        origin: origin(),
+        name: "vibecord".into(),
+        options: query
+            .map(|query| ("plugin".into(), json!(query)))
+            .into_iter()
+            .collect(),
+    };
+
+    app.respond(&interaction, None, host, NOW).events[2]
+        .data
+        .clone()
+}
+
+fn use_component(app: &App, host: &PluginHost, custom_id: &str, values: &[&str]) -> Value {
+    let interaction = Interaction::Component {
+        origin: origin(),
+        message_id: Snowflake(70),
+        custom_id: custom_id.into(),
+        values: values.iter().map(|value| (*value).to_owned()).collect(),
+    };
+
+    app.respond(&interaction, None, host, NOW).events[2]
+        .data
+        .clone()
+}
+
+fn components(message: &Value) -> impl Iterator<Item = &Value> {
+    message["components"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["components"].as_array())
+        .flatten()
+}
+
+fn component<'a>(message: &'a Value, custom_id: &str) -> Option<&'a Value> {
+    components(message).find(|component| component["custom_id"] == custom_id)
+}
+
+fn offers(message: &Value, plugin: &str) -> bool {
+    component(message, "vibecord:open")
+        .and_then(|picker| picker["options"].as_array())
+        .is_some_and(|options| options.iter().any(|option| option["value"] == plugin))
+}
+
+fn labelled(message: &Value, label: &str) -> String {
+    components(message)
+        .find(|component| component["label"] == label)
+        .and_then(|component| component["custom_id"].as_str())
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn the_last_plugin_is_found_and_turned_on_through_the_pages() {
+    let (app, host) = builtin_fixture();
+    let last = host.plugins().last().unwrap().meta;
+
+    let mut page = run_settings_command(&app, &host, None);
+
+    while !offers(&page, last.id) {
+        let next = labelled(&page, "Next");
+
+        assert_eq!(component(&page, &next).unwrap()["disabled"], json!(false));
+
+        page = use_component(&app, &host, &next, &[]);
+    }
+
+    let view = use_component(&app, &host, "vibecord:open", &[last.id]);
+    let on = use_component(&app, &host, &labelled(&view, "Turn on"), &[]);
+    let back = use_component(&app, &host, &labelled(&on, "All plugins"), &[]);
+
+    assert!(offers(&view, last.id));
+    assert!(host.plugin(last.id).unwrap().enabled);
+    assert!(offers(&back, last.id));
+}
+
+#[test]
+fn the_last_plugin_is_found_and_turned_on_through_the_typed_option() {
+    let (app, host) = builtin_fixture();
+    let last = host.plugins().last().unwrap().meta;
+
+    let view = run_settings_command(&app, &host, Some(&last.name.to_uppercase()));
+    let on = use_component(&app, &host, &labelled(&view, "Turn on"), &[]);
+
+    assert!(host.plugin(last.id).unwrap().enabled);
+    assert!(on["content"].as_str().unwrap().contains(last.name));
+}
+
+#[test]
+fn every_builtin_page_and_view_stays_within_discords_limits() {
+    let (app, host) = builtin_fixture();
+    let plugins = host.plugins();
+
+    for page in 0..plugins.len().div_ceil(25) {
+        let message = use_component(&app, &host, &format!("vibecord:page:{page}"), &[]);
+
+        assert!(message["content"].as_str().unwrap().chars().count() <= MAX_CONTENT);
+    }
+
+    for state in &plugins {
+        let message = use_component(&app, &host, "vibecord:open", &[state.meta.id]);
+
+        assert!(message["components"].as_array().unwrap().len() <= 5);
+        assert!(offers(&message, state.meta.id));
+    }
+}
+
+#[test]
+fn the_typed_option_narrows_to_one_plugin_or_says_why_not() {
+    let (app, host) = builtin_fixture();
+
+    let content = |query| {
+        run_settings_command(&app, &host, Some(query))["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    assert!(content("view-raw").starts_with("## ⚫ "));
+    assert!(content("iew-ra").starts_with("## ⚫ "));
+    assert!(content("e").contains("Several plugins match `e`: "));
+    assert!(content("e").ends_with(" more. Type more of the name."));
+    assert!(content("no such plugin").ends_with("> Nothing matches `no such plugin`."));
+    assert!(content("  ").contains("Page 1 of "));
+    assert!(content(&"`x".repeat(3000)).chars().count() <= MAX_CONTENT);
 }

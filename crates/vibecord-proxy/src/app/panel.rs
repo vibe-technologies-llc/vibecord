@@ -12,10 +12,13 @@ const BUTTONS_PER_ROW: usize = 5;
 const MAX_MODAL_INPUTS: usize = 5;
 const MAX_EDIT_PAGES: usize = 3;
 const MAX_SELECT_OPTIONS: usize = 25;
+const PLUGINS_PER_PAGE: usize = MAX_SELECT_OPTIONS;
 const LABEL_LIMIT: usize = 80;
 const MODAL_LABEL_LIMIT: usize = 45;
 const PLACEHOLDER_LIMIT: usize = 100;
 const SUMMARY_LIMIT: usize = 90;
+const OVERVIEW_LINE_LIMIT: usize = 130;
+const OVERVIEW_NOTICE_LIMIT: usize = 400;
 const PARAGRAPH_THRESHOLD: usize = 60;
 
 const ACTION_ROW: u64 = 1;
@@ -31,7 +34,9 @@ const PARAGRAPH: u64 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    Home,
+    Page {
+        page: usize,
+    },
     Open {
         plugin: String,
     },
@@ -75,7 +80,10 @@ impl Action {
         let mut owned = || parts.next().map(str::to_owned);
 
         match verb {
-            "home" => Some(Self::Home),
+            "home" => Some(Self::Page { page: 0 }),
+            "page" => Some(Self::Page {
+                page: owned()?.parse().ok()?,
+            }),
             "open" => Some(Self::Open {
                 plugin: values.first()?.clone(),
             }),
@@ -123,27 +131,80 @@ pub struct Modal {
     pub components: Vec<Value>,
 }
 
-pub fn overview(plugins: &[PluginState], notice: Option<&str>) -> Panel {
+pub fn overview(plugins: &[PluginState], page: usize, notice: Option<&str>) -> Panel {
+    let pages = page_count(plugins);
+    let page = page.min(pages - 1);
+    let shown = page_slice(plugins, page);
+
     let mut lines = vec![
         "## vibecord".to_owned(),
         "-# Pick a plugin to turn it on or off and change its settings. Changes apply at once and are saved to your config.".to_owned(),
+        format!("**Page {} of {pages}, {} plugins**", page + 1, plugins.len()),
     ];
 
-    lines.extend(plugins.iter().map(|state| {
-        format!(
-            "{} **{}** — {}",
-            status_mark(state),
-            state.meta.name,
-            clip(state.meta.description, SUMMARY_LIMIT)
-        )
-    }));
+    lines.extend(shown.iter().map(overview_line));
 
-    push_notice(&mut lines, notice);
+    push_notice(
+        &mut lines,
+        notice
+            .map(|notice| clip(notice, OVERVIEW_NOTICE_LIMIT))
+            .as_deref(),
+    );
+
+    let mut rows = vec![picker(shown, None)];
+
+    if pages > 1 {
+        rows.push(page_buttons(page, pages));
+    }
 
     Panel {
         content: lines.join("\n"),
-        components: vec![picker(plugins, None)],
+        components: rows,
     }
+}
+
+fn overview_line(state: &PluginState) -> String {
+    let line = format!(
+        "{} **{}** — {}",
+        status_mark(state),
+        state.meta.name,
+        clip(state.meta.description, SUMMARY_LIMIT)
+    );
+
+    clip(&line, OVERVIEW_LINE_LIMIT)
+}
+
+fn page_count(plugins: &[PluginState]) -> usize {
+    plugins.len().div_ceil(PLUGINS_PER_PAGE).max(1)
+}
+
+fn page_slice(plugins: &[PluginState], page: usize) -> &[PluginState] {
+    plugins
+        .chunks(PLUGINS_PER_PAGE)
+        .nth(page)
+        .unwrap_or_default()
+}
+
+fn page_of(plugins: &[PluginState], id: &str) -> usize {
+    plugins
+        .iter()
+        .position(|state| state.meta.id == id)
+        .map_or(0, |position| position / PLUGINS_PER_PAGE)
+}
+
+fn page_buttons(page: usize, pages: usize) -> Value {
+    let last = pages - 1;
+    let to = |target: usize, label: &str| {
+        let mut entry = button(format!("{PREFIX}:page:{target}"), label, SECONDARY);
+
+        entry["disabled"] = json!(target == page);
+        entry
+    };
+
+    row(vec![
+        to(page.saturating_sub(1), "Previous"),
+        to(last.min(page + 1), "Next"),
+    ])
 }
 
 pub fn plugin(state: &PluginState, plugins: &[PluginState], notice: Option<&str>) -> Panel {
@@ -159,7 +220,11 @@ pub fn plugin(state: &PluginState, plugins: &[PluginState], notice: Option<&str>
         lines.extend(visible(state).map(|spec| setting_line(spec, &state.settings)));
     }
 
-    let mut rows = vec![picker(plugins, Some(meta.id)), actions(state)];
+    let page = page_of(plugins, meta.id);
+    let mut rows = vec![
+        picker(page_slice(plugins, page), Some(meta.id)),
+        actions(state, page),
+    ];
     let mut dropped = false;
 
     let toggles: Vec<Value> = visible(state)
@@ -344,7 +409,6 @@ fn setting_line(spec: &SettingSpec, settings: &PluginSettings) -> String {
 fn picker(plugins: &[PluginState], selected: Option<&str>) -> Value {
     let options: Vec<Value> = plugins
         .iter()
-        .take(MAX_SELECT_OPTIONS)
         .map(|state| {
             json!({
                 "label": clip(state.meta.name, LABEL_LIMIT),
@@ -373,7 +437,7 @@ fn status_word_short(state: &PluginState) -> &'static str {
     }
 }
 
-fn actions(state: &PluginState) -> Value {
+fn actions(state: &PluginState, page: usize) -> Value {
     let id = state.meta.id;
     let mut buttons = Vec::new();
 
@@ -407,7 +471,11 @@ fn actions(state: &PluginState) -> Value {
         })),
     }
 
-    buttons.push(button(format!("{PREFIX}:home"), "All plugins", SECONDARY));
+    buttons.push(button(
+        format!("{PREFIX}:page:{page}"),
+        "All plugins",
+        SECONDARY,
+    ));
 
     row(buttons)
 }
@@ -625,7 +693,15 @@ mod tests {
 
     #[test]
     fn custom_ids_round_trip_into_actions() {
-        assert_eq!(Action::parse("vibecord:home", &[]), Some(Action::Home));
+        assert_eq!(
+            Action::parse("vibecord:home", &[]),
+            Some(Action::Page { page: 0 })
+        );
+        assert_eq!(
+            Action::parse("vibecord:page:3", &[]),
+            Some(Action::Page { page: 3 })
+        );
+        assert_eq!(Action::parse("vibecord:page:next", &[]), None);
         assert_eq!(
             Action::parse("vibecord:open", &["sample".into()]),
             Some(Action::Open {
@@ -670,7 +746,7 @@ mod tests {
                 "vibecord:open",
                 "vibecord:enable:sample:off",
                 "vibecord:edit:sample",
-                "vibecord:home",
+                "vibecord:page:0",
                 "vibecord:flip:sample:log_edits",
                 "vibecord:choose:sample:style",
                 "vibecord:pick:sample:kinds",
@@ -705,7 +781,7 @@ mod tests {
 
     #[test]
     fn overview_lists_plugins_with_their_state() {
-        let panel = overview(&[state(false)], None);
+        let panel = overview(&[state(false)], 0, None);
 
         assert!(
             panel
@@ -713,6 +789,73 @@ mod tests {
                 .contains("⚫ **Sample** — Does sample things.")
         );
         assert_eq!(custom_ids(&panel), vec!["vibecord:open"]);
+    }
+
+    static LONG: PluginMeta = PluginMeta {
+        name: "A plugin whose name alone runs on for far longer than any built-in name ever would",
+        description: "A description that goes on, and on, and on, well past the point where the overview cuts it, so that every line is as long as a line can get.",
+        ..META
+    };
+
+    fn disabled_buttons(panel: &Panel) -> Vec<(String, bool)> {
+        panel.components[1]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|button| {
+                (
+                    button["custom_id"].as_str().unwrap().to_owned(),
+                    button["disabled"] == true,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_hundred_plugins_are_listed_in_pages_that_fit() {
+        let states = vec![
+            PluginState {
+                meta: &LONG,
+                ..state(true)
+            };
+            100
+        ];
+        let notice = "n".repeat(2000);
+
+        let first = overview(&states, 0, Some(&notice));
+        let second = overview(&states, 1, None);
+        let last = overview(&states, 3, Some(&notice));
+        let beyond = overview(&states, usize::MAX, Some(&notice));
+
+        assert!(
+            [&first, &second, &last]
+                .iter()
+                .all(|panel| panel.content.chars().count() <= 4000)
+        );
+        assert!(second.content.contains("Page 2 of 4, 100 plugins"));
+        assert_eq!(second.content.matches("🟢").count(), 25);
+        assert_eq!(
+            second.components[0]["components"][0]["options"]
+                .as_array()
+                .unwrap()
+                .len(),
+            25
+        );
+        assert_eq!(
+            disabled_buttons(&first),
+            [
+                ("vibecord:page:0".to_owned(), true),
+                ("vibecord:page:1".to_owned(), false),
+            ]
+        );
+        assert_eq!(
+            disabled_buttons(&last),
+            [
+                ("vibecord:page:2".to_owned(), false),
+                ("vibecord:page:3".to_owned(), true),
+            ]
+        );
+        assert_eq!(beyond, last);
     }
 
     #[test]
@@ -759,7 +902,7 @@ mod tests {
                 "vibecord:enable:wordy:off",
                 "vibecord:edit:wordy:0",
                 "vibecord:edit:wordy:1",
-                "vibecord:home",
+                "vibecord:page:0",
             ]
         );
         assert!(!panel.content.contains("do not fit"));
