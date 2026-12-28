@@ -113,7 +113,9 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   response), handing the results to `on_background_fetched`, which returns dispatches to push to
   the client (`app.md`), and `Effect::Gateway(command)` sends a gateway command to Discord as
   if the client had, through every plugin's `on_command` (the sender's own included). At launch the host
-  calls `restore` with the document saved last, after `configure`. The document carries its own
+  calls `restore` with the document saved last, after `configure`. At launch that is before the proxy routes
+  background work, so a fetch, gateway command or timer queued from `restore` is dropped; arm them
+  from a later hook (Scheduled Messages uses READY and the heartbeat). The document carries its own
   `version`; a change to its shape bumps it and `restore` upgrades the older shape (or starts
   fresh only when it cannot), per the migration rule. A plugin whose document is the user's own configuration (tags, rules,
   names) returns `true` from `syncs_saved_state`, and settings sync carries the document whole

@@ -324,6 +324,12 @@ described in [docs/sync-server.md](docs/sync-server.md).
 
 - **Read All**: `/read-all` and a Read All button under Home (*in-client*).
 - **Relationship Notifier**: tells you when a friend removes you or you are removed from a server.
+- **Message Notifier**: a desktop notice for every message from people you list.
+- **Keyword Notify**: a desktop notice for your keywords, and `/keyword-log` for recent matches.
+- **Bypass Do Not Disturb**: listed people, channels and servers still give a notice.
+- **Ping Notifications**: desktop notices for friends, mentions and DMs.
+- **Scheduled Messages**: `/schedule` sends a message later.
+- **Voice Join Messages**: a line in a friend's DM when they join or leave voice.
 - **New Guild Settings**: applies your notification settings to every server you join.
 - **Clean Channel Names**: strips emojis and decoration from channel names.
 - **Ignore Calls**: chosen people and group chats do not ring you.

@@ -13,6 +13,7 @@ mod better_sessions;
 mod block_keywords;
 mod blur_nsfw;
 mod bounded;
+mod bypass_dnd;
 mod bypass_pin_prompt;
 mod call_timer;
 mod carriers;
@@ -59,6 +60,7 @@ mod ignore_activities;
 mod ignore_calls;
 mod in_role;
 mod jump_to_top;
+mod keyword_notify;
 mod last_active;
 mod loading_quotes;
 mod local_hide;
@@ -68,6 +70,8 @@ mod media_links;
 mod message_burst;
 mod message_link_embeds;
 mod message_logger;
+mod message_notice;
+mod message_notifier;
 mod message_search;
 mod message_tags;
 mod more_kaomoji;
@@ -89,10 +93,13 @@ mod one_ping_per_dm;
 mod open_in_app;
 mod original_images;
 mod override_forum_defaults;
+mod own_status;
 mod pause_invites_forever;
 mod permissions;
 mod permissions_viewer;
 mod petpet;
+mod ping_notifications;
+mod pings;
 mod platform_indicators;
 mod plus_reacts;
 mod polish_wording;
@@ -108,6 +115,7 @@ mod reply_ping_control;
 mod reverse_image_search;
 mod review_db;
 mod routes;
+mod scheduled_messages;
 mod search_engines;
 mod sed_edit;
 mod send_timestamps;
@@ -138,6 +146,7 @@ mod view_icons;
 mod view_raw;
 mod voice_channel_log;
 mod voice_chat_utilities;
+mod voice_join_messages;
 mod voice_rooms;
 mod voice_stats;
 mod who_reacted;
@@ -156,7 +165,7 @@ pub use self::{
     automod_context::AutomodContext, base64_decoder::Base64Decoder,
     better_forwards::BetterForwards, better_gif_picker::BetterGifPicker,
     better_sessions::BetterSessions, block_keywords::BlockKeywords, blur_nsfw::BlurNsfw,
-    bypass_pin_prompt::BypassPinPrompt, call_timer::CallTimer,
+    bypass_dnd::BypassDnd, bypass_pin_prompt::BypassPinPrompt, call_timer::CallTimer,
     clean_channel_names::CleanChannelNames, clear_urls::ClearUrls,
     client_side_block::ClientSideBlock, code_block_button::CodeBlockButton,
     content_warning::ContentWarning, copy_emoji_markdown::CopyEmojiMarkdown,
@@ -171,10 +180,11 @@ pub use self::{
     hide_attachments::HideAttachments, hide_client_mods::HideClientMods,
     hide_messages::HideMessages, hide_profile_cosmetics::HideProfileCosmetics,
     hide_quests::HideQuests, i_love_spam::ILoveSpam, ignore_activities::IgnoreActivities,
-    ignore_calls::IgnoreCalls, in_role::InRole, jump_to_top::JumpToTop, last_active::LastActive,
-    loading_quotes::LoadingQuotes, media_links::MediaLinks, message_burst::MessageBurst,
-    message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
-    message_tags::MessageTags, more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
+    ignore_calls::IgnoreCalls, in_role::InRole, jump_to_top::JumpToTop,
+    keyword_notify::KeywordNotify, last_active::LastActive, loading_quotes::LoadingQuotes,
+    media_links::MediaLinks, message_burst::MessageBurst, message_link_embeds::MessageLinkEmbeds,
+    message_logger::MessageLogger, message_notifier::MessageNotifier, message_tags::MessageTags,
+    more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
     mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
     no_blocked_messages::NoBlockedMessages, no_call_disconnect::NoCallDisconnect,
     no_middle_click_paste::NoMiddleClickPaste, no_profile_themes::NoProfileThemes,
@@ -183,21 +193,24 @@ pub use self::{
     normalize_message_links::NormalizeMessageLinks, nsfw_gate_bypass::NsfwGateBypass,
     one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp, original_images::OriginalImages,
     override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
-    permissions_viewer::PermissionsViewer, petpet::Petpet, platform_indicators::PlatformIndicators,
-    plus_reacts::PlusReacts, polish_wording::PolishWording, questify::Questify, read_all::ReadAll,
+    permissions_viewer::PermissionsViewer, petpet::Petpet, ping_notifications::PingNotifications,
+    platform_indicators::PlatformIndicators, plus_reacts::PlusReacts,
+    polish_wording::PolishWording, questify::Questify, read_all::ReadAll,
     relationship_notifier::RelationshipNotifier, repeat_messages::RepeatMessages,
     replace_google_search::ReplaceGoogleSearch, reply_ping_control::ReplyPingControl,
-    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, sed_edit::SedEdit,
-    send_timestamps::SendTimestamps, server_info::ServerInfo, show_connections::ShowConnections,
-    show_me_your_name::ShowMeYourName, signature::Signature, silence_users::SilenceUsers,
-    silent_messages::SilentMessages, silent_typing::SilentTyping, song_link::SongLink,
-    split_large_messages::SplitLargeMessages, spotify_share_commands::SpotifyShareCommands,
-    sticker_blocker::StickerBlocker, text_replace::TextReplace, translate::Translate,
-    unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
+    reverse_image_search::ReverseImageSearch, review_db::ReviewDb,
+    scheduled_messages::ScheduledMessages, sed_edit::SedEdit, send_timestamps::SendTimestamps,
+    server_info::ServerInfo, show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
+    signature::Signature, silence_users::SilenceUsers, silent_messages::SilentMessages,
+    silent_typing::SilentTyping, song_link::SongLink, split_large_messages::SplitLargeMessages,
+    spotify_share_commands::SpotifyShareCommands, sticker_blocker::StickerBlocker,
+    text_replace::TextReplace, translate::Translate, unindent::Unindent,
+    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
     user_messages_pronouns::UserMessagesPronouns, usrbg::Usrbg, valid_reply::ValidReply,
     valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw,
     voice_channel_log::VoiceChannelLog, voice_chat_utilities::VoiceChatUtilities,
-    voice_stats::VoiceStats, who_reacted::WhoReacted, write_upper_case::WriteUpperCase,
+    voice_join_messages::VoiceJoinMessages, voice_stats::VoiceStats, who_reacted::WhoReacted,
+    write_upper_case::WriteUpperCase,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -321,6 +334,12 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(MessageBurst::default()),
         Box::new(SplitLargeMessages::default()),
         Box::new(FixFileExtensions),
+        Box::new(MessageNotifier::default()),
+        Box::new(KeywordNotify::new(surface)),
+        Box::new(BypassDnd::default()),
+        Box::new(PingNotifications::default()),
+        Box::new(ScheduledMessages::new()),
+        Box::new(VoiceJoinMessages::default()),
     ]
 }
 
@@ -371,6 +390,25 @@ mod tests {
                 assert!((1..=32).contains(&option.name.len()), "{}", option.name);
                 assert!((1..=100).contains(&option.description.len()));
             }
+        }
+    }
+
+    #[test]
+    fn local_voice_lines_reach_no_message_reading_plugin() {
+        let ids: Vec<_> = builtin(&Surface::default())
+            .iter()
+            .map(|plugin| plugin.meta().id)
+            .collect();
+        let position = |wanted: &str| ids.iter().position(|id| *id == wanted).unwrap();
+
+        for earlier in [
+            "message-logger",
+            "message-notifier",
+            "keyword-notify",
+            "bypass-dnd",
+            "ping-notifications",
+        ] {
+            assert!(position(earlier) < position("voice-join-messages"));
         }
     }
 

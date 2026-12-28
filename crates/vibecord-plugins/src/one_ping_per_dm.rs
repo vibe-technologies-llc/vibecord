@@ -7,7 +7,7 @@ use vibecord_plugin_api::{
     RequestFlow, RequestHead, RestRequest, SettingSpec, Snowflake,
 };
 
-use crate::{routes, terms};
+use crate::{pings, routes, terms};
 
 const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 const EPHEMERAL: u64 = 1 << 6;
@@ -102,15 +102,8 @@ impl OnePingPerDm {
     }
 
     fn may_ping_again(&self, own_id: Option<Snowflake>, message: &Value) -> bool {
-        let mentions_user = own_id.is_some_and(|own| {
-            message
-                .get("mentions")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .any(|mentioned| Snowflake::field(mentioned, "id") == Some(own))
-        });
-        let mentions_everyone = message.get("mention_everyone") == Some(&json!(true));
+        let mentions_user = own_id.is_some_and(|own| pings::mentions_user(message, own));
+        let mentions_everyone = pings::mentions_everyone(message);
         let ignored = message
             .get("author")
             .and_then(|author| Snowflake::field(author, "id"))
