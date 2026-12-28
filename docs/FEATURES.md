@@ -376,25 +376,6 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 From the convenience audit of December 2026, as are the sections up to **Platforms**: read from
 the code, not reported by the user.
 
-- [M] **A log file.** Logging goes to stderr only (`main.rs`). A launch from the menu leaves it in
-  the session's journal, where one exists, which nothing tells the user; on Windows it is gone
-  with the terminal. Direction: also write a size-bounded file in the data directory, the last
-  launch's kept beside it, and name it in `vibecord paths` and in the errors that stop a launch.
-  It must hold nothing the log does not hold today. **Done when** a launch from the menu leaves a
-  log that `vibecord paths` points to, on both systems.
-- [M] **Go back to the version before.** Only `vibecord-installer install --commit <sha>` installs
-  an older build. It needs the full SHA, which nothing recorded, and `[update] automatic` then
-  brings the bad build back: the updater looks a minute after launch and takes any newest commit
-  that is not its own (`update.rs`). Direction: record the replaced commit at each install, add
-  `vibecord update --back` and a button in the installer, and skip the version left behind, in
-  a stored record, until a newer one passes CI. **Done when** going back works without knowing a SHA
-  and survives the automatic check until the next push to `main`.
-- [S] **Install a finished build without the network.** `from_command_line` (`update.rs`) asks
-  GitHub before anything else, so `vibecord update` fails offline or with the hourly lookups used
-  up even when `Updater::ready` holds a finished build; only a launch installs it. Direction:
-  when the lookup fails and a ready build differs from the installed commit, install that and say
-  the newest version could not be checked. `--check` names a waiting build too. **Done when**
-  `vibecord update` with a ready build and no network installs it.
 
 ## Settings sync
 
@@ -451,10 +432,6 @@ the code, not reported by the user.
 
 ## Hook authoring tools
 
-- [S] **`vibecord-xref` says when it cuts its answer.** `strings` stops at 50 matches,
-  `string-refs` at 20 and data references at 40 (`main.rs`), all without a word, so a missing
-  reference reads as absent. Direction: a closing line with how many were left out, and `--limit`.
-  **Done when** a common string's output ends with that count and `--limit` shows the rest.
 
 ## Platforms
 

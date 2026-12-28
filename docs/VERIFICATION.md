@@ -468,6 +468,16 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Launching
 
+- [S] **The log file of a real launch.** Tested without Discord. Start it from the menu on Linux and
+  from the installer on Windows, then click the menu entry again. **Done when** the path
+  `vibecord paths` names holds that launch, the second click leaves it alone and the launch before
+  is in `vibecord.previous.log`.
+- [M] **Going back a version, and updating offline, on an installed copy.** Tested against made-up
+  records only. After a real update run `vibecord update --back`, and once the installer's **Go
+  back**, with Discord open and closed; then run `vibecord update` offline with a finished build
+  waiting. Both versions must hold this feature, since an older one ignores the skip. **Done when**
+  the old version is installed and stays through the automatic check until the next passing push,
+  and the waiting build installs offline.
 - [S] **`vibecord plugins set` and `reset` while Discord runs.** Tested over a control socket served
   by a test. With Discord running through vibecord, set and reset one setting and turn a plugin off
   and on. **Done when** the page and the plugin's behaviour follow at once and `config.toml` keeps
