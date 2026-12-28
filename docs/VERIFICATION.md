@@ -379,6 +379,19 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## vibecord application
 
+- [M] **The first half of the added settings, in the real client.** Each is tested on made-up
+  payloads only: Anonymise File Names' `consistent`, `date_format` and `spoiler_all`, Blur NSFW's
+  `everywhere` and `skip_channels`, Ignore Activities by application id and as an allow list, No
+  Reply Mention's exceptions, One Ping Per DM's `ignore_users`, View Icons' `format` and `size`,
+  Platform Indicators' `show_bots` changed mid-session, Relationship Notifier's `role_removals`,
+  ReviewDB's `hide_blocked` and `hide_times`, Copy Emoji Markdown's `copy_unicode`, Fake Profile
+  Themes with `nitro_first` off, Greet Sticker Picker as a message (does Phoenix take the message
+  as the greeting's answer?), Show Connections' `show_github_orgs`, `/hidden-attachments
+  show_all`, and a `rules_url` that answers with HTML. **Done when** each does what its
+  description says.
+- [S] **The settings page with every built-in listed.** The control socket's answer passed its old
+  64 KiB cap at 110 plugins, which would have left the page empty; responses now have a cap of
+  4 MiB. **Done when** the in-client page lists every plugin and opening it is not slower.
 - [M] **The lookup commands in the real client.** Tested through their plugin hooks only. In the
   test server, with each plugin on: **Decode Base64** on `dmliZWNvcmQ=`, **Copy Profile Colors** on
   a themed profile, **Copy Status URLs** on an activity with buttons (whether presences carry

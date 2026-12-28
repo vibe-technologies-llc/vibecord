@@ -335,41 +335,26 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   filters for notices apart from the listing's, quests ignored by id, stripping the quest badge
   from profiles, and a fetch interval in place of the message-driven one. Hook work: the account
   panel, friends and member list promos. **Done when** each holds on a listing.
-- [S] **Anonymise File Names: methods and spoilers.** From Equicord's AnonymiseFileNames: a
-  `consistent` method (one fixed name), a timestamp method with a date pattern, and `SPOILER_` on
-  every file. **Done when** each method names a test upload.
-- [S] **Blur NSFW: everywhere and exceptions.** From Equicord's BlurNSFW: spoil attachments in
-  every channel, and channel ids to skip. **Done when** both hold.
-- [S] **Ignore Activities: allow list and application ids.** From Equicord's IgnoreActivities: an
-  allow-list mode and matching by `application_id`. **Done when** both hold on a presence.
 - [S] **Message Link Embeds: allow list and AutoMod style.** From Equicord's MessageLinkEmbeds:
   `ignored_ids` as an allow list, and a compact AutoMod-style embed. Hook work: the background
   colour. **Done when** both hold.
-- [S] **No Reply Mention: exceptions.** From Equicord's NoReplyMention: user and role lists that
-  are pinged (or the only ones not pinged); the replied-to author comes from the message cache.
-  Hook work: shift inverting, a DM toggle. **Done when** a listed user is still pinged.
-- [S] **One Ping Per DM: users never throttled.** From Equicord's OnePingPerDM: `ignore_users`.
-  Hook work: always play the sound. **Done when** a listed user's every message pings.
-- [S] **Platform Indicators: bots.** From Equicord's PlatformIndicators: `show_bots`. Hook work:
-  coloured mobile icon, a console icon. **Done when** bots show no icons with it off.
-- [S] **Relationship Notifier: role removals.** From Equicord's RelationshipNotifier: a notice
-  when a role is taken from the user, from their own `GUILD_MEMBER_UPDATE`. Hook work: the
-  in-app notice bar. **Done when** removing a role in the test server gives a notice.
-- [S] **ReviewDB: hide blocked users and times, new review notices.** From Equicord's ReviewDB.
-  Notices of new reviews need ReviewDB's sign-in and are left out unless that is built. **Done
-  when** reviews by blocked users and the times are hidden as set.
 - [S] **Better Sessions: periodic checks.** From Equicord's BetterSessions: check for new sessions
   every N minutes, not only at READY. **Done when** a new session gives a notice without a
   relaunch.
-- [S] **Silent Messages: one send and remembered state.** From Equicord's SilentMessageToggle:
-  turn off after one send, and remember the state across launches. **Done when** both hold.
-- [S] **View Icons: format and size.** From Equicord's ViewIcons: png, webp or jpg and a size in
-  place of the fixed 4096. **Done when** the links follow both.
 - [S] **Who Reacted: limits and read-only channels.** From Equicord's WhoReacted: how many
   reactions and reactors to fetch, and leaving read-only channels alone. **Done when** both hold.
-- [S] **Smaller ones.** Copy Emoji Markdown `copy_unicode` (include Unicode emoji); Fake Profile
-  Themes `nitro_first` (which colours win); Greet Sticker Picker `greet_mode` (send the sticker as
-  a normal message); Show Connections `show_github_orgs`. **Done when** each holds.
+
+- [S: blocked decision] **Silent Messages: one send.** From Equicord's SilentMessageToggle: turn
+  off after one send. The switch is the plugin's own, already remembered in the config, and a
+  plugin cannot turn itself off. Recommendation: an `Effect` that turns the plugin off through the
+  same path as a settings page, saved to the config, used only when the user turned `one_send` on;
+  it would be the first config write not made by a click. The other way is a separate armed state
+  with a composer button of its own. **Done when** the user has ruled, and the send after a silent
+  one is a normal one.
+- [M] **Hook work left from the settings.** What the wire could not do of settings already added:
+  No Reply Mention's shift inverting and DM toggle, One Ping Per DM always playing the sound,
+  Platform Indicators' coloured mobile icon and console icon, Relationship Notifier's in-app
+  notice bar. **Done when** each is built or ruled out.
 
 ## Settings sync
 
@@ -416,16 +401,6 @@ the code, not reported by the user.
   `/message-log-clear` for a channel or everything, which also drops the saved images it held.
   **Done when** the newest deletion of a channel with 100 entries is on the first page, and
   clearing the channel survives a relaunch.
-- [S] **Hide Attachments: show everything again.** Up to 2000 hidden message ids are kept across
-  launches, and each comes back only from its own message's menu. Direction: `/hidden-attachments`
-  saying how many are hidden, with an option to show them all; only ids are stored, so the
-  messages reappear when their channel is next loaded. **Done when** one command empties the
-  saved list and a reloaded channel shows its files.
-- [S] **Clear URLs: say when the fetched rules are not used.** A refusal or a body that is not a
-  ruleset marks the refresh done and leaves the bundled rules in use without a log line
-  (`on_background_fetched`). Direction: log it always, and give a notice only when `rules_url` is
-  not the default, since that is a mistake the user can fix. **Done when** a `rules_url` that
-  answers with HTML gives one notice naming the reason, and links are still cleaned.
 
 ## Platforms
 
