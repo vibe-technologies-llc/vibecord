@@ -3,23 +3,6 @@
 Code that works but repeats itself or tangles concerns, found by the December 2026 audit of the
 plugin and hook layers. Each entry is a refactor with no change in behaviour unless it says so.
 
-## Plugins
-
-- [M] **One lookup cache for plugins that fetch per id in the background.** Valid Reply, Valid
-  User, Message Link Embeds, DeArrow and Who Reacted each keep a bounded result map, a map of
-  requests in flight with their time, a budget per event and the "message as last seen" copies
-  they push again as `MESSAGE_UPDATE`, written five times with small differences (DeArrow pruned
-  its requests only from December 2026). Direction: `background::Lookups<K, V>` (`ask(key, now,
-  budget)`, `settle(key, &Fetched) -> Settled { Retry, Found, Refused }`, bounded results) and a
-  `Waiting` helper for the pushed copies, then move the five onto them with their tests
-  unchanged. **Done when** the five use the shared types and their tests pass as they are.
-- [S] **Test helpers for the remaining effects.** `testing::fetches` and `testing::saved` replaced
-  the per-plugin copies; tests that pull timers, notices or gateway commands (Questify, Music
-  Rich Presence, Relationship Notifier, Better Sessions, Who Reacted) still match `Effect` by
-  hand, and the per-round fetch limit is a constant in each plugin. Direction:
-  `testing::timers`, `testing::notices`, `testing::gateway`, and one `MAX_FETCHES_PER_ROUND`
-  exported from `vibecord-plugin-api`. **Done when** no test module matches `Effect` itself.
-
 ## Host and control socket
 
 - [M] **One in-client entry point per plugin.** `on_query`, `on_action` and `on_control` are
@@ -28,6 +11,7 @@ plugin and hook layers. Each entry is a refactor with no change in behaviour unl
   into `on_control(name, input) -> Result<Value, ControlRefusal>`, keep the wire's `query`, `act`
   and `control` ops mapped onto it with today's answers, and update the six implementations.
   **Done when** `Plugin` has one in-client hook and the control tests pass unchanged.
+
 ## In-client hooks
 
 Each step ends with every hook installing under the gdb harness (`inject.md`) on the installed
