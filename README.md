@@ -1,7 +1,7 @@
 # vibecord
 
 A client mod for **Discord Phoenix**, Discord's native Rust client, in the spirit of Vencord and
-Equicord. It comes with 130 built-in plugins and optional end-to-end encrypted settings sync.
+Equicord. It comes with 138 built-in plugins and optional end-to-end encrypted settings sync.
 
 **Linux** supports network plugins and in-client features, including a settings page inside Discord.
 **[Windows](#windows)** supports network plugins and a settings panel that appears over Phoenix

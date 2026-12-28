@@ -152,10 +152,6 @@ that sends anything to a third party names the host in its description.
   `Effect::Open(url)` limited to the `steam:` scheme and `mpv` with an `http(s)` argument through
   `xdg-open`/a fixed program name, nothing taken from a message as a command. **Done when** the
   user has ruled on both and the chosen effects exist with tests.
-- [S] **Duplicate Category.** After Equicord's DuplicateCategory: `/duplicate-category` fetches
-  the guild's channels and `POST`s a copy of the category and its children with their
-  `permission_overwrites`, paced for rate limits. **Done when** a category in the test server is
-  copied with its channels and overwrites.
 - [S: blocked Effects that write files or start programs] **Export Messages.** After Equicord's
   ExportMessages: an Apps ▸ entry writing the message (JSON or text) to disk, and
   `/export-friends` for the relationships list. **Done when** both files land where the effect
@@ -166,20 +162,12 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Server Expressions Dump.** After
   Equicord's GuildPickerDumper: `/dump-expressions` downloads the server's emojis and stickers
   and writes them to disk. **Done when** the test server's expressions are on disk.
-- [M] **Login With QR.** After Equicord's LoginWithQR: `/qr-login <link>` approves another
-  device's QR login (`POST users/@me/remote-auth` with the link's fingerprint, then `/finish`),
-  asking for confirmation with the device's details first. Reading a QR from an image is left
-  out. **Done when** a phone's login QR link logs it in after confirming.
 - [M] **Orbolay Bridge.** After Equicord's OrbolayBridge: serve the Orbolay overlay's local
   WebSocket from voice states, speaking events and messages. Mute and deafen sent back need
   hooks. **Done when** Orbolay shows the test call's members and who speaks.
 - [S: blocked Effects that write files or start programs] **Open In mpv.** After Equicord's
   OpenInMpv: an Apps ▸ entry that opens the message's video attachment or embed in mpv. **Done
   when** a video attachment plays in mpv.
-- [M] **Profile Sets.** After Equicord's ProfileSets: `/profile-save <name>` keeps the user's
-  display name, bio, pronouns and colours in saved state, `/profile-load` applies them with
-  `PATCH users/@me` and `PATCH users/@me/profile`. **Done when** a saved set comes back after
-  editing the profile.
 - [L] **Rich Presence from other services.** After Equicord's RichPresence: Music Rich
   Presence's pattern (background polls, then op 3) for AudioBookShelf, osu!, stats.fm,
   Jellyfin, Plex and Navidrome, one service per entry when started. **Done when** each service
@@ -187,28 +175,13 @@ that sends anything to a third party names the host in its description.
 - [M] **Save Favorite GIFs.** After Equicord's SaveFavoriteGIFs: read the favourite GIFs from
   `users/@me/settings-proto/2`, check each still loads and export the list. **Done when** the
   list is exported with dead links marked. Blocked in part on Effects that write files.
-- [S] **Show Message Embeds.** After Equicord's ShowMessageEmbeds: an Apps ▸ entry that asks
-  Discord's unfurler for the message's links and pushes a `MESSAGE_UPDATE` with the embeds.
-  **Done when** a link without an embed gets one.
-- [S] **Show Song Name.** After Equicord's ShowSongName: set `status_display_type` to details on
-  others' Spotify activities in presence events. Whether Phoenix honours it is unknown; check
-  first. **Done when** the member list shows the song name, or the entry is ruled out.
 - [S: blocked Effects that write files or start programs] **Steam Status Sync.** After Equicord's
   SteamStatusSync: on the user's own status change, open `steam://friends/status/<status>`.
   **Done when** setting Do Not Disturb sets Steam to busy.
-- [S] **Local Time.** After Equicord's Timezones, its wire part: an Apps ▸ entry answering the
-  author's local time from the timezone database or a time zone the user set for them. **Done
-  when** a user with a known time zone answers their local time.
-- [M] **Ask AI about a message.** After Equicord's TriviaAI: an Apps ▸ entry sending the message
-  and a few before it to a configured OpenAI-compatible endpoint (off, no default endpoint, the
-  user's key) and answering with the reply. **Done when** a configured endpoint answers about a
-  message.
 - [L] **Voice Message Transcriber.** After Equicord's VoiceMessageTranscriber: an Apps ▸ entry
   that downloads a voice message and transcribes it with a local Whisper model, which is a heavy
   dependency to weigh (pure-Rust inference, model download). **Done when** a voice message
   answers its text, or the entry is ruled out.
-- [S] **Zip Preview.** After Equicord's ZipPreview: an Apps ▸ entry that fetches a ZIP attachment
-  (as Media Links does) and lists its entries. **Done when** a ZIP lists its files.
 - [L] **File Upload to other hosts.** After Equicord's FileUpload: answer Phoenix's upload `PUT`
   locally, send the file to Zipline, Nest, S3 or WebDAV, and replace the attachment in the send
   with the link. **Done when** a file sent with it lands on a test host and the message carries

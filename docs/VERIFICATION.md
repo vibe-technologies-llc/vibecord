@@ -439,6 +439,20 @@ They run with a test window and local plugin host without touching Discord or th
   whose server default is gallery. **Done when** it opens as a list sorted by date posted, and
   a forum created during the run does too.
 
+- [S] **Show Song Name in the real client.** Whether Phoenix honours `status_display_type` on
+  someone else's Spotify activity is unknown. Needs someone listening to Spotify. **Done when**
+  the member list shows the song's name, or the plugin is removed.
+- [M] **Login With QR, Profile Sets, Duplicate Category and Show Embeds against Discord.** The
+  remote-auth routes (`/finish`, `/cancel`), `POST unfurler/embed-urls` and the profile fields are
+  written from general knowledge and never sent. Each is an account action, so ask first.
+  **Done when** a second device signs in only after `confirm` and `cancel` refuses one, a saved set
+  brings back every field after an edit, a category in the test server is copied with its order
+  and overwrites and the notice says so, and a link without a preview gets one.
+- [S] **Local Time, Ask AI and Zip Preview in the real client.** **Done when** Apps ▸ Local Time
+  answers for someone with a saved zone, an endpoint (ideally one on localhost) answers about a
+  message within the fetcher's 20 seconds, and an uploaded ZIP lists its files, the CDN honouring
+  the `Range` requests.
+
 ## vibecord application
 
 - [S] **Sync's state on the pages, and a plugin left out.** Tested with simulated machines. Against
