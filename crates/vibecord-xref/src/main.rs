@@ -395,6 +395,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     fn output_of(arguments: &[&str]) -> String {
         let own = std::env::current_exe().unwrap();
         let mut line = vec!["vibecord-xref", "--binary", own.to_str().unwrap()];
