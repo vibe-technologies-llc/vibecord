@@ -238,13 +238,14 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Edit Users**: shows someone under a name of your choice, only to you.
 - **Who Reacted**: avatars of the reactors next to each reaction (*in-client*), and a full list.
 - **Hide Attachments**: hides a message's files and embeds until you show them again.
+- **Hide Messages**: takes a message out of your view until Discord restarts.
 - **Unsuppress Embeds**: brings back link previews someone removed.
 - **Blur NSFW**: hides files in age-restricted places behind a spoiler.
 - **NSFW Gate Bypass**: lets the client show age-restricted channels Discord sends.
 
 **Message menu (Apps ▸)**
 
-- **View Raw**: a message's text and JSON.
+- **View Raw**: a message's text and JSON (also `/view-raw-channel` and `/view-raw-server`).
 - **Media Links**: direct links to attachments, stickers and voice messages.
 - **Reverse Image Search**: links to Google Lens, Yandex, SauceNAO and others.
 - **View Icons**: full-size avatars, banners and server icons (also `/server-icons`).
@@ -257,6 +258,14 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **ReviewDB**: what people wrote about a user or server on ReviewDB (also `/server-reviews`).
 - **Expression Cloner**: copies a message's emojis and sticker into the current server.
 - **AutoMod Context**: the messages before an AutoMod alert.
+- **Base64 Decoder**: the text hidden in a message's base64.
+- **Copy Profile Colors**: the hex codes of the author's profile theme.
+- **Copy Status URLs**: the links behind the buttons of the author's activity.
+- **Find Reply**: a link to the first reply to a message.
+- **Last Active**: a link to the author's newest message.
+- **GitHub Repos**: the author's public repositories, from api.github.com.
+- **Song Link**: a song's links on other services from api.song.link (also `/song-link`).
+- **Repeat Messages**: posts a message again as you.
 
 **Commands**
 
@@ -267,7 +276,9 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Pause Invites Forever**: pause a server's invites with no end date.
 - **Spotify Share Commands**: `/track`, `/album` and `/artist`.
 - **Petpet**: `/petpet`, a GIF of someone's avatar being petted.
-- **Jump To Top**: `/jump-to-top`, a link to a channel's first message.
+- **Jump To Top**: `/jump-to-top`, a link to a channel's first message, and `/jump-to` for its last
+  message or a user's first or last one.
+- **In Role**: `/in-role`, the members of a role.
 
 **Profiles and presence**
 
@@ -321,8 +332,8 @@ described in [docs/sync-server.md](docs/sync-server.md).
 
 Everything stays between Phoenix and Discord except where a plugin says otherwise, and those
 plugins are off until you turn them on: Translate (Google Translate), ReviewDB, DeArrow, Music Rich
-Presence (Last.fm or ListenBrainz), GIF Provider Switcher (Tenor or Giphy), USRBG, and Petpet
-(its frames from GitHub). Clear URLs, on by default, fetches its rule list from GitHub once per
+Presence (Last.fm or ListenBrainz), GIF Provider Switcher (Tenor or Giphy), USRBG, GitHub Repos
+(api.github.com), Song Link (api.song.link) and Petpet (its frames from GitHub). Clear URLs, on by default, fetches its rule list from GitHub once per
 launch unless its `rules_url` is emptied.
 
 ## Developing

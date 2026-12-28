@@ -10,7 +10,9 @@ use vibecord_plugin_api::{
 };
 use vibecord_surface::Surface;
 
-use crate::{background, bounded::Bounded, logged_images::LoggedImages, markdown, routes};
+use crate::{
+    background, bounded::Bounded, local_hide, logged_images::LoggedImages, markdown, routes,
+};
 
 const REMOVALS_REMEMBERED: usize = 64;
 const EDIT_HISTORY: &str = "Edit History";
@@ -707,6 +709,10 @@ impl MessageLogger {
     }
 
     fn on_delete(&mut self, context: HookContext<'_>, event: &Dispatch) -> DispatchFlow {
+        if local_hide::is_local(&event.data) {
+            return DispatchFlow::Forward;
+        }
+
         let tombstone = Snowflake::field(&event.data, "id")
             .and_then(|id| self.tombstone(context, id, event.seq, &event.data));
 
@@ -1383,6 +1389,27 @@ mod tests {
 
     fn logger() -> MessageLogger {
         configured(MessageLogger::default(), json!({}))
+    }
+
+    #[test]
+    fn a_local_hide_is_not_taken_for_a_deletion() {
+        let session = Session::default();
+        let mut plugin = logger();
+        let mut hidden = local_hide::deletion(&MessageInvocation {
+            command: "Hide Message",
+            message_id: Snowflake(1),
+            channel_id: Snowflake(50),
+            guild_id: None,
+            message: None,
+        });
+
+        plugin.on_dispatch(context(&session), &mut created("1", "7", "hello"));
+
+        assert_eq!(
+            plugin.on_dispatch(context(&session), &mut hidden),
+            DispatchFlow::Forward
+        );
+        assert_eq!(saved(&mut plugin), None);
     }
 
     fn red_logger() -> MessageLogger {

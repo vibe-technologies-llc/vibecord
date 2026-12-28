@@ -5,6 +5,7 @@ mod auto_dnd_while_playing;
 mod automod_context;
 mod avatar;
 mod background;
+mod base64_decoder;
 mod better_gif_picker;
 mod better_sessions;
 mod blur_nsfw;
@@ -14,6 +15,8 @@ mod call_timer;
 mod clear_urls;
 mod code_block_button;
 mod copy_emoji_markdown;
+mod copy_profile_colors;
+mod copy_status_urls;
 mod copy_user_urls;
 mod custom_idle;
 mod custom_rpc;
@@ -25,24 +28,31 @@ mod experiments;
 mod expression_cloner;
 mod fake_nitro;
 mod fake_profile_themes;
+mod find_reply;
 mod fix_discord;
 mod friend_invites;
 mod friends_since;
 mod gif_provider_switcher;
+mod github_repos;
 mod google_that;
 mod greet_sticker_picker;
 mod hide_attachments;
 mod hide_client_mods;
+mod hide_messages;
 mod hide_quests;
 mod i_love_spam;
 mod ignore_activities;
+mod in_role;
 mod jump_to_top;
+mod last_active;
 mod loading_quotes;
+mod local_hide;
 mod logged_images;
 mod markdown;
 mod media_links;
 mod message_link_embeds;
 mod message_logger;
+mod message_search;
 mod message_tags;
 mod more_kaomoji;
 mod multipart;
@@ -75,6 +85,7 @@ mod questify;
 mod raster;
 mod read_all;
 mod relationship_notifier;
+mod repeat_messages;
 mod replace_google_search;
 mod reverse_image_search;
 mod review_db;
@@ -88,7 +99,9 @@ mod show_me_your_name;
 mod signature;
 mod silent_messages;
 mod silent_typing;
+mod song_link;
 mod spotify_share_commands;
+mod target;
 mod text_replace;
 mod translate;
 mod typed_send;
@@ -114,17 +127,20 @@ use vibecord_surface::Surface;
 pub use self::{
     always_trust::AlwaysTrust, anonymise_file_names::AnonymiseFileNames,
     auto_dnd_while_playing::AutoDndWhilePlaying, automod_context::AutomodContext,
-    better_gif_picker::BetterGifPicker, better_sessions::BetterSessions, blur_nsfw::BlurNsfw,
-    bypass_pin_prompt::BypassPinPrompt, call_timer::CallTimer, clear_urls::ClearUrls,
-    code_block_button::CodeBlockButton, copy_emoji_markdown::CopyEmojiMarkdown,
-    copy_user_urls::CopyUserUrls, custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow,
-    edit_users::EditUsers, experiments::Experiments, expression_cloner::ExpressionCloner,
-    fake_nitro::FakeNitro, fake_profile_themes::FakeProfileThemes, fix_discord::FixDiscord,
+    base64_decoder::Base64Decoder, better_gif_picker::BetterGifPicker,
+    better_sessions::BetterSessions, blur_nsfw::BlurNsfw, bypass_pin_prompt::BypassPinPrompt,
+    call_timer::CallTimer, clear_urls::ClearUrls, code_block_button::CodeBlockButton,
+    copy_emoji_markdown::CopyEmojiMarkdown, copy_profile_colors::CopyProfileColors,
+    copy_status_urls::CopyStatusUrls, copy_user_urls::CopyUserUrls, custom_idle::CustomIdle,
+    custom_rpc::CustomRpc, dearrow::Dearrow, edit_users::EditUsers, experiments::Experiments,
+    expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
+    fake_profile_themes::FakeProfileThemes, find_reply::FindReply, fix_discord::FixDiscord,
     friend_invites::FriendInvites, friends_since::FriendsSince,
-    gif_provider_switcher::GifProviderSwitcher, google_that::GoogleThat,
+    gif_provider_switcher::GifProviderSwitcher, github_repos::GithubRepos, google_that::GoogleThat,
     greet_sticker_picker::GreetStickerPicker, hide_attachments::HideAttachments,
-    hide_client_mods::HideClientMods, hide_quests::HideQuests, i_love_spam::ILoveSpam,
-    ignore_activities::IgnoreActivities, jump_to_top::JumpToTop, loading_quotes::LoadingQuotes,
+    hide_client_mods::HideClientMods, hide_messages::HideMessages, hide_quests::HideQuests,
+    i_love_spam::ILoveSpam, ignore_activities::IgnoreActivities, in_role::InRole,
+    jump_to_top::JumpToTop, last_active::LastActive, loading_quotes::LoadingQuotes,
     media_links::MediaLinks, message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_tags::MessageTags, more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
     mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
@@ -137,16 +153,16 @@ pub use self::{
     override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
     permissions_viewer::PermissionsViewer, petpet::Petpet, platform_indicators::PlatformIndicators,
     plus_reacts::PlusReacts, polish_wording::PolishWording, questify::Questify, read_all::ReadAll,
-    relationship_notifier::RelationshipNotifier, replace_google_search::ReplaceGoogleSearch,
-    reverse_image_search::ReverseImageSearch, review_db::ReviewDb, sed_edit::SedEdit,
-    send_timestamps::SendTimestamps, server_info::ServerInfo, show_connections::ShowConnections,
-    show_me_your_name::ShowMeYourName, signature::Signature, silent_messages::SilentMessages,
-    silent_typing::SilentTyping, spotify_share_commands::SpotifyShareCommands,
-    text_replace::TextReplace, translate::Translate, unindent::Unindent,
-    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
-    user_messages_pronouns::UserMessagesPronouns, usrbg::Usrbg, valid_reply::ValidReply,
-    valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw, who_reacted::WhoReacted,
-    write_upper_case::WriteUpperCase,
+    relationship_notifier::RelationshipNotifier, repeat_messages::RepeatMessages,
+    replace_google_search::ReplaceGoogleSearch, reverse_image_search::ReverseImageSearch,
+    review_db::ReviewDb, sed_edit::SedEdit, send_timestamps::SendTimestamps,
+    server_info::ServerInfo, show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
+    signature::Signature, silent_messages::SilentMessages, silent_typing::SilentTyping,
+    song_link::SongLink, spotify_share_commands::SpotifyShareCommands, text_replace::TextReplace,
+    translate::Translate, unindent::Unindent, unit_converter::UnitConverter,
+    unsuppress_embeds::UnsuppressEmbeds, user_messages_pronouns::UserMessagesPronouns,
+    usrbg::Usrbg, valid_reply::ValidReply, valid_user::ValidUser, view_icons::ViewIcons,
+    view_raw::ViewRaw, who_reacted::WhoReacted, write_upper_case::WriteUpperCase,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -165,7 +181,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(FakeNitro::new(surface)),
         Box::new(AnonymiseFileNames::default()),
         Box::new(Experiments),
-        Box::new(ViewRaw),
+        Box::new(ViewRaw::default()),
         Box::new(UnitConverter::default()),
         Box::new(Translate::default()),
         Box::new(MediaLinks::new(surface)),
@@ -241,6 +257,16 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(NoCallDisconnect),
         Box::new(CodeBlockButton),
         Box::new(PlatformIndicators::default()),
+        Box::new(Base64Decoder),
+        Box::new(CopyProfileColors),
+        Box::new(CopyStatusUrls::default()),
+        Box::new(FindReply::new(surface)),
+        Box::new(LastActive::new(surface)),
+        Box::new(GithubRepos),
+        Box::new(SongLink),
+        Box::new(InRole),
+        Box::new(HideMessages::default()),
+        Box::new(RepeatMessages::default()),
     ]
 }
 

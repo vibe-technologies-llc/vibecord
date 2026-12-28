@@ -578,7 +578,7 @@ async fn bind_proxy(
             json!({}),
         ),
         enabled(Box::new(vibecord_plugins::ClearUrls::default()), json!({})),
-        enabled(Box::new(vibecord_plugins::ViewRaw), json!({})),
+        enabled(Box::new(vibecord_plugins::ViewRaw::default()), json!({})),
         enabled(
             Box::new(vibecord_plugins::AnonymiseFileNames::default()),
             json!({}),
@@ -1003,7 +1003,9 @@ async fn vibecord_app_is_listed_and_answers_over_the_gateway() {
             "View Raw",
             "View JSON",
             "Fetch It",
-            "message-log"
+            "message-log",
+            "view-raw-channel",
+            "view-raw-server"
         ]
     );
 
