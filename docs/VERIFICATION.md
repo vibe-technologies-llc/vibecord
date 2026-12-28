@@ -622,3 +622,10 @@ They run with a test window and local plugin host without touching Discord or th
   changes on both, a tag added with `/tag-add` on one machine answers `/tag` on the other after
   its next launch, and an account outside `allowed_users` is turned away on the consent's
   return.
+
+- [S] **Devices and a new passphrase on a deployed server.** Tested with simulated machines and the
+  real server code, the terminal prompts never. Needs the deployed server and two machines, both
+  signed in again so they have names. **Done when** each lists the other by name, one revoked from
+  the other can no longer sync, and after a passphrase change the other machine, holding an
+  unsent setting, says to enter the new one and after `vibecord sync passphrase --enter` both have
+  that setting.

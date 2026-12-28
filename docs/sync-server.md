@@ -93,14 +93,21 @@ vibecord sync login https://sync.example.org
 ```
 
 The browser opens Discord's consent page; after it, the terminal asks for the sync passphrase
-(the first machine chooses it). From then on `vibecord run` syncs at launch and after every
+(the first machine chooses it) and for a name for this device, which may stay empty. From then on `vibecord run` syncs at launch and after every
 settings change. `vibecord sync status`, `vibecord sync now`, `vibecord sync logout` and
 `vibecord sync logout --forget` (deletes the stored settings and every machine's sign-in) do the
 rest. A forgotten passphrase cannot be recovered: `logout --forget` and sign in again with a new
 one.
 
+`vibecord sync devices` lists the machines signed in and `vibecord sync devices revoke <id>` signs
+one out. `vibecord sync passphrase` changes the passphrase; every other machine then stops syncing,
+with nothing on it lost, until `vibecord sync passphrase --enter` is run there. For a lost machine
+do both: signing it out stops it from writing, and the new passphrase keeps later settings from
+anyone holding its key.
+
 ## Backups
 
 `data_dir` holds `accounts/<user id>.json` (the encrypted settings) and `tokens.json`. A backup
 is a copy of the directory; restoring an older copy makes machines that saw newer settings
-refuse it as a rollback until they sign in again.
+refuse it as a rollback until they sign in again. A copy from before a passphrase change opens with
+the passphrase of that time.

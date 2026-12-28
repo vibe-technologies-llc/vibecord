@@ -218,30 +218,6 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   only its web app behind a session cookie. Recommendation: rule both out. **Done when** the user
   has ruled.
 
-## Settings sync
-
-From the convenience audit of December 2026, as are the sections up to **Platforms**: read from
-the code, not reported by the user.
-
-- [L] **List and sign out single devices.** The server's `TokenRecord` holds a hash, the account and
-  a time, so a lost machine can be shut out only with `logout --forget`, which deletes the
-  settings and every sign-in. An offline `logout` leaves its token behind, and its advice to log
-  in and out again does not remove that token, since a login makes a new one. Direction: an id for
-  each token, a device name the user types at login (sealed, so the server still learns only the
-  user id, `sync.md`), routes to list and revoke by id, and `vibecord sync devices [revoke <id>]`.
-  Old `tokens.json` records load and get an id. **Done when** one of two devices is revoked from the
-  other and can no longer sync, and the offline `logout` message names a step that works.
-- [M] **Change the sync passphrase.** The only way is `logout --forget` and signing in again on
-  every machine. Direction: `vibecord sync passphrase` seals the current contents under a fresh
-  salt and the new key with `if_revision`; the other machines, told by the changed salt, stop with
-  an error that says to enter the new passphrase, and a command for that keeps their sign-in and
-  merge base. A lost device keeps what it already read and its token, so pair it with **List and
-  sign out single devices**. **Done when** a second machine syncs again after entering the new passphrase, with no
-  setting lost.
-
-## Convenience in built-ins
-
-
 ## Platforms
 
 - [M] **Plugin notices on Windows.** `Notifier::show` (`effects.rs`) only prints to the terminal
