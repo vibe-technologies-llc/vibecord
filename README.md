@@ -344,6 +344,7 @@ machine afterwards.
 - **Voice Chat Utilities**: `/voice-move`, `/voice-mute`, `/voice-unmute` and `/voice-disconnect`
   for everyone else in your channel.
 - **Exit Sounds**: plays a soundboard sound of your choice as you leave a voice channel.
+- **Orbolay Bridge**: shows your call and its chat in the Orbolay overlay (not who is speaking).
 
 **Servers and notifications**
 
