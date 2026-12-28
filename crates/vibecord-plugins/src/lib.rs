@@ -2,6 +2,7 @@ mod activity_editor;
 mod activity_types;
 mod always_trust;
 mod anonymise_file_names;
+mod ask_ai;
 mod auto_dnd_while_playing;
 mod auto_translate;
 mod automod_context;
@@ -33,6 +34,7 @@ mod custom_rpc;
 mod dearrow;
 mod decor;
 mod disable_cameras;
+mod duplicate_category;
 mod edit_users;
 mod emoji;
 mod encoding;
@@ -65,8 +67,10 @@ mod in_role;
 mod jump_to_top;
 mod keyword_notify;
 mod last_active;
+mod links;
 mod loading_quotes;
 mod local_hide;
+mod local_time;
 mod logged_images;
 mod markdown;
 mod media_links;
@@ -107,10 +111,13 @@ mod platform_indicators;
 mod plus_reacts;
 mod polish_wording;
 mod presence;
+mod profile_sets;
 mod prose;
+mod qr_login;
 mod questify;
 mod raster;
 mod read_all;
+mod refusal;
 mod relationship_notifier;
 mod repeat_messages;
 mod replace_google_search;
@@ -125,6 +132,8 @@ mod send_timestamps;
 mod server_info;
 mod show_connections;
 mod show_me_your_name;
+mod show_message_embeds;
+mod show_song_name;
 mod signature;
 mod silence_users;
 mod silent_messages;
@@ -157,6 +166,7 @@ mod voice_stats;
 mod who_reacted;
 mod write_upper_case;
 mod youtube;
+mod zip_preview;
 
 #[cfg(test)]
 mod testing;
@@ -166,8 +176,9 @@ use vibecord_surface::Surface;
 
 pub use self::{
     activity_editor::ActivityEditor, always_trust::AlwaysTrust,
-    anonymise_file_names::AnonymiseFileNames, auto_dnd_while_playing::AutoDndWhilePlaying,
-    auto_translate::AutoTranslate, automod_context::AutomodContext, base64_decoder::Base64Decoder,
+    anonymise_file_names::AnonymiseFileNames, ask_ai::AskAi,
+    auto_dnd_while_playing::AutoDndWhilePlaying, auto_translate::AutoTranslate,
+    automod_context::AutomodContext, base64_decoder::Base64Decoder,
     better_forwards::BetterForwards, better_gif_picker::BetterGifPicker,
     better_sessions::BetterSessions, block_keywords::BlockKeywords, blur_nsfw::BlurNsfw,
     bypass_dnd::BypassDnd, bypass_pin_prompt::BypassPinPrompt, call_timer::CallTimer,
@@ -176,8 +187,9 @@ pub use self::{
     content_warning::ContentWarning, copy_emoji_markdown::CopyEmojiMarkdown,
     copy_profile_colors::CopyProfileColors, copy_status_urls::CopyStatusUrls,
     copy_user_urls::CopyUserUrls, custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow,
-    decor::Decor, disable_cameras::DisableCameras, edit_users::EditUsers, exit_sounds::ExitSounds,
-    experiments::Experiments, expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
+    decor::Decor, disable_cameras::DisableCameras, duplicate_category::DuplicateCategory,
+    edit_users::EditUsers, exit_sounds::ExitSounds, experiments::Experiments,
+    expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
     fake_profile_themes::FakeProfileThemes, find_reply::FindReply, fix_discord::FixDiscord,
     fix_file_extensions::FixFileExtensions, friend_invites::FriendInvites,
     friends_since::FriendsSince, gif_provider_switcher::GifProviderSwitcher,
@@ -187,35 +199,38 @@ pub use self::{
     hide_profile_cosmetics::HideProfileCosmetics, hide_quests::HideQuests, i_love_spam::ILoveSpam,
     ignore_activities::IgnoreActivities, ignore_calls::IgnoreCalls, in_role::InRole,
     jump_to_top::JumpToTop, keyword_notify::KeywordNotify, last_active::LastActive,
-    loading_quotes::LoadingQuotes, media_links::MediaLinks, message_burst::MessageBurst,
-    message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
-    message_notifier::MessageNotifier, message_tags::MessageTags, more_kaomoji::MoreKaomoji,
-    music_rich_presence::MusicRichPresence, mutual_group_dms::MutualGroupDms,
-    new_guild_settings::NewGuildSettings, no_blocked_messages::NoBlockedMessages,
-    no_call_disconnect::NoCallDisconnect, no_middle_click_paste::NoMiddleClickPaste,
-    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention,
-    no_screenshare_preview::NoScreensharePreview, no_system_badge::NoSystemBadge,
-    no_track::NoTrack, normalize_message_links::NormalizeMessageLinks,
-    nsfw_gate_bypass::NsfwGateBypass, one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp,
-    original_images::OriginalImages, override_forum_defaults::OverrideForumDefaults,
-    pause_invites_forever::PauseInvitesForever, permissions_viewer::PermissionsViewer,
-    petpet::Petpet, ping_notifications::PingNotifications, platform_indicators::PlatformIndicators,
-    plus_reacts::PlusReacts, polish_wording::PolishWording, questify::Questify, read_all::ReadAll,
-    relationship_notifier::RelationshipNotifier, repeat_messages::RepeatMessages,
-    replace_google_search::ReplaceGoogleSearch, reply_ping_control::ReplyPingControl,
-    reverse_image_search::ReverseImageSearch, review_db::ReviewDb,
-    scheduled_messages::ScheduledMessages, sed_edit::SedEdit, send_timestamps::SendTimestamps,
-    server_info::ServerInfo, show_connections::ShowConnections, show_me_your_name::ShowMeYourName,
-    signature::Signature, silence_users::SilenceUsers, silent_messages::SilentMessages,
-    silent_typing::SilentTyping, song_link::SongLink, split_large_messages::SplitLargeMessages,
-    spotify_share_commands::SpotifyShareCommands, status_while_in_voice::StatusWhileInVoice,
-    sticker_blocker::StickerBlocker, text_replace::TextReplace, translate::Translate,
-    unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
+    loading_quotes::LoadingQuotes, local_time::LocalTime, media_links::MediaLinks,
+    message_burst::MessageBurst, message_link_embeds::MessageLinkEmbeds,
+    message_logger::MessageLogger, message_notifier::MessageNotifier, message_tags::MessageTags,
+    more_kaomoji::MoreKaomoji, music_rich_presence::MusicRichPresence,
+    mutual_group_dms::MutualGroupDms, new_guild_settings::NewGuildSettings,
+    no_blocked_messages::NoBlockedMessages, no_call_disconnect::NoCallDisconnect,
+    no_middle_click_paste::NoMiddleClickPaste, no_profile_themes::NoProfileThemes,
+    no_reply_mention::NoReplyMention, no_screenshare_preview::NoScreensharePreview,
+    no_system_badge::NoSystemBadge, no_track::NoTrack,
+    normalize_message_links::NormalizeMessageLinks, nsfw_gate_bypass::NsfwGateBypass,
+    one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp, original_images::OriginalImages,
+    override_forum_defaults::OverrideForumDefaults, pause_invites_forever::PauseInvitesForever,
+    permissions_viewer::PermissionsViewer, petpet::Petpet, ping_notifications::PingNotifications,
+    platform_indicators::PlatformIndicators, plus_reacts::PlusReacts,
+    polish_wording::PolishWording, profile_sets::ProfileSets, qr_login::LoginWithQr,
+    questify::Questify, read_all::ReadAll, relationship_notifier::RelationshipNotifier,
+    repeat_messages::RepeatMessages, replace_google_search::ReplaceGoogleSearch,
+    reply_ping_control::ReplyPingControl, reverse_image_search::ReverseImageSearch,
+    review_db::ReviewDb, scheduled_messages::ScheduledMessages, sed_edit::SedEdit,
+    send_timestamps::SendTimestamps, server_info::ServerInfo, show_connections::ShowConnections,
+    show_me_your_name::ShowMeYourName, show_message_embeds::ShowMessageEmbeds,
+    show_song_name::ShowSongName, signature::Signature, silence_users::SilenceUsers,
+    silent_messages::SilentMessages, silent_typing::SilentTyping, song_link::SongLink,
+    split_large_messages::SplitLargeMessages, spotify_share_commands::SpotifyShareCommands,
+    status_while_in_voice::StatusWhileInVoice, sticker_blocker::StickerBlocker,
+    text_replace::TextReplace, translate::Translate, unindent::Unindent,
+    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
     user_messages_pronouns::UserMessagesPronouns, userpfp::UserPfp, usrbg::Usrbg,
     valid_reply::ValidReply, valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw,
     voice_channel_log::VoiceChannelLog, voice_chat_utilities::VoiceChatUtilities,
     voice_join_messages::VoiceJoinMessages, voice_stats::VoiceStats, who_reacted::WhoReacted,
-    write_upper_case::WriteUpperCase,
+    write_upper_case::WriteUpperCase, zip_preview::ZipPreview,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -350,6 +365,14 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(PingNotifications::default()),
         Box::new(ScheduledMessages::new()),
         Box::new(VoiceJoinMessages::default()),
+        Box::new(DuplicateCategory::default()),
+        Box::new(LoginWithQr::new(surface)),
+        Box::new(ProfileSets::default()),
+        Box::new(ShowMessageEmbeds::default()),
+        Box::new(ShowSongName),
+        Box::new(LocalTime::default()),
+        Box::new(AskAi::default()),
+        Box::new(ZipPreview::new(surface)),
     ]
 }
 

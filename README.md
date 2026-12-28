@@ -215,6 +215,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Ignore Activities**: keeps chosen activities or whole kinds of them off your status.
 - **Activity Editor**: rewrites the type, name, text and pictures of chosen activities.
 - **Disable Cameras**: joins calls with your camera off.
+- **Login With QR**: `/qr-login` approves another device's QR login, only after you confirm it.
 
 **Messages**
 
@@ -261,6 +262,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Hide Attachments**: hides a message's files and embeds until you show them again (also `/hidden-attachments`).
 - **Hide Messages**: takes a message out of your view until Discord restarts.
 - **Unsuppress Embeds**: brings back link previews someone removed.
+- **Show Message Embeds**: previews for links that have none, shown only to you.
 - **Blur NSFW**: hides files in age-restricted places behind a spoiler.
 - **NSFW Gate Bypass**: lets the client show age-restricted channels Discord sends.
 
@@ -287,6 +289,9 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **GitHub Repos**: the author's public repositories, from api.github.com.
 - **Song Link**: a song's links on other services from api.song.link (also `/song-link`).
 - **Repeat Messages**: posts a message again as you.
+- **Ask AI**: asks an AI endpoint of your own about a message and the five before it.
+- **Zip Preview**: the files inside a ZIP attachment.
+- **Local Time**: the author's local time, from the zone you gave them with `/set-timezone`.
 
 **Commands**
 
@@ -300,6 +305,7 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Jump To Top**: `/jump-to-top`, a link to a channel's first message, and `/jump-to` for its last
   message or a user's first or last one.
 - **In Role**: `/in-role`, the members of a role.
+- **Duplicate Category**: `/duplicate-category`, a category copied with its channels and permissions.
 
 **Profiles and presence**
 
@@ -316,6 +322,8 @@ described in [docs/sync-server.md](docs/sync-server.md).
 - **Music Rich Presence**: your Last.fm or ListenBrainz scrobbles as your activity.
 - **Auto DND While Playing**: Do Not Disturb while you play a game.
 - **Status While In Voice**: a chosen status while you are in a call.
+- **Profile Sets**: `/profile-save` and `/profile-load` switch between saved names, bios and colours.
+- **Show Song Name**: the song instead of the artist under people on Spotify.
 
 **Voice**
 
@@ -378,7 +386,7 @@ plugins are off until you turn them on: Translate and Auto Translate (Google Tra
 Presence (Last.fm or ListenBrainz), GIF Provider Switcher (Tenor or Giphy), USRBG, UserPFP (userpfp.github.io and
 raw.githubusercontent.com), Global Badges (badges.equicord.org and the badge icons' hosts), Decor (decor.fieryflames.dev, which is sent the ids
 of people you see), GitHub Repos
-(api.github.com), Show Connections when its GitHub organisations are turned on (api.github.com), Song Link (api.song.link) and Petpet (its frames from GitHub). Clear URLs, on by default, fetches its rule list from GitHub once per
+(api.github.com), Show Connections when its GitHub organisations are turned on (api.github.com), Song Link (api.song.link), Petpet (its frames from GitHub) and Ask AI (the endpoint you set). Clear URLs, on by default, fetches its rule list from GitHub once per
 launch unless its `rules_url` is emptied.
 
 ## Developing

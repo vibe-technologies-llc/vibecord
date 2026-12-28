@@ -5,7 +5,11 @@ use vibecord_plugin_api::{
     HookContext, Invocation, MessageCommand, MessageInvocation, Plugin, PluginMeta,
 };
 
-use crate::{encoding::percent_encode, target};
+use crate::{
+    encoding::percent_encode,
+    links::{host_of, links_in},
+    target,
+};
 
 const COMMAND: &str = "song-link";
 const APPS_COMMAND: &str = "Song Link";
@@ -13,7 +17,6 @@ const URL_OPTION: &str = "url";
 const LINKS_TAG: &str = "links";
 const TOO_MANY_REQUESTS: u16 = 429;
 const NO_SONG: &str = "This message has no link to a music service.";
-const SCHEMES: &[&str] = &["https://", "http://"];
 
 const MUSIC_HOSTS: &[&str] = &[
     "open.spotify.com",
@@ -84,30 +87,8 @@ static META: PluginMeta = PluginMeta {
 
 pub struct SongLink;
 
-fn host_of(url: &str) -> Option<&str> {
-    let rest = SCHEMES.iter().find_map(|scheme| url.strip_prefix(scheme))?;
-
-    rest.split(['/', '?', '#']).next()
-}
-
 fn is_music(url: &str) -> bool {
     host_of(url).is_some_and(|host| MUSIC_HOSTS.contains(&host) || host.ends_with(".bandcamp.com"))
-}
-
-fn links_in(content: &str) -> impl Iterator<Item = &str> {
-    content
-        .match_indices("http")
-        .map(|(start, _)| {
-            let rest = &content[start..];
-            let end = rest
-                .find(|character: char| {
-                    character.is_whitespace() || matches!(character, '<' | '>' | ')' | ']' | '|')
-                })
-                .unwrap_or(rest.len());
-
-            rest[..end].trim_end_matches(['.', ',', '!', '"', '\'', '*', '_', '~'])
-        })
-        .filter(|link| host_of(link).is_some())
 }
 
 fn song_in(message: &Value) -> Option<&str> {

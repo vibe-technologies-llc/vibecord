@@ -117,6 +117,10 @@ loading message. A plugin turned off meanwhile answers that it stopped.
   `303` turning it into a bodiless `GET`; a relative target resolves against the URL it came
   from (`//host`, `/path`, `?query`, `name`; dot segments are not removed); more end in `FetchError::TooManyRedirects`. Discord
   fetches never follow one.
+- `FetchTarget::Loopback { url }` (`Fetch::loopback`) is the one plain-`http` fetch, for a server
+  the user runs on this machine (Ask AI): the host must be `localhost`, `127.0.0.1` or `[::1]`,
+  any port, connected to the loopback address itself without TLS, with the headers of a web
+  fetch and never following a redirect. A web fetch still refuses `http` and ports.
 - A body is JSON (`Fetch::json`) or raw bytes with their content type (`Fetch::bytes`, for an
   image upload or a multipart form the plugin builds); setting one clears the other.
 - `FetchTarget::Stored { key }` and `Fetch::stored_as` use the plugin's own directory under the

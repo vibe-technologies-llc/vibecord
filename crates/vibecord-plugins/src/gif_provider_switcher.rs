@@ -431,6 +431,7 @@ mod tests {
             FetchTarget::Web { url } => url,
             FetchTarget::Discord { route } => route,
             FetchTarget::Stored { key } => key,
+            FetchTarget::Loopback { url } => url,
         }
     }
 

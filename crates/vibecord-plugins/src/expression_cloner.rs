@@ -10,6 +10,7 @@ use vibecord_surface::{MediaHosts, Surface};
 use crate::{
     emoji::{Emoji, emojis},
     multipart::Form,
+    refusal,
 };
 
 const CLONE_EXPRESSIONS: &str = "Clone Expressions";
@@ -79,23 +80,6 @@ impl Sticker {
 
 fn index_of(tag: &str, prefix: &str) -> Option<usize> {
     tag.strip_prefix(prefix)?.parse().ok()
-}
-
-fn upload_failure(result: &Fetched) -> Option<String> {
-    match &result.result {
-        Ok(response) if response.is_success() => None,
-        Ok(response) => Some(
-            response
-                .json()
-                .and_then(|body| {
-                    body.get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .unwrap_or_else(|| format!("HTTP {}", response.status)),
-        ),
-        Err(error) => Some(error.to_string()),
-    }
 }
 
 impl ExpressionCloner {
@@ -326,7 +310,7 @@ impl Plugin for ExpressionCloner {
             .filter_map(|item| {
                 let emoji = found.get(index_of(&item.fetch.tag, UPLOAD_TAG)?)?;
 
-                Some(match upload_failure(item) {
+                Some(match refusal::of(item) {
                     None => format!("Cloned `:{}:`", emoji.name),
                     Some(reason) => format!("`:{}:` was refused: {reason}", emoji.name),
                 })
@@ -334,7 +318,7 @@ impl Plugin for ExpressionCloner {
             .collect();
 
         if let (Some(item), Some(sticker)) = (sticker_uploaded, &sticker) {
-            lines.push(match upload_failure(item) {
+            lines.push(match refusal::of(item) {
                 None => format!("Cloned the sticker `{}`", sticker.name),
                 Some(reason) => format!("The sticker `{}` was refused: {reason}", sticker.name),
             });

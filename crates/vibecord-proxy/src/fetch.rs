@@ -1,5 +1,6 @@
 use std::{
     fs, io,
+    net::{Ipv4Addr, Ipv6Addr},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -7,13 +8,17 @@ use std::{
 
 use bytes::Bytes;
 use futures_util::future::join_all;
-use http::{HeaderMap, HeaderValue, Request, header};
+use http::{HeaderMap, HeaderValue, Request, Response, header};
 use http_body_util::{BodyExt, Full, Limited};
-use hyper::client::conn::http1 as client_http1;
+use hyper::{body::Incoming, client::conn::http1 as client_http1};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use serde_json::Value;
-use tokio::time::timeout;
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::TcpStream,
+    time::timeout,
+};
 use tracing::debug;
 use vibecord_plugin_api::{
     Fetch, FetchError, FetchResponse, FetchTarget, Fetched, RequestHead, Snowflake,
@@ -27,6 +32,9 @@ const FETCH_BODY_LIMIT: usize = 16 * 1024 * 1024;
 const USER_AGENT: &str = concat!("vibecord/", env!("CARGO_PKG_VERSION"));
 const JSON: &str = "application/json";
 const HTTPS_SCHEME: &str = "https://";
+const HTTP_SCHEME: &str = "http://";
+const HTTP_PORT: u16 = 80;
+const LOOPBACK_NAMES: &[&str] = &["localhost", "127.0.0.1", "[::1]"];
 const MAX_REDIRECTS: usize = 5;
 const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const SEE_OTHER: u16 = 303;
@@ -126,6 +134,7 @@ pub(crate) fn session_headers(headers: &HeaderMap) -> HeaderMap {
 struct Destination {
     host: String,
     path_and_query: String,
+    loopback_port: Option<u16>,
 }
 
 fn parse_web_url(url: &str) -> Result<Destination, FetchError> {
@@ -164,7 +173,59 @@ fn parse_web_url(url: &str) -> Result<Destination, FetchError> {
     Ok(Destination {
         host,
         path_and_query,
+        loopback_port: None,
     })
+}
+
+fn parse_loopback_url(url: &str) -> Result<Destination, FetchError> {
+    let invalid = || FetchError::NotLoopback {
+        url: url.to_owned(),
+    };
+
+    let rest = url
+        .get(..HTTP_SCHEME.len())
+        .filter(|scheme| scheme.eq_ignore_ascii_case(HTTP_SCHEME))
+        .map(|_| &url[HTTP_SCHEME.len()..])
+        .ok_or_else(invalid)?;
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+
+    let authority = rest[..host_end].to_ascii_lowercase();
+    let tail = rest[host_end..].split('#').next().unwrap_or_default();
+
+    let (name, port) = match authority.rsplit_once(':') {
+        Some((name, port)) if !port.contains(']') => (name, port.parse().map_err(|_| invalid())?),
+        _ => (authority.as_str(), HTTP_PORT),
+    };
+
+    if !LOOPBACK_NAMES.contains(&name) || port == 0 {
+        return Err(invalid());
+    }
+
+    let path_and_query = match tail {
+        "" => "/".to_owned(),
+        query if query.starts_with('?') => format!("/{query}"),
+        path => path.to_owned(),
+    };
+
+    if path_and_query
+        .bytes()
+        .any(|byte| byte <= b' ' || byte == 0x7f)
+    {
+        return Err(invalid());
+    }
+
+    Ok(Destination {
+        host: authority,
+        path_and_query,
+        loopback_port: Some(port),
+    })
+}
+
+async fn connect_loopback(port: u16) -> io::Result<TcpStream> {
+    match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
+        Ok(stream) => Ok(stream),
+        Err(_) => TcpStream::connect((Ipv6Addr::LOCALHOST, port)).await,
+    }
 }
 
 fn redirect_target(location: &str, from: &Destination) -> String {
@@ -196,6 +257,33 @@ fn redirect_target(location: &str, from: &Destination) -> String {
     format!("{HTTPS_SCHEME}{}{directory}{location}", from.host)
 }
 
+async fn send<S>(
+    host: &str,
+    stream: S,
+    request: Request<Full<Bytes>>,
+) -> Result<Response<Incoming>, FetchError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sender, connection) = client_http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(|error| {
+            debug!(%host, %error, "the HTTP handshake for a plugin request failed");
+            FetchError::Connect {
+                host: host.to_owned(),
+            }
+        })?;
+
+    tokio::spawn(connection);
+
+    sender.send_request(request).await.map_err(|error| {
+        debug!(%host, %error, "a plugin request failed");
+        FetchError::Exchange {
+            host: host.to_owned(),
+        }
+    })
+}
+
 struct Answer {
     response: FetchResponse,
     location: Option<String>,
@@ -215,6 +303,7 @@ fn discord_destination(session: &DiscordSession, route: &str) -> Result<Destinat
     Ok(Destination {
         host: session.host.clone(),
         path_and_query: format!("{}{route}", session.api_prefix),
+        loopback_port: None,
     })
 }
 
@@ -373,6 +462,14 @@ impl Fetcher {
                 (parse_web_url(url)?, headers)
             }
 
+            FetchTarget::Loopback { url } => {
+                let mut headers = HeaderMap::new();
+
+                headers.insert(header::USER_AGENT, HeaderValue::from_static(USER_AGENT));
+
+                (parse_loopback_url(url)?, headers)
+            }
+
             FetchTarget::Stored { .. } => return Err(FetchError::UnsupportedStore),
         };
 
@@ -487,24 +584,25 @@ impl Fetcher {
 
         *request.headers_mut() = headers;
 
-        let tls = self.shared.upstream.connect(&host).await.map_err(|error| {
-            debug!(%host, %error, "connecting for a plugin request failed");
-            connect()
-        })?;
-        let (mut sender, connection) =
-            client_http1::handshake(TokioIo::new(tls))
-                .await
-                .map_err(|error| {
-                    debug!(%host, %error, "the HTTP handshake for a plugin request failed");
+        let response = match destination.loopback_port {
+            Some(port) => {
+                let stream = connect_loopback(port).await.map_err(|error| {
+                    debug!(%host, %error, "connecting for a plugin request failed");
                     connect()
                 })?;
 
-        tokio::spawn(connection);
+                send(&host, stream, request).await?
+            }
 
-        let response = sender.send_request(request).await.map_err(|error| {
-            debug!(%host, %error, "a plugin request failed");
-            exchange()
-        })?;
+            None => {
+                let stream = self.shared.upstream.connect(&host).await.map_err(|error| {
+                    debug!(%host, %error, "connecting for a plugin request failed");
+                    connect()
+                })?;
+
+                send(&host, stream, request).await?
+            }
+        };
         let status = response.status().as_u16();
         let header_text = |name| {
             response
@@ -548,6 +646,10 @@ impl Fetcher {
 #[cfg(test)]
 mod tests {
     use http::Method;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
 
     use super::*;
 
@@ -555,6 +657,59 @@ mod tests {
         Destination {
             host: host.into(),
             path_and_query: path_and_query.into(),
+            loopback_port: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_loopback_server_is_reached_over_plain_http() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+
+            let read = stream.read(&mut request).await.unwrap();
+
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi")
+                .await
+                .unwrap();
+
+            String::from_utf8_lossy(&request[..read]).into_owned()
+        });
+
+        let stream = connect_loopback(port).await.unwrap();
+        let request = Request::post("/v1").body(Full::new(Bytes::new())).unwrap();
+
+        let response = send("localhost", stream, request).await.unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+
+        assert_eq!(&body[..], b"hi");
+        assert!(server.await.unwrap().starts_with("POST /v1 HTTP/1.1"));
+    }
+
+    #[test]
+    fn loopback_urls_name_only_this_machine() {
+        let parsed = parse_loopback_url("http://LocalHost:11434/v1/chat").unwrap();
+
+        assert_eq!(parsed.host, "localhost:11434");
+        assert_eq!(parsed.path_and_query, "/v1/chat");
+        assert_eq!(parsed.loopback_port, Some(11434));
+        assert_eq!(
+            parse_loopback_url("http://[::1]").unwrap().loopback_port,
+            Some(80)
+        );
+
+        for refused in [
+            "https://localhost/",
+            "http://example.com/",
+            "http://localhost.example.com/",
+            "http://user@localhost/",
+            "http://127.0.0.1:0/",
+            "http://localhost:x/",
+        ] {
+            assert!(parse_loopback_url(refused).is_err(), "{refused}");
         }
     }
 

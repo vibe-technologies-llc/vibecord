@@ -10,6 +10,7 @@ pub enum FetchTarget {
     Discord { route: String },
     Web { url: String },
     Stored { key: String },
+    Loopback { url: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +61,14 @@ impl Fetch {
             follow_redirects: true,
             timeout: None,
         }
+    }
+
+    pub fn loopback(method: Method, url: impl Into<String>) -> Self {
+        let mut fetch = Self::web(method, "");
+
+        fetch.target = FetchTarget::Loopback { url: url.into() };
+        fetch.follow_redirects = false;
+        fetch
     }
 
     pub fn stored(method: Method, key: impl Into<String>) -> Self {
@@ -142,6 +151,8 @@ impl FetchResponse {
 pub enum FetchError {
     #[error("`{url}` is not an https URL vibecord can fetch")]
     InvalidUrl { url: String },
+    #[error("`{url}` is not an http URL on this machine")]
+    NotLoopback { url: String },
     #[error("`{route}` is not a Discord API route")]
     InvalidRoute { route: String },
     #[error("no Discord session is known to send this request with")]
