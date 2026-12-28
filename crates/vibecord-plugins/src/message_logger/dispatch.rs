@@ -6,13 +6,17 @@ use vibecord_plugin_api::{
 };
 
 use super::{
-    ANSI_RED, ANSI_RESET, DEFAULT_PAGE_LIMIT, DELETED_NOTE, DeletedStyle, MessageLogger, NO_TEXT,
-    Remembered, SEPARATOR, Version,
+    ANSI_RED, ANSI_RESET, DEFAULT_PAGE_LIMIT, DELETED_NOTE, DeletedStyle, EXPIRY_EVERY_MILLIS,
+    MessageLogger, NO_TEXT, Remembered, SEPARATOR, Version,
 };
 use crate::{background, local_hide, markdown};
 
 impl MessageLogger {
     pub(super) fn is_ignored(&self, context: HookContext<'_>, message: &Value) -> bool {
+        if self.scope.excludes(context, message) {
+            return true;
+        }
+
         let author = message.get("author");
         let is_bot = author
             .and_then(|author| author.get("bot"))
@@ -173,6 +177,11 @@ impl MessageLogger {
             return DispatchFlow::Forward;
         };
 
+        if self.scrubbing.contains(&id) {
+            self.forget_message(id);
+            return DispatchFlow::Forward;
+        }
+
         let Some(new_content) = event
             .data
             .get("content")
@@ -182,11 +191,13 @@ impl MessageLogger {
             return DispatchFlow::Forward;
         };
 
-        let is_own = self
-            .messages
-            .get(&id)
-            .is_some_and(|remembered| Self::is_own(context, &remembered.message));
-        let log_edits = self.log_edits && !(is_own && self.ignore_own_edits);
+        let kept = self.messages.get(&id);
+        let is_own = kept.is_some_and(|remembered| Self::is_own(context, &remembered.message));
+        let excluded = kept.is_some_and(|remembered| {
+            remembered.deleted_at.is_none() && self.scope.excludes(context, &remembered.message)
+        });
+
+        let log_edits = self.log_edits && !excluded && !(is_own && self.ignore_own_edits);
 
         let Some(remembered) = self.messages.get_mut(&id) else {
             return DispatchFlow::Forward;
@@ -242,16 +253,23 @@ impl MessageLogger {
         location: &Value,
     ) -> Option<Dispatch> {
         let now = context.now;
+
+        if self.scrubbing.contains(&id) {
+            self.forget_message(id);
+            return None;
+        }
+
         let remembered = self.messages.get(&id)?;
 
         if remembered.deleted_at.is_some() {
             return None;
         }
 
-        if self.ignore_own_deletes && Self::is_own(context, &remembered.message) {
-            self.messages.remove(&id);
-            self.arrival.retain(|kept| *kept != id);
-            self.forget_logged(id);
+        let let_go = self.ignore_own_deletes && Self::is_own(context, &remembered.message)
+            || self.scope.excludes(context, &remembered.message);
+
+        if let_go {
+            self.forget_message(id);
             return None;
         }
 
@@ -273,6 +291,65 @@ impl MessageLogger {
         self.record(id);
 
         Some(Dispatch::new(self.tombstone_event(id), seq, message))
+    }
+
+    pub(super) fn forget_message(&mut self, id: Snowflake) {
+        self.messages.remove(&id);
+        self.arrival.retain(|kept| *kept != id);
+
+        let removals = self.images.forget_message(id);
+        let lost_images = !removals.is_empty();
+
+        background::queue(&mut self.pending, removals);
+
+        if !self.forget_logged(id) && lost_images {
+            self.save_log();
+        }
+    }
+
+    pub(super) fn expire(&mut self, now: Timestamp) {
+        let Some(keep) = self.keep_millis else {
+            return;
+        };
+
+        let recently = self
+            .expired_at
+            .is_some_and(|at| now.unix_millis - at.unix_millis < EXPIRY_EVERY_MILLIS);
+
+        if recently {
+            return;
+        }
+
+        self.expired_at = Some(now);
+
+        let cutoff = now.unix_millis.saturating_sub(keep);
+        let old = |moment: Timestamp| moment.unix_millis <= cutoff;
+
+        let mut gone: HashSet<Snowflake> = self
+            .log
+            .iter()
+            .filter(|logged| logged.logged_at().is_some_and(old))
+            .map(|logged| logged.id)
+            .collect();
+
+        gone.extend(
+            self.messages
+                .iter()
+                .filter(|(_, kept)| kept.deleted_at.is_some_and(old))
+                .map(|(id, _)| *id),
+        );
+
+        for kept in self.messages.values_mut() {
+            kept.history.retain(|version| !old(version.replaced_at));
+        }
+
+        for id in gone {
+            if self.is_deleted(id) {
+                self.forget_message(id);
+            } else {
+                self.forget_logged(id);
+            }
+        }
     }
 
     pub(super) fn tombstone_event(&self, id: Snowflake) -> &'static str {

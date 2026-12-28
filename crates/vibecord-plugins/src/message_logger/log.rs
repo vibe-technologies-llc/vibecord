@@ -1,10 +1,14 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 use serde_json::{Value, json};
-use vibecord_plugin_api::{Effect, Snowflake, Timestamp, TimestampStyle};
+use vibecord_plugin_api::{ChatInvocation, Effect, Snowflake, Timestamp, TimestampStyle};
 
 use super::{LOG_VERSION, MessageLogger, NO_TEXT, author_name};
 use crate::markdown;
+
+const MAX_ANSWER: usize = 4000;
+const FOOTER_RESERVE: usize = 100;
+const ENTRY_GAP: &str = "\n\n";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Version {
@@ -106,14 +110,18 @@ impl MessageLogger {
         })));
     }
 
-    pub(super) fn forget_logged(&mut self, id: Snowflake) {
+    pub(super) fn forget_logged(&mut self, id: Snowflake) -> bool {
         let before = self.log.len();
 
         self.log.retain(|logged| logged.id != id);
 
-        if self.log.len() != before {
+        let forgot = self.log.len() != before;
+
+        if forgot {
             self.save_log();
         }
+
+        forgot
     }
 
     pub(super) fn trim_log(&mut self) -> bool {
@@ -163,61 +171,169 @@ impl MessageLogger {
         self.save_log();
     }
 
-    pub(super) fn channel_log(&self, channel: Snowflake) -> String {
+    pub(super) fn log_page(&self, query: &Query) -> String {
+        let budget = MAX_ANSWER - FOOTER_RESERVE;
         let entries: Vec<String> = self
             .log
             .iter()
-            .filter(|logged| logged.channel == channel)
-            .map(|logged| {
-                let quote = |text: &str| {
-                    if text.trim().is_empty() {
-                        format!("> *{NO_TEXT}*")
-                    } else {
-                        text.lines()
-                            .map(|line| format!("> {line}"))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    }
-                };
-                let mut lines = vec![match logged.deleted_at {
-                    Some(at) => format!(
-                        "**{}** · deleted {}",
-                        logged.author,
-                        at.markdown(TimestampStyle::Relative)
-                    ),
-                    None => format!(
-                        "**{}** · edited, sent {}",
-                        logged.author,
-                        logged.id.created_at().markdown(TimestampStyle::Relative)
-                    ),
-                }];
-
-                for version in &logged.versions {
-                    lines.push(quote(&version.content));
-                    lines.push(markdown::subtext(&format!(
-                        "replaced {}",
-                        version.replaced_at.markdown(TimestampStyle::Relative)
-                    )));
-                }
-
-                lines.push(quote(&logged.content));
-
-                if !logged.attachments.is_empty() {
-                    lines.push(markdown::subtext(&format!(
-                        "Attachments: {}",
-                        logged.attachments.join(", ")
-                    )));
-                }
-
-                lines.join("\n")
-            })
+            .rev()
+            .filter(|logged| query.matches(logged))
+            .map(|logged| clip(logged.listing(query.channel.is_none()), budget))
             .collect();
 
         if entries.is_empty() {
-            return "Message Logger has saved no deleted or edited messages for this channel."
-                .to_owned();
+            return match query.channel {
+                Some(_) => {
+                    "Message Logger has saved no deleted or edited messages for this channel."
+                }
+
+                None => "Message Logger has saved no deleted or edited messages.",
+            }
+            .to_owned();
         }
 
-        entries.join("\n\n")
+        let pages = paginate(&entries, budget);
+
+        let Some(page) = query.page.checked_sub(1).and_then(|index| pages.get(index)) else {
+            return format!("There are only {} pages.", pages.len());
+        };
+
+        let mut answer = entries[page.clone()].join(ENTRY_GAP);
+
+        if pages.len() > 1 {
+            let left = entries.len() - page.end;
+
+            answer.push_str(ENTRY_GAP);
+            answer.push_str(&markdown::subtext(&format!(
+                "Page {} of {} · {left} older left",
+                query.page,
+                pages.len()
+            )));
+        }
+
+        answer
     }
+}
+
+impl Logged {
+    pub(super) fn logged_at(&self) -> Option<Timestamp> {
+        self.deleted_at
+            .or_else(|| self.versions.last().map(|version| version.replaced_at))
+    }
+
+    fn author_id(&self) -> Option<Snowflake> {
+        self.message
+            .as_ref()?
+            .get("author")
+            .and_then(|author| Snowflake::field(author, "id"))
+    }
+
+    fn listing(&self, with_channel: bool) -> String {
+        let quote = |text: &str| {
+            if text.trim().is_empty() {
+                format!("> *{NO_TEXT}*")
+            } else {
+                text.lines()
+                    .map(|line| format!("> {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        };
+        let mut heading = match self.deleted_at {
+            Some(at) => format!(
+                "**{}** · deleted {}",
+                self.author,
+                at.markdown(TimestampStyle::Relative)
+            ),
+            None => format!(
+                "**{}** · edited, sent {}",
+                self.author,
+                self.id.created_at().markdown(TimestampStyle::Relative)
+            ),
+        };
+
+        if with_channel {
+            heading.push_str(&format!(" · <#{}>", self.channel));
+        }
+
+        let mut lines = vec![heading];
+
+        for version in &self.versions {
+            lines.push(quote(&version.content));
+            lines.push(markdown::subtext(&format!(
+                "replaced {}",
+                version.replaced_at.markdown(TimestampStyle::Relative)
+            )));
+        }
+
+        lines.push(quote(&self.content));
+
+        if !self.attachments.is_empty() {
+            lines.push(markdown::subtext(&format!(
+                "Attachments: {}",
+                self.attachments.join(", ")
+            )));
+        }
+
+        lines.join("\n")
+    }
+}
+
+pub(super) struct Query {
+    channel: Option<Snowflake>,
+    user: Option<Snowflake>,
+    page: usize,
+}
+
+impl Query {
+    pub(super) fn of(invocation: &ChatInvocation<'_>) -> Self {
+        let everywhere = invocation.bool("everywhere") == Some(true);
+
+        Self {
+            channel: (!everywhere).then_some(invocation.channel_id),
+            user: invocation.user("user"),
+            page: invocation
+                .integer("page")
+                .map_or(1, |page| usize::try_from(page).unwrap_or(0)),
+        }
+    }
+
+    fn matches(&self, logged: &Logged) -> bool {
+        self.channel.is_none_or(|channel| logged.channel == channel)
+            && self
+                .user
+                .is_none_or(|user| logged.author_id() == Some(user))
+    }
+}
+
+fn clip(entry: String, budget: usize) -> String {
+    if entry.chars().count() <= budget {
+        return entry;
+    }
+
+    let mut clipped: String = entry.chars().take(budget.saturating_sub(1)).collect();
+
+    clipped.push('…');
+    clipped
+}
+
+fn paginate(entries: &[String], budget: usize) -> Vec<Range<usize>> {
+    let mut pages = Vec::new();
+    let mut start = 0;
+    let mut length = 0;
+
+    for (index, entry) in entries.iter().enumerate() {
+        let added = entry.chars().count() + ENTRY_GAP.len();
+
+        if index > start && length + added > budget + ENTRY_GAP.len() {
+            pages.push(start..index);
+            start = index;
+            length = 0;
+        }
+
+        length += added;
+    }
+
+    pages.push(start..entries.len());
+    pages
 }

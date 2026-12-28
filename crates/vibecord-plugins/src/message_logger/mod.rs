@@ -1,6 +1,7 @@
 mod commands;
 mod dispatch;
 mod log;
+mod scope;
 
 #[cfg(test)]
 mod tests;
@@ -9,23 +10,37 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, CommandReply, Condition, Dispatch, DispatchFlow, Effect, Fetched,
-    HookContext, Invocation, MenuIcon, MessageCommand, MessageInvocation, Plugin, PluginMeta,
-    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SettingSpec, Snowflake,
-    Timestamp,
+    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Condition, Dispatch,
+    DispatchFlow, Effect, Fetched, GatewayCommand, HookContext, Invocation, MenuIcon,
+    MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings, RequestFlow,
+    RequestHead, RestRequest, RestResponse, SendFlow, SettingSpec, Snowflake, Timestamp,
 };
 use vibecord_surface::Surface;
 
 use self::{
     commands::{location_of, restored},
     dispatch::PageWindow,
-    log::{Logged, Version},
+    log::{Logged, Query, Version},
+    scope::Scope,
 };
-use crate::{background, bounded::Bounded, logged_images::LoggedImages, routes};
+use crate::{
+    background,
+    bounded::Bounded,
+    logged_images::{Keep, LoggedImages},
+    routes,
+};
 
 const REMOVALS_REMEMBERED: usize = 64;
 const EDIT_HISTORY: &str = "Edit History";
 const REMOVE_FROM_LOG: &str = "Remove From Log";
+const HIDE_FROM_LOGGERS: &str = "Hide From Loggers";
+const ALL_ATTACHMENTS: &str = "all";
+const DEFAULT_PLACEHOLDER: &str = "(removed)";
+const SCRUB_TAG: &str = "scrub";
+const REMOVE_TAG: &str = "remove";
+const SCRUBS_REMEMBERED: usize = 64;
+const MILLIS_PER_MINUTE: i64 = 60_000;
+const EXPIRY_EVERY_MILLIS: i64 = 10_000;
 const FAINT_STYLE: &str = "faint";
 const RED_STYLE: &str = "red";
 const SUBTEXT_STYLE: &str = "subtext";
@@ -36,6 +51,9 @@ const SEPARATOR: &str = " · ";
 const NO_TEXT: &str = "(no text)";
 const DELETED_NOTE: &str = "(deleted)";
 const MESSAGE_LOG: &str = "message-log";
+const MESSAGE_LOG_CLEAR: &str = "message-log-clear";
+const CLEAR_CHANNEL: &str = "channel";
+const CLEAR_EVERYTHING: &str = "everything";
 const LOG_VERSION: u64 = 3;
 const FIRST_LOG_VERSION: u64 = 1;
 const SECOND_LOG_VERSION: u64 = 2;
@@ -62,12 +80,50 @@ static META: PluginMeta = PluginMeta {
             description: "Removes a kept deletion, or an edited message's earlier versions, from view and from the log.",
             icon: Some(MenuIcon::Delete),
         },
+        MessageCommand {
+            name: HIDE_FROM_LOGGERS,
+            description: "Edits your message to a placeholder, then deletes it, so other loggers keep the placeholder.",
+            icon: Some(MenuIcon::Hide),
+        },
     ],
-    chat_commands: &[ChatCommand {
-        name: MESSAGE_LOG,
-        description: "List the deleted and edited messages Message Logger saved for this channel",
-        options: &[],
-    }],
+    chat_commands: &[
+        ChatCommand {
+            name: MESSAGE_LOG,
+            description: "List the deleted and edited messages Message Logger saved, newest first",
+            options: &[
+                ChatOption {
+                    name: "page",
+                    description: "Which page to show (the first holds the newest)",
+                    kind: ChatOptionKind::Integer,
+                    required: false,
+                },
+                ChatOption {
+                    name: "user",
+                    description: "Only this person's messages",
+                    kind: ChatOptionKind::User,
+                    required: false,
+                },
+                ChatOption {
+                    name: "everywhere",
+                    description: "Every channel, not only this one",
+                    kind: ChatOptionKind::Bool,
+                    required: false,
+                },
+            ],
+        },
+        ChatCommand {
+            name: MESSAGE_LOG_CLEAR,
+            description: "Forget what Message Logger saved for this channel or everywhere",
+            options: &[ChatOption {
+                name: "where",
+                description: "This channel, or everything",
+                kind: ChatOptionKind::Choice {
+                    options: &[CLEAR_CHANNEL, CLEAR_EVERYTHING],
+                },
+                required: true,
+            }],
+        },
+    ],
     settings: &[
         SettingSpec::bool(
             "log_deletes",
@@ -90,6 +146,37 @@ static META: PluginMeta = PluginMeta {
             "Let your own messages go when you delete them.",
             true,
         ),
+        SettingSpec::choice(
+            "list_mode",
+            "What the lists below do: leave the listed people, channels and servers out, or log only them.",
+            "ignore",
+            &[("ignore", "Ignore these"), ("only", "Only these")],
+        ),
+        SettingSpec::text("users", "Ids of people, separated by commas.", ""),
+        SettingSpec::text(
+            "channels",
+            "Ids of channels, categories or threads, separated by commas.",
+            "",
+        ),
+        SettingSpec::text("servers", "Ids of servers, separated by commas.", ""),
+        SettingSpec::bool("ignore_webhooks", "Do not log messages sent by webhooks.", false),
+        SettingSpec::bool(
+            "ignore_muted",
+            "Do not log messages in muted servers, categories and channels. Takes full effect after Discord reconnects.",
+            false,
+        ),
+        SettingSpec::integer(
+            "keep_minutes",
+            "Forget logged messages this many minutes after they were deleted or last edited (0 keeps them).",
+            0,
+            0,
+            5_256_000,
+        ),
+        SettingSpec::bool(
+            "forget_at_launch",
+            "Forget everything logged, and the saved attachments, each time Discord starts.",
+            false,
+        ),
         SettingSpec::integer(
             "cache_size",
             "How many recent messages to remember.",
@@ -106,13 +193,28 @@ static META: PluginMeta = PluginMeta {
         ),
         SettingSpec::bool(
             "save_images",
-            "Save each image as it arrives, so a deleted message still shows its images, also after a restart. Downloads every image the client receives once more and has the client's image hosts pass through vibecord from the next launch.",
+            "Save attachments as they arrive, so a deleted message still shows them, also after a restart. Downloads each one the client receives once more and has the client's image hosts pass through vibecord from the next launch.",
             false,
         )
         .requires(WITH_DELETIONS),
+        SettingSpec::choice(
+            "attachments",
+            "Which attachments to save.",
+            "images",
+            &[("images", "Images"), (ALL_ATTACHMENTS, "Everything")],
+        )
+        .requires(&[Condition::On("save_images")]),
+        SettingSpec::integer(
+            "attachment_size_mb",
+            "The largest attachment to save, in megabytes.",
+            16,
+            1,
+            16,
+        )
+        .requires(&[Condition::On("save_images")]),
         SettingSpec::integer(
             "image_storage_mb",
-            "How much disk saved images may take, in megabytes; the oldest go first, those of logged deletions last.",
+            "How much disk saved attachments may take, in megabytes; the oldest go first, those of logged deletions last.",
             256,
             16,
             8192,
@@ -147,6 +249,11 @@ static META: PluginMeta = PluginMeta {
             "(edited)",
         )
         .requires(WITH_EDITS),
+        SettingSpec::text(
+            "placeholder",
+            "What Hide From Loggers leaves in your message before deleting it.",
+            DEFAULT_PLACEHOLDER,
+        ),
     ],
 };
 
@@ -180,6 +287,12 @@ pub struct MessageLogger {
     log: VecDeque<Logged>,
     images: LoggedImages,
     removed_by_client: Bounded<Snowflake, ()>,
+    scrubbing: Bounded<Snowflake, ()>,
+    scope: Scope,
+    keep_millis: Option<i64>,
+    expired_at: Option<Timestamp>,
+    forget_at_launch: bool,
+    placeholder: String,
     pending: Vec<Effect>,
 }
 
@@ -208,6 +321,12 @@ impl MessageLogger {
             log: VecDeque::new(),
             images: LoggedImages::new(surface),
             removed_by_client: Bounded::new(REMOVALS_REMEMBERED),
+            scrubbing: Bounded::new(SCRUBS_REMEMBERED),
+            scope: Scope::default(),
+            keep_millis: None,
+            expired_at: None,
+            forget_at_launch: false,
+            placeholder: DEFAULT_PLACEHOLDER.to_owned(),
             pending: Vec::new(),
         };
 
@@ -269,10 +388,27 @@ impl Plugin for MessageLogger {
         self.edited_suffix = without_subtext_mark(settings.text("edited_suffix"));
         self.log_size = usize::try_from(settings.integer("log_size")).unwrap_or(usize::MAX);
 
+        self.scope.configure(settings);
+        self.forget_at_launch = settings.bool("forget_at_launch");
+        self.placeholder = match settings.text("placeholder").trim() {
+            "" => DEFAULT_PLACEHOLDER.to_owned(),
+            text => text.to_owned(),
+        };
+        self.keep_millis = Some(settings.integer("keep_minutes"))
+            .filter(|minutes| *minutes > 0)
+            .map(|minutes| minutes.saturating_mul(MILLIS_PER_MINUTE));
+        self.expired_at = None;
+
         let deleted = self.deleted_ids();
+        let keep = Keep::new(
+            settings.text("attachments") == ALL_ATTACHMENTS,
+            settings.integer("attachment_size_mb"),
+        );
+
         let removals = self.images.configure(
             settings.bool("save_images"),
             settings.integer("image_storage_mb"),
+            keep,
             |message| deleted.contains(&message),
         );
         let evicted = !removals.is_empty();
@@ -295,6 +431,15 @@ impl Plugin for MessageLogger {
         }
 
         self.images.restore(saved.get("images"));
+
+        if self.forget_at_launch {
+            let removals = self.images.forget_all();
+
+            background::queue(&mut self.pending, removals);
+            self.save_log();
+
+            return;
+        }
 
         self.log = saved
             .get("log")
@@ -367,21 +512,40 @@ impl Plugin for MessageLogger {
 
     fn on_chat_command(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         invocation: &ChatInvocation<'_>,
     ) -> CommandReply {
-        CommandReply::text(self.channel_log(invocation.channel_id))
+        self.expire(context.now);
+
+        if invocation.command == MESSAGE_LOG_CLEAR {
+            return self.clear(invocation);
+        }
+
+        CommandReply::text(self.log_page(&Query::of(invocation)))
+    }
+
+    fn wants_command(&self, op: Opcode) -> bool {
+        self.scope.ignore_muted && op == Opcode::IDENTIFY
+    }
+
+    fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
+        scope::ask_for_full_guild_settings(&mut command.data);
+
+        SendFlow::Forward
     }
 
     fn wants_dispatch(&self, name: &str) -> bool {
         match name {
             "MESSAGE_CREATE" | "MESSAGE_UPDATE" => self.log_deletes || self.log_edits,
             "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" => self.log_deletes,
-            _ => false,
+            _ => scope::observes(name),
         }
     }
 
     fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
+        self.scope.observe(event);
+        self.expire(context.now);
+
         match event.name.as_str() {
             "MESSAGE_CREATE" => self.on_create(context, event),
             "MESSAGE_UPDATE" => self.on_update(context, event),
@@ -412,6 +576,7 @@ impl Plugin for MessageLogger {
             return;
         }
 
+        self.expire(context.now);
         self.learn_page(context, page);
 
         if self.log_edits {
@@ -461,9 +626,10 @@ impl Plugin for MessageLogger {
     }
 
     fn wants_command_target(&self, command: &str, message: Snowflake) -> bool {
-        command == REMOVE_FROM_LOG
-            && !self.changes_of(message).deleted
-            && !self.messages.contains_key(&message)
+        command == HIDE_FROM_LOGGERS
+            || command == REMOVE_FROM_LOG
+                && !self.changes_of(message).deleted
+                && !self.messages.contains_key(&message)
     }
 
     fn on_fetched(
@@ -475,6 +641,10 @@ impl Plugin for MessageLogger {
         let Invocation::Message(invocation) = invocation else {
             return CommandReply::quiet();
         };
+
+        if invocation.command == HIDE_FROM_LOGGERS {
+            return self.continue_scrub(&invocation, fetched);
+        }
 
         let changed_since = self
             .messages
@@ -506,10 +676,13 @@ impl Plugin for MessageLogger {
 
     fn on_message_command(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         invocation: &MessageInvocation<'_>,
     ) -> CommandReply {
+        self.expire(context.now);
+
         match invocation.command {
+            HIDE_FROM_LOGGERS => self.scrub(context, invocation),
             EDIT_HISTORY => CommandReply::text(self.history_report(invocation.message_id)),
             REMOVE_FROM_LOG => self.remove_from_log(invocation),
             _ => CommandReply::default(),

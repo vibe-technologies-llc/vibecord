@@ -152,6 +152,12 @@ const SPAMMER_NEEDLE: &[u8] = b"JUMP_REJECTED_SPAM_TITLE";
 const SILENT_NEEDLE: &[u8] = b"SUPPRESS_NOTIFICATIONS";
 const SPOILER_NEEDLES: &[&[u8]] = &[b"SPOILER_", b"IS_SPOILER"];
 const GREET_NEEDLES: &[&[u8]] = &[b"/greet", b"sticker_ids"];
+const FILTER_NEEDLES: &[&[u8]] = &[
+    b"user_ignored",
+    b"user_guild_settings_version",
+    b"channel_overrides",
+    b"mute_config",
+];
 const GIF_ROUTES: &[&[u8]] = &[b"/gifs/search", b"/gifs/suggest"];
 const GIF_NEEDLES: &[&[u8]] = &[b"trending-gifs", b"/gifs/select", b"media_format"];
 const IMMEDIATE: usize = 8;
@@ -268,6 +274,7 @@ fn probe_binary(
     needles.push(SILENT_NEEDLE);
     needles.extend(SPOILER_NEEDLES);
     needles.extend(GREET_NEEDLES);
+    needles.extend(FILTER_NEEDLES);
     needles.extend(STREAM_PREVIEW_NEEDLES);
     needles.extend(AGE_GATE_NEEDLES);
     needles.extend(GIF_ROUTES);
@@ -517,6 +524,20 @@ fn probe_binary(
             "greet",
             Verdict::Warn,
             "client no longer mentions /greet or sticker_ids; Greet Sticker Picker may stop choosing the sticker",
+        )
+    });
+
+    findings.push(if FILTER_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "message-filters",
+            Verdict::Pass,
+            "client knows the ignored relationship flag and the mute settings, which No Blocked Messages and Message Logger read",
+        )
+    } else {
+        Finding::new(
+            "message-filters",
+            Verdict::Warn,
+            "client no longer mentions user_ignored, user_guild_settings_version, channel_overrides or mute_config; ignored users may show and muted channels may be logged",
         )
     });
 
@@ -1244,6 +1265,7 @@ mod tests {
             PROFILE_NEEDLES,
             SPOILER_NEEDLES,
             GREET_NEEDLES,
+            FILTER_NEEDLES,
             STREAM_PREVIEW_NEEDLES,
             AGE_GATE_NEEDLES,
             GIF_ROUTES,
@@ -1293,6 +1315,11 @@ mod tests {
         assert!(findings.iter().any(|finding| finding.probe == "silent"));
         assert!(findings.iter().any(|finding| finding.probe == "spoilers"));
         assert!(findings.iter().any(|finding| finding.probe == "greet"));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.probe == "message-filters")
+        );
         assert!(
             findings
                 .iter()

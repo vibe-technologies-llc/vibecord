@@ -9,11 +9,31 @@ use crate::background;
 
 const SAVE_TAG: &str = "save-image";
 const SERVE_TAG: &str = "serve-image";
-const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 const BYTES_PER_MEGABYTE: u64 = 1024 * 1024;
 const ATTACHMENT_ROUTE: &str = "/attachments/";
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif"];
 const FALLBACK_TYPE: &str = "application/octet-stream";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keep {
+    pub everything: bool,
+    pub limit: u64,
+}
+
+impl Keep {
+    pub fn new(everything: bool, megabytes: i64) -> Self {
+        Self {
+            everything,
+            limit: bytes_of(megabytes),
+        }
+    }
+}
+
+fn bytes_of(megabytes: i64) -> u64 {
+    u64::try_from(megabytes)
+        .unwrap_or(0)
+        .saturating_mul(BYTES_PER_MEGABYTE)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Saved {
@@ -23,7 +43,7 @@ struct Saved {
 }
 
 impl Saved {
-    fn of(message: Snowflake, attachment: &Value) -> Option<(Snowflake, String, Self)> {
+    fn of(message: Snowflake, attachment: &Value, keep: Keep) -> Option<(Snowflake, String, Self)> {
         let id = Snowflake::field(attachment, "id")?;
         let url = attachment.get("url").and_then(Value::as_str)?;
         let size = attachment.get("size").and_then(Value::as_u64)?;
@@ -46,7 +66,7 @@ impl Saved {
             |kind| kind.starts_with("image/"),
         );
 
-        (is_image && (1..=MAX_IMAGE_BYTES).contains(&size)).then(|| {
+        ((keep.everything || is_image) && (1..=keep.limit).contains(&size)).then(|| {
             (
                 id,
                 url.to_owned(),
@@ -63,6 +83,7 @@ impl Saved {
 pub struct LoggedImages {
     enabled: bool,
     capacity: u64,
+    keep: Keep,
     hosts: [String; 2],
     saved: HashMap<Snowflake, Saved>,
     order: VecDeque<Snowflake>,
@@ -75,6 +96,10 @@ impl LoggedImages {
         Self {
             enabled: false,
             capacity: 0,
+            keep: Keep {
+                everything: false,
+                limit: 0,
+            },
             hosts: [surface.media.cdn.clone(), surface.media.media_proxy.clone()],
             saved: HashMap::new(),
             order: VecDeque::new(),
@@ -87,12 +112,12 @@ impl LoggedImages {
         &mut self,
         enabled: bool,
         megabytes: i64,
+        keep: Keep,
         is_kept: impl Fn(Snowflake) -> bool,
     ) -> Vec<Fetch> {
         self.enabled = enabled;
-        self.capacity = u64::try_from(megabytes)
-            .unwrap_or(0)
-            .saturating_mul(BYTES_PER_MEGABYTE);
+        self.capacity = bytes_of(megabytes);
+        self.keep = keep;
 
         self.evict(is_kept)
     }
@@ -118,7 +143,7 @@ impl LoggedImages {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|attachment| Saved::of(id, attachment));
+            .filter_map(|attachment| Saved::of(id, attachment, self.keep));
 
         let mut fetches = Vec::new();
 
@@ -222,6 +247,18 @@ impl LoggedImages {
             .collect()
     }
 
+    pub fn forget_all(&mut self) -> Vec<Fetch> {
+        let attachments: Vec<Snowflake> = self.order.drain(..).collect();
+
+        self.saved.clear();
+        self.total = 0;
+
+        attachments
+            .into_iter()
+            .map(|attachment| Fetch::stored(Method::DELETE, attachment.to_string()))
+            .collect()
+    }
+
     fn requested(&self, head: &RequestHead) -> Option<(Snowflake, &Saved)> {
         if head.method != Method::GET || !self.hosts.contains(&head.host) {
             return None;
@@ -318,10 +355,15 @@ mod tests {
     use super::*;
     use crate::testing::NOW;
 
+    const IMAGES: Keep = Keep {
+        everything: false,
+        limit: 16 * BYTES_PER_MEGABYTE,
+    };
+
     fn images(megabytes: i64) -> LoggedImages {
         let mut images = LoggedImages::new(&Surface::default());
 
-        images.configure(true, megabytes, |_| false);
+        images.configure(true, megabytes, IMAGES, |_| false);
         images
     }
 
@@ -426,7 +468,7 @@ mod tests {
 
         let mut relaunched = LoggedImages::new(&Surface::default());
 
-        relaunched.configure(true, 1, |_| false);
+        relaunched.configure(true, 1, IMAGES, |_| false);
         relaunched.restore(Some(&images.to_json()));
 
         assert_eq!(relaunched.to_json(), images.to_json());
@@ -434,6 +476,25 @@ mod tests {
             relaunched.forget_message(Snowflake(52)),
             vec![Fetch::stored(Method::DELETE, "3")]
         );
+    }
+
+    #[test]
+    fn other_attachments_are_saved_only_when_asked_and_within_the_limit() {
+        let mut everything = images(64);
+
+        everything.configure(true, 64, Keep::new(true, 1), |_| false);
+
+        let text = |id: &str, size: u64| json!({ "id": id, "filename": "notes.txt", "size": size, "url": "https://cdn.discordapp.com/x", "content_type": "text/plain" });
+        let fetches = everything.save(
+            &message(
+                50,
+                json!([text("3", 10), text("4", 2 * BYTES_PER_MEGABYTE)]),
+            ),
+            NOW,
+        );
+
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(fetches[0].store.as_deref(), Some("3"));
     }
 
     #[test]
@@ -447,7 +508,7 @@ mod tests {
             images.on_saved(&[done(&fetches[0])], |_| false);
         }
 
-        let removed = images.configure(true, 1, |message| message == Snowflake(50));
+        let removed = images.configure(true, 1, IMAGES, |message| message == Snowflake(50));
 
         assert_eq!(removed, vec![Fetch::stored(Method::DELETE, "2")]);
         assert_eq!(images.to_json().as_array().map(Vec::len), Some(2));

@@ -1,6 +1,6 @@
 use http::Method;
 use serde_json::json;
-use vibecord_plugin_api::{FetchResponse, Session};
+use vibecord_plugin_api::{FetchResponse, FetchTarget, Opcode, Session};
 
 use super::{dispatch::PageWindow, *};
 use crate::{
@@ -505,20 +505,31 @@ fn updates_to_a_kept_deletion_are_dropped() {
     );
 }
 
-fn message_log(plugin: &mut MessageLogger, channel: u64) -> String {
+fn chat(
+    plugin: &mut MessageLogger,
+    command: &str,
+    channel: u64,
+    options: &[(&str, Value)],
+) -> CommandReply {
     let session = Session::default();
+    let options: Vec<(String, Value)> = options
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.clone()))
+        .collect();
 
-    plugin
-        .on_chat_command(
-            context(&session),
-            &ChatInvocation {
-                command: MESSAGE_LOG,
-                channel_id: Snowflake(channel),
-                guild_id: None,
-                options: &[],
-            },
-        )
-        .content
+    plugin.on_chat_command(
+        context(&session),
+        &ChatInvocation {
+            command,
+            channel_id: Snowflake(channel),
+            guild_id: Some(Snowflake(60)),
+            options: &options,
+        },
+    )
+}
+
+fn message_log(plugin: &mut MessageLogger, channel: u64) -> String {
+    chat(plugin, MESSAGE_LOG, channel, &[]).content
 }
 
 #[test]
@@ -549,7 +560,7 @@ fn deletions_and_edits_are_saved_and_listed_after_a_relaunch() {
     assert_eq!(
         message_log(&mut relaunched, 50),
         format!(
-            "**someone** · edited, sent <t:1420070400:R>\n> draft\n-# replaced {STAMP}\n> final\n-# Attachments: cat.png\n\n**alice** · deleted {STAMP}\n> hello"
+            "**alice** · deleted {STAMP}\n> hello\n\n**someone** · edited, sent <t:1420070400:R>\n> draft\n-# replaced {STAMP}\n> final\n-# Attachments: cat.png"
         )
     );
     assert_eq!(
@@ -966,4 +977,448 @@ fn saved_images_keep_showing_for_deleted_messages_after_a_relaunch() {
         vec![vibecord_plugin_api::Fetch::stored(Method::DELETE, "77")]
     );
     assert!(!relaunched.wants_request(&image));
+}
+
+fn me() -> Session {
+    Session {
+        user_id: Some(Snowflake(1)),
+        ..Session::default()
+    }
+}
+
+fn dispatched(plugin: &mut MessageLogger, mut event: Dispatch) -> DispatchFlow {
+    let session = me();
+
+    plugin.on_dispatch(context(&session), &mut event)
+}
+
+fn posted(plugin: &mut MessageLogger, data: Value) {
+    dispatched(plugin, Dispatch::new("MESSAGE_CREATE", Some(1), data));
+}
+
+fn kept_deletion(plugin: &mut MessageLogger, id: &str) -> bool {
+    matches!(dispatched(plugin, delete(id)), DispatchFlow::Replace(_))
+}
+
+fn logged_after_deleting(plugin: &mut MessageLogger, data: Value) -> bool {
+    let id = data["id"].as_str().unwrap().to_owned();
+
+    posted(plugin, data);
+    kept_deletion(plugin, &id)
+}
+
+fn from(id: &str, author: &str, channel: &str, guild: &str) -> Value {
+    json!({ "id": id, "channel_id": channel, "guild_id": guild, "author": { "id": author }, "content": "x" })
+}
+
+#[test]
+fn listed_people_channels_and_servers_are_left_out_or_kept_alone() {
+    let mut ignoring = configured(
+        MessageLogger::default(),
+        json!({ "users": "7", "channels": "50, 400", "servers": "60" }),
+    );
+    let mut only = configured(
+        MessageLogger::default(),
+        json!({ "list_mode": "only", "users": "7", "channels": "50" }),
+    );
+    let tree = json!({ "guilds": [{ "id": "61", "channels": [
+        { "id": "400" },
+        { "id": "500", "parent_id": "400" },
+    ], "threads": [{ "id": "600", "parent_id": "500" }] }] });
+
+    dispatched(&mut ignoring, Dispatch::new("READY", Some(1), tree));
+
+    assert!(!logged_after_deleting(
+        &mut ignoring,
+        from("1", "7", "51", "61")
+    ));
+    assert!(!logged_after_deleting(
+        &mut ignoring,
+        from("2", "8", "50", "61")
+    ));
+    assert!(!logged_after_deleting(
+        &mut ignoring,
+        from("3", "8", "51", "60")
+    ));
+    assert!(!logged_after_deleting(
+        &mut ignoring,
+        from("4", "8", "600", "61")
+    ));
+    assert!(logged_after_deleting(
+        &mut ignoring,
+        from("5", "8", "51", "61")
+    ));
+
+    assert!(logged_after_deleting(&mut only, from("1", "7", "51", "61")));
+    assert!(logged_after_deleting(&mut only, from("2", "8", "50", "61")));
+    assert!(!logged_after_deleting(
+        &mut only,
+        from("3", "8", "51", "61")
+    ));
+}
+
+#[test]
+fn webhooks_are_left_out_but_not_interaction_replies() {
+    let mut plugin = configured(MessageLogger::default(), json!({ "ignore_webhooks": true }));
+    let mut hook = from("1", "8", "50", "60");
+    let mut reply = from("2", "8", "50", "60");
+
+    hook["webhook_id"] = json!("99");
+    reply["webhook_id"] = json!("99");
+    reply["interaction_metadata"] = json!({ "id": "3" });
+
+    assert!(!logged_after_deleting(&mut plugin, hook));
+    assert!(logged_after_deleting(&mut plugin, reply));
+}
+
+#[test]
+fn muted_servers_categories_and_channels_are_left_out_until_unmuted() {
+    let mut plugin = configured(MessageLogger::default(), json!({ "ignore_muted": true }));
+    let ready = json!({
+        "guilds": [{ "id": "60", "channels": [
+            { "id": "400" },
+            { "id": "500", "parent_id": "400" },
+            { "id": "501" },
+        ] }],
+        "user_guild_settings": { "partial": false, "entries": [
+            { "guild_id": "60", "muted": false, "channel_overrides": [
+                { "channel_id": "400", "muted": true },
+                { "channel_id": "501", "muted": true, "mute_config": { "end_time": "2020-01-01T00:00:00+00:00" } },
+            ] },
+            { "guild_id": "61", "muted": true, "channel_overrides": [] },
+            { "guild_id": null, "muted": false, "channel_overrides": [{ "channel_id": "70", "muted": true }] },
+        ] },
+    });
+
+    dispatched(&mut plugin, Dispatch::new("READY", Some(1), ready));
+
+    assert!(!logged_after_deleting(
+        &mut plugin,
+        from("1", "8", "500", "60")
+    ));
+    assert!(logged_after_deleting(
+        &mut plugin,
+        from("2", "8", "501", "60")
+    ));
+    assert!(!logged_after_deleting(
+        &mut plugin,
+        from("3", "8", "90", "61")
+    ));
+    assert!(!logged_after_deleting(
+        &mut plugin,
+        json!({ "id": "4", "channel_id": "70", "author": { "id": "8" }, "content": "x" })
+    ));
+
+    posted(&mut plugin, from("5", "8", "501", "60"));
+    dispatched(
+        &mut plugin,
+        Dispatch::new(
+            "USER_GUILD_SETTINGS_UPDATE",
+            Some(2),
+            json!({ "guild_id": "60", "muted": true, "channel_overrides": [] }),
+        ),
+    );
+
+    assert!(!kept_deletion(&mut plugin, "5"));
+    assert!(!logged_after_deleting(
+        &mut plugin,
+        from("6", "8", "501", "60")
+    ));
+
+    dispatched(
+        &mut plugin,
+        Dispatch::new(
+            "USER_GUILD_SETTINGS_UPDATE",
+            Some(3),
+            json!({ "guild_id": "60", "muted": false, "channel_overrides": [] }),
+        ),
+    );
+
+    assert!(logged_after_deleting(
+        &mut plugin,
+        from("7", "8", "500", "60")
+    ));
+}
+
+#[test]
+fn ignoring_muted_asks_discord_for_every_guild_setting() {
+    let session = Session::default();
+    let mut plugin = configured(MessageLogger::default(), json!({ "ignore_muted": true }));
+    let mut identify = GatewayCommand {
+        op: Opcode::IDENTIFY,
+        data: json!({ "client_state": { "user_guild_settings_version": 4, "guild_versions": { "1": "2" } } }),
+    };
+
+    plugin.on_command(context(&session), &mut identify);
+
+    assert!(plugin.wants_command(Opcode::IDENTIFY));
+    assert!(!logger().wants_command(Opcode::IDENTIFY));
+    assert_eq!(
+        identify.data["client_state"],
+        json!({ "user_guild_settings_version": -1, "guild_versions": {} })
+    );
+}
+
+fn after(minutes: i64) -> HookContext<'static> {
+    static SESSION: std::sync::LazyLock<Session> = std::sync::LazyLock::new(Session::default);
+
+    HookContext {
+        session: &SESSION,
+        now: Timestamp::from_unix_millis(NOW.unix_millis + minutes * MILLIS_PER_MINUTE),
+    }
+}
+
+#[test]
+fn old_entries_are_forgotten_after_the_kept_minutes() {
+    let mut plugin = configured(MessageLogger::default(), json!({ "keep_minutes": 5 }));
+
+    posted(&mut plugin, from("1", "8", "50", "60"));
+    posted(&mut plugin, from("2", "8", "50", "60"));
+    dispatched(&mut plugin, delete("1"));
+    dispatched(&mut plugin, edit("2", "changed"));
+
+    plugin.on_dispatch(after(4), &mut created("3", "8", "x"));
+
+    assert_eq!(plugin.log.len(), 2);
+
+    plugin.on_dispatch(after(6), &mut created("4", "8", "x"));
+
+    assert!(plugin.log.is_empty());
+    assert!(!plugin.messages.contains_key(&Snowflake(1)));
+    assert!(plugin.messages[&Snowflake(2)].history.is_empty());
+    assert_eq!(saved(&mut plugin).unwrap()["log"], json!([]));
+}
+
+#[test]
+fn forgetting_at_launch_drops_the_log_and_the_saved_files() {
+    let mut plugin = configured(
+        MessageLogger::default(),
+        json!({ "forget_at_launch": true }),
+    );
+
+    plugin.restore(&json!({
+        "version": 3,
+        "log": [{ "id": "1", "channel_id": "50", "content": "x" }],
+        "images": [{ "id": "77", "message_id": "1", "size": 5, "content_type": "image/png" }],
+    }));
+
+    let queued = crate::testing::Queued::of(plugin.take_effects());
+
+    assert!(plugin.log.is_empty());
+    assert_eq!(
+        queued.fetches,
+        [vibecord_plugin_api::Fetch::stored(Method::DELETE, "77")]
+    );
+    assert_eq!(queued.saves.last().unwrap()["log"], json!([]));
+    assert_eq!(queued.saves.last().unwrap()["images"], json!([]));
+}
+
+fn filled(entries: u64, author: &str) -> MessageLogger {
+    let mut plugin = logger();
+
+    for id in 1..=entries {
+        posted(
+            &mut plugin,
+            json!({ "id": id.to_string(), "channel_id": "50", "author": { "id": author }, "content": format!("message {id} {}", "w".repeat(150)) }),
+        );
+        dispatched(&mut plugin, delete(&id.to_string()));
+    }
+
+    plugin
+}
+
+#[test]
+fn the_newest_of_a_hundred_entries_is_on_the_first_page() {
+    let mut plugin = filled(100, "8");
+
+    let first = message_log(&mut plugin, 50);
+    let last_page = chat(&mut plugin, MESSAGE_LOG, 50, &[("page", json!(100))]).content;
+
+    assert!(first.starts_with("**someone** · deleted"));
+    assert!(first.contains("message 100 "));
+    assert!(!first.contains("message 1 "));
+    assert!(first.chars().count() <= 4000);
+    assert!(first.lines().last().unwrap().starts_with("-# Page 1 of "));
+    assert!(last_page.starts_with("There are only "));
+
+    let mut page = 1;
+    let mut seen = 0;
+
+    loop {
+        let answer = chat(&mut plugin, MESSAGE_LOG, 50, &[("page", json!(page))]).content;
+
+        seen += answer.matches("· deleted").count();
+
+        assert!(answer.chars().count() <= 4000);
+        assert!(answer.lines().any(|line| line.ends_with(&"w".repeat(150))));
+
+        if answer.ends_with("· 0 older left") {
+            break;
+        }
+
+        page += 1;
+    }
+
+    assert_eq!(seen, 100);
+}
+
+#[test]
+fn an_entry_longer_than_a_page_is_cut_short() {
+    let mut plugin = logger();
+
+    posted(
+        &mut plugin,
+        json!({ "id": "1", "channel_id": "50", "author": { "id": "8" }, "content": "é".repeat(6000) }),
+    );
+    dispatched(&mut plugin, delete("1"));
+
+    let answer = message_log(&mut plugin, 50);
+
+    assert!(answer.chars().count() <= 4000);
+    assert!(answer.ends_with('…'));
+}
+
+#[test]
+fn the_log_can_be_narrowed_to_a_person_or_widened_to_everywhere() {
+    let mut plugin = logger();
+
+    for (id, author, channel) in [("1", "7", "50"), ("2", "8", "50"), ("3", "7", "51")] {
+        posted(&mut plugin, from(id, author, channel, "60"));
+        dispatched(&mut plugin, delete(id));
+    }
+
+    let here = chat(&mut plugin, MESSAGE_LOG, 50, &[("user", json!("7"))]).content;
+    let everywhere = chat(&mut plugin, MESSAGE_LOG, 50, &[("everywhere", json!(true))]).content;
+
+    assert_eq!(here.matches("· deleted").count(), 1);
+    assert_eq!(everywhere.matches("· deleted").count(), 3);
+    assert!(everywhere.contains("<#51>"));
+}
+
+#[test]
+fn clearing_a_channel_survives_a_relaunch_and_takes_tombstones_away() {
+    let mut plugin = logger();
+
+    for (id, channel) in [("1", "50"), ("2", "51"), ("3", "50")] {
+        posted(&mut plugin, from(id, "8", channel, "60"));
+    }
+
+    dispatched(&mut plugin, delete("1"));
+    dispatched(&mut plugin, delete("2"));
+    dispatched(&mut plugin, edit("3", "changed"));
+
+    let reply = chat(
+        &mut plugin,
+        MESSAGE_LOG_CLEAR,
+        50,
+        &[("where", json!("channel"))],
+    );
+    let document = saved(&mut plugin).unwrap();
+
+    assert_eq!(reply.content, "Cleared 2 logged messages for this channel.");
+    assert_eq!(reply.dispatches.len(), 1);
+    assert_eq!(reply.dispatches[0].name, "MESSAGE_DELETE");
+    assert_eq!(reply.dispatches[0].data["id"], json!("1"));
+
+    let mut relaunched = logger();
+
+    relaunched.restore(&document);
+
+    assert!(message_log(&mut relaunched, 50).starts_with("Message Logger has saved no"));
+    assert!(message_log(&mut relaunched, 51).contains("· deleted"));
+
+    let reply = chat(
+        &mut plugin,
+        MESSAGE_LOG_CLEAR,
+        50,
+        &[("where", json!("everything"))],
+    );
+
+    assert_eq!(reply.content, "Cleared 1 logged messages everywhere.");
+    assert_eq!(saved(&mut plugin).unwrap()["log"], json!([]));
+    assert!(
+        chat(&mut plugin, MESSAGE_LOG_CLEAR, 50, &[])
+            .content
+            .starts_with("Choose")
+    );
+}
+
+fn hide_from_loggers<'a>(message: &'a Value) -> MessageInvocation<'a> {
+    MessageInvocation {
+        command: HIDE_FROM_LOGGERS,
+        message_id: Snowflake(5),
+        channel_id: Snowflake(50),
+        guild_id: None,
+        message: Some(message),
+    }
+}
+
+fn answered(fetch: &vibecord_plugin_api::Fetch, status: u16) -> Fetched {
+    Fetched {
+        fetch: fetch.clone(),
+        result: Ok(FetchResponse {
+            status,
+            content_type: None,
+            body: Vec::new(),
+        }),
+    }
+}
+
+#[test]
+fn hiding_from_loggers_edits_then_deletes_and_logs_neither_step() {
+    let session = me();
+    let mut plugin = configured(
+        MessageLogger::default(),
+        json!({ "ignore_own_edits": false, "ignore_own_deletes": false, "placeholder": "nothing" }),
+    );
+    let own = from("5", "1", "50", "60");
+    let invocation = hide_from_loggers(&own);
+
+    posted(&mut plugin, own.clone());
+
+    let edit_step = plugin.on_message_command(context(&session), &invocation);
+    let echo = dispatched(&mut plugin, edit("5", "nothing"));
+    let delete_step = plugin.on_fetched(
+        context(&session),
+        Invocation::Message(invocation),
+        &[answered(&edit_step.fetches[0], 200)],
+    );
+
+    assert!(plugin.wants_command_target(HIDE_FROM_LOGGERS, Snowflake(5)));
+    assert_eq!(edit_step.fetches[0].method, Method::PATCH);
+    assert_eq!(
+        edit_step.fetches[0].body,
+        Some(json!({ "content": "nothing" }))
+    );
+    assert_eq!(
+        edit_step.fetches[0].target,
+        FetchTarget::Discord {
+            route: "/channels/50/messages/5".into()
+        }
+    );
+    assert_eq!(echo, DispatchFlow::Forward);
+    assert_eq!(delete_step.fetches[0].method, Method::DELETE);
+    assert_eq!(dispatched(&mut plugin, delete("5")), DispatchFlow::Forward);
+    assert!(plugin.log.is_empty());
+}
+
+#[test]
+fn a_refused_edit_deletes_nothing_and_others_messages_are_refused() {
+    let session = me();
+    let mut plugin = logger();
+    let own = from("5", "1", "50", "60");
+    let other = from("5", "8", "50", "60");
+
+    let step = plugin.on_message_command(context(&session), &hide_from_loggers(&own));
+    let refused = plugin.on_fetched(
+        context(&session),
+        Invocation::Message(hide_from_loggers(&own)),
+        &[answered(&step.fetches[0], 403)],
+    );
+    let not_mine = plugin.on_message_command(context(&session), &hide_from_loggers(&other));
+
+    assert!(refused.fetches.is_empty());
+    assert!(refused.content.starts_with("Discord refused the edit"));
+    assert!(not_mine.fetches.is_empty());
+    assert!(not_mine.content.contains("your own"));
 }

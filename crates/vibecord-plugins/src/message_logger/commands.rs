@@ -1,13 +1,134 @@
+use std::collections::HashMap;
+
 use http::Method;
 use serde_json::{Value, json};
 use vibecord_plugin_api::{
-    CommandReply, Dispatch, Fetch, MessageInvocation, Snowflake, Timestamp, TimestampStyle,
+    ChatInvocation, CommandReply, Dispatch, Fetch, Fetched, HookContext, MessageInvocation,
+    Snowflake, Timestamp, TimestampStyle,
 };
 
-use super::{MessageLogger, NO_TEXT};
-use crate::background;
+use super::{CLEAR_CHANNEL, CLEAR_EVERYTHING, MessageLogger, NO_TEXT, REMOVE_TAG, SCRUB_TAG};
+use crate::{background, target};
 
 impl MessageLogger {
+    pub(super) fn clear(&mut self, invocation: &ChatInvocation<'_>) -> CommandReply {
+        let channel = match invocation.text("where") {
+            Some(CLEAR_EVERYTHING) => None,
+            Some(CLEAR_CHANNEL) => Some(invocation.channel_id),
+            _ => return CommandReply::text("Choose to clear this channel or everything."),
+        };
+        let within = |of: Snowflake| channel.is_none_or(|channel| of == channel);
+
+        let mut cleared: HashMap<Snowflake, Snowflake> = self
+            .log
+            .iter()
+            .filter(|logged| within(logged.channel))
+            .map(|logged| (logged.id, logged.channel))
+            .collect();
+
+        cleared.extend(self.messages.iter().filter_map(|(id, kept)| {
+            let of = Snowflake::field(&kept.message, "channel_id")?;
+            let changed = kept.deleted_at.is_some() || !kept.history.is_empty();
+
+            (changed && within(of)).then_some((*id, of))
+        }));
+
+        let mut removals = Vec::new();
+
+        for (&id, &of) in &cleared {
+            if self.is_deleted(id) {
+                let mut location = json!({ "id": id.json(), "channel_id": of.json() });
+
+                if let Some(guild) = invocation.guild_id.filter(|_| of == invocation.channel_id) {
+                    location["guild_id"] = guild.json();
+                }
+
+                removals.push(Dispatch::new("MESSAGE_DELETE", None, location));
+                self.forget_message(id);
+            } else {
+                if let Some(kept) = self.messages.get_mut(&id) {
+                    kept.history.clear();
+                }
+
+                background::queue(&mut self.pending, self.images.forget_message(id));
+            }
+        }
+
+        if channel.is_none() {
+            background::queue(&mut self.pending, self.images.forget_all());
+        }
+
+        self.log.retain(|logged| !within(logged.channel));
+        self.save_log();
+
+        removals.sort_by_key(|removal| Snowflake::field(&removal.data, "id"));
+
+        let what = match channel {
+            Some(_) => "for this channel",
+            None => "everywhere",
+        };
+        let mut reply =
+            CommandReply::text(format!("Cleared {} logged messages {what}.", cleared.len()));
+
+        reply.dispatches = removals;
+        reply
+    }
+
+    pub(super) fn scrub(
+        &mut self,
+        context: HookContext<'_>,
+        invocation: &MessageInvocation<'_>,
+    ) -> CommandReply {
+        if invocation.message.is_none() {
+            return CommandReply::text(target::UNAVAILABLE);
+        }
+
+        let own =
+            target::author_of(invocation).is_some_and(|author| context.session.is_self(author));
+
+        if !own {
+            return CommandReply::text("Hide From Loggers only works on your own messages.");
+        }
+
+        self.scrubbing.insert(invocation.message_id, ());
+
+        CommandReply::fetching_quietly(vec![
+            Fetch::discord(Method::PATCH, route_of(invocation))
+                .json(json!({ "content": self.placeholder }))
+                .tagged(SCRUB_TAG),
+        ])
+    }
+
+    pub(super) fn continue_scrub(
+        &mut self,
+        invocation: &MessageInvocation<'_>,
+        fetched: &[Fetched],
+    ) -> CommandReply {
+        let succeeded = |tag: &str| {
+            Fetched::tagged(fetched, tag)
+                .and_then(Fetched::response)
+                .is_some_and(|response| response.is_success())
+        };
+
+        if succeeded(REMOVE_TAG) {
+            return CommandReply::quiet();
+        }
+
+        if succeeded(SCRUB_TAG) {
+            return CommandReply::fetching_quietly(vec![
+                Fetch::discord(Method::DELETE, route_of(invocation)).tagged(REMOVE_TAG),
+            ]);
+        }
+
+        self.scrubbing.remove(&invocation.message_id);
+
+        CommandReply::text(if Fetched::tagged(fetched, REMOVE_TAG).is_some() {
+            "The message now shows the placeholder, but Discord refused to delete it."
+        } else {
+            "Discord refused the edit, so the message was left as it was."
+        })
+    }
+
     pub(super) fn history_report(&self, id: Snowflake) -> String {
         let Some(remembered) = self.messages.get(&id) else {
             return "Message Logger has not seen this message change since Discord started."
@@ -139,6 +260,13 @@ impl MessageLogger {
 pub(super) struct Changes {
     pub(super) deleted: bool,
     pub(super) edited: bool,
+}
+
+fn route_of(invocation: &MessageInvocation<'_>) -> String {
+    format!(
+        "/channels/{}/messages/{}",
+        invocation.channel_id, invocation.message_id
+    )
 }
 
 pub(super) fn location_of(invocation: &MessageInvocation<'_>) -> Value {
