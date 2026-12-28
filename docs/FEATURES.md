@@ -183,10 +183,6 @@ that sends anything to a third party names the host in its description.
   out. **Done when** a phone's login QR link logs it in after confirming.
 - [S] **Message Notifier.** After Equicord's MessageNotifier: a desktop notice for each
   `MESSAGE_CREATE` from a listed user. **Done when** a listed user's message gives a notice.
-- [M] **Auto Translate.** After Equicord's MessageTranslate: translate incoming messages in the
-  background with Translate's service and push a `MESSAGE_UPDATE` with the translation as
-  subtext, DeArrow-style, with ignore lists and a language to skip. **Done when** a German
-  message in the test server gets its English subtext.
 - [M] **Orbolay Bridge.** After Equicord's OrbolayBridge: serve the Orbolay overlay's local
   WebSocket from voice states, speaking events and messages. Mute and deafen sent back need
   hooks. **Done when** Orbolay shows the test call's members and who speaks.
@@ -232,9 +228,6 @@ that sends anything to a third party names the host in its description.
 - [S] **Local Time.** After Equicord's Timezones, its wire part: an Apps ▸ entry answering the
   author's local time from the timezone database or a time zone the user set for them. **Done
   when** a user with a known time zone answers their local time.
-- [S] **More Translate languages.** After Equicord's Translate+: Toki Pona, sitelen and Shavian
-  as targets for Translate (Toki Pona through a third-party service, named). **Done when** a
-  message translates to each.
 - [M] **Ask AI about a message.** After Equicord's TriviaAI: an Apps ▸ entry sending the message
   and a few before it to a configured OpenAI-compatible endpoint (off, no default endpoint, the
   user's key) and answering with the reply. **Done when** a configured endpoint answers about a
@@ -265,36 +258,15 @@ that sends anything to a third party names the host in its description.
 Equicord settings of plugins vibecord already has, from the same comparison. Parts that only
 Phoenix's drawing could do are named at the end of an entry as hook work and left for later.
 
-- [M] **Message Logger: what to log and for how long.** From Equicord's MessageLogger and
-  MessageLoggerEnhanced: ignore lists for users, channels and servers (or an allow list), ignore
-  webhooks, ignore muted servers, categories and channels (from READY's guild settings), save
-  any attachment type up to a size limit rather than images only, forget entries older than N
-  minutes or at each launch, and export and import the log. Hook work: diffs of edits, collapsed
-  deletions. **Done when** each setting holds in the test server.
-- [S] **Message Logger: hide from other loggers.** From MessageLoggerEnhanced's
-  `hideMessageFromMessageLoggers`: an Apps ▸ entry that edits the user's own message to a
-  placeholder and then deletes it. **Done when** another logger sees only the placeholder.
 - [M] **Fake Nitro: links and received fakes.** From Equicord's FakeNitro: masked
   `[name](url)` links for emojis and stickers with a `hyperlink_text`, a `sticker_size`, skip the
   embed permission check, and turn received fake-emoji and sticker links back into emojis and
   stickers in others' messages. Hook work: stream quality bypass. **Done when** a sent fake emoji
   goes as a masked link and a received one shows as an emoji.
-- [M] **No Blocked Messages: replies, ignored users and per-user choice.** From Equicord's
-  NoBlockedMessages: also hide ignored users, hide replies to blocked users, let AutoMod
-  messages through, silence notices from blocked users, and choose per user between hiding and
-  Phoenix's collapse. Loaded history too: the plugin only drops `MESSAGE_CREATE` and
-  `MESSAGE_UPDATE`, so a blocked user's messages come back in the pages of
-  `GET channels/*/messages`. Before removing them there, check how Phoenix reads a page shorter
-  than its `limit`: it may take one for the start of the channel. **Done when** each holds in the
-  test server, and scrolling back past a blocked user's messages still reaches the older ones.
 - [M] **Silent Typing: hide others' typing.** From Equicord's SilentTyping: drop `TYPING_START`
   of others, everywhere or per server and channel lists, show typing again for a few seconds
   after a send, and always show it in the voice channel's chat. Hook work: per-place hiding
   (chat box, member list, DM list). **Done when** others' typing is hidden where set.
-- [M] **Translate: own messages and more services.** From Equicord's Translate: a source
-  language, translating the user's own sends before they go (`auto_translate`, with source and
-  target), and DeepL (API key) and Kagi as services. **Done when** a send goes out translated
-  and DeepL answers with a key.
 - [S] **Show Me Your Name: name template.** From Equicord's ShowMeYourName: an order template
   including friend nicknames, a separator, dropping duplicate names, and friend nicknames only in
   DMs. Hook work: mentions, typing, member list, voice, reactions and profile placement, colours.
@@ -326,7 +298,17 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 - [M] **Hook work left from the settings.** What the wire could not do of settings already added:
   No Reply Mention's shift inverting and DM toggle, One Ping Per DM always playing the sound,
   Platform Indicators' coloured mobile icon and console icon, Relationship Notifier's in-app
-  notice bar. **Done when** each is built or ruled out.
+  notice bar, Message Logger's edit diffs and collapsed deletions, and No Blocked Messages
+  silencing notices from blocked people. **Done when** each is built or ruled out.
+- [S: blocked decision] **Message Logger: export and import the log.** From Equicord's
+  MessageLoggerEnhanced. It waits on whether a plugin may write files of the user's.
+  Recommendation: export into `vibecord/` in the downloads directory, never overwriting.
+  **Done when** the user has ruled, and an exported log imports on another machine.
+- [S: blocked decision] **Translate to Toki Pona, sitelen and Shavian.** After Equicord's
+  Translate+, which sends Toki Pona to a server one person runs and has word lists for the others;
+  no documented public service was found. Kagi has no public translation API with a key either,
+  only its web app behind a session cookie. Recommendation: rule both out. **Done when** the user
+  has ruled.
 
 ## Settings sync
 
@@ -364,15 +346,6 @@ the code, not reported by the user.
 
 ## Convenience in built-ins
 
-- [M] **Message Logger: the whole log, newest first, and clearing it.** `/message-log` answers for
-  one channel, oldest first, and the answer is cut at 4000 characters (`MAX_CONTENT` in
-  `app/mod.rs`), so in a busy channel the newest deletions are the ones cut off. Another channel's
-  log needs opening that channel, and a deleted channel's cannot be read at all. Entries leave one
-  at a time through **Remove From Log**. Direction: newest first with a `page` option and a line
-  saying how many are left, options for a user and for every channel, and
-  `/message-log-clear` for a channel or everything, which also drops the saved images it held.
-  **Done when** the newest deletion of a channel with 100 entries is on the first page, and
-  clearing the channel survives a relaunch.
 
 ## Platforms
 

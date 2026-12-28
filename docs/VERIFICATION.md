@@ -192,6 +192,22 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [M] **Message Logger's lists, expiry, log pages and Hide From Loggers.** Tested on wire shapes
+  only. In the test server: the ignore and allow lists, webhooks and a muted channel
+  (`ignore_muted` makes the connect ask for the full READY); `keep_minutes` and
+  `forget_at_launch`; a deleted file that is no image opening after a relaunch; `/message-log`
+  with `page`, `user` and `everywhere`; `/message-log-clear` taking the tombstones away and
+  staying cleared after a relaunch; and **Apps ▸ Hide From Loggers** on an own message, seen from
+  a second account with a logger. **Done when** each holds and that logger keeps only the
+  placeholder.
+- [M] **No Blocked Messages in loaded history.** A hidden person's messages are blanked in loaded
+  pages, so that a page keeps its length. In the test server with a second account blocked, then
+  ignored: new messages, replies to them, history and AutoMod alerts. **Done when** nothing of
+  theirs shows, no empty rows are left, and scrolling back still reaches older messages.
+- [S] **Translated sends, DeepL and Auto Translate.** DeepL was never called with a real key. In
+  the test server: a send with a mention, an emoji and a link goes out translated with all three
+  intact, and a German message from a second account gets its English subtext, also after a
+  reload. **Done when** both work with Google, and with DeepL if the user has a key.
 - [M] **The voice plugins in a real call.** Tested on made-up voice states. In the test server with
   a second account: `/voice-log` after a join, mute, stream, soundboard sound and leave;
   **Voice Time** and `/voice-stats` after a few minutes, and again after a relaunch; `/voice-move`,
