@@ -30,7 +30,7 @@ eframe = {
     features = ["clipboard", "default_fonts", "glow", "wayland", "x11"]
 }
 fastrand = "2.5.0"
-flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "1.2.0", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 http = "1.6.0"
 http-body-util = "0.1.5"
@@ -63,10 +63,10 @@ rustls-graviola = "0.4.6"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 tar = { version = "0.4.47", default-features = false }
-thiserror = "2.0.24"
+thiserror = "2.0.27"
 time = { version = "0.3.55", default-features = false, features = ["std", "formatting"] }
 tokio = {
-    version = "1.55.0",
+    version = "1.55.1",
     features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"]
 }
 tokio-rustls = { version = "0.26.6", default-features = false }
