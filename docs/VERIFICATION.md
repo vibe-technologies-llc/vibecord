@@ -433,8 +433,8 @@ They run with a test window and local plugin host without touching Discord or th
   with its details, buttons and elapsed time (no later than after the status change), the
   user's custom status stays, a game named in Ignore Activities' `names` (or every game with
   `playing` in `hidden_kinds`) stays off the profile while running, Auto DND While Playing shows the user
-  as Do Not Disturb to the alt while a game (or Custom RPC with `activity_type = "playing"`)
-  shows and online after, and `.claude/rules/surface.md` records
+  as Do Not Disturb to the alt while a game runs, hidden by Ignore Activities or not, but not for
+  Custom RPC's own `playing` activity, and online after, and `.claude/rules/surface.md` records
   when Phoenix sends op 3 and whether it reports games on Linux. With
   Custom Idle on, leave the client untouched past its idle timeout: the alt keeps seeing the
   chosen status, and the log shows the op 3 Phoenix sent (the automatic idle's shape goes into
