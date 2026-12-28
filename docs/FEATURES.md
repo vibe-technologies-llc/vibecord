@@ -163,9 +163,6 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Download All Attachments.** After
   Equicord's DownloadAllAttachments: an Apps ▸ entry that downloads every attachment of the
   message to disk. **Done when** a message with three files leaves the three on disk.
-- [M] **Global Badges.** After Equicord's GlobalBadges: append other client mods' badges to
-  profiles' `badges` from the badge API and answer their icon requests on the CDN, USRBG-style.
-  **Done when** a profile with a Vencord badge shows it.
 - [S: blocked Effects that write files or start programs] **Server Expressions Dump.** After
   Equicord's GuildPickerDumper: `/dump-expressions` downloads the server's emojis and stickers
   and writes them to disk. **Done when** the test server's expressions are on disk.
@@ -206,9 +203,6 @@ that sends anything to a third party names the host in its description.
   and a few before it to a configured OpenAI-compatible endpoint (off, no default endpoint, the
   user's key) and answering with the reply. **Done when** a configured endpoint answers about a
   message.
-- [M] **UserPFP.** After Equicord's UserPFP: USRBG's pattern for avatars, a made-up `avatar` hash
-  answered from the UserPFP database's image. **Done when** a listed user shows their UserPFP
-  avatar.
 - [L] **Voice Message Transcriber.** After Equicord's VoiceMessageTranscriber: an Apps ▸ entry
   that downloads a voice message and transcribes it with a local Whisper model, which is a heavy
   dependency to weigh (pure-Rust inference, model download). **Done when** a voice message
@@ -219,10 +213,6 @@ that sends anything to a third party names the host in its description.
   locally, send the file to Zipline, Nest, S3 or WebDAV, and replace the attachment in the send
   with the link. **Done when** a file sent with it lands on a test host and the message carries
   its link.
-- [M] **Decor.** After Equicord's Decor: avatar decorations from the Decor service, USRBG-style
-  (`avatar_decoration_data` on user objects, the decoration's CDN request answered from Decor's).
-  Choosing your own needs Decor's sign-in and is left out. **Done when** a Decor user shows
-  their decoration.
 
 ## Settings missing from built-ins
 

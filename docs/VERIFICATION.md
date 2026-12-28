@@ -364,6 +364,14 @@ They run with a test window and local plugin host without touching Discord or th
   after a relaunch, the proxy log shows the image answered from disk, and other images still
   load.
 
+- [S] **UserPFP, Global Badges and Decor in the real client.** The CDN routes and fields are read
+  from the binary, and nobody has seen Phoenix accept the made-up hashes. Needs the three plugins
+  on before a launch and someone listed by each (`890228870559698955` had a Decor decoration in
+  December 2026). **Done when** a listed person shows their UserPFP avatar in chat and on their
+  profile, animated when the listed image is a GIF; a profile with a Vencord badge shows it after
+  Discord's own badges, icon included; a Decor user shows their decoration; and other avatars,
+  badges and emojis still load.
+
 - [M] **USRBG in the real client.** The banner route is read from the binary and the made-up
   hash's acceptance by Phoenix is unseen. Needs the plugin on before a launch (the CDN is
   intercepted from then) and a user with a USRBG banner (the alt can request one, an account
