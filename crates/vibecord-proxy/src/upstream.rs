@@ -70,6 +70,14 @@ impl Upstream {
     }
 
     pub async fn connect(&self, host: &str) -> Result<TlsStream<TcpStream>, ProxyError> {
+        self.connect_to(host, HTTPS_PORT).await
+    }
+
+    pub async fn connect_to(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<TlsStream<TcpStream>, ProxyError> {
         let connect_error = |source| ProxyError::UpstreamConnect {
             host: host.to_owned(),
             source,
@@ -80,7 +88,7 @@ impl Upstream {
                 host: host.to_owned(),
             })?;
 
-        let tcp = self.tunnel(host, HTTPS_PORT).await?;
+        let tcp = self.tunnel(host, port).await?;
 
         tcp.set_nodelay(true).map_err(connect_error)?;
 

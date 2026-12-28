@@ -6,7 +6,14 @@ use vibecord_plugin_api::{
     Timestamp,
 };
 
-use crate::{background, encoding::percent_encode, youtube};
+use crate::{
+    background,
+    encoding::percent_encode,
+    rich_presence::{
+        CUSTOM_STATUS, OwnPresence, POLL_MILLIS, Polls, clipped, external_asset, uploaded_asset,
+    },
+    youtube,
+};
 
 const DEFAULT_SERVICE: &str = "https://ws.audioscrobbler.com/2.0/";
 const DEFAULT_LISTENBRAINZ_API: &str = "https://api.listenbrainz.org";
@@ -29,7 +36,6 @@ const WITHOUT_ART: &str = "without_art";
 const SERVICE_LOGO: &str = "service_logo";
 const SHOW_ALBUM_COVER: &str = "show_album_cover";
 const SHOW_BUTTONS: &str = "show_buttons";
-const CUSTOM_STATUS: u64 = 4;
 const DISPLAY_OPTIONS: Options = &[
     ("name", "Its name"),
     ("artist", "The artist"),
@@ -39,9 +45,6 @@ const DISPLAY_CODES: [u64; 3] = [0, 1, 2];
 const WITHOUT_ART_SHOW: &str = "show";
 const WITHOUT_ART_LOGO: &str = "logo";
 const WITHOUT_ART_HIDE: &str = "hide";
-const GENERATION_MARK: char = '#';
-const POLL_MILLIS: i64 = 30_000;
-const MAX_FIELD_CHARS: usize = 128;
 const MISSING_ART: &str = "2a96cbd8b46e442fc41c2b86b821562f";
 const LISTENING: u64 = 2;
 const ACTIVITY_TYPES: Options = &[("listening", "Listening to"), ("playing", "Playing")];
@@ -209,23 +212,16 @@ struct Choices {
 #[derive(Default)]
 pub struct MusicRichPresence {
     choices: Choices,
-    base: Option<Map<String, Value>>,
+    presence: OwnPresence,
     track: Option<Track>,
     art: Option<(String, String)>,
     logo: Option<String>,
     logo_since: Option<Timestamp>,
-    last_poll: Option<Timestamp>,
-    polling_since: Option<Timestamp>,
+    polls: Polls,
     cover: Option<String>,
     covers_since: Option<Timestamp>,
     covers_done: bool,
-    shown: bool,
-    generation: u64,
     effects: Vec<Effect>,
-}
-
-fn clipped(text: &str) -> String {
-    text.trim().chars().take(MAX_FIELD_CHARS).collect()
 }
 
 fn named(object: &Value, key: &str) -> String {
@@ -353,16 +349,6 @@ fn front_cover(answer: &Value) -> Option<String> {
     secure.starts_with("https://").then_some(secure)
 }
 
-fn uploaded_asset(fetched: &Fetched) -> Option<(String, String)> {
-    let answer = fetched.success_json()?;
-    let first = answer.as_array()?.first()?;
-
-    Some((
-        first.get("url")?.as_str()?.to_owned(),
-        format!("mp:{}", first.get("external_asset_path")?.as_str()?),
-    ))
-}
-
 fn is_spotify(activity: &Value) -> bool {
     let party = activity
         .get("party")
@@ -375,12 +361,11 @@ fn is_spotify(activity: &Value) -> bool {
     party || named
 }
 
-impl MusicRichPresence {
-    fn is_own(&self, activity: &Value) -> bool {
-        activity.get("application_id").and_then(Value::as_str)
-            == Some(self.choices.application_id.as_str())
-    }
+fn owned_by(activity: &Value, application_id: &str) -> bool {
+    activity.get("application_id").and_then(Value::as_str) == Some(application_id)
+}
 
+impl MusicRichPresence {
     fn activity_name(&self, track: &Track) -> String {
         let name = match self.choices.name_format.as_str() {
             "artist-first" => format!("{} - {}", track.artist, track.name),
@@ -400,12 +385,7 @@ impl MusicRichPresence {
 
     fn activity(&self) -> Option<Value> {
         let track = self.track.as_ref()?;
-        let others = self
-            .base
-            .as_ref()
-            .and_then(|base| base.get("activities"))
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
+        let others = self.presence.others();
         let hidden = others.iter().any(|activity| {
             (self.choices.hide_with_spotify && is_spotify(activity))
                 || (self.choices.hide_with_other
@@ -493,57 +473,10 @@ impl MusicRichPresence {
         Some(activity)
     }
 
-    fn presence(&self) -> Option<Value> {
-        let mut presence = self.base.clone()?;
-
-        let mut activities: Vec<Value> = presence
-            .get("activities")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-
-        activities.extend(self.activity());
-        presence.insert("activities".into(), Value::Array(activities));
-
-        Some(Value::Object(presence))
-    }
-
-    fn tag(&self, tag: &str) -> String {
-        format!("{tag}{GENERATION_MARK}{}", self.generation)
-    }
-
-    fn current_tag<'a>(&self, tagged: &'a str) -> Option<&'a str> {
-        let (tag, generation) = tagged.rsplit_once(GENERATION_MARK)?;
-
-        (generation.parse() == Ok(self.generation)).then_some(tag)
-    }
-
-    fn remember_base(&mut self, presence: &Value) {
-        let Some(mut base) = presence.as_object().cloned() else {
-            return;
-        };
-
-        if let Some(activities) = base.get_mut("activities").and_then(Value::as_array_mut) {
-            activities.retain(|activity| !self.is_own(activity));
-        }
-
-        self.base = Some(base);
-    }
-
     fn send_presence(&mut self) {
-        let showing = self.activity().is_some();
+        let activity = self.activity();
 
-        if !showing && !self.shown {
-            return;
-        }
-
-        if let Some(presence) = self.presence() {
-            self.shown = showing;
-            self.effects.push(Effect::Gateway(GatewayCommand {
-                op: Opcode::PRESENCE_UPDATE,
-                data: presence,
-            }));
-        }
+        self.effects.extend(self.presence.update(activity));
     }
 
     fn configured(&self) -> bool {
@@ -554,20 +487,9 @@ impl MusicRichPresence {
     }
 
     fn poll(&mut self, now: Timestamp) {
-        let due = self
-            .last_poll
-            .is_none_or(|last| now.unix_millis - last.unix_millis >= POLL_MILLIS);
-
-        let polling = self
-            .polling_since
-            .is_some_and(|since| background::in_flight(since, now));
-
-        if polling || !due {
+        if !self.polls.begin(now, POLL_MILLIS) {
             return;
         }
-
-        self.polling_since = Some(now);
-        self.last_poll = Some(now);
 
         let user = percent_encode(&self.choices.username);
         let url = match self.choices.service {
@@ -582,37 +504,9 @@ impl MusicRichPresence {
             ),
         };
 
-        let fetch = Fetch::web(Method::GET, url).tagged(self.tag(TRACKS_TAG));
+        let fetch = Fetch::web(Method::GET, url).tagged(self.polls.tag(TRACKS_TAG));
 
         background::queue(&mut self.effects, vec![fetch]);
-    }
-
-    fn learn_ready(&mut self, ready: &Value) {
-        if self.base.is_some() {
-            return;
-        }
-
-        let own_session = ready.get("session_id").and_then(Value::as_str);
-        let session = ready
-            .get("sessions")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .find(|session| session.get("session_id").and_then(Value::as_str) == own_session);
-
-        if let Some(status) = session.and_then(|session| session.get("status")) {
-            let activities = session
-                .and_then(|session| session.get("activities"))
-                .cloned()
-                .unwrap_or_else(|| json!([]));
-
-            self.remember_base(&json!({
-                "status": status,
-                "since": 0,
-                "activities": activities,
-                "afk": false,
-            }));
-        }
     }
 
     fn image(&self) -> Option<String> {
@@ -635,7 +529,7 @@ impl MusicRichPresence {
             .flat_map(|track| &track.covers)
             .map(|path| {
                 Fetch::web(Method::GET, format!("{}{path}", self.choices.cover_art_url))
-                    .tagged(self.tag(COVER_TAG))
+                    .tagged(self.polls.tag(COVER_TAG))
             })
             .collect();
 
@@ -653,15 +547,7 @@ impl MusicRichPresence {
     }
 
     fn asset_request(&self, image: &str, tag: &str) -> Fetch {
-        Fetch::discord(
-            Method::POST,
-            format!(
-                "/applications/{}/external-assets",
-                self.choices.application_id
-            ),
-        )
-        .json(json!({ "urls": [image] }))
-        .tagged(self.tag(tag))
+        external_asset(&self.choices.application_id, image).tagged(self.polls.tag(tag))
     }
 
     fn look_up_logo(&mut self, now: Timestamp) {
@@ -685,7 +571,7 @@ impl MusicRichPresence {
     }
 
     fn on_tracks(&mut self, fetched: &Fetched, now: Timestamp) {
-        self.polling_since = None;
+        self.polls.answered();
 
         let Some(answer) = fetched.success_json() else {
             return;
@@ -815,15 +701,13 @@ impl Plugin for MusicRichPresence {
                 .to_owned(),
             cover_art_url: address("cover_art_url").trim_end_matches('/').to_owned(),
         };
-        self.generation += 1;
+        self.polls.restart();
         self.track = None;
         self.cover = None;
         self.logo = None;
         self.logo_since = None;
         self.covers_since = None;
         self.covers_done = false;
-        self.last_poll = None;
-        self.polling_since = None;
     }
 
     fn take_effects(&mut self) -> Vec<Effect> {
@@ -835,7 +719,10 @@ impl Plugin for MusicRichPresence {
     }
 
     fn on_dispatch(&mut self, _context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
-        self.learn_ready(&event.data);
+        let application_id = &self.choices.application_id;
+
+        self.presence
+            .learn_ready(&event.data, |activity| owned_by(activity, application_id));
 
         DispatchFlow::Forward
     }
@@ -858,12 +745,14 @@ impl Plugin for MusicRichPresence {
         };
 
         if let Some(presence) = presence.filter(|presence| presence.is_object()) {
-            self.remember_base(presence);
+            let application_id = &self.choices.application_id;
 
-            if let Some(rebuilt) = self.presence() {
-                self.shown = self.activity().is_some();
-                *presence = rebuilt;
-            }
+            self.presence
+                .remember(presence, |activity| owned_by(activity, application_id));
+
+            let activity = self.activity();
+
+            self.presence.rewrite(presence, activity);
         }
 
         SendFlow::Forward
@@ -876,7 +765,7 @@ impl Plugin for MusicRichPresence {
     ) -> Vec<Dispatch> {
         let current: Vec<(&str, &Fetched)> = fetched
             .iter()
-            .filter_map(|item| Some((self.current_tag(&item.fetch.tag)?, item)))
+            .filter_map(|item| Some((self.polls.current_tag(&item.fetch.tag)?, item)))
             .collect();
         let covers: Vec<&Fetched> = current
             .iter()

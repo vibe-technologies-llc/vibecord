@@ -135,6 +135,7 @@ struct Destination {
     host: String,
     path_and_query: String,
     loopback_port: Option<u16>,
+    tls_port: Option<u16>,
 }
 
 fn parse_web_url(url: &str) -> Result<Destination, FetchError> {
@@ -174,6 +175,39 @@ fn parse_web_url(url: &str) -> Result<Destination, FetchError> {
         host,
         path_and_query,
         loopback_port: None,
+        tls_port: None,
+    })
+}
+
+fn parse_server_url(url: &str) -> Result<Destination, FetchError> {
+    let invalid = || FetchError::InvalidUrl {
+        url: url.to_owned(),
+    };
+
+    let authority_start = url.find("://").ok_or_else(invalid)? + "://".len();
+    let authority_end = url[authority_start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |found| authority_start + found);
+
+    let authority = &url[authority_start..authority_end];
+
+    let Some((name, port)) = authority.rsplit_once(':') else {
+        return parse_web_url(url);
+    };
+
+    let port: u16 = port.parse().map_err(|_| invalid())?;
+
+    if port == 0 {
+        return Err(invalid());
+    }
+
+    let bare = format!("{}{name}{}", &url[..authority_start], &url[authority_end..]);
+    let destination = parse_web_url(&bare).map_err(|_| invalid())?;
+
+    Ok(Destination {
+        host: format!("{}:{port}", destination.host),
+        tls_port: Some(port),
+        ..destination
     })
 }
 
@@ -218,6 +252,7 @@ fn parse_loopback_url(url: &str) -> Result<Destination, FetchError> {
         host: authority,
         path_and_query,
         loopback_port: Some(port),
+        tls_port: None,
     })
 }
 
@@ -304,6 +339,7 @@ fn discord_destination(session: &DiscordSession, route: &str) -> Result<Destinat
         host: session.host.clone(),
         path_and_query: format!("{}{route}", session.api_prefix),
         loopback_port: None,
+        tls_port: None,
     })
 }
 
@@ -470,6 +506,14 @@ impl Fetcher {
                 (parse_loopback_url(url)?, headers)
             }
 
+            FetchTarget::Server { url } => {
+                let mut headers = HeaderMap::new();
+
+                headers.insert(header::USER_AGENT, HeaderValue::from_static(USER_AGENT));
+
+                (parse_server_url(url)?, headers)
+            }
+
             FetchTarget::Stored { .. } => return Err(FetchError::UnsupportedStore),
         };
 
@@ -595,7 +639,18 @@ impl Fetcher {
             }
 
             None => {
-                let stream = self.shared.upstream.connect(&host).await.map_err(|error| {
+                let connected = match destination.tls_port {
+                    Some(port) => {
+                        let name = host
+                            .rsplit_once(':')
+                            .map_or(host.as_str(), |(name, _)| name);
+
+                        self.shared.upstream.connect_to(name, port).await
+                    }
+
+                    None => self.shared.upstream.connect(&host).await,
+                };
+                let stream = connected.map_err(|error| {
                     debug!(%host, %error, "connecting for a plugin request failed");
                     connect()
                 })?;
@@ -658,6 +713,7 @@ mod tests {
             host: host.into(),
             path_and_query: path_and_query.into(),
             loopback_port: None,
+            tls_port: None,
         }
     }
 
@@ -836,6 +892,30 @@ mod tests {
                 }),
                 "{refused}"
             );
+        }
+    }
+
+    #[test]
+    fn server_urls_may_name_a_port() {
+        let parsed = parse_server_url("https://Home.example:32400/plex?a=1").unwrap();
+
+        assert_eq!(parsed.host, "home.example:32400");
+        assert_eq!(parsed.path_and_query, "/plex?a=1");
+        assert_eq!(parsed.tls_port, Some(32400));
+        assert_eq!(
+            parse_server_url("https://home.example/a"),
+            parse_web_url("https://home.example/a")
+        );
+
+        for refused in [
+            "http://home.example:8096/",
+            "https://home.example:0/",
+            "https://home.example:x/",
+            "https://user:pass@home.example:8920/",
+            "https://:8920/",
+            "home.example:8920",
+        ] {
+            assert!(parse_server_url(refused).is_err(), "{refused}");
         }
     }
 

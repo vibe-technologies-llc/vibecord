@@ -11,6 +11,7 @@ pub enum FetchTarget {
     Web { url: String },
     Stored { key: String },
     Loopback { url: String },
+    Server { url: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +68,14 @@ impl Fetch {
         let mut fetch = Self::web(method, "");
 
         fetch.target = FetchTarget::Loopback { url: url.into() };
+        fetch.follow_redirects = false;
+        fetch
+    }
+
+    pub fn server(method: Method, url: impl Into<String>) -> Self {
+        let mut fetch = Self::web(method, "");
+
+        fetch.target = FetchTarget::Server { url: url.into() };
         fetch.follow_redirects = false;
         fetch
     }

@@ -324,6 +324,8 @@ machine afterwards.
 - **Decor**: shows avatar decorations picked in Decor.
 - **Custom RPC**: an activity of your own on your profile.
 - **Music Rich Presence**: your Last.fm or ListenBrainz scrobbles as your activity.
+- **Media Rich Presence**: what you play on Jellyfin, Plex, Navidrome, AudioBookShelf, stats.fm
+  or osu! as your activity.
 - **Auto DND While Playing**: Do Not Disturb while you play a game.
 - **Status While In Voice**: a chosen status while you are in a call.
 - **Profile Sets**: `/profile-save` and `/profile-load` switch between saved names, bios and colours.
@@ -387,7 +389,8 @@ machine afterwards.
 
 Everything stays between Phoenix and Discord except where a plugin says otherwise, and those
 plugins are off until you turn them on: Translate and Auto Translate (Google Translate or DeepL), ReviewDB, DeArrow, Music Rich
-Presence (Last.fm or ListenBrainz), GIF Provider Switcher (Tenor or Giphy), USRBG, UserPFP (userpfp.github.io and
+Presence (Last.fm or ListenBrainz), Media Rich Presence (your own Jellyfin, Plex, Navidrome or
+AudioBookShelf server, api.stats.fm, or tosu on this machine), GIF Provider Switcher (Tenor or Giphy), USRBG, UserPFP (userpfp.github.io and
 raw.githubusercontent.com), Global Badges (badges.equicord.org and the badge icons' hosts), Decor (decor.fieryflames.dev, which is sent the ids
 of people you see), GitHub Repos
 (api.github.com), Show Connections when its GitHub organisations are turned on (api.github.com), Song Link (api.song.link), Petpet (its frames from GitHub) and Ask AI (the endpoint you set). Clear URLs, on by default, fetches its rule list from GitHub once per

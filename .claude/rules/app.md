@@ -121,6 +121,10 @@ loading message. A plugin turned off meanwhile answers that it stopped.
   the user runs on this machine (Ask AI): the host must be `localhost`, `127.0.0.1` or `[::1]`,
   any port, connected to the loopback address itself without TLS, with the headers of a web
   fetch and never following a redirect. A web fetch still refuses `http` and ports.
+- `FetchTarget::Server { url }` (`Fetch::server`) is `https` to a server whose address the user
+  typed (Media Rich Presence): the rules of a web URL except that it may name a port, and it
+  never follows a redirect. Only a fetch built this way may name a port, so a URL taken from a
+  message or a redirect still cannot.
 - A body is JSON (`Fetch::json`) or raw bytes with their content type (`Fetch::bytes`, for an
   image upload or a multipart form the plugin builds); setting one clears the other.
 - `FetchTarget::Stored { key }` and `Fetch::stored_as` use the plugin's own directory under the

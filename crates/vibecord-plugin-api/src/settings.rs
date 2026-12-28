@@ -24,6 +24,25 @@ impl Condition {
 pub enum TextRule {
     Any,
     UrlTemplate { placeholder: &'static str },
+    ServerAddress,
+}
+
+const LOOPBACK_NAMES: &[&str] = &["localhost", "127.0.0.1", "[::1]"];
+
+pub fn is_loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let name = match authority.rsplit_once(':') {
+        Some((name, port)) if !port.contains(']') => name,
+        _ => authority,
+    };
+
+    LOOPBACK_NAMES
+        .iter()
+        .any(|known| name.eq_ignore_ascii_case(known))
 }
 
 impl TextRule {
@@ -35,6 +54,16 @@ impl TextRule {
                 text.is_empty()
                     || ((text.starts_with("https://") || text.starts_with("http://"))
                         && text.contains(placeholder))
+            }
+
+            Self::ServerAddress => {
+                let text = text.trim();
+
+                text.is_empty()
+                    || text
+                        .strip_prefix("https://")
+                        .is_some_and(|rest| !rest.is_empty())
+                    || is_loopback_http(text)
             }
         }
     }
@@ -48,6 +77,11 @@ impl fmt::Display for TextRule {
             Self::UrlTemplate { placeholder } => {
                 write!(formatter, "an http(s) address holding `{placeholder}`")
             }
+
+            Self::ServerAddress => formatter.write_str(
+                "an https:// address, or an http:// one on this machine only, \
+                 since the token would cross the network unencrypted",
+            ),
         }
     }
 }

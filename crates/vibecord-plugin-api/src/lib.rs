@@ -25,7 +25,7 @@ pub use rest::{RequestHead, RestRequest, RestResponse, SyntheticResponse, percen
 pub use session::{PremiumType, Session};
 pub use settings::{
     Condition, Editor, Options, PluginSettings, SettingKind, SettingSpec, SettingValue,
-    SettingsError, TextRule,
+    SettingsError, TextRule, is_loopback_http,
 };
 pub use snowflake::Snowflake;
 pub use time::{Timestamp, TimestampStyle};

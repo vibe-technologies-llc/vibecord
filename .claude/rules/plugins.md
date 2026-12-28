@@ -159,7 +159,9 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
     `On`/`Off`, `choice` for `Is`/`IsNot`), which the `lib.rs` test checks.
   - **Text rules.** `.accepting(TextRule::UrlTemplate { placeholder })` refuses a non-empty text
     that is not an http(s) address holding the placeholder (`SettingsError::Rejected`), so a
-    plugin never has to guess what a broken value meant.
+    plugin never has to guess what a broken value meant. `TextRule::ServerAddress` takes an
+    `https://` address or an `http://` one on this machine (`is_loopback_http`), for a server a
+    token is sent to; such a plugin fetches with `Fetch::server` or `Fetch::loopback`.
   - **Credentials.** `.secret()` marks a setting that holds a credential (an API key, a token):
     `vibecord plugins` says only `set` or `empty`, and a refusal never repeats the value.
   - **Addresses.** A text setting holding a service's address is read with
