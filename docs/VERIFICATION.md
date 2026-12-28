@@ -213,6 +213,12 @@ They run with a test window and local plugin host without touching Discord or th
   first carries the silent mark and the second does not, and the plugin's switch on the vibecord
   page and `enabled` in `config.toml` both read off.
 
+- [S] **Message Logger's export and import in the real client.** Unit tests only. In the test
+  server, delete a logged message, run `/message-log-export`, then `/message-log-clear` for
+  everything and `/message-log-import` with the exported name. **Done when** the file is in
+  `plugins/message-logger/` of the data folder, `/message-log` lists the message again and its
+  deletion shows once the channel is loaded anew.
+
 - [M] **File Upload with a real host.** Assumed of Phoenix and never seen: that it accepts an
   `upload_url` on Discord's own host, sends the file whole, takes a bare `200` as done and shows the
   refusals. With a Zipline, S3-compatible or WebDAV server set up, in the test server attach a small

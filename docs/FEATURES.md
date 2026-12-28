@@ -178,10 +178,6 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   others per place (chat box, member list, DM list), Show Me Your Name outside messages (mentions,
   typing, member list, voice, reactions, profiles, colours), Questify's account panel, friends and
   member list promos, and Message Link Embeds' background colour. **Done when** each is built or ruled out.
-- [S: blocked decision] **Message Logger: export and import the log.** From Equicord's
-  MessageLoggerEnhanced. It waits on whether a plugin may write files of the user's.
-  Recommendation: export into `vibecord/` in the downloads directory, never overwriting.
-  **Done when** the user has ruled, and an exported log imports on another machine.
 
 ## Platforms
 
