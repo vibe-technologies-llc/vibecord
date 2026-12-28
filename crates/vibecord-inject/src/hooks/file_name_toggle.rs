@@ -17,7 +17,7 @@ use vibecord_control::{Client, known::anonymise_file_names};
 
 use super::{
     asm::{self, decode, decode_up_to, gpr, is_slot_call, only, slot_call, until_return},
-    ffi::{ClickVtable, Original, SCRATCH_BYTES, Scratch, function},
+    ffi::{ClickVtable, Original, SCRATCH_BYTES, ScopedCell, Scratch, function},
     kits::{KitId, Kits},
     plugin_switches,
     settings_icon::{icon_index, icon_names},
@@ -146,20 +146,6 @@ struct Marks {
     fetched: Option<Instant>,
     by_default: Option<bool>,
     files: Vec<Marked>,
-}
-
-struct Drawing(usize);
-
-impl Drawing {
-    fn enter(item: usize) -> Self {
-        Self(CURRENT_TILE.with(|current| current.replace(item)))
-    }
-}
-
-impl Drop for Drawing {
-    fn drop(&mut self) {
-        CURRENT_TILE.with(|current| current.set(self.0));
-    }
 }
 
 type TileFn =
@@ -1202,7 +1188,7 @@ extern "C-unwind" fn tile_detour(
     eighth: usize,
 ) -> *mut u8 {
     let original = TILE_ORIGINAL.get();
-    let _drawing = Drawing::enter(item as usize);
+    let _drawing = ScopedCell::enter(&CURRENT_TILE, item as usize);
 
     original(out, item, third, fourth, fifth, sixth, seventh, eighth)
 }

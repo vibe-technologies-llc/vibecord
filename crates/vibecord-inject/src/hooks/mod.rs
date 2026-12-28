@@ -42,6 +42,7 @@ mod task_layout;
 mod text_field;
 mod theme_colours;
 mod update_watch;
+mod widgets;
 
 use crate::registry::Hook;
 

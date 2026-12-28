@@ -17,7 +17,7 @@ use super::{
     },
     settings_icon::{icon_index, icon_names},
     settings_view::ViewKit,
-    silent_typing_button::ButtonKit,
+    widgets::ButtonKit,
 };
 use crate::{
     hook::{HookError, InlineHook},

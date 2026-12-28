@@ -1,7 +1,7 @@
 use serde_json::Value;
 use vibecord_control::{
     AboutView, ChoiceOption, FaultView, PluginView, SettingKindView, SettingView, UpdateStage,
-    setting_label,
+    UpdateView, setting_label,
 };
 
 pub const LINK_ORIGIN: &str = "https://vibecord.invalid/";
@@ -22,6 +22,7 @@ const CONFIG_PATH: &str = "open/config";
 const DATA_PATH: &str = "open/data";
 const SET_PATH: &str = "set/";
 const UPDATE_PATH: &str = "update";
+const PLUGINS_HEADING: &str = "Plugins";
 const MINUS: char = '\u{2212}';
 const EMPTY_TEXT: &str = "empty";
 const TEXT_SHOWN_CHARACTERS: usize = 48;
@@ -471,6 +472,353 @@ pub fn shown_plugin<'a>(plugins: &'a [PluginView], open: Option<&str>) -> Option
     plugins.iter().find(|plugin| plugin.id == open)
 }
 
+pub fn switch_settings(plugin: &PluginView) -> impl Iterator<Item = (&SettingView, bool)> {
+    plugin
+        .settings
+        .iter()
+        .filter(|_| plugin.enabled)
+        .filter(|setting| setting.shown && matches!(setting.kind, SettingKindView::Bool { .. }))
+        .filter_map(|setting| Some((setting, setting.value.as_bool()?)))
+}
+
+pub struct Listed<'a> {
+    pub index: usize,
+    pub plugin: &'a PluginView,
+    pub settings: Vec<(&'a SettingView, bool)>,
+}
+
+fn mentions(text: &str, needle: &str) -> bool {
+    text.to_lowercase().contains(needle)
+}
+
+fn setting_mentions(setting: &SettingView, needle: &str) -> bool {
+    mentions(&setting_label(&setting.key), needle)
+        || mentions(&setting.key, needle)
+        || mentions(&setting.description, needle)
+}
+
+pub fn listed<'a>(plugins: &'a [PluginView], query: &str) -> Vec<Listed<'a>> {
+    let needle = query.trim().to_lowercase();
+
+    let mut shown: Vec<Listed<'a>> = plugins
+        .iter()
+        .enumerate()
+        .filter_map(|(index, plugin)| {
+            let settings: Vec<(&SettingView, bool)> = switch_settings(plugin).collect();
+
+            let named = needle.is_empty()
+                || [&plugin.name, &plugin.id, &plugin.description]
+                    .iter()
+                    .any(|text| mentions(text, &needle));
+
+            if named {
+                return Some(Listed {
+                    index,
+                    plugin,
+                    settings,
+                });
+            }
+
+            plugin
+                .settings
+                .iter()
+                .any(|setting| setting_mentions(setting, &needle))
+                .then(|| Listed {
+                    index,
+                    plugin,
+                    settings: settings
+                        .into_iter()
+                        .filter(|(setting, _)| setting_mentions(setting, &needle))
+                        .collect(),
+                })
+        })
+        .collect();
+
+    shown.sort_by_cached_key(|listed| listed.plugin.name.to_lowercase());
+
+    shown
+}
+
+pub fn plugins_heading(plugins: &[PluginView], shown: usize, query: &str) -> String {
+    let query = query.trim();
+
+    if query.is_empty() {
+        let on = plugins.iter().filter(|plugin| plugin.enabled).count();
+
+        return format!("Plugins · {on} of {} on", plugins.len());
+    }
+
+    match shown {
+        0 => format!("No plugins match “{query}”"),
+        1 => format!("1 plugin matches “{query}”"),
+        shown => format!("{shown} plugins match “{query}”"),
+    }
+}
+
+pub fn settings_heading(plugin: &PluginView) -> String {
+    format!("{} settings", plugin.name)
+}
+
+pub const GRID_COLUMNS: usize = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Drawable {
+    pub headings: bool,
+    pub grid: bool,
+    pub text_fields: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PageState<'a> {
+    pub role: Role,
+    pub plugins: &'a [PluginView],
+    pub query: &'a str,
+    pub open: Option<&'a str>,
+    pub about: Option<&'a AboutView>,
+    pub can: Drawable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item<'a> {
+    Heading(String),
+    SpacedHeading(String),
+    BackHeading(String),
+    Note(&'static str),
+    StatusHeading,
+    InjectSwitch {
+        enabled: bool,
+    },
+    UpdatesSwitch(&'a UpdateView),
+    SearchField,
+    PluginRow(usize),
+    OpenedRow(usize),
+    GridRow(Vec<usize>),
+    Setting {
+        plugin: usize,
+        setting: &'a SettingView,
+    },
+}
+
+fn opened_index(plugins: &[PluginView], open: Option<&str>) -> Option<usize> {
+    let plugin = shown_plugin(plugins, open)?;
+
+    plugins.iter().position(|known| known.id == plugin.id)
+}
+
+pub fn has_search_field(
+    role: Role,
+    plugins: &[PluginView],
+    open: Option<&str>,
+    can: Drawable,
+) -> bool {
+    role == Role::Plugins
+        && can.headings
+        && can.text_fields
+        && opened_index(plugins, open).is_none()
+}
+
+pub fn page_query(typed: Option<&str>, sidebar: String) -> String {
+    match typed {
+        Some(typed) if !typed.trim().is_empty() => typed.to_owned(),
+        _ => sidebar,
+    }
+}
+
+pub fn layout<'a>(state: &PageState<'a>) -> Vec<Item<'a>> {
+    let PageState {
+        role,
+        plugins,
+        query,
+        open,
+        about,
+        can,
+    } = *state;
+
+    let searching = !query.trim().is_empty();
+    let mut items = Vec::new();
+
+    match (role, opened_index(plugins, open)) {
+        (Role::Themes, _) if can.headings => themes_items(&mut items),
+        (Role::About, _) if can.headings => status_items(&mut items, about),
+        _ if !can.headings => plain_items(&mut items, plugins, query),
+        (_, Some(index)) => opened_items(&mut items, index, &plugins[index], can),
+
+        (Role::Plugins, None) => {
+            let heading = if searching {
+                plugins_heading(plugins, listed(plugins, query).len(), query)
+            } else {
+                plugins_heading(plugins, plugins.len(), "")
+            };
+
+            items.push(Item::Heading(heading));
+
+            if can.text_fields {
+                items.push(Item::SearchField);
+            }
+
+            if searching {
+                search_items(&mut items, plugins, query);
+            } else {
+                grid_items(&mut items, plugins, can);
+            }
+        }
+
+        (_, None) if searching => {
+            let shown = listed(plugins, query).len();
+
+            items.push(Item::Heading(plugins_heading(plugins, shown, query)));
+            search_items(&mut items, plugins, query);
+        }
+
+        (_, None) => {
+            status_items(&mut items, about);
+            items.push(Item::SpacedHeading(PLUGINS_HEADING.to_owned()));
+            grid_items(&mut items, plugins, can);
+        }
+    }
+
+    items
+}
+
+fn themes_items(items: &mut Vec<Item>) {
+    items.push(Item::Heading(THEMES_HEADING.to_owned()));
+    items.push(Item::SpacedHeading(THEMES_STUB[0].to_owned()));
+    items.extend(THEMES_STUB[1..].iter().map(|line| Item::Note(line)));
+}
+
+fn status_items<'a>(items: &mut Vec<Item<'a>>, about: Option<&'a AboutView>) {
+    items.push(Item::StatusHeading);
+
+    if let Some(about) = about {
+        items.push(Item::InjectSwitch {
+            enabled: about.inject,
+        });
+    }
+
+    if let Some(update) = about.and_then(|about| about.update.as_ref()) {
+        items.push(Item::UpdatesSwitch(update));
+    }
+}
+
+fn setting_items<'a>(items: &mut Vec<Item<'a>>, listed: &Listed<'a>) {
+    items.extend(listed.settings.iter().map(|(setting, _)| Item::Setting {
+        plugin: listed.index,
+        setting,
+    }));
+}
+
+fn plain_items<'a>(items: &mut Vec<Item<'a>>, plugins: &'a [PluginView], query: &str) {
+    for listed in listed(plugins, query) {
+        items.push(Item::PluginRow(listed.index));
+        setting_items(items, &listed);
+    }
+}
+
+fn opened_items<'a>(
+    items: &mut Vec<Item<'a>>,
+    index: usize,
+    plugin: &'a PluginView,
+    can: Drawable,
+) {
+    items.push(Item::BackHeading(settings_heading(plugin)));
+    items.push(Item::OpenedRow(index));
+    items.extend(
+        plugin
+            .settings
+            .iter()
+            .filter(|setting| setting.shown)
+            .filter(|setting| {
+                can.text_fields || !matches!(setting.kind, SettingKindView::Text { .. })
+            })
+            .map(|setting| Item::Setting {
+                plugin: index,
+                setting,
+            }),
+    );
+}
+
+fn grouped_settings<'a>(items: &mut Vec<Item<'a>>, shown: &[Listed<'a>]) {
+    for listed in shown.iter().filter(|listed| !listed.settings.is_empty()) {
+        items.push(Item::SpacedHeading(settings_heading(listed.plugin)));
+        setting_items(items, listed);
+    }
+}
+
+fn grid_items<'a>(items: &mut Vec<Item<'a>>, plugins: &'a [PluginView], can: Drawable) {
+    let shown = listed(plugins, "");
+
+    if !can.grid {
+        items.extend(shown.iter().map(|listed| Item::PluginRow(listed.index)));
+        grouped_settings(items, &shown);
+        return;
+    }
+
+    items.extend(
+        shown
+            .chunks(GRID_COLUMNS)
+            .map(|row| Item::GridRow(row.iter().map(|listed| listed.index).collect())),
+    );
+}
+
+fn search_items<'a>(items: &mut Vec<Item<'a>>, plugins: &'a [PluginView], query: &str) {
+    let shown = listed(plugins, query);
+
+    items.extend(shown.iter().map(|listed| Item::PluginRow(listed.index)));
+    grouped_settings(items, &shown);
+}
+
+#[cfg(test)]
+pub(super) mod fixtures {
+    use serde_json::Value;
+    use vibecord_control::{PluginView, SettingKindView, SettingView};
+
+    pub(crate) fn plugin_with(enabled: bool) -> PluginView {
+        let setting = |key: &str, kind: SettingKindView, value: Value| SettingView {
+            shown: true,
+            key: key.into(),
+            description: format!("{key} description"),
+            kind,
+            value,
+        };
+
+        PluginView {
+            id: "message-logger".into(),
+            name: "Message Logger".into(),
+            description: "Keeps deleted messages".into(),
+            enabled,
+            required: false,
+            faulted: false,
+            fault: None,
+            settings: vec![
+                setting(
+                    "log_deletes",
+                    SettingKindView::Bool { default: false },
+                    Value::Bool(true),
+                ),
+                setting(
+                    "cache_size",
+                    SettingKindView::Integer {
+                        min: 1,
+                        max: 10,
+                        default: 5,
+                    },
+                    Value::from(5),
+                ),
+                setting(
+                    "ignore_bots",
+                    SettingKindView::Bool { default: false },
+                    Value::Bool(false),
+                ),
+                setting(
+                    "broken",
+                    SettingKindView::Bool { default: false },
+                    Value::from("yes"),
+                ),
+            ],
+        }
+    }
+}
+
 #[cfg(test)]
 mod role_tests {
     use super::*;
@@ -501,7 +849,7 @@ mod tests {
     use serde_json::Value;
     use vibecord_control::{SettingView, SyncFailureView, SyncView};
 
-    use super::*;
+    use super::{fixtures::plugin_with, *};
 
     fn plugin(settings: &[(&str, SettingKindView)]) -> PluginView {
         PluginView {
@@ -864,5 +1212,365 @@ mod tests {
             serde_json::json!(["c"])
         );
         assert_eq!(option_label(&setting, &options[1]), "Kinds: B");
+    }
+
+    #[test]
+    fn a_running_plugin_lists_its_switch_settings_in_order() {
+        let plugin = plugin_with(true);
+
+        let rows: Vec<(&str, bool)> = switch_settings(&plugin)
+            .map(|(setting, checked)| (setting.key.as_str(), checked))
+            .collect();
+
+        assert_eq!(rows, [("log_deletes", true), ("ignore_bots", false)]);
+        assert_eq!(switch_settings(&plugin_with(false)).count(), 0);
+    }
+
+    fn named(id: &str, name: &str, enabled: bool) -> PluginView {
+        PluginView {
+            id: id.into(),
+            name: name.into(),
+            description: format!("{name} does things"),
+            enabled,
+            required: false,
+            faulted: false,
+            fault: None,
+            settings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn listing_sorts_by_name_and_keeps_each_plugins_own_index() {
+        let plugins = vec![
+            plugin_with(true),
+            named("hide-quests", "Hide Quests", false),
+            named("anonymise", "anonymiseFileNames", true),
+        ];
+
+        let shown: Vec<(usize, &str)> = listed(&plugins, "")
+            .iter()
+            .map(|listed| (listed.index, listed.plugin.name.as_str()))
+            .collect();
+
+        assert_eq!(
+            shown,
+            [
+                (2, "anonymiseFileNames"),
+                (1, "Hide Quests"),
+                (0, "Message Logger")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_search_matches_names_descriptions_and_settings() {
+        let plugins = vec![
+            plugin_with(true),
+            named("hide-quests", "Hide Quests", false),
+        ];
+
+        let by_name = listed(&plugins, "  QUESTS ");
+        let by_setting = listed(&plugins, "bots");
+        let by_description = listed(&plugins, "deleted");
+
+        assert_eq!(by_name.len(), 1);
+        assert_eq!(by_name[0].plugin.id, "hide-quests");
+        assert_eq!(by_setting.len(), 1);
+        assert_eq!(
+            by_setting[0]
+                .settings
+                .iter()
+                .map(|(setting, _)| setting.key.as_str())
+                .collect::<Vec<_>>(),
+            ["ignore_bots"]
+        );
+        assert_eq!(by_description[0].settings.len(), 2);
+        assert!(listed(&plugins, "nothing like this").is_empty());
+    }
+
+    #[test]
+    fn the_plugins_heading_counts_or_echoes_the_search() {
+        let plugins = vec![
+            plugin_with(true),
+            named("hide-quests", "Hide Quests", false),
+        ];
+
+        assert_eq!(plugins_heading(&plugins, 2, ""), "Plugins · 1 of 2 on");
+        assert_eq!(plugins_heading(&plugins, 0, "zz"), "No plugins match “zz”");
+        assert_eq!(
+            plugins_heading(&plugins, 1, "log "),
+            "1 plugin matches “log”"
+        );
+        assert_eq!(plugins_heading(&plugins, 2, "e"), "2 plugins match “e”");
+    }
+
+    const EVERYTHING: Drawable = Drawable {
+        headings: true,
+        grid: true,
+        text_fields: true,
+    };
+
+    fn three_plugins() -> Vec<PluginView> {
+        vec![
+            plugin_with(true),
+            named("hide-quests", "Hide Quests", false),
+            named("anonymise", "anonymiseFileNames", true),
+        ]
+    }
+
+    fn state<'a>(role: Role, plugins: &'a [PluginView]) -> PageState<'a> {
+        PageState {
+            role,
+            plugins,
+            query: "",
+            open: None,
+            about: None,
+            can: EVERYTHING,
+        }
+    }
+
+    fn about_with(update: Option<UpdateView>) -> AboutView {
+        AboutView {
+            version: "0.3.0".into(),
+            inject: true,
+            config_file: PathBuf::from("config.toml"),
+            data_dir: PathBuf::from("data"),
+            update,
+            sync: None,
+        }
+    }
+
+    fn heading(text: &str) -> Item<'static> {
+        Item::Heading(text.to_owned())
+    }
+
+    fn spaced(text: &str) -> Item<'static> {
+        Item::SpacedHeading(text.to_owned())
+    }
+
+    fn setting(plugins: &[PluginView], plugin: usize, setting: usize) -> Item<'_> {
+        Item::Setting {
+            plugin,
+            setting: &plugins[plugin].settings[setting],
+        }
+    }
+
+    #[test]
+    fn the_combined_page_is_the_status_rows_over_an_odd_grid() {
+        let plugins = three_plugins();
+        let about = about_with(Some(UpdateView {
+            automatic: false,
+            stage: UpdateStage::Current,
+        }));
+
+        let items = layout(&PageState {
+            about: Some(&about),
+            ..state(Role::Combined, &plugins)
+        });
+
+        assert_eq!(
+            items,
+            [
+                Item::StatusHeading,
+                Item::InjectSwitch { enabled: true },
+                Item::UpdatesSwitch(about.update.as_ref().unwrap()),
+                spaced("Plugins"),
+                Item::GridRow(vec![2, 1]),
+                Item::GridRow(vec![0]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_plugins_page_is_a_search_field_over_the_grid() {
+        let plugins = three_plugins();
+
+        let items = layout(&state(Role::Plugins, &plugins));
+
+        assert_eq!(
+            items,
+            [
+                heading("Plugins · 2 of 3 on"),
+                Item::SearchField,
+                Item::GridRow(vec![2, 1]),
+                Item::GridRow(vec![0]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_search_lists_matches_and_then_their_settings() {
+        let plugins = three_plugins();
+        let found = PageState {
+            query: "bots",
+            ..state(Role::Plugins, &plugins)
+        };
+        let missed = PageState {
+            query: "zz",
+            ..state(Role::Plugins, &plugins)
+        };
+
+        assert_eq!(
+            layout(&found),
+            [
+                heading("1 plugin matches “bots”"),
+                Item::SearchField,
+                Item::PluginRow(0),
+                spaced("Message Logger settings"),
+                setting(&plugins, 0, 2),
+            ]
+        );
+        assert_eq!(
+            layout(&missed),
+            [heading("No plugins match “zz”"), Item::SearchField]
+        );
+        assert_eq!(
+            layout(&PageState {
+                role: Role::Combined,
+                ..missed
+            }),
+            [heading("No plugins match “zz”")]
+        );
+    }
+
+    #[test]
+    fn an_opened_plugin_shows_its_row_and_every_shown_setting() {
+        let mut plugins = three_plugins();
+
+        plugins[0].settings[1].shown = false;
+        plugins[0].settings[3].kind = SettingKindView::Text {
+            default: String::new(),
+        };
+
+        let opened = PageState {
+            open: Some("message-logger"),
+            query: "zz",
+            ..state(Role::Plugins, &plugins)
+        };
+        let without_fields = PageState {
+            can: Drawable {
+                text_fields: false,
+                ..EVERYTHING
+            },
+            ..opened
+        };
+        let rows = |last: &[usize]| {
+            let mut items = vec![
+                Item::BackHeading("Message Logger settings".to_owned()),
+                Item::OpenedRow(0),
+            ];
+
+            items.extend(last.iter().map(|&index| setting(&plugins, 0, index)));
+            items
+        };
+
+        assert_eq!(layout(&opened), rows(&[0, 2, 3]));
+        assert_eq!(layout(&without_fields), rows(&[0, 2]));
+    }
+
+    #[test]
+    fn the_about_and_themes_pages_hold_only_their_own_items() {
+        let plugins = three_plugins();
+        let about = about_with(None);
+
+        let status = layout(&PageState {
+            about: Some(&about),
+            open: Some("message-logger"),
+            query: "bots",
+            ..state(Role::About, &plugins)
+        });
+        let unknown = layout(&state(Role::About, &plugins));
+        let themes = layout(&state(Role::Themes, &plugins));
+
+        assert_eq!(
+            status,
+            [Item::StatusHeading, Item::InjectSwitch { enabled: true }]
+        );
+        assert_eq!(unknown, [Item::StatusHeading]);
+        assert_eq!(
+            themes,
+            [
+                heading(THEMES_HEADING),
+                spaced(THEMES_STUB[0]),
+                Item::Note(THEMES_STUB[1]),
+            ]
+        );
+    }
+
+    #[test]
+    fn without_a_grid_the_rows_come_first_and_settings_follow() {
+        let plugins = three_plugins();
+
+        let items = layout(&PageState {
+            can: Drawable {
+                grid: false,
+                text_fields: false,
+                ..EVERYTHING
+            },
+            ..state(Role::Plugins, &plugins)
+        });
+
+        assert_eq!(
+            items,
+            [
+                heading("Plugins · 2 of 3 on"),
+                Item::PluginRow(2),
+                Item::PluginRow(1),
+                Item::PluginRow(0),
+                spaced("Message Logger settings"),
+                setting(&plugins, 0, 0),
+                setting(&plugins, 0, 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn without_headings_every_role_is_one_column_of_rows_and_settings() {
+        let plugins = three_plugins();
+
+        for role in [Role::Combined, Role::Plugins, Role::Themes, Role::About] {
+            let items = layout(&PageState {
+                open: Some("message-logger"),
+                can: Drawable {
+                    headings: false,
+                    ..EVERYTHING
+                },
+                ..state(role, &plugins)
+            });
+
+            assert_eq!(
+                items,
+                [
+                    Item::PluginRow(2),
+                    Item::PluginRow(1),
+                    Item::PluginRow(0),
+                    setting(&plugins, 0, 0),
+                    setting(&plugins, 0, 2),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_plugins_page_with_nothing_opened_has_a_search_field() {
+        let plugins = three_plugins();
+        let has = |role, open, can| has_search_field(role, &plugins, open, can);
+        let fieldless = Drawable {
+            text_fields: false,
+            ..EVERYTHING
+        };
+
+        assert!(has(Role::Plugins, None, EVERYTHING));
+        assert!(has(Role::Plugins, Some("gone"), EVERYTHING));
+        assert!(!has(Role::Plugins, Some("hide-quests"), EVERYTHING));
+        assert!(!has(Role::Combined, None, EVERYTHING));
+        assert!(!has(Role::Plugins, None, fieldless));
+    }
+
+    #[test]
+    fn the_field_on_the_page_wins_over_the_sidebar_query() {
+        assert_eq!(page_query(Some("log"), "bots".to_owned()), "log");
+        assert_eq!(page_query(Some("  "), "bots".to_owned()), "bots");
+        assert_eq!(page_query(None, "bots".to_owned()), "bots");
     }
 }

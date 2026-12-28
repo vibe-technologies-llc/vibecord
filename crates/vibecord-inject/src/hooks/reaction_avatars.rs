@@ -27,7 +27,7 @@ use super::{
     platform_badges::{Places, avatar_builder},
     profile_popout::{self, Place, Popout},
     settings_view::ViewKit,
-    silent_typing_button::{ElementButton, element_button},
+    widgets::{ElementButton, element_button},
 };
 use crate::{
     hook::{HookError, InlineHook},

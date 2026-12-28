@@ -62,6 +62,8 @@ A new hook defines none of these itself:
   return address, and jumps to `detour`.
 - `Scratch`: zeroed, 16-byte aligned space Phoenix's builders write elements into
   (`Scratch::new()` is 0x1000 bytes, `Scratch::<N>::zeroed()` another size).
+- `ScopedCell::enter(&CELL, value)`: sets a thread-local `Cell` for a scope and puts the previous
+  value back on drop, unwinding included, for a detour that tells its callees what it is drawing.
 - `ClickVtable` (`new` for a pointer-sized handler value, `zero_sized` for data Phoenix must not
   copy) and `leaked_handler(value)`, a reference-counted block whose counts never reach zero.
 - `Interner::new(limit)`: leaks each distinct string once and answers `None` when full. A string
@@ -323,6 +325,13 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
 
 ## The page body (`hooks/settings_view.rs`)
 
+`hooks/settings_view.rs` holds the kit, the public entry points and the draw walk, and
+`settings_view/` one concern a module: `locate.rs` finds the functions in the client, `page.rs`
+builds elements with them, `rows.rs` holds each row's texts and click handlers, `messages.rs` the
+keys and defaults handed to Phoenix's translator, `listing.rs` the cached plugin list and its
+control-socket calls. Which items a page holds, in which order and grid column, is decided by
+`page_model::layout`, a pure function returning typed `Item`s that the draw walks.
+
 The body is built from Phoenix's own GPUI functions, found from two anchors and a vote over
 Phoenix's own switch rows (addresses as of 2.0.101652). 2.0.101652 moved most settings pages onto
 hosted `Part` components (builders returning pointers, a toggle row taking an `Rc<dyn Any>`
@@ -572,9 +581,9 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   where `page_matches` is true with no query, when one of the page's search terms is in the
   engine's results, or, for a page without terms, when its title contains the query. A section
   is drawn when one of its rows is. The detour answers the borrowed page with
-  `settings_view::search_lists_vibecord`: always with no query, and with one only when `listed`
-  finds a plugin in the cached list (fetched in the background the first time, the row showing
-  meanwhile). So "message" lists the row with Phoenix's pages and "billing" does not. While a
+  `settings_view::search_lists_vibecord`: always with no query, and with one only when
+  `page_model::listed` finds a plugin in the cached list (fetched in the background the first
+  time, the row showing meanwhile). So "message" lists the row with Phoenix's pages and "billing" does not. While a
   query is typed the borrowed page is kept as it was chosen without one, since the search hides
   every candidate and choosing again would move a staff account's row to Phoenix Dev. The
   closure that filters a selected page's own entries (Account Info and the like, `0xacfdc02` in
@@ -1124,6 +1133,10 @@ pending that day the count was not there with the setting off either, so the bad
 seen gone (`VERIFICATION.md`).
 
 ## The Silent Typing button (`hooks/silent_typing_button.rs`)
+
+The generic button kit (`ButtonKit`, its search `attach_run`, `build_icon_button` and
+`element_button`) is `hooks/widgets.rs`, which the back arrow, Platform Indicators and Who Reacted
+build on too.
 
 The back arrow of a plugin's view is built by the same code (`back_button`): a 24 px icon
 button of the composer's variant with Phoenix's `ArrowLargeLeft` icon at 20 px in the fixed grey

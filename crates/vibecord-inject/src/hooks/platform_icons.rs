@@ -18,8 +18,8 @@ use super::{
         watch_chat_in_background,
     },
     settings_icon::{icon_index, icon_names},
-    silent_typing_button::ButtonKit,
     theme_colours::{self, ThemeNames},
+    widgets::ButtonKit,
 };
 use crate::{
     hook::{HookError, InlineHook},

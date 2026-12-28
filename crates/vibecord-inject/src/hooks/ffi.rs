@@ -1,8 +1,10 @@
 use std::{
+    cell::Cell,
     collections::HashSet,
     ffi::c_void,
     marker::PhantomData,
     sync::atomic::{AtomicUsize, Ordering},
+    thread::LocalKey,
 };
 
 use parking_lot::Mutex;
@@ -151,6 +153,26 @@ impl Interner {
     }
 }
 
+pub struct ScopedCell<T: Copy + 'static> {
+    cell: &'static LocalKey<Cell<T>>,
+    previous: T,
+}
+
+impl<T: Copy + 'static> ScopedCell<T> {
+    pub fn enter(cell: &'static LocalKey<Cell<T>>, value: T) -> Self {
+        Self {
+            cell,
+            previous: cell.replace(value),
+        }
+    }
+}
+
+impl<T: Copy + 'static> Drop for ScopedCell<T> {
+    fn drop(&mut self) {
+        self.cell.set(self.previous);
+    }
+}
+
 macro_rules! frame_entry {
     ($name:ident, [$($before:literal),*], $register:ident, $detour:ident) => {
         #[unsafe(naked)]
@@ -202,6 +224,29 @@ mod tests {
         assert_eq!(second, "second");
         assert_eq!(interner.get("third"), None);
         assert_eq!(interner.get("first"), Some("first"));
+    }
+
+    thread_local! {
+        static SCOPED: Cell<u32> = const { Cell::new(1) };
+    }
+
+    #[test]
+    fn a_scoped_cell_restores_the_previous_value_even_when_unwinding() {
+        {
+            let _outer = ScopedCell::enter(&SCOPED, 2);
+            let unwound = std::panic::catch_unwind(|| {
+                let _inner = ScopedCell::enter(&SCOPED, 3);
+
+                assert_eq!(SCOPED.get(), 3);
+
+                std::panic::resume_unwind(Box::new(()));
+            });
+
+            assert!(unwound.is_err());
+            assert_eq!(SCOPED.get(), 2);
+        }
+
+        assert_eq!(SCOPED.get(), 1);
     }
 
     #[test]

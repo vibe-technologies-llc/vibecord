@@ -1,0 +1,999 @@
+use std::collections::HashMap;
+
+use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+
+use super::super::{
+    asm::{self, behind_thunk, read_word, slot_call},
+    flex_style::{self, CellSetters},
+    text_field::{self, TextFieldKit},
+};
+use crate::{image::MainImage, parts::Part};
+
+const SWITCH_TYPE_NAME: &[u8] = b"leyline::hosted::Switch";
+const SWITCH_SEEDS: [&[u8]; 4] = [
+    b"a11y-sync-forced-colors",
+    b"dp-persistent-codes",
+    b"forum-post-everyone",
+    b"access-rules-gate",
+];
+const HEADING_ANCHOR: &[u8] = b"DESKTOP_PHOENIX_FOLDERS";
+const SEARCH_ANCHOR: &[u8] = b"user-settings-search";
+const SEARCH_CALLER_BYTES: usize = 0x200;
+const SEARCH_CALLEE_BYTES: usize = 0x400;
+const SEARCH_OFFSET_WITHIN: usize = 16;
+const CLICK_DECODE_LIMIT: usize = 48;
+const MAX_VTABLE_ALIGN: usize = 16;
+const COLUMN_STYLES: usize = 2;
+const PAGE_CALLS: usize = 3;
+const PAGE_BEFORE_BYTES: usize = 0x80;
+const PAGE_AFTER_BYTES: usize = 0x400;
+const RESYNC_OFFSETS: usize = 16;
+const OUT_ARGUMENT_REACH: usize = 2;
+const CHILD_DECODE_BYTES: usize = 0x80;
+const ELEMENT_COPY_DECODE_BYTES: usize = 0x20;
+const ELEMENT_COPY_MOVES: usize = 4;
+const ELEMENT_BYTES: usize = 0x20;
+const TAIL_DECODE_BYTES: usize = 0x400;
+const NAME_STORE_REACH: usize = 4;
+const FUNCTION_REACH: usize = 0x200;
+const SEED_REACH: usize = 6;
+const SITE_DECODE_BYTES: usize = 0x500;
+const SITE_CALLS: usize = 24;
+const HASH_REACH: usize = 8;
+const MIN_VOTES: usize = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Call { target: Option<usize> },
+    Lea { address: usize },
+    LoadRdi,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PagePicks {
+    pub div: usize,
+    pub location: usize,
+    pub column: [usize; COLUMN_STYLES],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArmPicks {
+    pub div: usize,
+    pub location: usize,
+    pub column: [usize; COLUMN_STYLES],
+    pub switch: usize,
+    pub label: usize,
+    pub rich_translate: usize,
+    pub description: usize,
+    pub row_element: usize,
+    pub child: usize,
+    pub field_size: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Heading {
+    pub make: usize,
+    pub append: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchQuery {
+    pub offset: usize,
+    pub as_str: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchFilter {
+    pub function: usize,
+    pub query: SearchQuery,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewKit {
+    pub picks: ArmPicks,
+    pub translate: usize,
+    pub into_any: usize,
+    pub click_slot: usize,
+    pub heading: Option<Heading>,
+    pub search: Option<SearchFilter>,
+    pub flex: Option<CellSetters>,
+    pub into_element: Option<usize>,
+    pub text_field: Option<TextFieldKit>,
+}
+
+fn calls(steps: &[Step]) -> impl Iterator<Item = Option<usize>> + '_ {
+    steps.iter().filter_map(|step| match step {
+        Step::Call { target } => Some(*target),
+        _ => None,
+    })
+}
+
+fn stack_lea_rdi(instruction: &Instruction) -> Option<u64> {
+    (instruction.mnemonic() == Mnemonic::Lea
+        && instruction.op0_register() == Register::RDI
+        && instruction.memory_base() == Register::RSP
+        && instruction.memory_index() == Register::None)
+        .then(|| instruction.memory_displacement64())
+}
+
+fn stores_to_stack(instruction: &Instruction, displacement: u64) -> bool {
+    instruction.op_count() > 0
+        && instruction.op0_kind() == OpKind::Memory
+        && instruction.memory_base() == Register::RSP
+        && instruction.memory_index() == Register::None
+        && instruction.memory_displacement64() == displacement
+}
+
+fn is_immediate(kind: OpKind) -> bool {
+    matches!(
+        kind,
+        OpKind::Immediate8to64 | OpKind::Immediate32to64 | OpKind::Immediate32
+    )
+}
+
+pub fn search_query_in(
+    instructions: &[Instruction],
+    slot_target: impl Fn(&Instruction) -> Option<usize>,
+) -> Option<SearchQuery> {
+    let add = instructions
+        .iter()
+        .take(SEARCH_OFFSET_WITHIN)
+        .position(|instruction| {
+            instruction.mnemonic() == Mnemonic::Add
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register() == Register::RSI
+                && is_immediate(instruction.op1_kind())
+        })?;
+    let offset = usize::try_from(instructions[add].immediate(1)).ok()?;
+    let after = &instructions[add + 1..];
+
+    let as_str = after.windows(2).enumerate().find_map(|(at, pair)| {
+        let copy = stack_lea_rdi(&pair[0])?;
+        let calls_slot = pair[1].mnemonic() == Mnemonic::Call && pair[1].is_ip_rel_memory_operand();
+        let filled = after[..at]
+            .iter()
+            .any(|earlier| stack_lea_rdi(earlier) == Some(copy) || stores_to_stack(earlier, copy));
+
+        (calls_slot && filled)
+            .then(|| slot_target(&pair[1]))
+            .flatten()
+    })?;
+
+    Some(SearchQuery { offset, as_str })
+}
+
+fn resolve_search(image: &MainImage) -> Option<SearchFilter> {
+    let anchors = image.find_data(SEARCH_ANCHOR);
+
+    let mut found: Vec<SearchFilter> = image
+        .lea_references(&anchors)
+        .into_iter()
+        .filter_map(|site| search_query_after(image, site))
+        .collect();
+
+    found.dedup();
+
+    match found[..] {
+        [query] => Some(query),
+        _ => None,
+    }
+}
+
+fn search_query_after(image: &MainImage, site: usize) -> Option<SearchFilter> {
+    decode(image, site, SEARCH_CALLER_BYTES)
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
+        .filter(|instruction| {
+            instruction.mnemonic() == Mnemonic::Call
+                && instruction.op0_kind() == OpKind::NearBranch64
+        })
+        .find_map(|call| {
+            let function = call.near_branch64() as usize;
+            let callee = decode(image, function, SEARCH_CALLEE_BYTES);
+
+            let query = search_query_in(&callee, |slot_call| {
+                read_word(image, slot_call.ip_rel_memory_address() as usize)
+                    .filter(|target| image.is_code(*target))
+            })?;
+
+            Some(SearchFilter { function, query })
+        })
+}
+
+fn decode(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction> {
+    let Some(code) = image.code(at, bytes).or_else(|| image.code(at, 15)) else {
+        return Vec::new();
+    };
+
+    Decoder::with_ip(64, code, at as u64, DecoderOptions::NONE)
+        .into_iter()
+        .take_while(|instruction| !instruction.is_invalid())
+        .collect()
+}
+
+fn step_of(image: &MainImage, instruction: &Instruction) -> Option<Step> {
+    match instruction.mnemonic() {
+        Mnemonic::Call => {
+            let target = if instruction.is_ip_rel_memory_operand() {
+                read_word(image, instruction.ip_rel_memory_address() as usize)
+            } else if instruction.op0_kind() == OpKind::NearBranch64 {
+                Some(instruction.near_branch64() as usize)
+            } else {
+                None
+            };
+
+            Some(Step::Call {
+                target: target.filter(|target| image.is_code(*target)),
+            })
+        }
+
+        Mnemonic::Lea if instruction.is_ip_rel_memory_operand() => Some(Step::Lea {
+            address: instruction.ip_rel_memory_address() as usize,
+        }),
+
+        Mnemonic::Mov
+            if instruction.op0_register() == Register::RDI
+                && instruction.op1_kind() == OpKind::Memory
+                && !instruction.is_ip_rel_memory_operand() =>
+        {
+            Some(Step::LoadRdi)
+        }
+
+        _ => None,
+    }
+}
+
+pub fn click_slot_in(
+    instructions: &[Instruction],
+    is_vtable: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    instructions.iter().enumerate().find_map(|(index, lea)| {
+        if lea.mnemonic() != Mnemonic::Lea || !lea.is_ip_rel_memory_operand() {
+            return None;
+        }
+
+        let vtable = lea.ip_rel_memory_address() as usize;
+        let register = lea.op0_register();
+
+        if !is_vtable(vtable) {
+            return None;
+        }
+
+        instructions[index + 1..].iter().find_map(|store| {
+            let stores_vtable = store.mnemonic() == Mnemonic::Mov
+                && store.op0_kind() == OpKind::Memory
+                && store.op1_kind() == OpKind::Register
+                && store.op1_register() == register
+                && store.memory_base() != Register::RSP
+                && store.memory_base() != Register::RIP;
+
+            stores_vtable
+                .then(|| (store.memory_displacement64() as usize).checked_sub(8))
+                .flatten()
+        })
+    })
+}
+
+fn looks_like_vtable(image: &MainImage, address: usize) -> bool {
+    let Some(size) = read_word(image, address + 8) else {
+        return false;
+    };
+    let Some(align) = read_word(image, address + 16) else {
+        return false;
+    };
+
+    align.is_power_of_two() && align <= MAX_VTABLE_ALIGN && size % align == 0
+}
+
+pub fn pick_page(before: &[Step]) -> Option<PagePicks> {
+    let calls: Vec<(usize, Option<usize>)> = before
+        .iter()
+        .enumerate()
+        .filter_map(|(index, step)| match step {
+            Step::Call { target } => Some((index, *target)),
+            _ => None,
+        })
+        .collect();
+
+    let [(div_at, div), (_, first), (_, second)] = calls[calls.len().checked_sub(PAGE_CALLS)?..]
+    else {
+        return None;
+    };
+    let location = before[..div_at].iter().rev().find_map(|step| match step {
+        Step::Lea { address } => Some(*address),
+        _ => None,
+    })?;
+
+    Some(PagePicks {
+        div: div?,
+        location,
+        column: [first?, second?],
+    })
+}
+
+pub fn pick_heading(steps: &[Step], translate: usize) -> Option<Heading> {
+    let mut after = calls(steps)
+        .skip_while(|target| *target != Some(translate))
+        .skip(1);
+
+    Some(Heading {
+        make: after.next()??,
+        append: after.next()??,
+    })
+}
+
+pub fn vote<T: Copy + Eq + std::hash::Hash>(
+    ballots: impl IntoIterator<Item = T>,
+    least: usize,
+) -> Option<T> {
+    let mut counts: HashMap<T, usize> = HashMap::new();
+
+    for ballot in ballots {
+        *counts.entry(ballot).or_default() += 1;
+    }
+
+    let most = counts.values().copied().max()?;
+    let mut winners = counts.iter().filter(|(_, count)| **count == most);
+
+    let (winner, _) = winners.next()?;
+
+    (most >= least && winners.next().is_none()).then_some(*winner)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SiteCall {
+    pub target: usize,
+    pub hashed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SiteRoles {
+    pub label: Option<usize>,
+    pub rich_translate: Option<usize>,
+    pub description: Option<usize>,
+}
+
+pub fn site_roles(calls: &[SiteCall], switch: usize, translate: usize) -> SiteRoles {
+    let plain = |call: &&SiteCall| call.target != switch && call.target != translate;
+
+    let Some(label_at) = calls.iter().position(|call| plain(&call) && !call.hashed) else {
+        return SiteRoles::default();
+    };
+    let rich_at = calls[label_at + 1..]
+        .iter()
+        .position(|call| plain(&call) && call.hashed)
+        .map(|offset| label_at + 1 + offset);
+
+    SiteRoles {
+        label: Some(calls[label_at].target),
+        rich_translate: rich_at.map(|at| calls[at].target),
+        description: rich_at
+            .and_then(|at| calls.get(at + 1))
+            .filter(plain)
+            .map(|call| call.target),
+    }
+}
+
+fn call_target(image: &MainImage, instruction: &Instruction) -> Option<usize> {
+    if instruction.mnemonic() != Mnemonic::Call {
+        return None;
+    }
+
+    let target = if instruction.is_ip_rel_memory_operand() {
+        read_word(image, instruction.ip_rel_memory_address() as usize)?
+    } else if instruction.op0_kind() == OpKind::NearBranch64 {
+        instruction.near_branch64() as usize
+    } else {
+        return None;
+    };
+
+    image.is_code(target).then(|| behind_thunk(image, target))
+}
+
+fn writes(instruction: &Instruction, register: Register) -> bool {
+    instruction.op_count() > 0
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register() == register
+}
+
+fn loads_hash(instruction: &Instruction) -> bool {
+    writes(instruction, Register::RCX) && instruction.op1_kind() == OpKind::Immediate64
+}
+
+fn loads_rdi_from_memory(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && writes(instruction, Register::RDI)
+        && instruction.op1_kind() == OpKind::Memory
+        && !instruction.is_ip_rel_memory_operand()
+}
+
+pub fn element_calls(
+    instructions: &[Instruction],
+    target: impl Fn(&Instruction) -> Option<usize>,
+) -> Vec<usize> {
+    instructions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, call)| {
+            let before = &instructions[index.saturating_sub(OUT_ARGUMENT_REACH)..index];
+
+            let converts = before.iter().any(loads_rdi_from_memory)
+                && before.iter().any(|setup| writes(setup, Register::RSI));
+
+            converts.then(|| target(call)).flatten()
+        })
+        .collect()
+}
+
+pub fn is_element_copy(instructions: &[Instruction]) -> bool {
+    let [first, copies @ .., last] = instructions else {
+        return false;
+    };
+
+    let moves_out = first.mnemonic() == Mnemonic::Mov
+        && writes(first, Register::RAX)
+        && first.op1_kind() == OpKind::Register
+        && first.op1_register() == Register::RDI;
+    let copies_words = copies.len() == ELEMENT_COPY_MOVES
+        && copies.iter().all(|copy| {
+            let through = if copy.op0_kind() == OpKind::Memory {
+                Register::RDI
+            } else {
+                Register::RSI
+            };
+
+            matches!(copy.mnemonic(), Mnemonic::Movups | Mnemonic::Movaps)
+                && copy.memory_base() == through
+                && copy.memory_displacement64() < ELEMENT_BYTES as u64
+        });
+
+    moves_out && copies_words && last.mnemonic() == Mnemonic::Ret
+}
+
+fn decode_function(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction> {
+    decode(image, at, bytes)
+        .into_iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
+        .collect()
+}
+
+fn takes_any_element(image: &MainImage, child: usize) -> bool {
+    let first_slot = decode_function(image, child, CHILD_DECODE_BYTES)
+        .iter()
+        .find_map(slot_call)
+        .and_then(|slot| read_word(image, slot))
+        .filter(|target| image.is_code(*target));
+
+    first_slot.is_some_and(|conversion| {
+        let code = decode(image, conversion, ELEMENT_COPY_DECODE_BYTES);
+        let end = code
+            .iter()
+            .position(|instruction| instruction.mnemonic() == Mnemonic::Ret);
+
+        end.is_some_and(|end| is_element_copy(&code[..=end]))
+    })
+}
+
+fn tail_copy(image: &MainImage, function: usize) -> Option<usize> {
+    decode_function(image, function, TAIL_DECODE_BYTES)
+        .iter()
+        .rev()
+        .find(|instruction| {
+            writes(instruction, Register::EDX) && instruction.op1_kind() == OpKind::Immediate32
+        })
+        .map(|copy| copy.immediate32() as usize)
+}
+
+fn is_plain_field_setter(image: &MainImage, setter: usize, field_size: usize) -> bool {
+    let code = decode_function(image, setter, TAIL_DECODE_BYTES);
+
+    tail_copy(image, setter) == Some(field_size)
+        && !attaches_a_handler(&code, |address| looks_like_vtable(image, address))
+}
+
+pub fn attaches_a_handler(code: &[Instruction], is_vtable: impl Fn(usize) -> bool) -> bool {
+    code.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && instruction.is_ip_rel_memory_operand()
+            && is_vtable(instruction.ip_rel_memory_address() as usize)
+    })
+}
+
+fn decode_before(image: &MainImage, site: usize, bytes: usize) -> Vec<Instruction> {
+    let Some((from, window)) = image.code_before(site, bytes) else {
+        return Vec::new();
+    };
+
+    (0..RESYNC_OFFSETS.min(window.len()))
+        .find_map(|skip| {
+            let decoded = asm::decode(&window[skip..], from + skip);
+            let synced = decoded
+                .iter()
+                .any(|instruction| instruction.next_ip() as usize == site);
+
+            synced.then(|| {
+                decoded
+                    .into_iter()
+                    .take_while(|instruction| (instruction.ip() as usize) < site)
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+struct PageAnchor {
+    picks: PagePicks,
+    heading: Option<Heading>,
+    into_any: usize,
+    child: usize,
+}
+
+fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
+    let keys = image.find_data(HEADING_ANCHOR);
+    let [site] = image.lea_references(&keys)[..] else {
+        return None;
+    };
+
+    let before: Vec<Step> = decode_before(image, site, PAGE_BEFORE_BYTES)
+        .iter()
+        .filter_map(|instruction| step_of(image, instruction))
+        .collect();
+    let picks = pick_page(&before).part("picks")?;
+
+    let after = decode(image, site, PAGE_AFTER_BYTES);
+    let after_steps: Vec<Step> = after
+        .iter()
+        .filter_map(|instruction| step_of(image, instruction))
+        .collect();
+
+    let into_any =
+        vote_unanimous(element_calls(&after, |call| call_target(image, call))).part("into any")?;
+
+    let mut children: Vec<usize> = after
+        .iter()
+        .filter_map(|call| call_target(image, call))
+        .filter(|&target| takes_any_element(image, target))
+        .collect();
+
+    children.sort_unstable();
+    children.dedup();
+
+    let [child] = children[..] else {
+        return None;
+    };
+
+    Some(PageAnchor {
+        picks,
+        heading: pick_heading(&after_steps, translate),
+        into_any,
+        child,
+    })
+}
+
+fn vote_unanimous(ballots: Vec<usize>) -> Option<usize> {
+    let first = *ballots.first()?;
+
+    ballots
+        .iter()
+        .all(|&ballot| ballot == first)
+        .then_some(first)
+}
+
+struct SwitchElement {
+    function: usize,
+    size: usize,
+}
+
+fn resolve_switch_element(image: &MainImage) -> Option<SwitchElement> {
+    let names = image.find_data(SWITCH_TYPE_NAME);
+
+    let mut found: Vec<(usize, usize)> = image
+        .lea_references(&names)
+        .into_iter()
+        .filter(|&site| names_switch_element(image, site))
+        .filter_map(|site| {
+            let function = asm::function_containing(image, site, FUNCTION_REACH)?;
+            let size = decode_function(image, function, site - function)
+                .iter()
+                .find(|instruction| {
+                    writes(instruction, Register::EDX)
+                        && instruction.op1_kind() == OpKind::Immediate32
+                })?
+                .immediate32() as usize;
+
+            Some((function, size))
+        })
+        .collect();
+
+    found.dedup();
+
+    let [(function, size)] = found[..] else {
+        return None;
+    };
+
+    Some(SwitchElement { function, size })
+}
+
+fn names_switch_element(image: &MainImage, site: usize) -> bool {
+    decode(image, site, NAME_STORE_REACH * 15)
+        .iter()
+        .take(NAME_STORE_REACH)
+        .any(|store| {
+            store.mnemonic() == Mnemonic::Mov
+                && store.op0_kind() == OpKind::Memory
+                && is_immediate(store.op1_kind())
+                && store.immediate(1) == SWITCH_TYPE_NAME.len() as u64
+        })
+}
+
+fn seeded_switch(image: &MainImage) -> Option<usize> {
+    let ballots = SWITCH_SEEDS.iter().flat_map(|seed| {
+        let ids = image.find_data(seed);
+
+        image
+            .lea_references(&ids)
+            .into_iter()
+            .filter_map(|site| switch_call_after(image, site, seed.len()))
+            .collect::<Vec<_>>()
+    });
+
+    vote(ballots, 1)
+}
+
+fn switch_call_after(image: &MainImage, site: usize, len: usize) -> Option<usize> {
+    let following = decode(image, site, SEED_REACH * 15);
+    let lea = following.first()?;
+
+    if !writes(lea, Register::RSI) {
+        return None;
+    }
+
+    let rest = following.get(1..SEED_REACH)?;
+    let call_at = rest
+        .iter()
+        .position(|instruction| instruction.mnemonic() == Mnemonic::Call)?;
+
+    let sets_len = rest[..call_at].iter().any(|setup| {
+        writes(setup, Register::EDX)
+            && is_immediate(setup.op1_kind())
+            && setup.immediate(1) == len as u64
+    });
+
+    sets_len
+        .then(|| call_target(image, &rest[call_at]))
+        .flatten()
+}
+
+struct SwitchPicks {
+    switch: usize,
+    label: usize,
+    rich_translate: usize,
+    description: usize,
+    click_slot: usize,
+    field_size: usize,
+}
+
+fn site_calls(image: &MainImage, site: usize) -> Vec<SiteCall> {
+    let instructions = decode_function(image, site, SITE_DECODE_BYTES);
+
+    instructions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, call)| {
+            let target = call_target(image, call)?;
+            let hashed = instructions[index.saturating_sub(HASH_REACH)..index]
+                .iter()
+                .rev()
+                .take_while(|setup| setup.mnemonic() != Mnemonic::Call)
+                .find(|setup| writes(setup, Register::RCX))
+                .is_some_and(loads_hash);
+
+            Some(SiteCall { target, hashed })
+        })
+        .take(SITE_CALLS)
+        .collect()
+}
+
+fn site_click_slot(image: &MainImage, calls: &[SiteCall], label: usize) -> Option<usize> {
+    let after_label = calls.iter().position(|call| call.target == label)? + 1;
+
+    calls[after_label..].iter().find_map(|call| {
+        let code = decode(image, call.target, CLICK_DECODE_LIMIT * 15);
+
+        click_slot_in(&code, |vtable| looks_like_vtable(image, vtable))
+    })
+}
+
+fn resolve_switch(
+    image: &MainImage,
+    translate: usize,
+    element: &SwitchElement,
+) -> Option<SwitchPicks> {
+    let switch = seeded_switch(image).part("switch")?;
+
+    let slots = image.words_within(switch..switch + 1);
+    let sites: Vec<Vec<SiteCall>> = image
+        .call_references(&slots)
+        .into_iter()
+        .map(|site| site_calls(image, site))
+        .collect();
+
+    let roles: Vec<SiteRoles> = sites
+        .iter()
+        .map(|calls| site_roles(calls, switch, translate))
+        .collect();
+
+    let label = vote(roles.iter().filter_map(|roles| roles.label), MIN_VOTES).part("label")?;
+    let rich_translate = vote(
+        roles.iter().filter_map(|roles| roles.rich_translate),
+        MIN_VOTES,
+    )
+    .part("rich translate")?;
+    let field_size = tail_copy(image, label).part("field size")?;
+
+    let description = vote(
+        roles
+            .iter()
+            .filter(|roles| roles.rich_translate == Some(rich_translate))
+            .filter_map(|roles| roles.description)
+            .filter(|setter| is_plain_field_setter(image, *setter, field_size)),
+        1,
+    )
+    .part("description")?;
+    let click_slot = vote(
+        sites
+            .iter()
+            .filter_map(|calls| site_click_slot(image, calls, label)),
+        MIN_VOTES,
+    )
+    .part("click slot")?;
+
+    let fits = field_size <= click_slot && click_slot + 2 * size_of::<usize>() <= element.size;
+
+    fits.then_some(SwitchPicks {
+        switch,
+        label,
+        rich_translate,
+        description,
+        click_slot,
+        field_size,
+    })
+}
+
+pub fn resolve(image: &MainImage, translate: usize) -> Option<ViewKit> {
+    let page = resolve_page(image, translate).part("page")?;
+    let element = resolve_switch_element(image).part("element")?;
+    let switch = resolve_switch(image, translate, &element).part("switch")?;
+
+    let picks = ArmPicks {
+        div: page.picks.div,
+        location: page.picks.location,
+        column: page.picks.column,
+        switch: switch.switch,
+        label: switch.label,
+        rich_translate: switch.rich_translate,
+        description: switch.description,
+        row_element: element.function,
+        child: page.child,
+        field_size: switch.field_size,
+    };
+
+    Some(ViewKit {
+        picks,
+        translate,
+        into_any: page.into_any,
+        click_slot: switch.click_slot,
+        heading: page.heading.part("heading"),
+        search: resolve_search(image).part("search"),
+        flex: flex_style::resolve(image, picks.column[1]).part("flex setters"),
+        into_element: Some(page.into_any),
+        text_field: text_field::resolve(image).part("text field"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOCATION: usize = 0x5000;
+    const TRANSLATE: usize = 0x900;
+    const SWITCH: usize = 0x200;
+
+    fn call(target: usize) -> Step {
+        Step::Call {
+            target: Some(target),
+        }
+    }
+
+    #[test]
+    fn the_page_picks_are_the_last_three_calls_before_the_anchor() {
+        let before = vec![
+            Step::Lea { address: 0x4000 },
+            call(0x10),
+            Step::Lea { address: LOCATION },
+            call(0x100),
+            Step::LoadRdi,
+            call(0x101),
+            call(0x102),
+        ];
+
+        assert_eq!(
+            pick_page(&before),
+            Some(PagePicks {
+                div: 0x100,
+                location: LOCATION,
+                column: [0x101, 0x102],
+            })
+        );
+        assert_eq!(pick_page(&before[3..]), None);
+        assert_eq!(pick_page(&[call(0x100), call(0x101)]), None);
+    }
+
+    #[test]
+    fn a_vote_needs_a_unique_winner_with_enough_ballots() {
+        assert_eq!(vote([1, 2, 2, 3], 2), Some(2));
+        assert_eq!(vote([1, 2, 2, 3], 3), None);
+        assert_eq!(vote([1, 1, 2, 2], 1), None);
+        assert_eq!(vote(Vec::<usize>::new(), 1), None);
+    }
+
+    fn site_call(target: usize, hashed: bool) -> SiteCall {
+        SiteCall { target, hashed }
+    }
+
+    #[test]
+    fn a_switch_site_names_its_label_rich_translate_and_description() {
+        let site = [
+            site_call(SWITCH, false),
+            site_call(TRANSLATE, true),
+            site_call(0x202, false),
+            site_call(0x203, false),
+            site_call(0x204, true),
+            site_call(0x205, false),
+            site_call(0x206, false),
+        ];
+        let undescribed = [
+            site_call(SWITCH, false),
+            site_call(TRANSLATE, true),
+            site_call(0x202, false),
+            site_call(0x204, true),
+            site_call(SWITCH, false),
+        ];
+
+        assert_eq!(
+            site_roles(&site, SWITCH, TRANSLATE),
+            SiteRoles {
+                label: Some(0x202),
+                rich_translate: Some(0x204),
+                description: Some(0x205),
+            }
+        );
+        assert_eq!(
+            site_roles(&undescribed, SWITCH, TRANSLATE),
+            SiteRoles {
+                label: Some(0x202),
+                rich_translate: Some(0x204),
+                description: None,
+            }
+        );
+        assert_eq!(
+            site_roles(&site[..2], SWITCH, TRANSLATE),
+            SiteRoles::default()
+        );
+    }
+
+    #[test]
+    fn an_element_copy_moves_two_words_pairs_and_returns_the_out_pointer() {
+        let code = [
+            0x48, 0x89, 0xf8, 0x0f, 0x10, 0x06, 0x0f, 0x10, 0x4e, 0x10, 0x0f, 0x11, 0x4f, 0x10,
+            0x0f, 0x11, 0x07, 0xc3,
+        ];
+
+        assert!(is_element_copy(&decoded(&code)));
+        assert!(!is_element_copy(&decoded(&code[..17])));
+        assert!(!is_element_copy(&decoded(&code[3..])));
+    }
+
+    #[test]
+    fn finds_the_click_handler_slot_from_the_vtable_store() {
+        let code = [
+            0x48, 0x8d, 0x05, 0x10, 0x00, 0x00, 0x00, 0x48, 0x89, 0x83, 0x48, 0x02, 0x00, 0x00,
+        ];
+
+        let instructions: Vec<Instruction> =
+            Decoder::with_ip(64, &code, 0x1000, DecoderOptions::NONE)
+                .into_iter()
+                .collect();
+
+        assert_eq!(
+            click_slot_in(&instructions, |vtable| vtable == 0x1017),
+            Some(0x240)
+        );
+        assert_eq!(click_slot_in(&instructions, |_| false), None);
+    }
+
+    #[test]
+    fn a_setter_storing_a_vtable_brings_its_own_link_handler() {
+        let code = decoded(&[
+            0x48, 0x8d, 0x05, 0x10, 0x00, 0x00, 0x00, 0x48, 0x89, 0x43, 0x50, 0xc3,
+        ]);
+        let vtable = code[0].ip_rel_memory_address() as usize;
+
+        assert!(attaches_a_handler(&code, |address| address == vtable));
+        assert!(!attaches_a_handler(&code, |_| false));
+        assert!(!attaches_a_handler(&code[1..], |_| true));
+    }
+
+    #[test]
+    fn the_heading_functions_follow_the_translate_call() {
+        let steps = vec![
+            Step::Lea { address: 0x7000 },
+            call(0x100),
+            call(TRANSLATE),
+            call(0x301),
+            call(0x302),
+            call(0x303),
+        ];
+
+        assert_eq!(
+            pick_heading(&steps, TRANSLATE),
+            Some(Heading {
+                make: 0x301,
+                append: 0x302,
+            })
+        );
+        assert_eq!(pick_heading(&steps, 0x999), None);
+        assert_eq!(pick_heading(&steps[..4], TRANSLATE), None);
+    }
+
+    fn decoded(code: &[u8]) -> Vec<Instruction> {
+        Decoder::with_ip(64, code, 0x1000, DecoderOptions::NONE)
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn the_search_query_is_the_field_the_callee_copies_and_reads() {
+        let code = [
+            0x53, 0x48, 0x83, 0xec, 0x40, 0x48, 0x81, 0xc6, 0x88, 0x01, 0x00, 0x00, 0x48, 0x8d,
+            0x7c, 0x24, 0x38, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x89, 0xe7, 0x48, 0x8d, 0x7c,
+            0x24, 0x38, 0xff, 0x15, 0x00, 0x01, 0x00, 0x00,
+        ];
+
+        let found = search_query_in(&decoded(&code), |_| Some(0xaaaa));
+
+        assert_eq!(
+            found,
+            Some(SearchQuery {
+                offset: 0x188,
+                as_str: 0xaaaa,
+            })
+        );
+        assert_eq!(
+            search_query_in(&decoded(&code[..30]), |_| Some(0xaaaa)),
+            None
+        );
+        assert_eq!(search_query_in(&decoded(&code), |_| None), None);
+    }
+
+    #[test]
+    fn the_search_query_may_be_copied_by_a_store_before_it_is_read() {
+        let code = [
+            0x48, 0x81, 0xc6, 0x78, 0x01, 0x00, 0x00, 0x0f, 0x28, 0x06, 0x0f, 0x29, 0x44, 0x24,
+            0x20, 0x48, 0x8d, 0x7c, 0x24, 0x20, 0xff, 0x15, 0x00, 0x01, 0x00, 0x00,
+        ];
+        let unfilled = [
+            0x48, 0x81, 0xc6, 0x78, 0x01, 0x00, 0x00, 0x0f, 0x28, 0x06, 0x48, 0x8d, 0x7c, 0x24,
+            0x20, 0xff, 0x15, 0x00, 0x01, 0x00, 0x00,
+        ];
+
+        assert_eq!(
+            search_query_in(&decoded(&code), |_| Some(0xbbbb)),
+            Some(SearchQuery {
+                offset: 0x178,
+                as_str: 0xbbbb,
+            })
+        );
+        assert_eq!(search_query_in(&decoded(&unfilled), |_| Some(0xbbbb)), None);
+    }
+}

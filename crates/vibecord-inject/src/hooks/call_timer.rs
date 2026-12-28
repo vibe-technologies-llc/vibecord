@@ -18,7 +18,7 @@ use vibecord_control::{Client, known::call_timer};
 
 use super::{
     asm::{decode, gpr},
-    ffi::{Original, function},
+    ffi::{Original, ScopedCell, function},
     frames::{self, FrameCallback, called_through_slot},
     kits::{KitId, Kits},
     plugin_switches,
@@ -395,14 +395,6 @@ impl Tick {
     }
 }
 
-struct RowTime(Option<(Call, i64)>);
-
-impl Drop for RowTime {
-    fn drop(&mut self) {
-        ROW_TIME.set(self.0);
-    }
-}
-
 extern "C-unwind" fn row_detour(
     out: *mut c_void,
     model: *const c_void,
@@ -432,7 +424,7 @@ extern "C-unwind" fn row_detour(
         status
     };
     let rendered = {
-        let _previous = RowTime(ROW_TIME.replace(call.map(|call| (call, now))));
+        let _previous = ScopedCell::enter(&ROW_TIME, call.map(|call| (call, now)));
 
         original(
             out, model, voice, context, flags, kind, status, id, id_len, window, app,
