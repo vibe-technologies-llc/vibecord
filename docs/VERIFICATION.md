@@ -194,13 +194,17 @@ They run with a test window and local plugin host without touching Discord or th
 
 - [S] **In-client features after the December 2026 refactors.** On 2.0.102204 (28 December 2026) two
   launches installed all 51 hooks, and the vibecord section, the Plugins page and the reaction
-  avatars drew. The hooks then moved to the shared
-  helpers of `hooks/ffi.rs`, and the settings view was split and draws from `page_model::layout`,
-  both checked only by unit tests and by finding their targets. **Done when** those still draw;
-  the About page, a search, and an opened plugin with its back arrow and a text field draw;
-  platform icons, the call timer, the file name switch, the Silent Typing button and the Read All
-  button work; and switching Silent Typing, Loading Quotes and Fix Discord on the settings page
-  takes effect.
+  avatars drew. The hooks then moved to the
+  shared helpers of `hooks/ffi.rs`, the settings view was split and draws from
+  `page_model::layout`, and every hook now asks through the one worker of `hooks/control_feed.rs`,
+  all checked only by unit tests and by finding their targets. **Done when** those still draw; the
+  About page, a search, and an opened plugin with its back arrow and a text field draw; the call
+  timer, the file name switch, the Silent Typing button and the Read All button work; a switch on
+  the settings page flips at once and its dependent rows follow with the pointer still, and
+  switching Silent Typing, Loading Quotes and Fix Discord takes effect; platform icons in chat, the
+  DM list, the Friends page, profiles and Active Now appear and change with the pointer still, and
+  in the member list along with a status change; opening a channel shows no flicker of icons or
+  reaction avatars; and the first right click on a logged message shows every entry.
 
 ## Network layer
 
