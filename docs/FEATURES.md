@@ -371,13 +371,10 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   Themes `nitro_first` (which colours win); Greet Sticker Picker `greet_mode` (send the sticker as
   a normal message); Show Connections `show_github_orgs`. **Done when** each holds.
 
-## Command line, logs and updates
+## Settings sync
 
 From the convenience audit of December 2026, as are the sections up to **Platforms**: read from
 the code, not reported by the user.
-
-
-## Settings sync
 
 - [S] **Sync's state on the settings pages.** A failed sync only reaches the log (`at_launch` and
   `push_if_changed` in `sync.rs`), and no settings page mentions sync, so a revoked token or a dead
@@ -429,9 +426,6 @@ the code, not reported by the user.
   (`on_background_fetched`). Direction: log it always, and give a notice only when `rules_url` is
   not the default, since that is a mistake the user can fix. **Done when** a `rules_url` that
   answers with HTML gives one notice naming the reason, and links are still cleaned.
-
-## Hook authoring tools
-
 
 ## Platforms
 
