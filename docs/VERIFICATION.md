@@ -369,6 +369,19 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## vibecord application
 
+- [M] **The lookup commands in the real client.** Tested through their plugin hooks only. In the
+  test server, with each plugin on: **Decode Base64** on `dmliZWNvcmQ=`, **Copy Profile Colors** on
+  a themed profile, **Copy Status URLs** on an activity with buttons (whether presences carry
+  `session_id` and the metadata route takes the application id is unknown), **Find Reply**, the
+  three `/jump-to` choices (also in a direct message), **Last Active**, **GitHub Repos**, **Song
+  Link** on a Spotify link, `/in-role` (Discord may refuse it without Manage Roles), **Repeat
+  Message** with an attachment and with `as_reply`, `/view-raw-channel` and `/view-raw-server`.
+  **Done when** each answers as its description says.
+- [S] **Hide Messages in the real client.** The pushed `MESSAGE_DELETE` carries an extra
+  `vibecord_local_hide` field so that Message Logger lets it pass, and a hidden message is taken
+  out of later pages, which Phoenix may read as the start of the channel. **Done when** a hidden
+  message stays gone through a reload with Message Logger on, older messages still load above it,
+  and it returns after a relaunch.
 - [M] **Starting a crashed plugin again, and the notice for unsaved data.** Tested with stand-in
   plugins only. With a build whose plugin panics once on purpose, check that the in-client page and
   `/vibecord` name the hook and the message, switch it on again from each, and see it work with its

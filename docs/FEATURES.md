@@ -152,9 +152,6 @@ that sends anything to a third party names the host in its description.
   `Effect::Open(url)` limited to the `steam:` scheme and `mpv` with an `http(s)` argument through
   `xdg-open`/a fixed program name, nothing taken from a message as a command. **Done when** the
   user has ruled on both and the chosen effects exist with tests.
-- [S] **Base64 Decoder.** After Equicord's BaseDecoder: an Apps ▸ entry that finds base64 runs in
-  the message (at least 8 characters, valid padding, decoding to UTF-8 text) and answers each
-  decoded, as View Raw answers. **Done when** a message holding `dmliZWNvcmQ=` answers `vibecord`.
 - [S] **Better Forwards.** After Equicord's BetterForwards, its wire part: when Discord refuses a
   forward (`message_reference` type 1, a 4xx), send the content and attachment links as a plain
   message instead, with an optional `preface`. **Done when** a forward into a channel that
@@ -177,12 +174,6 @@ that sends anything to a third party names the host in its description.
   no trace in the test server's channel, member list and voice channel.
 - [S] **Content Warning.** After Equicord's ContentWarning: wrap listed words in received
   content and message pages in `||…||` spoilers. **Done when** a listed word shows as a spoiler.
-- [S] **Copy Profile Colors.** After Equicord's CopyProfileColors: an Apps ▸ entry that fetches the
-  author's profile and answers its `theme_colors` as hex in a code block. **Done when** a themed
-  profile's two colours are answered.
-- [S] **Copy Status URLs.** After Equicord's CopyStatusUrls: an Apps ▸ entry that lists the
-  author's activity buttons with their `button_urls` (from the last `PRESENCE_UPDATE` seen, or
-  the activity metadata route). **Done when** an activity with buttons answers their links.
 - [S] **Disable Cameras.** After Equicord's DisableCameras: force `self_video: false` in the
   client's op 4 while on. **Done when** joining a call with the camera set on joins with it off.
 - [S] **Duplicate Category.** After Equicord's DuplicateCategory: `/duplicate-category` fetches
@@ -199,41 +190,23 @@ that sends anything to a third party names the host in its description.
 - [S: blocked Effects that write files or start programs] **Download All Attachments.** After
   Equicord's DownloadAllAttachments: an Apps ▸ entry that downloads every attachment of the
   message to disk. **Done when** a message with three files leaves the three on disk.
-- [S] **Find Reply.** After Equicord's FindReply: an Apps ▸ entry that fetches the messages after
-  the target and answers a link to the first whose `message_reference` points at it. **Done
-  when** a replied-to message answers its earliest reply.
 - [S] **Fix File Extensions.** After Equicord's FixFileExtensions: rename uncommon extensions to
   ones Discord embeds (`.mkv` to `.mp4`, `.bmp` to `.jpg`, …) in `POST channels/*/attachments`
   and the send, sharing Anonymise File Names' upload matching. **Done when** an `.mkv` arrives
   as `.mp4` and plays inline.
-- [S] **GitHub Repos.** After Equicord's GitHubRepos: an Apps ▸ entry that reads the author's
-  GitHub connection from their profile and lists their public repositories from GitHub's API
-  (names the host). **Done when** a user with GitHub connected answers their repositories.
 - [M] **Global Badges.** After Equicord's GlobalBadges: append other client mods' badges to
   profiles' `badges` from the badge API and answer their icon requests on the CDN, USRBG-style.
   **Done when** a profile with a Vencord badge shows it.
 - [S: blocked Effects that write files or start programs] **Server Expressions Dump.** After
   Equicord's GuildPickerDumper: `/dump-expressions` downloads the server's emojis and stickers
   and writes them to disk. **Done when** the test server's expressions are on disk.
-- [S] **Hide Messages.** After Equicord's HideMessages: an Apps ▸ entry that pushes a local
-  `MESSAGE_DELETE` and drops the message from later pages until the next launch. **Done when** a
-  hidden message stays gone through a channel reload and returns after a relaunch.
 - [S] **Ignore Calls.** After Equicord's IgnoreCalls: remove the user's id from `ringing` in
   `CALL_CREATE`/`CALL_UPDATE` for listed users and groups. **Done when** a listed friend's call
   does not ring.
-- [S] **In Role.** After Equicord's InRole: `/in-role <role>` lists the role's members from the
-  guild's role member ids route, as mentions. **Done when** a test-server role answers its
-  members.
-- [S] **Jump To, beyond the top.** After Equicord's JumpTo: Jump To Top also answers the channel's
-  last message and a user's first and last message in it (`messages/search?author_id=…`).
-  **Done when** the three new answers link the right messages.
 - [M] **Keyword Notify.** After Equicord's KeywordNotify: a desktop notice for each
   `MESSAGE_CREATE` matching a keyword or regex, with server, channel and user ignore lists, and
   `/keyword-log` listing recent matches. **Done when** a matching message gives a notice and
   appears in the log.
-- [S] **Last Active.** After Equicord's LastActive: an Apps ▸ entry that searches the server for
-  the author's newest message (`author_id`, newest first) and answers a link. **Done when** it
-  links the author's last message in the test server.
 - [M] **Login With QR.** After Equicord's LoginWithQR: `/qr-login <link>` approves another
   device's QR login (`POST users/@me/remote-auth` with the link's fingerprint, then `/finish`),
   asking for confirmation with the device's details first. Reading a QR from an image is left
@@ -263,9 +236,6 @@ that sends anything to a third party names the host in its description.
 - [S] **Reaction Timestamps.** After Equicord's ReactionTimestamps: Who Reacted remembers when it
   saw each `MESSAGE_REACTION_ADD` and shows the time in its Apps ▸ answer. **Done when** a
   reaction added while running shows its time.
-- [S] **Repeat Messages.** After Equicord's RepeatMessages: an Apps ▸ entry that posts the
-  message's content and attachment links again as the user, optionally as a reply. **Done
-  when** a message is repeated in the test channel.
 - [S] **Reply Ping Control.** After Equicord's ReplyPingControl: on a reply to the user's
   message, add or remove the user's id in `mentions` per `mode` and allow and block lists, the
   replied-to author taken from the message. **Done when** a reply from a blocked-list user does
@@ -293,9 +263,6 @@ that sends anything to a third party names the host in its description.
 - [S] **Silence Users.** After Equicord's SilenceUsers: empty `mentions`, `mention_roles` and
   `mention_everyone` on listed users' messages, so they neither ping nor badge. **Done when** a
   listed user's mention arrives without a ping.
-- [S] **Song Link.** After Equicord's SongLink: `/song-link <url>` and an Apps ▸ entry answering
-  the song's links on other services from the song.link API (names the host). **Done when** a
-  Spotify link answers its other services.
 - [M] **Split Large Messages.** After Equicord's SplitLargeMessages: split a send over the
   account's limit into chunks at line or word breaks and post the rest through the fetcher.
   Phoenix may refuse a long message before it reaches the wire; check that first. **Done
@@ -432,9 +399,6 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
   turn off after one send, and remember the state across launches. **Done when** both hold.
 - [S] **View Icons: format and size.** From Equicord's ViewIcons: png, webp or jpg and a size in
   place of the fixed 4096. **Done when** the links follow both.
-- [S] **View Raw: sorted keys, no secrets, channels and servers.** From Equicord's ViewRaw: sort
-  keys, strip sensitive fields, and `/view-raw-channel` and `/view-raw-server`. **Done when**
-  each answers as set.
 - [S] **Who Reacted: limits and read-only channels.** From Equicord's WhoReacted: how many
   reactions and reactors to fetch, and leaving read-only channels alone. **Done when** both hold.
 - [S] **Smaller ones.** Copy Emoji Markdown `copy_unicode` (include Unicode emoji); Fake Profile
