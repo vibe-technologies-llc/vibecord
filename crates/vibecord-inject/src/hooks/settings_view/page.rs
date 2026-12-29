@@ -8,7 +8,7 @@ use super::{
         silent_typing_button,
         text_field::{self, FieldKind, Handle, Placeholder, TextFieldKit},
     },
-    locate::{Heading, ViewKit},
+    locate::{Heading, HeadingMake, ViewKit},
     messages::{
         BORROWED_TEXT, MessageArgument, MessageDefault, heading_text, message_hash, static_default,
     },
@@ -31,6 +31,7 @@ const SEARCH_PLACEHOLDER: Placeholder = Placeholder {
 };
 
 type Make = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
+type MakeHeading = extern "C-unwind" fn(*mut u8, u32, *mut u8) -> *mut u8;
 type Restyle = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type NewSwitch = extern "C-unwind" fn(*mut u8, *const u8, usize, bool) -> *mut u8;
 type Translate =
@@ -293,17 +294,32 @@ impl Page {
         function::<Combine>(picks.child)(row.at(), second.at(), wrapped.at());
 
         self.translate(key, text);
-        function::<Restyle>(heading.make)(self.element.at(), self.text.at());
+        self.make_heading(heading.make);
         function::<Combine>(heading.append)(second.at(), row.at(), self.element.at());
 
         self.append_div(&mut second);
+    }
+
+    fn make_heading(&mut self, make: HeadingMake) {
+        match make {
+            HeadingMake::Text(make) => {
+                function::<Restyle>(make)(self.element.at(), self.text.at());
+            }
+
+            HeadingMake::Variant {
+                function: make,
+                variant,
+            } => {
+                function::<MakeHeading>(make)(self.element.at(), variant, self.text.at());
+            }
+        }
     }
 
     pub(super) fn add_heading(&mut self, heading: Heading, text: &str) {
         let (key, text) = heading_text(text);
 
         self.translate(key, text);
-        function::<Restyle>(heading.make)(self.element.at(), self.text.at());
+        self.make_heading(heading.make);
         function::<Combine>(heading.append)(self.next.at(), self.column.at(), self.element.at());
         std::mem::swap(&mut self.column, &mut self.next);
     }

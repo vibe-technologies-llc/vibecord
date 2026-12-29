@@ -74,8 +74,14 @@ pub struct ArmPicks {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadingMake {
+    Text(usize),
+    Variant { function: usize, variant: u32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Heading {
-    pub make: usize,
+    pub make: HeadingMake,
     pub append: usize,
 }
 
@@ -320,7 +326,7 @@ pub fn pick_heading(steps: &[Step], translate: usize) -> Option<Heading> {
         .skip(1);
 
     Some(Heading {
-        make: after.next()??,
+        make: HeadingMake::Text(after.next()??),
         append: after.next()??,
     })
 }
@@ -541,7 +547,7 @@ fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
     anchored_page(image, translate).or_else(|| {
         shaped::resolve(image).map(|page| PageAnchor {
             picks: page.picks,
-            heading: None,
+            heading: page.heading,
             into_any: page.into_any,
             child: page.child,
         })
@@ -1022,7 +1028,7 @@ mod tests {
         assert_eq!(
             pick_heading(&steps, TRANSLATE),
             Some(Heading {
-                make: 0x301,
+                make: HeadingMake::Text(0x301),
                 append: 0x302,
             })
         );
