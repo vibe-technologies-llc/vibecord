@@ -85,7 +85,7 @@ webview2-com = "0.39.1"
 windows = { version = "0.62.2", default-features = false }
 windows-registry = "0.101.0"
 windows-sys = { version = "0.101.0", default-features = false }
-zbus = { version = "6.9.0", default-features = false, features = ["tokio"] }
+zbus = { version = "6.10.0", default-features = false, features = ["tokio"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
