@@ -10,8 +10,8 @@ use vibecord_control::{Request, known::read_all};
 
 use super::{
     asm::{
-        InlinePush, WORD, decode_at, decode_following, decode_up_to, general_register, inline_push,
-        offset_from, push_inline, slot_call_target,
+        InlinePush, WORD, decode_at, decode_following, decode_up_to, direct_call_target,
+        general_register, inline_push, offset_from, push_inline, read_word, slot_call_target,
     },
     control_feed::fire,
     ffi::{ClickVtable, Original, Scratch, Shared, function, leaked_handler},
@@ -36,9 +36,15 @@ const DOWNLOAD_KEY: &[u8] = b"DOWNLOAD_APPS";
 const DOWNLOAD_REACH: usize = 0x200;
 const DOWNLOAD_DECODE: usize = 0x200;
 const TILE_STACK_ARGUMENTS: usize = 3;
+const HANDLER_STACK_ARGUMENTS: usize = 2;
 const STATE_WORDS: usize = 4;
+const HANDLER_STATE_WORDS: usize = 3;
 const HANDLER_BYTES: usize = 2 * WORD;
 const EXIT_DECODE: usize = 24;
+const ID_CALL_DECODE: usize = 0x60;
+const ID_FN_DECODE: usize = 0x30;
+const MAX_VTABLE_ALIGN: usize = 16;
+const MAX_TILE_ID_LEN: usize = 64;
 const ARGUMENT_REGISTERS: [Register; 6] = [
     Register::RDI,
     Register::RSI,
@@ -60,12 +66,14 @@ const CALL_CLOBBERED: [Register; 9] = [
 ];
 const MODEL: Register = Register::RSI;
 const WINDOW: Register = Register::R8;
+const CONTEXT: Register = Register::R9;
 const BUTTON_ID: &str = "rail-vibecord-read-all";
 const LABEL_KEY: &str = "VIBECORD_RAIL_READ_ALL";
 const LABEL_TEXT: &str = "Read All";
 const ICON: &str = "DoubleCheckmark";
 const ELEMENT_BYTES: usize = 32;
 const LABEL_WORDS: usize = 9;
+const HANDLER_LABEL_WORDS: usize = 7;
 const GAP_UNDER_HOME_REMS: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,15 +82,25 @@ pub enum StateWord {
     Window,
     ModelField(usize),
     ModelSlot,
+    Model,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DownloadPath {
-    pub tile: usize,
-    pub state: [StateWord; STATE_WORDS],
-    pub interactivity: usize,
-    pub handlers: InlinePush,
-    pub into_any: usize,
+pub enum DownloadPath {
+    Interactivity {
+        tile: usize,
+        state: [StateWord; STATE_WORDS],
+        interactivity: usize,
+        handlers: InlinePush,
+        into_any: usize,
+    },
+    Handler {
+        tile: usize,
+        state: [StateWord; HANDLER_STATE_WORDS],
+        kind: u8,
+        id_of: Option<usize>,
+        into_any: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,8 +124,16 @@ enum Value {
     Argument(Register),
     ArgumentPlus(Register, usize),
     Stack(i64),
+    Rip(usize),
+    Immediate(u32),
     Byte,
     Unknown,
+}
+
+#[repr(C)]
+struct TileIdParts {
+    ptr: *const u8,
+    len: usize,
 }
 
 struct Frame {
@@ -138,6 +164,17 @@ type TileFn = extern "C-unwind" fn(
     *const usize,
     *mut c_void,
 ) -> *mut u8;
+type HandlerTileFn = extern "C-unwind" fn(
+    *mut u8,
+    *const usize,
+    u32,
+    u32,
+    *const usize,
+    *const usize,
+    *const ClickVtable,
+    *mut c_void,
+) -> *mut u8;
+type TileIdFn = extern "C-unwind" fn(u32) -> TileIdParts;
 type InteractivityFn = extern "C-unwind" fn(*mut u8) -> *mut u8;
 type Restyle = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type Make = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
@@ -146,6 +183,8 @@ type Translate =
     extern "C-unwind" fn(*mut u8, *const u8, usize, u64, *const MessageDefault) -> *mut u8;
 
 static CLICK_VTABLE: ClickVtable = ClickVtable::new(clicked);
+static ZERO_SIZED_VTABLE: ClickVtable = ClickVtable::zero_sized(clicked);
+static ZERO_SIZED_DATA: usize = 0;
 static NOT_SELECTED: u8 = 0;
 static BUTTON: OnceLock<RailButton> = OnceLock::new();
 static RAIL_ITEM_ORIGINAL: Original<RailItemFn> = Original::new();
@@ -235,22 +274,26 @@ impl Frame {
             }
 
             Mnemonic::Lea => {
-                let value = match (
-                    self.stack_slot(instruction),
-                    self.value(instruction.memory_base()),
-                ) {
-                    (Some(at), _) => Value::Stack(at),
+                let value = if instruction.is_ip_rel_memory_operand() {
+                    Value::Rip(instruction.ip_rel_memory_address() as usize)
+                } else {
+                    match (
+                        self.stack_slot(instruction),
+                        self.value(instruction.memory_base()),
+                    ) {
+                        (Some(at), _) => Value::Stack(at),
 
-                    (None, Value::Argument(argument))
-                        if instruction.memory_index() == Register::None =>
-                    {
-                        usize::try_from(instruction.memory_displacement64() as i64)
-                            .map_or(Value::Unknown, |offset| {
-                                Value::ArgumentPlus(argument, offset)
-                            })
+                        (None, Value::Argument(argument))
+                            if instruction.memory_index() == Register::None =>
+                        {
+                            usize::try_from(instruction.memory_displacement64() as i64)
+                                .map_or(Value::Unknown, |offset| {
+                                    Value::ArgumentPlus(argument, offset)
+                                })
+                        }
+
+                        _ => Value::Unknown,
                     }
-
-                    _ => Value::Unknown,
                 };
 
                 self.set(target, value);
@@ -281,14 +324,31 @@ impl Frame {
                 self.set(target, value);
             }
 
+            Mnemonic::Mov
+                if instruction.op0_kind() == OpKind::Register
+                    && matches!(
+                        instruction.op1_kind(),
+                        OpKind::Immediate32 | OpKind::Immediate8 | OpKind::Immediate32to64
+                    ) =>
+            {
+                let value = instruction
+                    .try_immediate(1)
+                    .ok()
+                    .and_then(|value| u32::try_from(value).ok())
+                    .map_or(Value::Unknown, Value::Immediate);
+
+                self.set(target, value);
+            }
+
             _ if instruction.op0_kind() == OpKind::Register => self.set(target, Value::Unknown),
             _ => {}
         }
     }
 
-    fn state_word(&self, at: i64) -> Option<StateWord> {
+    fn state_word(&self, at: i64, allow_direct_model: bool) -> Option<StateWord> {
         match self.stack.get(&at)? {
             Value::Argument(WINDOW) => Some(StateWord::Window),
+            Value::Argument(MODEL) if allow_direct_model => Some(StateWord::Model),
             Value::ArgumentPlus(MODEL, offset) => Some(StateWord::ModelField(*offset)),
             Value::Stack(slot) => match self.stack.get(slot)? {
                 Value::Argument(MODEL) => Some(StateWord::ModelSlot),
@@ -376,9 +436,9 @@ fn prologue_end(before: &[Instruction]) -> Option<usize> {
     })
 }
 
-fn tile_call(after: &[Instruction]) -> Option<usize> {
+fn tile_call(after: &[Instruction], stack_arguments: usize) -> Option<usize> {
     let at = after.iter().position(is_direct_call)?;
-    let pushes = after.get(at.checked_sub(TILE_STACK_ARGUMENTS)?..at)?;
+    let pushes = after.get(at.checked_sub(stack_arguments)?..at)?;
 
     pushes
         .iter()
@@ -395,7 +455,7 @@ struct TileCall {
 
 fn tile_call_in(before: &[Instruction], after: &[Instruction]) -> Option<TileCall> {
     let body = &before[prologue_end(before)? + 1..];
-    let at = tile_call(after)?;
+    let at = tile_call(after, TILE_STACK_ARGUMENTS)?;
 
     let mut frame = Frame::entered();
 
@@ -416,7 +476,7 @@ fn tile_call_in(before: &[Instruction], after: &[Instruction]) -> Option<TileCal
     let mut state = [StateWord::Unselected; STATE_WORDS];
 
     for (index, word) in state.iter_mut().enumerate() {
-        *word = frame.state_word(state_at + (index * WORD) as i64)?;
+        *word = frame.state_word(state_at + (index * WORD) as i64, false)?;
     }
 
     Some(TileCall {
@@ -427,16 +487,105 @@ fn tile_call_in(before: &[Instruction], after: &[Instruction]) -> Option<TileCal
     })
 }
 
-pub fn download_path_in(image: &MainImage, site: usize) -> Option<DownloadPath> {
-    let before = decode_up_to(image, site, DOWNLOAD_REACH)?;
-    let after = decode_at(image, site, DOWNLOAD_DECODE);
+struct HandlerTileCall {
+    at: usize,
+    state: [StateWord; HANDLER_STATE_WORDS],
+    kind: u8,
+    vtable: usize,
+}
 
+fn pushed_value(frame: &Frame, push: &Instruction) -> Option<Value> {
+    (push.mnemonic() == Mnemonic::Push && push.op0_kind() == OpKind::Register)
+        .then(|| frame.value(push.op0_register()))
+}
+
+fn handler_tile_call_in(before: &[Instruction], after: &[Instruction]) -> Option<HandlerTileCall> {
+    let body = &before[prologue_end(before)? + 1..];
+    let at = tile_call(after, HANDLER_STACK_ARGUMENTS)?;
+
+    let mut frame = Frame::entered();
+
+    for instruction in body.iter().chain(&after[..at]) {
+        frame.step(instruction);
+    }
+
+    if frame.lost {
+        return None;
+    }
+
+    let (Value::Stack(_out), Value::Stack(state_at), Value::Immediate(kind), Value::Stack(_label)) = (
+        frame.value(Register::RDI),
+        frame.value(Register::RSI),
+        frame.value(Register::RDX),
+        frame.value(Register::R8),
+    ) else {
+        return None;
+    };
+
+    let (Some(Value::Argument(CONTEXT)), Some(Value::Rip(vtable))) = (
+        pushed_value(&frame, &after[at - 2]),
+        pushed_value(&frame, &after[at - 1]),
+    ) else {
+        return None;
+    };
+
+    let mut state = [StateWord::Unselected; HANDLER_STATE_WORDS];
+
+    for (index, word) in state.iter_mut().enumerate() {
+        *word = frame.state_word(state_at + (index * WORD) as i64, true)?;
+    }
+
+    Some(HandlerTileCall {
+        at,
+        state,
+        kind: u8::try_from(kind).ok()?,
+        vtable,
+    })
+}
+
+fn looks_like_click_vtable(image: &MainImage, address: usize) -> bool {
+    let Some(size) = read_word(image, address + WORD) else {
+        return false;
+    };
+    let Some(align) = read_word(image, address + 2 * WORD) else {
+        return false;
+    };
+
+    let valid_layout =
+        align.is_power_of_two() && align <= MAX_VTABLE_ALIGN && size.is_multiple_of(align);
+    let methods_are_code = [3, 4, 5].into_iter().all(|slot| {
+        read_word(image, address + slot * WORD).is_some_and(|target| image.is_code(target))
+    });
+
+    valid_layout && methods_are_code
+}
+
+fn tile_id_fn(image: &MainImage, tile_builder: usize) -> Option<usize> {
+    let id_fn = decode_at(image, tile_builder, ID_CALL_DECODE)
+        .iter()
+        .find_map(direct_call_target)?;
+    let body = decode_at(image, id_fn, ID_FN_DECODE);
+
+    let returns_without_calls = body.iter().any(|i| i.mnemonic() == Mnemonic::Ret)
+        && body
+            .iter()
+            .take_while(|i| i.mnemonic() != Mnemonic::Ret)
+            .all(|i| i.mnemonic() != Mnemonic::Call);
+
+    returns_without_calls.then_some(id_fn)
+}
+
+fn interactivity_path_in(
+    image: &MainImage,
+    before: &[Instruction],
+    after: &[Instruction],
+) -> Option<DownloadPath> {
     let TileCall {
         at: tile_at,
         state,
         out: out_at,
         mut frame,
-    } = tile_call_in(&before, &after)?;
+    } = tile_call_in(before, after)?;
     let tile = after[tile_at].near_branch64() as usize;
 
     let interactivity_at = (tile_at..after.len()).find(|&at| {
@@ -462,7 +611,7 @@ pub fn download_path_in(image: &MainImage, site: usize) -> Option<DownloadPath> 
 
     let (grow_at, handlers) = (interactivity_at + 2..after.len())
         .take_while(|&at| full_register(after[at].op0_register()) != base)
-        .find_map(|at| Some((at, inline_push(image, &after, at)?)))?;
+        .find_map(|at| Some((at, inline_push(image, after, at)?)))?;
 
     if handlers.base != base || handlers.stride != HANDLER_BYTES {
         return None;
@@ -472,13 +621,51 @@ pub fn download_path_in(image: &MainImage, site: usize) -> Option<DownloadPath> 
         .iter()
         .find_map(|instruction| slot_call_target(image, instruction))?;
 
-    Some(DownloadPath {
+    Some(DownloadPath::Interactivity {
         tile,
         state,
         interactivity,
         handlers,
         into_any,
     })
+}
+
+fn handler_path_in(
+    image: &MainImage,
+    before: &[Instruction],
+    after: &[Instruction],
+) -> Option<DownloadPath> {
+    let HandlerTileCall {
+        at: tile_at,
+        state,
+        kind,
+        vtable,
+    } = handler_tile_call_in(before, after)?;
+
+    if !looks_like_click_vtable(image, vtable) {
+        return None;
+    }
+
+    let tile = after[tile_at].near_branch64() as usize;
+    let into_any = decode_following(image, after[tile_at].next_ip() as usize, EXIT_DECODE)
+        .iter()
+        .find_map(|instruction| slot_call_target(image, instruction))?;
+
+    Some(DownloadPath::Handler {
+        tile,
+        state,
+        kind,
+        id_of: tile_id_fn(image, tile),
+        into_any,
+    })
+}
+
+pub fn download_path_in(image: &MainImage, site: usize) -> Option<DownloadPath> {
+    let before = decode_up_to(image, site, DOWNLOAD_REACH)?;
+    let after = decode_at(image, site, DOWNLOAD_DECODE);
+
+    interactivity_path_in(image, &before, &after)
+        .or_else(|| handler_path_in(image, &before, &after))
 }
 
 fn download_path(image: &MainImage) -> Option<DownloadPath> {
@@ -554,6 +741,26 @@ fn handler() -> *const usize {
     *HANDLER.get_or_init(|| leaked_handler(0_usize) as *mut Shared<usize> as usize) as *const usize
 }
 
+fn state_value(word: StateWord, model: *mut u8, window: *mut c_void, model_slot: &usize) -> usize {
+    match word {
+        StateWord::Unselected => &NOT_SELECTED as *const u8 as usize,
+        StateWord::Window => window as usize,
+        StateWord::ModelField(offset) => model as usize + offset,
+        StateWord::ModelSlot => model_slot as *const usize as usize,
+        StateWord::Model => model as usize,
+    }
+}
+
+fn ensure_tile_focus(button: &RailButton, model: *mut u8, cx: *mut c_void, id: &'static str) {
+    if let Some(focus) = &button.focus
+        && !cx.is_null()
+    {
+        let app = unsafe { cx.cast::<*mut c_void>().read() };
+
+        rail_focus::ensure(focus, model, app, id);
+    }
+}
+
 fn read_all_tile(
     button: &RailButton,
     model: *mut u8,
@@ -564,69 +771,118 @@ fn read_all_tile(
     let Some(kit) = settings_view::kit() else {
         return;
     };
-    let path = button.path;
-
-    let mut label = [0_usize; LABEL_WORDS];
-
-    function::<Translate>(kit.translate)(
-        label.as_mut_ptr().cast(),
-        LABEL_KEY.as_ptr(),
-        LABEL_KEY.len(),
-        message_hash(LABEL_KEY),
-        &static_default(LABEL_TEXT),
-    );
-    label[3] = BUTTON_ID.as_ptr() as usize;
-    label[4] = BUTTON_ID.len();
-    label[5] = BUTTON_ID.as_ptr() as usize;
-    label[6] = BUTTON_ID.len();
-    label[7] = usize::from(button.icon);
-    label[8] = cx as usize;
 
     let model_slot = model as usize;
-    let state = path.state.map(|word| match word {
-        StateWord::Unselected => &NOT_SELECTED as *const u8 as usize,
-        StateWord::Window => window as usize,
-        StateWord::ModelField(offset) => model as usize + offset,
-        StateWord::ModelSlot => &model_slot as *const usize as usize,
-    });
     let mut tile = Scratch::new();
 
-    if let Some(focus) = &button.focus
-        && !cx.is_null()
-    {
-        let app = unsafe { cx.cast::<*mut c_void>().read() };
+    match button.path {
+        DownloadPath::Interactivity {
+            tile: tile_fn,
+            state,
+            interactivity: interactivity_fn,
+            handlers,
+            into_any,
+        } => {
+            let mut label = [0_usize; LABEL_WORDS];
 
-        rail_focus::ensure(focus, model, app, BUTTON_ID);
+            function::<Translate>(kit.translate)(
+                label.as_mut_ptr().cast(),
+                LABEL_KEY.as_ptr(),
+                LABEL_KEY.len(),
+                message_hash(LABEL_KEY),
+                &static_default(LABEL_TEXT),
+            );
+            label[3] = BUTTON_ID.as_ptr() as usize;
+            label[4] = BUTTON_ID.len();
+            label[5] = BUTTON_ID.as_ptr() as usize;
+            label[6] = BUTTON_ID.len();
+            label[7] = usize::from(button.icon);
+            label[8] = cx as usize;
+
+            let state = state.map(|word| state_value(word, model, window, &model_slot));
+
+            ensure_tile_focus(button, model, cx, BUTTON_ID);
+
+            function::<TileFn>(tile_fn)(
+                tile.at(),
+                state.as_ptr(),
+                BUTTON_ID.as_ptr(),
+                BUTTON_ID.len(),
+                BUTTON_ID.as_ptr(),
+                BUTTON_ID.len(),
+                usize::from(button.icon),
+                label.as_ptr(),
+                cx,
+            );
+
+            let interactivity = function::<InteractivityFn>(interactivity_fn)(tile.at());
+
+            let element = [
+                handler() as usize,
+                &CLICK_VTABLE as *const ClickVtable as usize,
+            ];
+
+            unsafe {
+                push_inline(
+                    &handlers,
+                    interactivity.add(handlers.vec),
+                    element.as_ptr().cast(),
+                );
+            }
+
+            function::<Restyle>(into_any)(out, tile.at());
+        }
+
+        DownloadPath::Handler {
+            tile: tile_fn,
+            state,
+            kind,
+            id_of,
+            into_any,
+        } => {
+            let mut label = [0_usize; HANDLER_LABEL_WORDS];
+
+            function::<Translate>(kit.translate)(
+                label.as_mut_ptr().cast(),
+                LABEL_KEY.as_ptr(),
+                LABEL_KEY.len(),
+                message_hash(LABEL_KEY),
+                &static_default(LABEL_TEXT),
+            );
+            label[3] = &ZERO_SIZED_DATA as *const usize as usize;
+            label[4] = &ZERO_SIZED_VTABLE as *const ClickVtable as usize;
+            label[5] = usize::from(button.icon) | (usize::from(kind) << 16);
+            label[6] = cx as usize;
+
+            let state = state.map(|word| state_value(word, model, window, &model_slot));
+
+            if let Some(id_fn) = id_of {
+                let parts = function::<TileIdFn>(id_fn)(u32::from(kind));
+
+                if !parts.ptr.is_null() && parts.len <= MAX_TILE_ID_LEN {
+                    let bytes: &'static [u8] =
+                        unsafe { std::slice::from_raw_parts(parts.ptr, parts.len) };
+
+                    if let Ok(id) = std::str::from_utf8(bytes) {
+                        ensure_tile_focus(button, model, cx, id);
+                    }
+                }
+            }
+
+            function::<HandlerTileFn>(tile_fn)(
+                tile.at(),
+                state.as_ptr(),
+                u32::from(kind),
+                u32::from(button.icon),
+                label.as_ptr(),
+                &ZERO_SIZED_DATA,
+                &ZERO_SIZED_VTABLE,
+                cx,
+            );
+
+            function::<Restyle>(into_any)(out, tile.at());
+        }
     }
-
-    function::<TileFn>(path.tile)(
-        tile.at(),
-        state.as_ptr(),
-        BUTTON_ID.as_ptr(),
-        BUTTON_ID.len(),
-        BUTTON_ID.as_ptr(),
-        BUTTON_ID.len(),
-        usize::from(button.icon),
-        label.as_ptr(),
-        cx,
-    );
-
-    let interactivity = function::<InteractivityFn>(path.interactivity)(tile.at());
-
-    let element = [
-        handler() as usize,
-        &CLICK_VTABLE as *const ClickVtable as usize,
-    ];
-
-    unsafe {
-        push_inline(
-            &path.handlers,
-            interactivity.add(path.handlers.vec),
-            element.as_ptr().cast(),
-        );
-    }
-
-    function::<Restyle>(path.into_any)(out, tile.at());
 }
 
 fn stack_under_home(
@@ -833,5 +1089,39 @@ mod tests {
             ]
         );
         assert_eq!(tile.out, 0x240);
+    }
+
+    #[test]
+    fn reads_a_handler_taking_tile_call_and_rejects_near_misses() {
+        let before = decode(
+            &[
+                0x53, 0x48, 0x81, 0xec, 0xa8, 0x06, 0x00, 0x00, 0x4d, 0x89, 0xcc, 0x49, 0x89, 0xf7,
+                0x48, 0x8d, 0x74, 0x24, 0x0f, 0x88, 0x06, 0x48, 0x89, 0x74, 0x24, 0x38, 0x4c, 0x89,
+                0x44, 0x24, 0x40, 0x4c, 0x89, 0x7c, 0x24, 0x48,
+            ],
+            0x1000,
+        );
+        let after_bytes: [u8; 45] = [
+            0x4c, 0x8d, 0x84, 0x24, 0xf0, 0x01, 0x00, 0x00, 0x4c, 0x8d, 0x15, 0x00, 0x10, 0x00,
+            0x00, 0x4c, 0x8d, 0xbc, 0x24, 0xf0, 0x02, 0x00, 0x00, 0x48, 0x8d, 0x74, 0x24, 0x38,
+            0x4c, 0x89, 0xff, 0xba, 0x0b, 0x00, 0x00, 0x00, 0x41, 0x54, 0x41, 0x52, 0xe8, 0x00,
+            0x01, 0x00, 0x00,
+        ];
+        let after = decode(&after_bytes, 0x1100);
+
+        let found = handler_tile_call_in(&before, &after).expect("handler tile call");
+
+        assert_eq!(
+            found.state,
+            [StateWord::Unselected, StateWord::Window, StateWord::Model]
+        );
+        assert_eq!(found.kind, 0x0b);
+        assert_eq!(found.vtable, 0x210f);
+
+        let mut wrong_push = after_bytes;
+
+        wrong_push[37] = 0x57;
+
+        assert!(handler_tile_call_in(&before, &decode(&wrong_push, 0x1100)).is_none());
     }
 }
