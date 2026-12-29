@@ -359,7 +359,9 @@ pub(super) fn updates_row(update: &UpdateView) -> &'static RowText {
 }
 
 fn back_row_available() -> bool {
-    KIT.get().is_some_and(|kit| kit.flex.is_some()) && silent_typing_button::back_button_available()
+    KIT.get()
+        .is_some_and(|kit| kit.heading.is_some() && kit.flex.is_some())
+        && silent_typing_button::back_button_available()
 }
 
 pub(super) fn setting_row(plugin: &PluginView, setting: &SettingView) -> &'static RowText {

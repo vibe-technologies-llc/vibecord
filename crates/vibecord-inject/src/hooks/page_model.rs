@@ -611,10 +611,7 @@ pub fn has_search_field(
     open: Option<&str>,
     can: Drawable,
 ) -> bool {
-    role == Role::Plugins
-        && can.headings
-        && can.text_fields
-        && opened_index(plugins, open).is_none()
+    role == Role::Plugins && can.text_fields && opened_index(plugins, open).is_none()
 }
 
 pub fn page_query(typed: Option<&str>, sidebar: String) -> String {
@@ -638,41 +635,54 @@ pub fn layout<'a>(state: &PageState<'a>) -> Vec<Item<'a>> {
     let mut items = Vec::new();
 
     match (role, opened_index(plugins, open)) {
-        (Role::Themes, _) if can.headings => themes_items(&mut items),
-        (Role::About, _) if can.headings => status_items(&mut items, about),
-        _ if !can.headings => plain_items(&mut items, plugins, query),
+        (Role::Themes, _) => {
+            if can.headings {
+                themes_items(&mut items);
+            }
+        }
+
+        (Role::About, _) => status_items(&mut items, about, can.headings),
         (_, Some(index)) => opened_items(&mut items, index, &plugins[index], can),
 
         (Role::Plugins, None) => {
-            let heading = if searching {
-                plugins_heading(plugins, listed(plugins, query).len(), query)
-            } else {
-                plugins_heading(plugins, plugins.len(), "")
-            };
+            if can.headings {
+                let heading = if searching {
+                    plugins_heading(plugins, listed(plugins, query).len(), query)
+                } else {
+                    plugins_heading(plugins, plugins.len(), "")
+                };
 
-            items.push(Item::Heading(heading));
+                items.push(Item::Heading(heading));
+            }
 
             if can.text_fields {
                 items.push(Item::SearchField);
             }
 
             if searching {
-                search_items(&mut items, plugins, query);
+                search_items(&mut items, plugins, query, can.headings);
             } else {
                 grid_items(&mut items, plugins, can);
             }
         }
 
         (_, None) if searching => {
-            let shown = listed(plugins, query).len();
+            if can.headings {
+                let shown = listed(plugins, query).len();
 
-            items.push(Item::Heading(plugins_heading(plugins, shown, query)));
-            search_items(&mut items, plugins, query);
+                items.push(Item::Heading(plugins_heading(plugins, shown, query)));
+            }
+
+            search_items(&mut items, plugins, query, can.headings);
         }
 
         (_, None) => {
-            status_items(&mut items, about);
-            items.push(Item::SpacedHeading(PLUGINS_HEADING.to_owned()));
+            status_items(&mut items, about, can.headings);
+
+            if can.headings {
+                items.push(Item::SpacedHeading(PLUGINS_HEADING.to_owned()));
+            }
+
             grid_items(&mut items, plugins, can);
         }
     }
@@ -686,8 +696,10 @@ fn themes_items(items: &mut Vec<Item>) {
     items.extend(THEMES_STUB[1..].iter().map(|line| Item::Note(line)));
 }
 
-fn status_items<'a>(items: &mut Vec<Item<'a>>, about: Option<&'a AboutView>) {
-    items.push(Item::StatusHeading);
+fn status_items<'a>(items: &mut Vec<Item<'a>>, about: Option<&'a AboutView>, headings: bool) {
+    if headings {
+        items.push(Item::StatusHeading);
+    }
 
     if let Some(about) = about {
         items.push(Item::InjectSwitch {
@@ -707,20 +719,16 @@ fn setting_items<'a>(items: &mut Vec<Item<'a>>, listed: &Listed<'a>) {
     }));
 }
 
-fn plain_items<'a>(items: &mut Vec<Item<'a>>, plugins: &'a [PluginView], query: &str) {
-    for listed in listed(plugins, query) {
-        items.push(Item::PluginRow(listed.index));
-        setting_items(items, &listed);
-    }
-}
-
 fn opened_items<'a>(
     items: &mut Vec<Item<'a>>,
     index: usize,
     plugin: &'a PluginView,
     can: Drawable,
 ) {
-    items.push(Item::BackHeading(settings_heading(plugin)));
+    if can.headings {
+        items.push(Item::BackHeading(settings_heading(plugin)));
+    }
+
     items.push(Item::OpenedRow(index));
     items.extend(
         plugin
@@ -737,9 +745,12 @@ fn opened_items<'a>(
     );
 }
 
-fn grouped_settings<'a>(items: &mut Vec<Item<'a>>, shown: &[Listed<'a>]) {
+fn grouped_settings<'a>(items: &mut Vec<Item<'a>>, shown: &[Listed<'a>], headings: bool) {
     for listed in shown.iter().filter(|listed| !listed.settings.is_empty()) {
-        items.push(Item::SpacedHeading(settings_heading(listed.plugin)));
+        if headings {
+            items.push(Item::SpacedHeading(settings_heading(listed.plugin)));
+        }
+
         setting_items(items, listed);
     }
 }
@@ -749,7 +760,7 @@ fn grid_items<'a>(items: &mut Vec<Item<'a>>, plugins: &'a [PluginView], can: Dra
 
     if !can.grid {
         items.extend(shown.iter().map(|listed| Item::PluginRow(listed.index)));
-        grouped_settings(items, &shown);
+        grouped_settings(items, &shown, can.headings);
         return;
     }
 
@@ -760,11 +771,16 @@ fn grid_items<'a>(items: &mut Vec<Item<'a>>, plugins: &'a [PluginView], can: Dra
     );
 }
 
-fn search_items<'a>(items: &mut Vec<Item<'a>>, plugins: &'a [PluginView], query: &str) {
+fn search_items<'a>(
+    items: &mut Vec<Item<'a>>,
+    plugins: &'a [PluginView],
+    query: &str,
+    headings: bool,
+) {
     let shown = listed(plugins, query);
 
     items.extend(shown.iter().map(|listed| Item::PluginRow(listed.index)));
-    grouped_settings(items, &shown);
+    grouped_settings(items, &shown, headings);
 }
 
 #[cfg(test)]
@@ -1525,30 +1541,74 @@ mod tests {
     }
 
     #[test]
-    fn without_headings_every_role_is_one_column_of_rows_and_settings() {
+    fn without_headings_each_role_still_draws_its_own_section() {
         let plugins = three_plugins();
+        let about = about_with(Some(UpdateView {
+            automatic: false,
+            stage: UpdateStage::Current,
+        }));
+        let no_headings = Drawable {
+            headings: false,
+            ..EVERYTHING
+        };
 
-        for role in [Role::Combined, Role::Plugins, Role::Themes, Role::About] {
-            let items = layout(&PageState {
+        assert_eq!(
+            layout(&PageState {
+                can: no_headings,
+                ..state(Role::Plugins, &plugins)
+            }),
+            [
+                Item::SearchField,
+                Item::GridRow(vec![2, 1]),
+                Item::GridRow(vec![0]),
+            ]
+        );
+        assert_eq!(
+            layout(&PageState {
                 open: Some("message-logger"),
-                can: Drawable {
-                    headings: false,
-                    ..EVERYTHING
-                },
-                ..state(role, &plugins)
-            });
-
-            assert_eq!(
-                items,
-                [
-                    Item::PluginRow(2),
-                    Item::PluginRow(1),
-                    Item::PluginRow(0),
-                    setting(&plugins, 0, 0),
-                    setting(&plugins, 0, 2),
-                ]
-            );
-        }
+                can: no_headings,
+                ..state(Role::Plugins, &plugins)
+            }),
+            [
+                Item::OpenedRow(0),
+                setting(&plugins, 0, 0),
+                setting(&plugins, 0, 1),
+                setting(&plugins, 0, 2),
+                setting(&plugins, 0, 3),
+            ]
+        );
+        assert_eq!(
+            layout(&PageState {
+                about: Some(&about),
+                can: no_headings,
+                ..state(Role::About, &plugins)
+            }),
+            [
+                Item::InjectSwitch { enabled: true },
+                Item::UpdatesSwitch(about.update.as_ref().unwrap()),
+            ]
+        );
+        assert!(
+            layout(&PageState {
+                can: no_headings,
+                ..state(Role::Themes, &plugins)
+            })
+            .is_empty()
+        );
+        assert_eq!(
+            layout(&PageState {
+                about: Some(&about),
+                can: no_headings,
+                ..state(Role::Combined, &plugins)
+            }),
+            [
+                Item::InjectSwitch { enabled: true },
+                Item::UpdatesSwitch(about.update.as_ref().unwrap()),
+                Item::GridRow(vec![2, 1]),
+                Item::GridRow(vec![0]),
+            ]
+        );
+        assert!(has_search_field(Role::Plugins, &plugins, None, no_headings));
     }
 
     #[test]
