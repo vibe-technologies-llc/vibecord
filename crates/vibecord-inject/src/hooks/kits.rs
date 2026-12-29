@@ -78,6 +78,10 @@ pub struct Kits {
     pub link_opener: Option<page_links::UrlOpener>,
     pub platform_icons: Option<platform_icons::Kit>,
     pub platform_badges: Option<platform_badges::Kit>,
+    pub dm_list: Option<platform_badges::ChildSite>,
+    pub friends_page: Option<platform_badges::FriendSite>,
+    pub profile_name: Option<platform_badges::ProfileSite>,
+    pub active_now: Option<platform_badges::CardNameSite>,
     pub reactions: Option<reaction_avatars::Kit>,
     pub deleted_tint: Option<deleted_tint::Kit>,
     log: Log,
@@ -104,6 +108,16 @@ impl Log {
         if !lost.is_empty() {
             self.lost.push((id, lost));
         }
+
+        found
+    }
+
+    fn place<T>(&mut self, resolve: impl FnOnce() -> Option<T>) -> Option<T> {
+        parts::take_lost();
+
+        let found = catch_unwind(AssertUnwindSafe(resolve)).unwrap_or(None);
+
+        parts::take_lost();
 
         found
     }
@@ -149,19 +163,32 @@ impl Kits {
         let platform_icons = log.search(KitId::PlatformIcons, || {
             platform_icons::resolve(image, button, theme_names.as_ref())
         });
-        let places = view.and_then(|view| {
-            log.search(KitId::PlatformBadges, || {
-                platform_badges::resolve_places(image, view)
-            })
-        });
 
         let platform_badges = view.and_then(|view| {
             log.search(KitId::PlatformBadges, || {
                 let scale = platform_icons.as_ref().and_then(platform_icons::ui_scale);
 
-                platform_badges::resolve(image, places, view, button, scale)
+                platform_badges::resolve(image, view, button, scale)
             })
         });
+        let dm_list = view.and_then(|view| log.place(|| platform_badges::resolve_dm(image, view)));
+        let friends_page = log.place(|| {
+            platform_badges::resolve_friends(
+                image,
+                view,
+                platform_badges.is_some(),
+                platform_icons.as_ref(),
+            )
+        });
+        let profile_name = log.place(|| platform_badges::resolve_profile(image));
+        let active_now = log.place(|| platform_badges::resolve_active_now(image));
+
+        let places = Some(platform_badges::places_from(
+            dm_list,
+            friends_page,
+            profile_name,
+            active_now,
+        ));
         let reactions = view.and_then(|view| {
             let centre = platform_badges.and_then(|kit| kit.centre);
 
@@ -190,6 +217,10 @@ impl Kits {
             link_opener,
             platform_icons,
             platform_badges,
+            dm_list,
+            friends_page,
+            profile_name,
+            active_now,
             reactions,
             deleted_tint,
             log,
@@ -248,6 +279,13 @@ impl Kits {
         if let Some(kit) = self.platform_badges {
             platform_badges::publish(kit);
         }
+
+        platform_badges::publish_places(platform_badges::places_from(
+            self.dm_list,
+            self.friends_page,
+            self.profile_name,
+            self.active_now,
+        ));
 
         if let Some(kit) = self.reactions {
             reaction_avatars::publish(kit);

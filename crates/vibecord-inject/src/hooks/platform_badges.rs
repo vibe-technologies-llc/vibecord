@@ -1,5 +1,4 @@
 use std::{
-    collections::HashSet,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::OnceLock,
@@ -8,10 +7,16 @@ use std::{
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 use super::{
-    asm::{decode, decode_up_to, gpr, is_stack_read, read_word, slot_call, until_return},
+    asm::{
+        KEPT_REGISTERS, behind_thunk, decode, decode_up_to, direct_call_target, first_call_of, gpr,
+        is_stack_read, read_word, slot_call, until_return,
+    },
     ffi::{Original, Scratch, frame_entry, function},
     kits::{KitId, Kits},
-    platform_icons::{PLATFORM_ICONS, UiScale, crown_call, stored_by},
+    platform_icons::{
+        self, PLATFORM_ICONS, UiScale, append_platform_row, crown_call, remember_theme_colours,
+        stored_by,
+    },
     platforms::{
         PLATFORM_COUNT, Place, platforms_of, refresh_in_background, shows, status_colour, statuses,
     },
@@ -22,34 +27,41 @@ use super::{
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
-    parts::Part,
+    parts::{self, Part},
     registry::{Found, Hook, Need},
     scan::Pattern,
 };
 
-const ANCHORS: [Anchor; CHILD_SITES] = [
-    Anchor {
-        text: b"dm-name-box",
-        shared_with: b"friend-row-name",
-        avatar_before: 0x4000,
-        parent: Parent::Div,
-        place: Place::DmList,
-    },
-    Anchor {
-        text: b"friend-row-name",
-        shared_with: b"dm-name-box",
-        avatar_before: 0xa000,
-        parent: Parent::Other,
-        place: Place::FriendsPage,
-    },
-];
+const DM_ANCHOR: Anchor = Anchor {
+    text: b"dm-name-box",
+    avatar_before: 0x4000,
+    parent: Parent::Div,
+    place: Place::DmList,
+};
+const FRIEND_ANCHOR: Anchor = Anchor {
+    text: b"friend-row-name",
+    avatar_before: 0xa000,
+    parent: Parent::Other,
+    place: Place::FriendsPage,
+};
+const ANCHORS: [Anchor; CHILD_SITES] = [DM_ANCHOR, FRIEND_ANCHOR];
 const CHILD_SITES: usize = 2;
+const FRIEND_OPEN_DM_KEY: &[u8] = b"FRIENDS_ROW_ACCESSIBILITY_LABEL_OPEN_DM";
+const FRIEND_ID_TEMPLATE: &[u8] = b"\x07friend-\xc0\x00";
+const NAME_LINE_TEMPLATE: &[u8] = b"\xc0\x0a-name-line\x00";
+const USERNAME_TEMPLATE: &[u8] = b"\xc0\x09-username\x00";
 const PROFILE_OPEN_NAME: &[u8] = b"profile-open-name";
 const CARD_NAME_ID: &[u8] = b"active-now-name";
 const CARD_NAME_REACH: usize = 0x100;
 const CONSTRUCTOR_DECODE: usize = 0x80;
 const ANCHOR_REACH: usize = 0x1000;
-const SHARED_BEFORE: usize = 0x10000;
+const AVATAR_BUILDER_DECODE: usize = 0x100;
+const AVATAR_STACK_BYTES: u64 = 0x30;
+const AVATAR_STACK_ARGS: usize = 6;
+const FRIEND_LINE_REACH: usize = 0x200;
+const USERNAME_BUILDER_DECODE: usize = 0x300;
+const FORMATTER_DECODE: usize = 0x100;
+const FORMAT_LOAD_WITHIN: usize = 12;
 const ARGUMENT_SETUP: usize = 16;
 const UNCHECKED_SLOT: usize = usize::MAX >> 1;
 const WORD: usize = size_of::<usize>();
@@ -63,6 +75,14 @@ const ID_KEY_AT: usize = 8;
 const ICON_PIXELS: f32 = 16.0;
 const UNSCALED: f32 = 1.0;
 const ICON_GAP_REMS: f32 = 0.25;
+const ALL_ARGUMENT_REGISTERS: [Register; 6] = [
+    Register::RDI,
+    Register::RSI,
+    Register::RDX,
+    Register::RCX,
+    Register::R8,
+    Register::R9,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Parent {
@@ -73,7 +93,6 @@ enum Parent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Anchor {
     text: &'static [u8],
-    shared_with: &'static [u8],
     avatar_before: usize,
     parent: Parent,
     place: Place,
@@ -85,6 +104,21 @@ pub struct ChildSite {
     pub original: usize,
     pub key_slot: usize,
     pub avatar_slot: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FriendNodeSite {
+    pub call: usize,
+    pub builder: usize,
+    pub friend_at: usize,
+    pub user_at: usize,
+    pub theme_at: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FriendSite {
+    Child(ChildSite),
+    Node(FriendNodeSite),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +136,8 @@ pub struct CardNameSite {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Places {
-    sites: [Option<ChildSite>; CHILD_SITES],
+    dm: Option<ChildSite>,
+    friends: Option<FriendSite>,
     profile: Option<ProfileSite>,
     card_name: Option<CardNameSite>,
 }
@@ -115,9 +150,6 @@ pub struct Kit {
     scale: Option<UiScale>,
     pub centre: Option<usize>,
     icons: [Option<u16>; PLATFORM_COUNT],
-    sites: [Option<ChildSite>; CHILD_SITES],
-    profile: Option<ProfileSite>,
-    card_name: Option<CardNameSite>,
 }
 
 #[repr(C)]
@@ -130,6 +162,7 @@ struct IconPath {
 type MakeFn = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
 type RestyleFn = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type ChildFn = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
+type NodeBuilderFn = extern "C-unwind" fn(u64, *const u8) -> u64;
 type IconPathFn = extern "C-unwind" fn(u32) -> IconPath;
 type PathFn = extern "C-unwind" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 type SizeFn = extern "C-unwind" fn(*mut u8, *mut u8, f32) -> *mut u8;
@@ -138,8 +171,10 @@ type ProfileFn = extern "C-unwind" fn(*mut u8, *mut u8, usize, usize, usize, usi
 type ElementFn = extern "C-unwind" fn(*mut u8, *mut u8, usize, usize) -> *mut u8;
 
 static KIT: OnceLock<Kit> = OnceLock::new();
+static PLACES: OnceLock<Places> = OnceLock::new();
 static PROFILE_ORIGINAL: Original<ProfileFn> = Original::new();
 static CARD_NAME_ORIGINAL: Original<ElementFn> = Original::new();
+static FRIEND_NODE_ORIGINAL: Original<NodeBuilderFn> = Original::new();
 
 fn first_slot_target(image: &MainImage, function: usize) -> Option<usize> {
     let code = image.code(function, CALLEE_DECODE)?;
@@ -217,14 +252,49 @@ pub fn avatar_call(
     Some((slot, key))
 }
 
-fn slots_near(image: &MainImage, text: &[u8]) -> HashSet<usize> {
-    image
-        .lea_references(&image.find_data(text))
-        .into_iter()
-        .filter_map(|lea| decode_up_to(image, lea, SHARED_BEFORE))
-        .flatten()
-        .filter_map(|instruction| slot_call(&instruction))
-        .collect()
+pub fn is_avatar_builder(body: &[Instruction]) -> bool {
+    let Some(entry) = first_call_of(body) else {
+        return false;
+    };
+
+    if !entry.keeps(&ALL_ARGUMENT_REGISTERS) {
+        return false;
+    }
+
+    body[entry.at + 1..]
+        .windows(2)
+        .enumerate()
+        .any(|(at, pair)| {
+            let [call, cleanup] = pair else {
+                return false;
+            };
+            let indirect_call = call.mnemonic() == Mnemonic::Call
+                && call.op0_kind() == OpKind::Memory
+                && !call.is_ip_rel_memory_operand();
+            let pops_six = cleanup.mnemonic() == Mnemonic::Add
+                && cleanup.op0_kind() == OpKind::Register
+                && cleanup.op0_register() == Register::RSP
+                && matches!(
+                    cleanup.op1_kind(),
+                    OpKind::Immediate8to64 | OpKind::Immediate32to64
+                )
+                && cleanup.immediate(1) == AVATAR_STACK_BYTES;
+
+            if !indirect_call || !pops_six {
+                return false;
+            }
+
+            let pushes = body[entry.at + 1..entry.at + 1 + at]
+                .iter()
+                .rev()
+                .take_while(|instruction| {
+                    matches!(instruction.mnemonic(), Mnemonic::Push | Mnemonic::Mov)
+                })
+                .filter(|instruction| instruction.mnemonic() == Mnemonic::Push)
+                .count();
+
+            pushes == AVATAR_STACK_ARGS
+        })
 }
 
 fn child_site(
@@ -240,6 +310,15 @@ fn child_site(
         Parent::Other => {
             target != view.picks.child && first_slot_target(image, target) == Some(convert)
         }
+    };
+    let is_avatar = |slot: usize| {
+        target_of(slot)
+            .and_then(|target| {
+                image
+                    .code(target, AVATAR_BUILDER_DECODE)
+                    .map(|code| (target, code))
+            })
+            .is_some_and(|(target, code)| is_avatar_builder(&decode(code, target)))
     };
 
     let mut found = image
@@ -257,12 +336,11 @@ fn child_site(
                 .position(|instruction| instruction.ip() as usize == call)?;
             let original = target_of(slot_call(&after[at])?)?;
 
-            let shared = slots_near(image, anchor.shared_with);
             let mut leading = decode_up_to(image, lea, anchor.avatar_before)?;
 
             leading.extend_from_slice(&after[..at]);
 
-            let (avatar_slot, key_slot) = avatar_call(&leading, |slot| shared.contains(&slot))?;
+            let (avatar_slot, key_slot) = avatar_call(&leading, is_avatar)?;
 
             let still = crown_call(after, key_slot, |slot| {
                 target_of(slot).is_some_and(is_child)
@@ -283,6 +361,281 @@ fn child_site(
     let site = found.next()?;
 
     found.next().is_none().then_some(site)
+}
+
+pub fn spilled_argument_slot(
+    body: &[Instruction],
+    argument: Register,
+    up_to: usize,
+) -> Option<usize> {
+    let mut holders = vec![argument];
+    let mut spilled = None;
+
+    for instruction in body.iter().take(up_to) {
+        if let Some(slot) = spilled {
+            let overwrites_slot = instruction.op_count() > 0
+                && instruction.op0_kind() == OpKind::Memory
+                && instruction.memory_base() == Register::RSP
+                && instruction.memory_index() == Register::None
+                && !matches!(instruction.mnemonic(), Mnemonic::Cmp | Mnemonic::Test)
+                && instruction.memory_displacement64() as usize == slot;
+
+            if overwrites_slot {
+                return None;
+            }
+
+            continue;
+        }
+
+        let spills_holder = instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RSP
+            && instruction.memory_index() == Register::None
+            && instruction.op1_kind() == OpKind::Register
+            && instruction.op1_register().is_gpr64()
+            && holders.contains(&instruction.op1_register());
+
+        if spills_holder {
+            spilled = Some(instruction.memory_displacement64() as usize);
+
+            continue;
+        }
+
+        if instruction.mnemonic() == Mnemonic::Call {
+            holders.retain(|register| KEPT_REGISTERS.contains(register));
+
+            continue;
+        }
+
+        if let Some(source) = copied_into(instruction, instruction.op0_register())
+            && holders.contains(&source)
+        {
+            let destination = instruction.op0_register();
+
+            if !holders.contains(&destination) {
+                holders.push(destination);
+            }
+
+            continue;
+        }
+
+        if instruction.op_count() > 0
+            && instruction.op0_kind() == OpKind::Register
+            && writes(instruction, instruction.op0_register())
+            && let Some(written) = gpr(instruction.op0_register())
+        {
+            holders.retain(|register| gpr(*register) != Some(written));
+        }
+    }
+
+    spilled
+}
+
+pub fn friend_user_offset(formatter: &[Instruction], templates: &[usize]) -> Option<usize> {
+    let lea_at = formatter.iter().position(|instruction| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && instruction.op0_register() == Register::RSI
+            && instruction.is_ip_rel_memory_operand()
+            && templates.contains(&(instruction.ip_rel_memory_address() as usize))
+    })?;
+
+    formatter[lea_at.saturating_sub(FORMAT_LOAD_WITHIN)..lea_at]
+        .iter()
+        .rev()
+        .find_map(|instruction| {
+            (instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register().is_gpr64()
+                && instruction.op1_kind() == OpKind::Memory
+                && instruction.memory_base() == Register::RSI
+                && instruction.memory_index() == Register::None)
+                .then(|| instruction.memory_displacement64() as usize)
+        })
+}
+
+pub fn packed_argument_offset(setup: &[Instruction], source_slot: usize) -> Option<usize> {
+    let args_set = setup.iter().rposition(|instruction| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && instruction.op0_register() == Register::RSI
+            && instruction.memory_base() == Register::RSP
+            && instruction.memory_index() == Register::None
+    })?;
+
+    let mut holders: Vec<Register> = Vec::new();
+    let mut stored = None;
+
+    for (at, instruction) in setup.iter().enumerate() {
+        if is_stack_read(instruction) && instruction.memory_displacement64() as usize == source_slot
+        {
+            let destination = instruction.op0_register();
+
+            if !holders.contains(&destination) {
+                holders.push(destination);
+            }
+
+            continue;
+        }
+
+        if at > args_set
+            && instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RSI
+            && instruction.memory_index() == Register::None
+            && instruction.op1_kind() == OpKind::Register
+            && holders.contains(&instruction.op1_register())
+        {
+            stored = Some(instruction.memory_displacement64() as usize);
+
+            continue;
+        }
+
+        if instruction.op_count() > 0
+            && instruction.op0_kind() == OpKind::Register
+            && writes(instruction, instruction.op0_register())
+            && let Some(written) = gpr(instruction.op0_register())
+        {
+            holders.retain(|register| gpr(*register) != Some(written));
+        }
+    }
+
+    stored
+}
+
+pub fn is_username_builder(
+    body: &[Instruction],
+    real_new: usize,
+    target_of: impl Fn(usize) -> Option<usize>,
+    behind: impl Fn(usize) -> usize,
+    templates: &[usize],
+) -> bool {
+    let calls_new = body.iter().any(|instruction| {
+        slot_call(instruction)
+            .and_then(&target_of)
+            .is_some_and(|target| behind(target) == real_new)
+    });
+    let names_username = body.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && instruction.is_ip_rel_memory_operand()
+            && templates.contains(&(instruction.ip_rel_memory_address() as usize))
+    });
+
+    body.last()
+        .is_some_and(|last| last.mnemonic() == Mnemonic::Ret)
+        && calls_new
+        && names_username
+}
+
+fn friend_node_site(image: &MainImage, icons: &platform_icons::Kit) -> Option<FriendNodeSite> {
+    let real_new = behind_thunk(image, platform_icons::new_node(icons)?);
+    let target_of = |slot: usize| read_word(image, slot).filter(|target| image.is_code(*target));
+
+    let open_dm_sites = image.lea_references(&image.find_data(FRIEND_OPEN_DM_KEY));
+    let [open_dm] = open_dm_sites[..] else {
+        return None;
+    };
+    let function = image.function_at(open_dm)?;
+    let body = decode(image.code(function.start, function.len())?, function.start);
+
+    let first_call = first_call_of(&body)?;
+    let copies_head = body[..first_call.at].iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Movups
+            && instruction.op1_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RDI
+            && instruction.memory_index() == Register::None
+            && instruction.memory_displacement64() == 0
+    });
+    let formatter_at = direct_call_target(&body[first_call.at])?;
+    let formatter = until_return(decode(
+        image.code(formatter_at, FORMATTER_DECODE)?,
+        formatter_at,
+    ));
+    let friend_templates = image.find_data(FRIEND_ID_TEMPLATE);
+
+    let user_at = copies_head
+        .then(|| friend_user_offset(&formatter, &friend_templates))
+        .flatten()?;
+
+    let line_templates = image.find_data(NAME_LINE_TEMPLATE);
+    let mut line_leas = body.iter().enumerate().filter(|(_, instruction)| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && instruction.is_ip_rel_memory_operand()
+            && line_templates.contains(&(instruction.ip_rel_memory_address() as usize))
+    });
+
+    let (line_at, line_lea) = line_leas.next()?;
+
+    if line_leas.next().is_some() {
+        return None;
+    }
+
+    let line_end = body[line_at..]
+        .iter()
+        .position(|instruction| {
+            instruction.ip() as usize >= line_lea.ip() as usize + FRIEND_LINE_REACH
+        })
+        .map_or(body.len(), |offset| line_at + offset);
+    let after = &body[line_at + 1..line_end];
+
+    let username_templates = image.find_data(USERNAME_TEMPLATE);
+    let mut builders = after.iter().enumerate().filter_map(|(at, instruction)| {
+        let builder = slot_call(instruction).and_then(target_of)?;
+        let builder_body = until_return(decode(
+            image.code(builder, USERNAME_BUILDER_DECODE)?,
+            builder,
+        ));
+
+        is_username_builder(
+            &builder_body,
+            real_new,
+            target_of,
+            |target| behind_thunk(image, target),
+            &username_templates,
+        )
+        .then_some((at, instruction.ip() as usize, builder))
+    });
+
+    let (call_at, call, builder) = builders.next()?;
+
+    if builders.next().is_some() {
+        return None;
+    }
+
+    if let Some(wanted) = platform_icons::row_setters_of(icons) {
+        let stores: Vec<(u64, u64)> = after[..call_at]
+            .iter()
+            .filter_map(slot_call)
+            .filter_map(target_of)
+            .filter_map(|setter| stored_by(image, setter))
+            .collect();
+        let has_row = wanted
+            .into_iter()
+            .all(|setter| stored_by(image, setter).is_some_and(|store| stores.contains(&store)));
+
+        if !has_row {
+            return None;
+        }
+    }
+
+    let call_index = line_at + 1 + call_at;
+    let friend_slot = spilled_argument_slot(&body, Register::RDI, call_index)?;
+    let theme_slot = spilled_argument_slot(&body, Register::RCX, call_index);
+
+    let setup_from = after[..call_at]
+        .iter()
+        .rposition(|instruction| slot_call(instruction).is_some())
+        .map_or(0, |at| at + 1);
+    let setup = &after[setup_from..call_at];
+
+    let friend_at = packed_argument_offset(setup, friend_slot)?;
+    let theme_at = theme_slot.and_then(|slot| packed_argument_offset(setup, slot));
+
+    Some(FriendNodeSite {
+        call,
+        builder,
+        friend_at,
+        user_at,
+        theme_at,
+    })
 }
 
 pub fn profile_id_at(instructions: &[Instruction]) -> Option<usize> {
@@ -569,24 +922,83 @@ pub fn publish(kit: Kit) {
     let _ = KIT.set(kit);
 }
 
-pub fn resolve_places(image: &MainImage, view: ViewKit) -> Option<Places> {
+pub fn publish_places(places: Places) {
+    let _ = PLACES.set(places);
+}
+
+pub fn resolve_dm(image: &MainImage, view: ViewKit) -> Option<ChildSite> {
     let convert = first_slot_target(image, view.picks.child).part("convert")?;
 
-    Some(Places {
-        sites: ANCHORS.map(|anchor| child_site(image, &anchor, &view, convert)),
-        profile: profile_site(image),
-        card_name: card_name_site(image),
-    })
+    child_site(image, &DM_ANCHOR, &view, convert).part("dm name")
+}
+
+pub fn resolve_friends(
+    image: &MainImage,
+    view: Option<ViewKit>,
+    has_button: bool,
+    icons: Option<&platform_icons::Kit>,
+) -> Option<FriendSite> {
+    let saved = parts::take_lost();
+    let gpui = view
+        .filter(|_| has_button)
+        .and_then(|view| {
+            let convert = first_slot_target(image, view.picks.child)?;
+
+            child_site(image, &FRIEND_ANCHOR, &view, convert)
+        })
+        .map(FriendSite::Child);
+    let gpui_lost = parts::take_lost();
+
+    for item in saved {
+        parts::lose(item);
+    }
+
+    if gpui.is_some() {
+        return gpui;
+    }
+
+    if let Some(node) = icons
+        .and_then(|icons| friend_node_site(image, icons))
+        .map(FriendSite::Node)
+    {
+        return Some(node);
+    }
+
+    for item in gpui_lost {
+        parts::lose(item);
+    }
+
+    None.part("friends page name")
+}
+
+pub fn resolve_profile(image: &MainImage) -> Option<ProfileSite> {
+    profile_site(image).part("profile name")
+}
+
+pub fn resolve_active_now(image: &MainImage) -> Option<CardNameSite> {
+    card_name_site(image).part("active now name")
+}
+
+pub fn places_from(
+    dm: Option<ChildSite>,
+    friends: Option<FriendSite>,
+    profile: Option<ProfileSite>,
+    card_name: Option<CardNameSite>,
+) -> Places {
+    Places {
+        dm,
+        friends,
+        profile,
+        card_name,
+    }
 }
 
 pub fn resolve(
     image: &MainImage,
-    places: Option<Places>,
     view: ViewKit,
     button: Option<ButtonKit>,
     scale: Option<UiScale>,
 ) -> Option<Kit> {
-    let places = places.part("places")?;
     let names = icon_names(image).part("names")?;
     let button = button.part("button")?;
 
@@ -597,25 +1009,25 @@ pub fn resolve(
         scale,
         centre: items_centre(image, &button, &view),
         icons: PLATFORM_ICONS.map(|name| icon_index(names, name)),
-        sites: places.sites,
-        profile: places.profile,
-        card_name: places.card_name,
     })
 }
 
 pub fn avatar_builder(image: &MainImage, places: Places) -> Option<usize> {
-    let slot = places
-        .sites
-        .iter()
-        .flatten()
-        .map(|site| site.avatar_slot)
-        .next()?;
+    let friend_child = match places.friends {
+        Some(FriendSite::Child(site)) => Some(site),
+        _ => None,
+    };
+    let slot = places.dm.or(friend_child).map(|site| site.avatar_slot)?;
 
     read_word(image, slot).filter(|target| image.is_code(*target))
 }
 
 fn kit() -> Option<&'static Kit> {
     KIT.get()
+}
+
+fn places() -> Option<&'static Places> {
+    PLACES.get()
 }
 
 fn icon_element(kit: &Kit, icon: u16, colour: u32, out: *mut u8) {
@@ -698,9 +1110,20 @@ fn wrap(kit: &Kit, name: *mut u8, platforms: u8, out: *mut u8) {
     function::<RestyleFn>(kit.view.into_any)(out, row.at());
 }
 
+fn child_site_of(places: &Places, index: usize) -> Option<ChildSite> {
+    match index {
+        0 => places.dm,
+        1 => match places.friends {
+            Some(FriendSite::Child(site)) => Some(site),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn wrapped_child(index: usize, element: *mut u8, frame: *const u8) -> Option<Box<Scratch>> {
     let kit = kit()?;
-    let site = kit.sites[index]?;
+    let site = child_site_of(places()?, index)?;
     let anchor = ANCHORS[index];
 
     if !shows(anchor.place) {
@@ -744,8 +1167,51 @@ frame_entry!(dm_entry, ["xor ecx, ecx"], r8, child_detour);
 
 frame_entry!(friend_entry, ["mov ecx, 1"], r8, child_detour);
 
+fn friend_node_platforms(args: *const u8) -> u8 {
+    let Some(FriendSite::Node(site)) = places().and_then(|places| places.friends) else {
+        return 0;
+    };
+
+    if let Some(theme_at) = site.theme_at {
+        let theme = unsafe { args.add(theme_at).cast::<*const u8>().read_unaligned() };
+
+        remember_theme_colours(theme);
+    }
+
+    if !shows(Place::FriendsPage) {
+        return 0;
+    }
+
+    let friend = unsafe {
+        args.add(site.friend_at)
+            .cast::<*const u8>()
+            .read_unaligned()
+    };
+
+    if friend.is_null() {
+        return 0;
+    }
+
+    let user = unsafe { friend.add(site.user_at).cast::<u64>().read_unaligned() };
+
+    platforms_of(user)
+}
+
+extern "C-unwind" fn friend_node_detour(node: u64, args: *const u8) -> u64 {
+    let original = FRIEND_NODE_ORIGINAL.get();
+
+    let platforms = catch_unwind(AssertUnwindSafe(|| friend_node_platforms(args))).unwrap_or(0);
+    let node = original(node, args);
+
+    if platforms == 0 {
+        return node;
+    }
+
+    catch_unwind(AssertUnwindSafe(|| append_platform_row(node, platforms))).unwrap_or(node)
+}
+
 fn profile_platforms(name: *const u8) -> u8 {
-    let Some(site) = kit().and_then(|kit| kit.profile) else {
+    let Some(site) = places().and_then(|places| places.profile) else {
         return 0;
     };
 
@@ -786,7 +1252,7 @@ extern "C-unwind" fn profile_detour(
 }
 
 fn card_platforms(component: *const u8) -> u8 {
-    let Some(site) = kit().and_then(|kit| kit.card_name) else {
+    let Some(site) = places().and_then(|places| places.card_name) else {
         return 0;
     };
 
@@ -841,9 +1307,26 @@ impl<const INDEX: usize> Hook for ListPlatforms<INDEX> {
     }
 
     fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
-        kits.platform_badges
-            .and_then(|kit| kit.sites[INDEX])
-            .map_or(Located::NotFound, |site| Located::At(site.call))
+        match INDEX {
+            0 => kits
+                .dm_list
+                .part("dm name")
+                .map_or(Located::NotFound, |site| Located::At(site.call)),
+
+            1 => match kits.friends_page.part("friends page name") {
+                Some(FriendSite::Child(site)) if kits.platform_badges.is_some() => {
+                    Located::At(site.call)
+                }
+
+                Some(FriendSite::Node(site)) if kits.platform_icons.is_some() => {
+                    Located::At(site.call)
+                }
+
+                _ => Located::NotFound,
+            },
+
+            _ => Located::NotFound,
+        }
     }
 
     unsafe fn install(
@@ -852,14 +1335,39 @@ impl<const INDEX: usize> Hook for ListPlatforms<INDEX> {
         _kits: &Kits,
         _found: &Found,
     ) -> Result<InlineHook, HookError> {
-        let Some(site) = kit().and_then(|kit| kit.sites[INDEX]) else {
+        let Some(places) = places() else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
-        CHILD_ORIGINALS[INDEX].set(site.original);
+        let installed = match INDEX {
+            0 => {
+                let Some(site) = places.dm else {
+                    return Err(HookError::Unresolved { ip: target as u64 });
+                };
 
-        let entry = [dm_entry as *const u8, friend_entry as *const u8][INDEX];
-        let installed = unsafe { InlineHook::redirect_call(target, entry) }?;
+                CHILD_ORIGINALS[0].set(site.original);
+
+                unsafe { InlineHook::redirect_call(target, dm_entry as *const u8) }?
+            }
+
+            1 => match places.friends {
+                Some(FriendSite::Child(site)) => {
+                    CHILD_ORIGINALS[1].set(site.original);
+
+                    unsafe { InlineHook::redirect_call(target, friend_entry as *const u8) }?
+                }
+
+                Some(FriendSite::Node(site)) => {
+                    FRIEND_NODE_ORIGINAL.set(site.builder);
+
+                    unsafe { InlineHook::redirect_call(target, friend_node_detour as *const u8) }?
+                }
+
+                None => return Err(HookError::Unresolved { ip: target as u64 }),
+            },
+
+            _ => return Err(HookError::Unresolved { ip: target as u64 }),
+        };
 
         refresh_in_background();
 
@@ -884,8 +1392,8 @@ impl Hook for ProfilePlatforms {
     }
 
     fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
-        kits.platform_badges
-            .and_then(|kit| kit.profile)
+        kits.profile_name
+            .part("profile name")
             .map_or(Located::NotFound, |site| Located::At(site.builder))
     }
 
@@ -895,7 +1403,7 @@ impl Hook for ProfilePlatforms {
         _kits: &Kits,
         _found: &Found,
     ) -> Result<InlineHook, HookError> {
-        if kit().and_then(|kit| kit.profile).is_none() {
+        if places().and_then(|places| places.profile).is_none() {
             return Err(HookError::Unresolved { ip: target as u64 });
         }
 
@@ -928,8 +1436,8 @@ impl Hook for ActiveNowPlatforms {
     }
 
     fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
-        kits.platform_badges
-            .and_then(|kit| kit.card_name)
+        kits.active_now
+            .part("active now name")
             .map_or(Located::NotFound, |site| Located::At(site.call))
     }
 
@@ -939,7 +1447,7 @@ impl Hook for ActiveNowPlatforms {
         _kits: &Kits,
         _found: &Found,
     ) -> Result<InlineHook, HookError> {
-        let Some(site) = kit().and_then(|kit| kit.card_name) else {
+        let Some(site) = places().and_then(|places| places.card_name) else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
@@ -1118,5 +1626,123 @@ mod tests {
         );
 
         assert_eq!(avatar_call(&decode(&code, 0x1000), |_| true), None);
+    }
+
+    #[test]
+    fn the_avatar_builder_keeps_all_six_arguments_and_forwards_six_stack_arguments() {
+        let builder = bytes(
+            "55 41 57 41 56 41 55 41 54 53 48 81 ec f8 01 00 00 4d 89 ce 4d 89 c5 49 89 cc 48 89 \
+             d5 48 89 f3 49 89 ff 48 8b bc 24 58 02 00 00 ff 15 00 01 00 00 ff b4 24 58 02 00 00 \
+             ff b4 24 58 02 00 00 ff b4 24 58 02 00 00 41 52 41 53 41 57 4c 8b 7c 24 38 ff 90 f0 \
+             02 00 00 48 83 c4 30",
+        );
+        let five_pushes = bytes(
+            "55 41 57 41 56 41 55 41 54 53 48 81 ec f8 01 00 00 4d 89 ce 4d 89 c5 49 89 cc 48 89 \
+             d5 48 89 f3 49 89 ff 48 8b bc 24 58 02 00 00 ff 15 00 01 00 00 ff b4 24 58 02 00 00 \
+             ff b4 24 58 02 00 00 41 52 41 53 41 57 ff 90 f0 02 00 00 48 83 c4 30",
+        );
+        let drops_r9 = bytes(
+            "55 41 57 41 56 41 55 41 54 53 48 81 ec f8 01 00 00 4d 89 c5 49 89 cc 48 89 d5 48 89 \
+             f3 49 89 ff 48 8b bc 24 58 02 00 00 ff 15 00 01 00 00 ff b4 24 58 02 00 00 ff b4 24 \
+             58 02 00 00 ff b4 24 58 02 00 00 41 52 41 53 41 57 ff 90 f0 02 00 00 48 83 c4 30",
+        );
+
+        assert!(is_avatar_builder(&decode(&builder, 0x1000)));
+        assert!(!is_avatar_builder(&decode(&five_pushes, 0x1000)));
+        assert!(!is_avatar_builder(&decode(&drops_r9, 0x1000)));
+    }
+
+    #[test]
+    fn a_spilled_argument_is_tracked_across_calls_until_it_is_overwritten() {
+        let kept = decode(
+            &bytes(
+                "48 89 4c 24 50 48 89 fb e8 00 01 00 00 48 89 5c 24 40 48 8b 54 24 40 48 8b 4c 24 \
+                 50",
+            ),
+            0x1000,
+        );
+        let overwritten = decode(
+            &bytes("48 89 4c 24 50 48 89 44 24 50 48 8b 4c 24 50"),
+            0x1000,
+        );
+        let caller_saved_clobbered =
+            decode(&bytes("48 89 f8 e8 00 01 00 00 48 89 44 24 40"), 0x1000);
+
+        assert_eq!(
+            spilled_argument_slot(&kept, Register::RDI, kept.len()),
+            Some(0x40)
+        );
+        assert_eq!(
+            spilled_argument_slot(&kept, Register::RCX, kept.len()),
+            Some(0x50)
+        );
+        assert_eq!(
+            spilled_argument_slot(&overwritten, Register::RCX, overwritten.len()),
+            None
+        );
+        assert_eq!(
+            spilled_argument_slot(
+                &caller_saved_clobbered,
+                Register::RDI,
+                caller_saved_clobbered.len()
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_friend_formatter_and_packed_args_give_the_user_and_theme_offsets() {
+        let formatter = decode(
+            &bytes("48 8b 06 48 89 e1 48 89 01 48 8d 35 00 01 00 00"),
+            0x1000,
+        );
+        let template = 0x1010 + 0x100;
+
+        assert_eq!(friend_user_offset(&formatter, &[template]), Some(0));
+        assert_eq!(friend_user_offset(&formatter, &[template + 1]), None);
+
+        let setup = decode(
+            &bytes("48 8b 54 24 40 48 8d b4 24 00 01 00 00 48 89 56 10 48 8b 4c 24 50 48 89 4e 28"),
+            0x1000,
+        );
+        let clobbered = decode(
+            &bytes("48 8b 54 24 40 31 d2 48 8d b4 24 00 01 00 00 48 89 56 10"),
+            0x1000,
+        );
+
+        assert_eq!(packed_argument_offset(&setup, 0x40), Some(0x10));
+        assert_eq!(packed_argument_offset(&setup, 0x50), Some(0x28));
+        assert_eq!(packed_argument_offset(&setup, 0x60), None);
+        assert_eq!(packed_argument_offset(&clobbered, 0x40), None);
+    }
+
+    #[test]
+    fn the_username_builder_calls_new_and_names_the_username_template() {
+        let builder = decode(&bytes("ff 15 00 01 00 00 48 8d 35 00 02 00 00 c3"), 0x1000);
+        let new_slot = 0x1006 + 0x100;
+        let template = 0x100d + 0x200;
+        let target_of = |slot| (slot == new_slot).then_some(0x2000);
+
+        assert!(is_username_builder(
+            &builder,
+            0x3000,
+            target_of,
+            |target| if target == 0x2000 { 0x3000 } else { target },
+            &[template],
+        ));
+        assert!(!is_username_builder(
+            &builder,
+            0x3000,
+            target_of,
+            |target| target,
+            &[template],
+        ));
+        assert!(!is_username_builder(
+            &builder,
+            0x3000,
+            target_of,
+            |target| if target == 0x2000 { 0x3000 } else { target },
+            &[template + 1],
+        ));
     }
 }

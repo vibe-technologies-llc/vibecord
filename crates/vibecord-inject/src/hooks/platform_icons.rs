@@ -1551,6 +1551,48 @@ pub fn ui_scale(kit: &Kit) -> Option<UiScale> {
         .map(|site| site.crown.ui_scale())
 }
 
+pub fn new_node(kit: &Kit) -> Option<usize> {
+    kit.sites[0].map(|site| site.crown.new)
+}
+
+pub fn row_setters_of(kit: &Kit) -> Option<[usize; ROW_SETTERS]> {
+    kit.row
+}
+
+pub fn remember_theme_colours(theme: *const u8) {
+    if let Some(kit) = KIT.get() {
+        remember_colours(theme_colours_of(kit, theme));
+    }
+}
+
+pub fn append_platform_row(parent: u64, platforms: u8) -> u64 {
+    let Some(kit) = KIT.get() else {
+        return parent;
+    };
+    let Some(member) = kit.sites[0] else {
+        return parent;
+    };
+
+    let calls = &member.crown;
+    let new = function::<NewFn>(calls.new);
+    let append = function::<AppendFn>(calls.append);
+
+    let icons = kit
+        .row
+        .into_iter()
+        .flatten()
+        .fold(new(), |row, setter| function::<NodeFn>(setter)(row));
+    let icons = member.gap.map_or(icons, |gap| {
+        let pixels = function::<SpacingFn>(gap.spacing)(gap.units);
+
+        function::<GapFn>(gap.setter)(icons, pixels)
+    });
+    let icons = append(icons, new());
+    let icons = append_icons(kit, &member, icons, platforms);
+
+    append(parent, icons)
+}
+
 fn theme_colours_of(kit: &Kit, theme: *const u8) -> [Option<u32>; STATUS_COUNT] {
     kit.colours.map(|field| {
         let field = field.filter(|_| !theme.is_null())?;
