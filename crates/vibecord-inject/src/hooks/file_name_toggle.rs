@@ -1,6 +1,7 @@
 use std::{
     cell::Cell,
     ffi::c_void,
+    ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::OnceLock,
     time::Duration,
@@ -44,6 +45,7 @@ const TILE_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? 00 00";
 const TILE_REACH: usize = 0x1000;
 const FUNCTION_DECODE: usize = 0x2000;
 const WRAPPER_DECODE: usize = 0x400;
+const PACKED_MEDIA_HOPS: usize = 3;
 const ACTIONS_REACH: usize = 0x1000;
 const ID_STORES_BACK: usize = 0x20;
 const REMOVE_DECODE: usize = 0x200;
@@ -440,6 +442,138 @@ pub fn reads_upload(body: &[Instruction], layout: &UploadLayout) -> bool {
     wanted.iter().all(|field| read.contains(field))
 }
 
+fn stores_register_field(
+    instruction: &Instruction,
+    value: Register,
+    offset: usize,
+) -> Option<Register> {
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Memory
+        && instruction.memory_index() == Register::None
+        && instruction.memory_displacement64() as usize == offset
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op1_register() == value)
+        .then(|| instruction.memory_base())
+}
+
+fn passed_in(between: &[Instruction], source: Register, into: Register) -> bool {
+    let mut source_alive = true;
+    let mut into_holds = source == into;
+
+    for instruction in between {
+        if instruction.mnemonic() == Mnemonic::Call {
+            if !is_callee_saved(into) {
+                into_holds = false;
+            }
+
+            if !is_callee_saved(source) {
+                source_alive = false;
+            }
+
+            continue;
+        }
+
+        if source_alive && moved_from(instruction, into) == Some(source) {
+            into_holds = true;
+            continue;
+        }
+
+        if writes_register(instruction, into) {
+            into_holds = false;
+        }
+
+        if writes_register(instruction, source) {
+            source_alive = false;
+        }
+    }
+
+    into_holds
+}
+
+pub fn reads_packed_item(body: &[Instruction], layout: &UploadLayout) -> Option<usize> {
+    let wanted = [layout.name + layout.name_ptr, layout.name + layout.name_len];
+    let head = body
+        .iter()
+        .take(ARGUMENT_COPY_WITHIN)
+        .take_while(|instruction| !writes_register(instruction, Register::RDI));
+
+    let mut found = Vec::new();
+
+    for (at, instruction) in head.enumerate() {
+        let Some(item_at) = reads_field(instruction, Register::RDI) else {
+            continue;
+        };
+        let item = instruction.op0_register();
+
+        if !is_callee_saved(item) {
+            continue;
+        }
+
+        let read: Vec<usize> = body[at + 1..]
+            .iter()
+            .take_while(|following| !writes_register(following, item))
+            .filter_map(|following| reads_field(following, item))
+            .collect();
+
+        if wanted.iter().all(|field| read.contains(field)) {
+            found.push(item_at);
+        }
+    }
+
+    only(found)
+}
+
+pub fn packs_upload_item(body: &[Instruction], item_at: usize, call_site: usize) -> bool {
+    let Some(frame) = frame_size(body) else {
+        return false;
+    };
+
+    if stack_arguments_read(body, frame) > STACK_ARGUMENTS {
+        return false;
+    }
+
+    let Some(copy_at) = body
+        .iter()
+        .take(ARGUMENT_COPY_WITHIN)
+        .position(|instruction| {
+            instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op1_kind() == OpKind::Register
+                && instruction.op1_register() == Register::RSI
+                && is_callee_saved(instruction.op0_register())
+        })
+    else {
+        return false;
+    };
+    let Some(call_at) = body
+        .iter()
+        .position(|instruction| instruction.ip() as usize == call_site)
+    else {
+        return false;
+    };
+
+    if call_at <= copy_at {
+        return false;
+    }
+
+    let item = body[copy_at].op0_register();
+    let before_call = &body[copy_at + 1..call_at];
+
+    for (at, instruction) in before_call.iter().enumerate() {
+        if let Some(args) = stores_register_field(instruction, item, item_at)
+            && passed_in(&before_call[at + 1..], args, Register::RSI)
+        {
+            return true;
+        }
+
+        if writes_register(instruction, item) {
+            break;
+        }
+    }
+
+    false
+}
+
 fn is_hash_load(instruction: &Instruction) -> bool {
     instruction.mnemonic() == Mnemonic::Mov
         && instruction.op0_register() == Register::RCX
@@ -567,6 +701,68 @@ fn is_immediate(kind: OpKind) -> bool {
     )
 }
 
+fn is_zeroing(instruction: &Instruction) -> Option<Register> {
+    if instruction.op_count() < 2 || instruction.op0_kind() != OpKind::Register {
+        return None;
+    }
+
+    let written = instruction.op0_register();
+
+    gpr(written)?;
+
+    let zeroes = match instruction.mnemonic() {
+        Mnemonic::Xor => {
+            instruction.op1_kind() == OpKind::Register && instruction.op1_register() == written
+        }
+
+        Mnemonic::Mov => is_immediate(instruction.op1_kind()) && instruction.immediate(1) == 0,
+
+        _ => false,
+    };
+
+    zeroes.then_some(written)
+}
+
+fn first_zero_word_store(built: &[Instruction], base: Register) -> Option<usize> {
+    let mut zeroed = Vec::new();
+
+    for instruction in built {
+        if let Some(at) = stored_at(instruction, base)
+            && instruction.memory_size().size() == WORD as usize
+        {
+            let zero_immediate =
+                is_immediate(instruction.op1_kind()) && instruction.immediate(1) == 0;
+            let zero_register = instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op1_kind() == OpKind::Register
+                && instruction.op1_register().is_gpr64()
+                && gpr(instruction.op1_register()).is_some_and(|reg| zeroed.contains(&reg));
+
+            if zero_immediate || zero_register {
+                return Some(at);
+            }
+        }
+
+        if let Some(register) = is_zeroing(instruction)
+            && let Some(reg) = gpr(register)
+        {
+            if !zeroed.contains(&reg) {
+                zeroed.push(reg);
+            }
+        } else if instruction.op_count() > 0
+            && instruction.op0_kind() == OpKind::Register
+            && !matches!(
+                instruction.mnemonic(),
+                Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push
+            )
+            && let Some(reg) = gpr(instruction.op0_register())
+        {
+            zeroed.retain(|&kept| kept != reg);
+        }
+    }
+
+    None
+}
+
 pub fn button_layout(
     after: &[Instruction],
     calls: &RemoveCalls,
@@ -602,16 +798,11 @@ pub fn button_layout(
             .checked_sub(last)
     })?;
 
-    let immediates = || {
-        built
-            .iter()
-            .filter(|store| is_immediate(store.op1_kind()))
-            .filter_map(|store| Some((stored_at(store, Register::RSI)?, store)))
-    };
-    let handler = immediates()
-        .find(|(_, store)| store.memory_size().size() == WORD as usize && store.immediate(1) == 0)
-        .map(|(at, _)| at)?;
-    let icon = immediates()
+    let handler = first_zero_word_store(built, Register::RSI)?;
+    let icon = built
+        .iter()
+        .filter(|store| is_immediate(store.op1_kind()))
+        .filter_map(|store| Some((stored_at(store, Register::RSI)?, store)))
         .find(|(_, store)| store.immediate(1) as u16 == icon)
         .map(|(at, _)| at)?;
 
@@ -793,7 +984,62 @@ fn upload_layout(image: &MainImage) -> Option<UploadLayout> {
     )
 }
 
-fn tile_function(image: &MainImage, layout: &UploadLayout) -> Option<(usize, Vec<Instruction>)> {
+fn direct_target(instruction: &Instruction) -> Option<usize> {
+    matches!(instruction.mnemonic(), Mnemonic::Call | Mnemonic::Jmp)
+        .then(|| instruction.near_branch_target() as usize)
+        .filter(|&target| target != 0)
+}
+
+fn reaches_target(image: &MainImage, start: usize, target: usize, depth: usize) -> bool {
+    if start == target {
+        return true;
+    }
+
+    if depth == 0 {
+        return false;
+    }
+
+    let Some(body) = image.function_code(start).map(until_return) else {
+        return false;
+    };
+
+    for instruction in &body {
+        let callee = slot_call(instruction)
+            .and_then(|slot| slot_target(image, slot))
+            .or_else(|| direct_target(instruction));
+
+        let Some(next) = callee else {
+            continue;
+        };
+
+        if next == target {
+            return true;
+        }
+
+        if next != start
+            && image
+                .function_at(next)
+                .is_some_and(|range| range.start == next)
+            && reaches_target(image, next, target, depth - 1)
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn sole_caller_function(image: &MainImage, target: usize) -> Option<Range<usize>> {
+    let slots = image.words_within(target..target + 1);
+    let call_site = only(image.call_references(&slots))?;
+
+    image.function_at(call_site)
+}
+
+fn direct_tile_function(
+    image: &MainImage,
+    layout: &UploadLayout,
+) -> Option<(usize, Vec<Instruction>)> {
     let prologue = TILE_PROLOGUE.parse::<Pattern>().ok()?;
     let sites = image.lea_references(&image.find_data(TILE_MEDIA));
 
@@ -813,10 +1059,62 @@ fn tile_function(image: &MainImage, layout: &UploadLayout) -> Option<(usize, Vec
         })
         .collect();
 
-    match <[_; 1]>::try_from(found) {
-        Ok([one]) => Some(one),
-        Err(_) => None,
+    only(found)
+}
+
+fn packed_tile_function(
+    image: &MainImage,
+    layout: &UploadLayout,
+) -> Option<(usize, Vec<Instruction>)> {
+    let media_sites = image.lea_references(&image.find_data(TILE_MEDIA));
+    let (media_start, item_at) = only(media_sites.into_iter().filter_map(|site| {
+        let range = image.function_at(site)?;
+        let body = until_return(image.function_code(range.start)?);
+        let item_at = reads_packed_item(&body, layout)?;
+
+        Some((range.start, item_at))
+    }))?;
+
+    let mut found: Vec<(usize, Vec<Instruction>)> = Vec::new();
+
+    for remove_site in image.lea_references(&image.find_data(TILE_REMOVE)) {
+        let Some(actions) = image.function_at(remove_site) else {
+            continue;
+        };
+        let Some(wrapper) = sole_caller_function(image, actions.start) else {
+            continue;
+        };
+        let Some(tile) = sole_caller_function(image, wrapper.start) else {
+            continue;
+        };
+
+        if found.iter().any(|(start, _)| *start == tile.start) {
+            continue;
+        }
+
+        let Some(body) = image.function_code(tile.start).map(until_return) else {
+            continue;
+        };
+        let packs_media = body.iter().any(|instruction| {
+            let Some(called) = slot_call(instruction).and_then(|slot| slot_target(image, slot))
+            else {
+                return false;
+            };
+
+            packs_upload_item(&body, item_at, instruction.ip() as usize)
+                && reaches_target(image, called, media_start, PACKED_MEDIA_HOPS)
+        });
+
+        if packs_media {
+            found.push((tile.start, body));
+        }
     }
+
+    only(found)
+}
+
+fn tile_function(image: &MainImage, layout: &UploadLayout) -> Option<(usize, Vec<Instruction>)> {
+    direct_tile_function(image, layout).or_else(|| packed_tile_function(image, layout))
 }
 
 fn decodes_to(image: &MainImage, start: usize, site: usize) -> bool {
@@ -1695,5 +1993,127 @@ mod tests {
             })
         );
         assert_eq!(parse_marks(&Value::Null), None);
+    }
+
+    #[test]
+    fn a_packed_media_helper_names_where_its_args_keep_the_item() {
+        let prologue =
+            "55 41 57 41 56 41 55 41 54 53 48 81 ec 98 03 00 00 48 89 fe 4c 8b af 00 01 00 00";
+        let loads = "49 8b bd f0 01 00 00 49 8b b5 f8 01 00 00";
+
+        let packed = code(0x1000, &format!("{prologue} {loads}"));
+        let overwritten = code(0x1000, &format!("{prologue} 4d 31 ed {loads}"));
+        let clobbered_rdi = code(
+            0x1000,
+            &format!(
+                "55 41 57 41 56 41 55 41 54 53 48 81 ec 98 03 00 00 31 ff 4c 8b af 00 01 00 00 {loads}"
+            ),
+        );
+        let elsewhere = UploadLayout {
+            name: 0x200,
+            ..PHOENIX_LAYOUT
+        };
+
+        assert_eq!(reads_packed_item(&packed, &PHOENIX_LAYOUT), Some(0x100));
+        assert_eq!(reads_packed_item(&packed, &elsewhere), None);
+        assert_eq!(reads_packed_item(&overwritten, &PHOENIX_LAYOUT), None);
+        assert_eq!(reads_packed_item(&clobbered_rdi, &PHOENIX_LAYOUT), None);
+    }
+
+    #[test]
+    fn the_outer_tile_packs_its_item_into_the_media_call_args() {
+        let prologue = "55 41 57 41 56 41 55 41 54 53 48 81 ec 88 02 00 00 48 89 f5 48 8b 9c 24 c8 02 00 00 48 8b 94 24 c0 02 00 00";
+        let pack = "4c 8d a4 24 38 01 00 00 49 89 ac 24 00 01 00 00 48 8b 74 24 30 ff 15 00 00 00 00 4c 89 e6";
+        let call = "ff 15 10 00 00 00";
+
+        let tile = code(0x2000, &format!("{prologue} {pack} {call}"));
+        let call_site = tile.last().unwrap().ip() as usize;
+
+        let extra_stack = code(
+            0x2000,
+            &format!("{prologue} 48 8b 84 24 d0 02 00 00 {pack} {call}"),
+        );
+        let extra_call = extra_stack.last().unwrap().ip() as usize;
+
+        let clobbered_args = code(
+            0x2000,
+            &format!(
+                "{prologue} 4c 8d a4 24 38 01 00 00 49 89 ac 24 00 01 00 00 4d 31 e4 4c 89 e6 {call}"
+            ),
+        );
+        let clobbered_args_call = clobbered_args.last().unwrap().ip() as usize;
+
+        let clobbered_rsi = code(0x2000, &format!("{prologue} {pack} 31 f6 {call}"));
+        let clobbered_rsi_call = clobbered_rsi.last().unwrap().ip() as usize;
+
+        let overwritten_item = code(0x2000, &format!("{prologue} 31 ed {pack} {call}"));
+        let overwritten_item_call = overwritten_item.last().unwrap().ip() as usize;
+
+        assert!(packs_upload_item(&tile, 0x100, call_site));
+        assert!(!packs_upload_item(&tile, 0x108, call_site));
+        assert!(!packs_upload_item(&extra_stack, 0x100, extra_call));
+        assert!(!packs_upload_item(
+            &clobbered_args,
+            0x100,
+            clobbered_args_call
+        ));
+        assert!(!packs_upload_item(
+            &clobbered_rsi,
+            0x100,
+            clobbered_rsi_call
+        ));
+        assert!(!packs_upload_item(
+            &overwritten_item,
+            0x100,
+            overwritten_item_call
+        ));
+    }
+
+    #[test]
+    fn a_zeroed_register_handler_and_wider_button_still_lay_out_cleanly() {
+        let canary_remove = REMOVE.replace(
+            "48 83 66 40 00 c7 46 50 81 02 01 00",
+            "31 c0 48 89 46 40 48 89 46 50 66 c7 46 60 8d 02 c6 46 62 01",
+        );
+        let around = code(REMOVE_AT, &canary_remove);
+        let lea_at = around
+            .iter()
+            .position(|instruction| instruction.ip() as usize == REMOVE_LEA_AT)
+            .unwrap();
+
+        let after = &around[lea_at..];
+        let calls = remove_calls(after, Some, |_| true, |_| true).unwrap();
+
+        let nonzero = canary_remove.replace("31 c0 48 89 46 40", "b8 01 00 00 00 48 89 46 40");
+        let nonzero_around = code(REMOVE_AT, &nonzero);
+        let nonzero_lea = nonzero_around
+            .iter()
+            .position(|instruction| instruction.ip() as usize == REMOVE_LEA_AT)
+            .unwrap();
+
+        let nonzero_after = &nonzero_around[nonzero_lea..];
+        let nonzero_calls = remove_calls(nonzero_after, Some, |_| true, |_| true).unwrap();
+
+        let wide_on_click = NEW_ON_CLICK.replace("b9 0b 00 00 00", "b9 0d 00 00 00");
+        let wide_child = NEW_CHILD
+            .replace("49 6b fc 58", "49 6b fc 68")
+            .replace("b9 0b 00 00 00", "b9 0d 00 00 00");
+
+        assert_eq!(
+            button_layout(after, &calls, 0x28d),
+            Some(ButtonLayout {
+                label: 0x28,
+                handler: 0x40,
+                icon: 0x60,
+            })
+        );
+        assert_eq!(button_layout(after, &calls, 0x28e), None);
+        assert_eq!(button_layout(nonzero_after, &nonzero_calls, 0x28d), None);
+        assert!(is_on_click(&until_return(code(0x1000, &wide_on_click))));
+        assert!(is_child(&until_return(code(0x1000, &wide_child))));
+        assert_eq!(
+            copies(&until_return(code(0x1000, &wide_child))),
+            [0x68, 0x2c8]
+        );
     }
 }
