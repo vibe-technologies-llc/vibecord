@@ -103,8 +103,8 @@ icon. The canary build has only been through `hooks --check`.
   `Div::child<Heading>` `0xdaddadf`, leaf `Heading::new(out, variant, &text)` `0x15962df5` with
   variant 7 `heading-lg/semibold` from table `0x1ccadd18`; `page_model::layout` also keeps Plugins,
   Themes and About separate even without headings). Party Mode is `NotInThisBuild`.
-- **Four more hooks repaired offline against 2.0.102276** (45 of 50 install; what stays off is in
-  `docs/BUGS.md`):
+- **All remaining hooks repaired offline against 2.0.102276** (51 of 51 install; live checks in
+  `docs/VERIFICATION.md`):
   - `download-trust` (`0x1b790280`): drops `push rbp` and passes `(rsi, rdx)` straight to the URL
     parser; now found by `.eh_frame_hdr` + out-pointer `-1` store.
   - `gif-picker-favourites-2` (render `0x12343c4d`, handler `0x122f4457`): event enum uses bit-63
@@ -118,8 +118,30 @@ icon. The canary build has only been through `hooks --check`.
     (`[rsp+0x188]`) into a 4-word `IntoIter<AnyElement>` in `rsi` and calls `children(div, &mut
     IntoIter) -> div`; `attach_run` calls an out-of-line theme deref (`0x1743a4a0`) before
     `Svg::colour` (`0x174d4850`) and inlines `[rsi+0x1c8]` (leaving `theme_colours`'s inline frame
-    read off, so fallback colours are used). Unblocked `profile-platforms` (`0xc482856`) and
-    `active-now-platforms` (`0xd3d615b`).
+    read off, so `silent-typing-button` falls back to its dark-theme colours; platform icon status
+    colours do not use that frame read and keep reading live `&Theme` offsets via
+    `theme_colours::field_offset`). Unblocked `profile-platforms` (`0xc482856`, `id_at = 0x180`,
+    5 reg args) and `active-now-platforms` (`0xd3d615b` -> `0x15b44cc8`, `key_at = 0xa8`, 4 reg
+    args).
+  - `message-platforms` (`0xeb45ed8` in `0xeb451fb`, container `0xeb44b90`, 3 items) and
+    `message-platforms-2` (`0xeb470b1` in `0xeb4659e`, container `0xeb44ebf`, 4 items):
+    `display:inline;margin-inline-end:0.25rem` is gone; containers now take 7 GP/stack args +
+    `xmm0` (`[rsp+8]` is `&[HeaderItem; N]`, 16-byte tagged items: `node = 0`, `spacer = 1`,
+    `none = 2`, item wrapper `0xeb47703`, name builder `0xeb43e3d`, message slots `+0x58` /
+    `+0x38`); naked stub passes caller frame in unused `xmm1`.
+  - `dm-list-platforms` (`0xc69a6c8` in `0xc6962b8`, `Div::child` `0x17fe6980`, `key_slot = 0xa8`)
+    and `friends-page-platforms` (`0x107dee05` in `0x107de5b3`, `{}-username` `0x1078cc80`): badge
+    places now resolve independently; DM identifies `avatar_builder` (`0x15baa767`, slot
+    `0x1d716918`) directly without `friend-row-name`; Friends page moved to retained nodes
+    (`FRIENDS_ROW_ACCESSIBILITY_LABEL_OPEN_DM` -> `-name-line` -> `{}-username`, `friend` at
+    `[rsi+0x10]`, user id at `+0x0`, `&Theme` at `[rsi+0x28]`).
+  - `upload-tile` (`0xee656a5`, 8 args / 2 on stack) and `file-name-toggle` (`0xeb744c1` in
+    `0xeb73f5c`, `on_click` `0xe96876a`, `child` `0x148dfdb7`): `tile-media` moved into a packed
+    helper (`0xecd629a`, reading `item` at `[rdi+0x100]`); outer `tile` is found from
+    `tile-remove`'s sole callers (`0xeb73f5c` <- `0xeb73db7` <- `0xee656a5`) and verified to pack
+    `rsi` at `[args+0x100]` before reaching `0xecd629a` (`0xeb0ad76` -> `0xeb0d647` -> `0xecd629a`).
+    Button grew from `0x58` to `0x68` bytes (`handler` zeroed via `xor eax, eax; mov [rsi+0x40],
+    rax`, extra `Option<Rc>` at `+0x50`, `icon` `u16` at `+0x60`, `danger` `bool` at `+0x62`).
 - Its dispatcher (`0xb9130ac`, table `0x1ae9dd8`) leaves only pages 6, 7, 12, 21, 25 and 30 an arm
   of their own. Phoenix Dev (25) is one, so the section still draws.
 - Compared offline with 2.0.102204 and matching: the switch, label, description, row, child,

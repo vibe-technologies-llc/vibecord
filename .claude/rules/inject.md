@@ -1447,10 +1447,19 @@ its first 0x40 bytes, which formats that argument as the probe's `u64`; the call
 bytes before the `message-time-text` `lea`, 0x56e in 2.0.101652's first copy): the spill of the
 value that call gets in `rdi` (`[rsp+0xa0]` and `[rsp+0x80]`; 2.0.101321 `[rsp+0x18]` and
 `[rsp+8]`, its second copy moving it through `r15`, so the register copies are followed), with
-the stack back where it was and the slot untouched up to the container call. The header's theme
-argument is not the colour struct,
-so the icons take the colours the member list last read (Discord's own until a member list has
-drawn).
+the stack back where it was and the slot untouched up to the container call. On 2.0.102276
+`display:inline;margin-inline-end:0.25rem` is gone and the containers (`0xeb44b90` called at
+`0xeb45ed8` in `0xeb451fb`, and `0xeb44ebf` called at `0xeb470b1` in `0xeb4659e`) take seven
+integer/stack arguments plus `xmm0` (`(extra1, time, extra2, name, opt_rc, flag, xmm0, &items)`),
+where `[rsp+8]` points to 16-byte tagged `HeaderItem`s (`u32 tag` at `+0`, `f32` at `+4`, `u64 node`
+at `+8`; `node = 0`, `spacer = 1`, `none = 2`; 3 items in the first copy, 4 in the second). When the
+legacy path does not match, `tagged_header` reads the item count, stride, tags, item wrapper
+(`0xeb47703`, tail-called by the item helper `0xedc9d51`) and stack-depth-adjusted message slot
+(`+0x58` / `+0x38`) directly from the header and container code; `tagged_container_entry` passes the
+caller frame in unused `xmm1` and the detour builds a 16-byte-aligned copy of the tagged items with
+the platform icon row wrapped into the first item. The header's theme argument is not the colour
+struct, so the icons take the colours the member list (or the retained-node Friends page) last read
+(Discord's own until one has drawn).
 
 Earlier versions wrapped or extended the name node instead, and every one drew wrong (seen live,
 December 2026): icons appended to the name, even styled `inline-block`, landed under it; a row of
@@ -1525,37 +1534,44 @@ into an `AnyElement` with the conversion `Button::child` calls first (`0x134c718
 2.0.101321). The scale is the member list's `UiScale` (above), not the button kit's, and 1.0
 when the member list did not resolve. The row is
 then turned into an element with the page view's `into_any`, so the name keeps its own styles and
-the icons sit after it on its line. The sites below (`Places`) need only the settings view's
-kit and resolve on their own, so `platform_badges::avatar_builder` does not wait on the button;
-drawing needs the Silent Typing button's kit too (its `svg`, `svg_location`, `icon_path`, `path`,
-`svg_size`, `colour`, `child` and, for `items_center`, `centring[1]`). Each site:
+the icons sit after it on its line. The sites below (`Places`) resolve independently of each other and of the GPUI drawer (`Kit`), so
+losing one place never switches another off and `platform_badges::avatar_builder` does not wait on
+the button; drawing GPUI places needs the Silent Typing button's kit too (its `svg`, `svg_location`,
+`icon_path`, `path`, `svg_size`, `colour`, `child` and, for `items_center`, `centring[1]`), while
+the retained-node Friends page on 2.0.102276 draws through `platform_icons::append_platform_row`
+and needs only `platform_icons`. Each site:
 
-- `dm-list-platforms` and `friends-page-platforms` redirect the call that hands the name element
-  to its parent: the `dm-name-box` row's `Div::child` (`0xb637da5` in 2.0.101652, `0xb96509f` in
-  2.0.101321, the first slot call after the `lea` whose target is the settings view's
-  `Div::child`, `0x14b0cde0`), and on the Friends page the `friend-row-name` wrapper's own
-  `child` (`0xc9618b5` to `0x1186f1d9`; 2.0.101321 `0xcabe105`, the first slot call whose target
-  is not `Div::child` but starts with the same `AnyElement` conversion, `0xaf52340`). Their keys
-  are stack slots holding the user id, both taken from the avatar the row draws: the DM row keys
-  its element ids by the channel (`[entry+0x58]`), and Phoenix's READY lists few private
-  channels (`surface.md`), so the channel could not be mapped to a person (seen live: no icons),
-  and 2.0.101652's Friends row hashes its id key inline (the word 2.0.101321's rule took,
-  `[rsp+0xba8]`, is now the hasher's state). The avatar builder (`0x12b8f7b4` through slot
-  `0x19dbde70` in 2.0.101652, `0x11cd1e09` in 2.0.101321) is the one slot both rows call
-  (decoding 16 KiB before the DM `lea` and 40 KiB before the Friends one, whose avatar call
-  `0xc9594c7` is `0x81b3` bytes before it; each row's slots are compared with those within
-  64 KiB before the other's `lea`) whose last write to `rdx` among the sixteen instructions
-  before the call is `xor edx, edx` and last write to `rsi` a `mov rsi, [rsp+d]` (2.0.101652
-  passes the six stack arguments by `push`, which pushed the `xor` out of 2.0.101321's eight;
-  the last-write rule keeps a `memcpy` with `mov edx, 0x180` after the `xor` out). The key is that
-  `d` corrected by every `rsp` change between the load and the hook site (the pushes and `add
-  rsp, 0x30` around the avatar call): the DM row's user (`[entry+8]`, `0x80` in the frame, stored
-  once) and the Friends row's (`[rsp+0x60]`, the value its element id hashes too). A group DM's
-  avatar is
-  not one person, so it shows nothing. The stack must stay put and nothing may store to the slot
-  between the anchor and the call, as for the member list. Each call goes to a naked stub, `mov
-  ecx, <site>; lea r8, [rsp+8]; jmp child_detour`, and the detour passes the wrapped name (or the
-  original when the person shows no platform) to the real `child`.
+- `dm-list-platforms` and `friends-page-platforms`: on builds with `friend-row-name` (through
+  2.0.102204), both redirect the GPUI call that hands the name element to its parent: the
+  `dm-name-box` row's `Div::child` (`0xb637da5` in 2.0.101652, `0xb96509f` in 2.0.101321, the first
+  slot call after the `lea` whose target is the settings view's `Div::child`, `0x14b0cde0`), and on
+  the Friends page the `friend-row-name` wrapper's own `child` (`0xc9618b5` to `0x1186f1d9`;
+  2.0.101321 `0xcabe105`, the first slot call whose target is not `Div::child` but starts with the
+  same `AnyElement` conversion, `0xaf52340`). Their keys are stack slots holding the user id, both
+  taken from the avatar the row draws: the DM row keys its element ids by the channel
+  (`[entry+0x58]`), and Phoenix's READY lists few private channels (`surface.md`), so the channel
+  could not be mapped to a person (seen live: no icons), and 2.0.101652's Friends row hashes its id
+  key inline (the word 2.0.101321's rule took, `[rsp+0xba8]`, is now the hasher's state). The
+  avatar builder (`0x12b8f7b4` through slot `0x19dbde70` in 2.0.101652, `0x11cd1e09` in 2.0.101321;
+  `0x15baa767` through `0x1d716918` in 2.0.102276) is identified directly by `is_avatar_builder`
+  (or matched across both rows when present) as the slot call whose last write to `rdx` among the
+  sixteen instructions before the call is `xor edx, edx` and last write to `rsi` a `mov rsi,
+  [rsp+d]` (2.0.101652 passes the six stack arguments by `push`, which pushed the `xor` out of
+  2.0.101321's eight; the last-write rule keeps a `memcpy` with `mov edx, 0x180` after the `xor`
+  out). The key is that `d` corrected by every `rsp` change between the load and the hook site (the
+  pushes and `add rsp, 0x30` around the avatar call): the DM row's user (`[entry+8]`, `0x80` in
+  2.0.101652, `0xa8` in 2.0.102276 at `0xc69a6c8`, stored once) and the Friends row's (`[rsp+0x60]`
+  on GPUI builds). A group DM's avatar is not one person, so it shows nothing. The stack must stay
+  put and nothing may store to the slot between the anchor and the call, as for the member list.
+  Each GPUI call goes to a naked stub, `mov ecx, <site>; lea r8, [rsp+8]; jmp child_detour`, and
+  the detour passes the wrapped name (or the original when the person shows no platform) to the
+  real `child`. On 2.0.102276, `friend-row-name` is gone because the Friends page row (`0x107de5b3`,
+  anchored by `FRIENDS_ROW_ACCESSIBILITY_LABEL_OPEN_DM` and `\xc0\x0a-name-line\0`) moved to the
+  retained node builder (`friends-row-name` at `0x107ea8eb` is the Friends widget `fw-row`, not the
+  Friends page): `friends-page-platforms` redirects the `{}-username` builder call (`0x107dee05` to
+  `0x1078cc80`, `(node, args) -> node`), reads the friend pointer at `[rsi+0x10]` (user id at `+0`),
+  updates the cached theme colours from `&Theme` at `[rsi+0x28]` and appends icons via
+  `platform_icons::append_platform_row`.
 - `profile-platforms` hooks the profile name's render (`0xb37ed79` in 2.0.101652, `0xb72032e` in
   2.0.101321, `(out, &name, …)` writing an `AnyElement`, five register arguments and no stack
   ones), the direct call just before a `lea` of `profile-open-name` (two sites reference it in
@@ -1885,26 +1901,32 @@ it, so vibecord's handler data is a leaked `FileKey` with a static vtable of siz
   The tile (`0xf9845b3` in 2.0.101652) is the last `push rbp … sub rsp, imm32` prologue before
   the one `lea` of `tile-media`, taken only when it reads at most two stack arguments, copies
   `rsi` into a callee-saved register and reads the name's pointer and length through it before
-  anything overwrites it.
+  anything overwrites it. On 2.0.102276, `tile-media` moved into a packed-args helper (`0xecd629a`,
+  reading `item` from `[rdi+0x100]` before reading its name pointer and length): when no direct tile
+  matches, `packed_tile_function` walks two sole GOT callers up from `tile-remove` (`0xeb73f5c` <-
+  `0xeb73db7` <- `0xee656a5`) and confirms that the outer tile reads at most two stack arguments,
+  packs `rsi` (`item`) into `[args+0x100]` passed in `rsi` to a call reaching `0xecd629a`
+  (`0xeb0ad76` -> `0xeb0d647` -> `0xecd629a`).
 - `file-name-toggle` redirects the remove button's `child` call (`0xf5e8947`), the first slot
   call after `on_click` after the `lea` of `tile-remove`, inside the function two unique slot
   calls from the tile. The id layout comes from the stack stores around that `lea` (tag 5 at 0,
   `0x18` at +0x10, name at +0x18, length 11 at +0x20), the translate from the slot call after a
-  `mov rcx, imm64` hash, `make` from the slot call after `mov ecx, imm32` that is followed by
-  `on_click` near a `lea` of `tile-modify` (where the forum composer calls it out of line), `on_click`
-  the first slot call after the translate that calls something else, and `child` the slot call
-  after it. Each is checked by decoding, not by bytes (2.0.101652 copies with `mov ecx, n; rep movsq` and
-  `mov edx, n` to a memcpy where 2.0.101321 used `push n; pop rcx; rep movsb`): `make` is a leaf
-  ending in `ret` that stores `cx` and reads 0x28 bytes through `rsi` and 0x18 through `rdx`;
-  `on_click` moves `rdx` to `rdi` and `rcx` to `rsi` for its first call and copies no more than
-  the scratch; `child` multiplies by an element size, copies at least twice, all within the
-  scratch. In 2.0.101652 the actions function is `0xf6459c4`, the redirected call `0xf645f4d`,
-  `make` `0xf45ff0e`, `on_click` `0xf45ff49` and `child` `0x119cc753`, with the same id layout
-  and the same 0x58-byte button and 0x2C8-byte bar. It requires
-  `upload-tile`. While Anonymise File Names is on, the detour builds a button with the remove
-  button's id renamed `vibecord-file-name`, `TextLock` (617) and "Keep File Name" for a file to
-  be anonymised or `Text` (615) and "Anonymise File Name" for one that keeps its name, pushes it
-  into the bar and then the remove button, so it sits just before it. A click marks the file at once, fires `control`
+  `mov rcx, imm64` hash, `on_click` the first slot call after the translate that calls something
+  else, and `child` the slot call after it. Each is checked by decoding, not by bytes (2.0.101652
+  copies with `mov ecx, n; rep movsq` and `mov edx, n` to a memcpy where 2.0.101321 used `push n;
+  pop rcx; rep movsb`): `on_click` moves `rdx` to `rdi` and `rcx` to `rsi` for its first call and
+  copies no more than the scratch; `child` multiplies by an element size, copies at least twice, all
+  within the scratch. The button layout is read directly from the remove button's inline stores
+  (`button_layout`): label at `+0x28`, handler at `+0x40` (zeroed by an immediate 0 or a zeroed
+  register such as `xor eax, eax; mov [rsi+0x40], rax`), and `Trash` icon (`+0x50` in 0x58-byte
+  buttons through 2.0.102204; `+0x60` with `danger: bool` at `+0x62` and an extra zeroed `Option<Rc>`
+  at `+0x50` in 2.0.102276's 0x68-byte button, where actions is `0xeb73f5c`, the redirected call
+  `0xeb744c1`, `on_click` `0xe96876a`, `child` `0x148dfdb7` and the bar still 0x2C8 bytes). It
+  requires `upload-tile`. While Anonymise File Names is on, the detour builds a button with the
+  remove button's id renamed `vibecord-file-name`, `TextLock` (617) and "Keep File Name" for a file
+  to be anonymised or `Text` (615) and "Anonymise File Name" for one that keeps its name, pushes it
+  into the bar and then the remove button, so it sits just before it. A click marks the file at once,
+  fires `control`
   `file` with the opposite state and calls `Window::refresh`. The state comes
   from `query` `marks`, a feed that is fresh for a second, or the plugin's
   `anonymise_by_default` setting before the first answer. Seen live (December 2026, test

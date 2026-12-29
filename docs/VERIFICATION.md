@@ -69,6 +69,18 @@ They run with a test window and local plugin host without touching Discord or th
   under Home with its tooltip and no focus-handle warnings in the log (and marks unread read when
   pressed), and the Silent Typing keyboard button draws in the message box and toggles typing on
   and off on click.
+- [S] **Canary 2.0.102276 hooks: platform indicators and the attachment file-name switch.**
+  `message-platforms` / `-2` (tagged 16-byte header items on a 7-arg + `xmm0` container),
+  `dm-list-platforms` (independent `avatar_builder` lookup), `friends-page-platforms` (retained-node
+  `{}-name-line` / `{}-username` builder), `profile-platforms`, `active-now-platforms`,
+  `upload-tile` (outer tile packing `item` into the `tile-media` helper's args) and
+  `file-name-toggle` (0x68-byte button) were repaired and verified offline only (`inject-updates.md`,
+  `inject.md`). **Done when**, signed in on 2.0.102276 or the next stable build, platform icons draw
+  vertically centred after names in the theme's status colours on chat messages (live and scrolled
+  history), on the Friends page, in the Direct Messages list (none on group DMs), on profile popouts
+  and full profiles, and on Active Now cards; and attaching a file in the message box shows the
+  `TextLock`/`Text` switch left of the bin, toggles cleanly on click, and sends with the chosen
+  anonymisation state.
 - [S] **List settings and dependent rows on the plugin views.** Lists (`SettingKind::List`)
   draw one toggle row per option, and a setting whose `requires` fails is left out
   (`SettingView::shown`), on the page and the `/vibecord` panel; unit-tested, not seen in

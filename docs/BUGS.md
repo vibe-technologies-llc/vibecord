@@ -4,12 +4,6 @@ Something built that was seen misbehaving in the real Phoenix client.
 
 ## In-client layer
 
-- [M] **Canary 2.0.102276 keeps 5 of 50 hooks off.**
-  `hooks --check` and a signed-out launch (30 December 2026); stable follows canary within days.
-  Off: `upload-tile` and `file-name-toggle` (the attachment tile), `message-platforms`, and two
-  platform badge places (`dm-list-platforms`, `friends-page-platforms`, missing `friend-row-name`).
-  **Done when** all install there, each address read in the client, with older clients'
-  addresses unchanged.
 - [S] **Hovering a reaction shows nobody, as the user reports.** The user could not see who
   reacted by hovering a reaction (December 2026). Phoenix draws that itself: on hover it sends
   `GET channels/<c>/messages/<m>/reactions/<emoji>` and shows a card from it (2.0.101321:
