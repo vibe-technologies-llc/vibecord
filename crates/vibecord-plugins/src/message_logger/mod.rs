@@ -623,9 +623,9 @@ impl Plugin for MessageLogger {
 
         let present: HashSet<Snowflake> = ids.into_iter().collect();
 
-        self.recall_deleted(channel, window, &present);
+        self.recall_deleted(context, channel, window, &present);
 
-        let recalled = self.deleted_on_page(channel, window, &present);
+        let recalled = self.deleted_on_page(context, channel, window, &present);
 
         if recalled.is_empty() {
             return;

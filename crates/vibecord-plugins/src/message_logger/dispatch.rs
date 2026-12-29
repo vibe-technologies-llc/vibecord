@@ -158,6 +158,10 @@ impl MessageLogger {
             .is_some_and(|id| context.session.is_self(id))
     }
 
+    fn lets_deletion_go(&self, context: HookContext<'_>, message: &Value) -> bool {
+        self.ignore_own_deletes && Self::is_own(context, message)
+    }
+
     pub(super) fn on_create(&mut self, context: HookContext<'_>, event: &Dispatch) -> DispatchFlow {
         if let Some(id) = Snowflake::field(&event.data, "id")
             && !self.is_ignored(context, &event.data)
@@ -269,7 +273,7 @@ impl MessageLogger {
             return None;
         }
 
-        let let_go = self.ignore_own_deletes && Self::is_own(context, &remembered.message)
+        let let_go = self.lets_deletion_go(context, &remembered.message)
             || self.scope.excludes(context, &remembered.message);
 
         if let_go {
@@ -425,10 +429,11 @@ impl MessageLogger {
                 continue;
             }
 
+            let lets_edits_go = self.ignore_own_edits && Self::is_own(context, message);
             let logged_edit = self
                 .log
                 .iter()
-                .find(|logged| logged.id == id && logged.deleted_at.is_none());
+                .find(|logged| !lets_edits_go && logged.id == id && logged.deleted_at.is_none());
 
             match logged_edit {
                 Some(logged) => {
@@ -459,6 +464,7 @@ impl MessageLogger {
 
     pub(super) fn recall_deleted(
         &mut self,
+        context: HookContext<'_>,
         channel: Snowflake,
         window: PageWindow,
         present: &HashSet<Snowflake>,
@@ -473,10 +479,16 @@ impl MessageLogger {
                     && !self.messages.contains_key(&logged.id)
             })
             .filter_map(|logged| {
+                let message = logged.message.as_ref()?;
+
+                if self.lets_deletion_go(context, message) {
+                    return None;
+                }
+
                 Some((
                     logged.id,
                     Remembered {
-                        message: logged.message.clone()?,
+                        message: message.clone(),
                         history: logged.versions.clone(),
                         deleted_at: Some(logged.deleted_at?),
                     },
@@ -491,6 +503,7 @@ impl MessageLogger {
 
     pub(super) fn deleted_on_page(
         &self,
+        context: HookContext<'_>,
         channel: Snowflake,
         window: PageWindow,
         present: &HashSet<Snowflake>,
@@ -499,6 +512,7 @@ impl MessageLogger {
             .iter()
             .filter(|(id, _)| window.contains(**id) && !present.contains(id))
             .filter(|(_, kept)| Snowflake::field(&kept.message, "channel_id") == Some(channel))
+            .filter(|(_, kept)| !self.lets_deletion_go(context, &kept.message))
             .filter_map(|(_, kept)| {
                 let deleted_at = kept.deleted_at?;
                 let mut message = kept.message.clone();

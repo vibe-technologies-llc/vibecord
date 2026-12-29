@@ -1998,3 +1998,73 @@ fn export_and_import_refuse_empty_disabled_missing_invalid_and_failed_writes() {
 
     assert!(failed_reply.content.contains("Could not write"));
 }
+
+fn page_as_me(plugin: &mut MessageLogger, messages: Vec<Value>) -> Vec<Value> {
+    let session = me();
+    let mut response = RestResponse {
+        status: 200,
+        body: Some(Value::Array(messages)),
+    };
+
+    plugin.on_response(
+        context(&session),
+        &head(Method::GET, "/api/v9/channels/50/messages"),
+        &mut response,
+    );
+
+    match response.body {
+        Some(Value::Array(page)) => page,
+        other => panic!("expected a page, got {other:?}"),
+    }
+}
+
+#[test]
+fn own_deletions_logged_earlier_stay_out_of_view_while_ignored() {
+    let own = me().user_id.unwrap().0.to_string();
+    let build = |plugin: &mut MessageLogger| {
+        let nobody = Session::default();
+
+        for (id, author) in [("20", own.as_str()), ("21", "777")] {
+            plugin.on_dispatch(context(&nobody), &mut created(id, author, "gone"));
+            plugin.on_dispatch(context(&nobody), &mut delete(id));
+        }
+    };
+    let loaded = || vec![message("30", "777", "x"), message("10", "777", "y")];
+
+    let mut ignoring = relaunched_with(build);
+    let mut keeping = configured(
+        relaunched_with(build),
+        json!({ "ignore_own_deletes": false }),
+    );
+
+    assert_eq!(
+        ids(&page_as_me(&mut keeping, loaded())),
+        ["30", "21", "20", "10"]
+    );
+    assert_eq!(
+        ids(&page_as_me(&mut ignoring, loaded())),
+        ["30", "21", "10"]
+    );
+
+    let mut turned_on = configured(keeping, json!({ "ignore_own_deletes": true }));
+
+    assert_eq!(
+        ids(&page_as_me(&mut turned_on, loaded())),
+        ["30", "21", "10"]
+    );
+}
+
+#[test]
+fn own_edits_logged_earlier_are_not_taken_up_again_while_ignored() {
+    let own = me().user_id.unwrap().0.to_string();
+    let mut plugin = relaunched_with(|plugin| {
+        let nobody = Session::default();
+
+        plugin.on_dispatch(context(&nobody), &mut created("1", &own, "first"));
+        plugin.on_dispatch(context(&nobody), &mut edit("1", "second"));
+    });
+
+    page_as_me(&mut plugin, vec![message("1", &own, "third")]);
+
+    assert!(!plugin.messages.contains_key(&Snowflake(1)));
+}

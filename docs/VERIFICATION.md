@@ -219,6 +219,11 @@ They run with a test window and local plugin host without touching Discord or th
   `plugins/message-logger/` of the data folder, `/message-log` lists the message again and its
   deletion shows once the channel is loaded anew.
 
+- [S] **Message Logger's old own deletions in the real client.** Unit tests only. In the test
+  server, turn `ignore_own_deletes` off, delete an own message, turn it on again and load the
+  channel anew. **Done when** the deletion is gone from the channel, still listed by
+  `/message-log`, and back in the channel once the switch is off and the channel is loaded again.
+
 - [M] **File Upload with a real host.** Assumed of Phoenix and never seen: that it accepts an
   `upload_url` on Discord's own host, sends the file whole, takes a bare `200` as done and shows the
   refusals. With a Zipline, S3-compatible or WebDAV server set up, in the test server attach a small
