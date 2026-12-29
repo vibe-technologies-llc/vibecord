@@ -36,8 +36,16 @@ const NAME_PROBE_WITHIN: usize = 0x40;
 const SPILL_REACH: usize = 0x100;
 const CONTAINER_REACH: usize = 0x800;
 const CONTAINER_DECODE: usize = 0x100;
+const TAGGED_CONTAINER_DECODE: usize = 0x400;
+const CONSUMER_DECODE: usize = 0x200;
+const HELPER_DECODE: usize = 0x80;
 const MESSAGE_SITES: usize = 4;
 const ITEMS_READ: usize = 4;
+const TAGGED_ITEM_BYTES: usize = 16;
+const MIN_TAGGED_ITEMS: usize = 2;
+const MAX_ITEM_TAG: u64 = 8;
+const TAG_END_WITHIN: usize = 8;
+const STACK_ARG_WITHIN: usize = 16;
 const CONTAINER_ARGUMENTS: usize = 4;
 const ITEM_WORDS_STORED: [usize; 3] = [0, 1, 2];
 const ARGUMENT_REGISTERS: [Register; CONTAINER_ARGUMENTS] =
@@ -119,12 +127,25 @@ pub struct Gap {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderItems {
+    Words {
+        argument: usize,
+    },
+    Tagged {
+        count: usize,
+        node_tag: u32,
+        none_tag: u32,
+        node_at: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MessageSite {
     pub call: usize,
     pub container: usize,
     pub item_wrap: usize,
     pub message_slot: usize,
-    pub items_arg: usize,
+    pub items: HeaderItems,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -139,6 +160,9 @@ pub struct Kit {
 #[repr(C, align(16))]
 struct Spec([u8; SPEC_BYTES]);
 
+#[repr(C, align(16))]
+struct TaggedItems([u8; ITEMS_READ * TAGGED_ITEM_BYTES]);
+
 type BuilderFn = extern "C-unwind" fn(u64, *const u8) -> u64;
 type NewFn = extern "C-unwind" fn() -> u64;
 type NodeFn = extern "C-unwind" fn(u64) -> u64;
@@ -149,6 +173,7 @@ type AppendFn = extern "C-unwind" fn(u64, u64) -> u64;
 type SpacingFn = extern "C-unwind" fn(u64) -> f32;
 type GapFn = extern "C-unwind" fn(u64, f32) -> u64;
 type ContainerFn = extern "C-unwind" fn(u64, u64, u64, u64) -> u64;
+type TaggedContainerFn = extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f32, *const u8) -> u64;
 
 static KIT: OnceLock<Kit> = OnceLock::new();
 
@@ -690,7 +715,41 @@ pub fn rdi_spill(instructions: &[Instruction]) -> Option<(usize, usize)> {
     spill.filter(|_| holders.contains(&rdi))
 }
 
-pub fn slot_kept(instructions: &[Instruction], slot: usize) -> bool {
+pub fn rdi_stack_load(instructions: &[Instruction]) -> Option<(usize, usize)> {
+    let mut holder = gpr(Register::RDI)?;
+
+    for instruction in instructions.iter().rev() {
+        if matches!(
+            instruction.mnemonic(),
+            Mnemonic::Ret | Mnemonic::Int3 | Mnemonic::Jmp | Mnemonic::Ud2
+        ) {
+            return None;
+        }
+
+        if let Some((to, from)) = moved_between(instruction)
+            && to == holder
+        {
+            holder = from;
+
+            continue;
+        }
+
+        if is_stack_read(instruction) && gpr(instruction.op0_register()) == Some(holder) {
+            return Some((
+                instruction.ip() as usize,
+                instruction.memory_displacement64() as usize,
+            ));
+        }
+
+        if clobbered(instruction).contains(&holder) {
+            return None;
+        }
+    }
+
+    None
+}
+
+pub fn slot_at_call(instructions: &[Instruction], slot: usize) -> Option<usize> {
     let mut depth: i64 = 0;
 
     for instruction in instructions {
@@ -701,7 +760,7 @@ pub fn slot_kept(instructions: &[Instruction], slot: usize) -> bool {
             || instruction.mnemonic() != Mnemonic::Push
                 && stores_at(instruction, Register::RSP, slot as i64 + depth)
         {
-            return false;
+            return None;
         }
 
         match instruction.mnemonic() {
@@ -713,7 +772,7 @@ pub fn slot_kept(instructions: &[Instruction], slot: usize) -> bool {
                     instruction.op1_kind(),
                     OpKind::Immediate8to64 | OpKind::Immediate32to64
                 ) {
-                    return false;
+                    return None;
                 }
 
                 let moved = instruction.immediate(1) as i64;
@@ -725,12 +784,414 @@ pub fn slot_kept(instructions: &[Instruction], slot: usize) -> bool {
                 };
             }
 
-            _ if on_rsp => return false,
+            _ if on_rsp => return None,
             _ => {}
         }
     }
 
-    depth == 0
+    usize::try_from(slot as i64 + depth).ok()
+}
+
+pub fn slot_kept(instructions: &[Instruction], slot: usize) -> bool {
+    slot_at_call(instructions, slot) == Some(slot)
+}
+
+fn container_frame(body: &[Instruction]) -> Option<usize> {
+    let pushes = body
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() == Mnemonic::Push)
+        .count();
+    let sub = body.get(pushes)?;
+
+    (sub.mnemonic() == Mnemonic::Sub
+        && sub.op0_kind() == OpKind::Register
+        && sub.op0_register() == Register::RSP
+        && matches!(
+            sub.op1_kind(),
+            OpKind::Immediate8to64 | OpKind::Immediate32to64
+        ))
+    .then(|| pushes * WORD + sub.immediate(1) as usize)
+}
+
+fn reads_above_first_stack_arg(body: &[Instruction], first_arg: usize) -> bool {
+    body.iter().any(|instruction| {
+        (0..instruction.op_count()).any(|operand| instruction.op_kind(operand) == OpKind::Memory)
+            && instruction.memory_base() == Register::RSP
+            && instruction.memory_index() == Register::None
+            && instruction.memory_displacement64() as usize > first_arg
+    })
+}
+
+fn stores_xmm0_and_leaves_xmm1(body: &[Instruction]) -> bool {
+    let first_call = body
+        .iter()
+        .position(|instruction| instruction.mnemonic() == Mnemonic::Call)
+        .unwrap_or(body.len());
+    let entry = &body[..first_call];
+
+    let stores_xmm0 = entry.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Movss
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.op1_kind() == OpKind::Register
+            && instruction.op1_register() == Register::XMM0
+    });
+    let reads_xmm1_first = body.iter().find_map(|instruction| {
+        let writes_xmm1 = instruction.op_count() > 0
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register() == Register::XMM1
+            && !matches!(
+                instruction.mnemonic(),
+                Mnemonic::Comiss | Mnemonic::Ucomiss | Mnemonic::Comisd | Mnemonic::Ucomisd
+            );
+        let reads_xmm1 = (1..instruction.op_count()).any(|operand| {
+            instruction.op_kind(operand) == OpKind::Register
+                && instruction.op_register(operand) == Register::XMM1
+        }) || (instruction.op_count() > 0
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register() == Register::XMM1
+            && matches!(
+                instruction.mnemonic(),
+                Mnemonic::Addss
+                    | Mnemonic::Subss
+                    | Mnemonic::Mulss
+                    | Mnemonic::Divss
+                    | Mnemonic::Comiss
+                    | Mnemonic::Ucomiss
+            ));
+
+        if reads_xmm1 {
+            Some(true)
+        } else if writes_xmm1 {
+            Some(false)
+        } else {
+            None
+        }
+    });
+
+    stores_xmm0 && reads_xmm1_first != Some(true)
+}
+
+pub fn tagged_items_copied(body: &[Instruction], first_arg: usize) -> Option<(usize, usize)> {
+    let mut holders: Vec<usize> = Vec::new();
+    let mut offsets: Vec<usize> = Vec::new();
+    let mut last_copy = None;
+
+    for (at, instruction) in body.iter().enumerate() {
+        if instruction.mnemonic() == Mnemonic::Movups
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register().is_xmm()
+            && instruction.op1_kind() == OpKind::Memory
+            && instruction.memory_index() == Register::None
+            && gpr(instruction.memory_base()).is_some_and(|base| holders.contains(&base))
+        {
+            offsets.push(instruction.memory_displacement64() as usize);
+            last_copy = Some(at);
+
+            continue;
+        }
+
+        if is_stack_read(instruction)
+            && instruction.memory_displacement64() as usize == first_arg
+            && let Some(into) = gpr(instruction.op0_register())
+        {
+            if !holders.contains(&into) {
+                holders.push(into);
+            }
+
+            continue;
+        }
+
+        if let Some((to, from)) = moved_between(instruction)
+            && holders.contains(&from)
+        {
+            if !holders.contains(&to) {
+                holders.push(to);
+            }
+
+            continue;
+        }
+
+        let written = clobbered(instruction);
+
+        holders.retain(|held| !written.contains(held));
+    }
+
+    offsets.sort_unstable();
+    offsets.dedup();
+
+    let count = offsets.len();
+    let contiguous = (MIN_TAGGED_ITEMS..=ITEMS_READ).contains(&count)
+        && offsets
+            .iter()
+            .enumerate()
+            .all(|(index, offset)| *offset == index * TAGGED_ITEM_BYTES);
+
+    contiguous.then_some((count, last_copy?))
+}
+
+pub fn item_helper_layout(
+    body: &[Instruction],
+    slot_target: impl Fn(usize) -> Option<usize>,
+    item_wrap: usize,
+) -> Option<(u32, usize)> {
+    let spacer_tag = body.iter().find_map(|instruction| {
+        (instruction.mnemonic() == Mnemonic::Cmp
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RDI
+            && instruction.memory_index() == Register::None
+            && instruction.memory_displacement64() == 0
+            && instruction.memory_size().size() == 4
+            && matches!(
+                instruction.op1_kind(),
+                OpKind::Immediate8to32 | OpKind::Immediate32
+            ))
+        .then(|| u32::try_from(instruction.immediate(1)).ok())
+        .flatten()
+    })?;
+
+    let wraps_spacer = body.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Jmp
+            && instruction.is_ip_rel_memory_operand()
+            && slot_target(instruction.ip_rel_memory_address() as usize) == Some(item_wrap)
+    });
+
+    let node_at = body.iter().find_map(|instruction| {
+        (instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register() == Register::RAX
+            && instruction.op1_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RDI
+            && instruction.memory_index() == Register::None
+            && instruction.memory_displacement64() > 0)
+            .then(|| instruction.memory_displacement64() as usize)
+    })?;
+
+    (wraps_spacer && node_at + WORD <= TAGGED_ITEM_BYTES).then_some((spacer_tag, node_at))
+}
+
+pub fn consumer_none_tag(body: &[Instruction]) -> Option<u32> {
+    body.iter().enumerate().find_map(|(at, instruction)| {
+        let is_tag_compare = instruction.mnemonic() == Mnemonic::Cmp
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register().is_gpr32()
+            && matches!(
+                instruction.op1_kind(),
+                OpKind::Immediate8to32 | OpKind::Immediate32
+            );
+
+        if !is_tag_compare {
+            return None;
+        }
+
+        let tag = instruction.immediate(1);
+
+        if tag > MAX_ITEM_TAG {
+            return None;
+        }
+
+        let register = instruction.op0_register();
+        let checks_end = body
+            .get(at + 1..)?
+            .iter()
+            .take(TAG_END_WITHIN)
+            .any(|following| {
+                following.mnemonic() == Mnemonic::Cmp
+                    && following.op0_kind() == OpKind::Register
+                    && following.op0_register() == register
+                    && matches!(
+                        following.op1_kind(),
+                        OpKind::Immediate8to32 | OpKind::Immediate32
+                    )
+                    && following.immediate(1) as u32 == u32::MAX
+            });
+
+        checks_end.then_some(tag as u32)
+    })
+}
+
+fn immediate_into_gpr32(instruction: &Instruction) -> Option<(Register, u32)> {
+    if instruction.mnemonic() == Mnemonic::Xor
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register().is_gpr32()
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op1_register() == instruction.op0_register()
+    {
+        return Some((instruction.op0_register(), 0));
+    }
+
+    (instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register().is_gpr32()
+        && instruction.op1_kind() == OpKind::Immediate32)
+        .then(|| (instruction.op0_register(), instruction.immediate32()))
+}
+
+pub fn caller_node_tag(after_wrap: &[Instruction], none_tag: u32, node_at: usize) -> Option<u32> {
+    let (tag_register, node_tag) = immediate_into_gpr32(after_wrap.first()?)?;
+
+    if node_tag == none_tag {
+        return None;
+    }
+
+    let sets_none = after_wrap
+        .get(1..4)?
+        .iter()
+        .any(|instruction| immediate_into_gpr32(instruction) == Some((tag_register, none_tag)));
+
+    if !sets_none {
+        return None;
+    }
+
+    let stores_pair = after_wrap.iter().any(|store| {
+        let stores_tag = store.mnemonic() == Mnemonic::Mov
+            && store.op0_kind() == OpKind::Memory
+            && store.memory_base() == Register::RSP
+            && store.memory_index() == Register::None
+            && store.op1_kind() == OpKind::Register
+            && store.op1_register() == tag_register;
+
+        if !stores_tag {
+            return false;
+        }
+
+        let tag_slot = store.memory_displacement64();
+
+        after_wrap.iter().any(|node| {
+            node.mnemonic() == Mnemonic::Mov
+                && node.op0_kind() == OpKind::Memory
+                && node.memory_base() == Register::RSP
+                && node.memory_index() == Register::None
+                && node.memory_displacement64() == tag_slot + node_at as u64
+                && node.op1_kind() == OpKind::Register
+                && node.op1_register() == Register::RAX
+        })
+    });
+
+    stores_pair.then_some(node_tag)
+}
+
+pub fn passes_stack_items(before_call: &[Instruction]) -> bool {
+    let Some((at, mut holder)) = before_call
+        .iter()
+        .enumerate()
+        .rev()
+        .take(STACK_ARG_WITHIN)
+        .find_map(|(at, instruction)| {
+            if instruction.mnemonic() == Mnemonic::Push
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register().is_gpr64()
+            {
+                return Some((at, gpr(instruction.op0_register())?));
+            }
+
+            let stores_top = instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_kind() == OpKind::Memory
+                && instruction.memory_base() == Register::RSP
+                && instruction.memory_index() == Register::None
+                && instruction.memory_displacement64() == 0
+                && instruction.op1_kind() == OpKind::Register
+                && instruction.op1_register().is_gpr64();
+
+            stores_top.then(|| Some((at, gpr(instruction.op1_register())?)))?
+        })
+    else {
+        return false;
+    };
+
+    for instruction in before_call[..at].iter().rev() {
+        if let Some((to, from)) = moved_between(instruction)
+            && to == holder
+        {
+            holder = from;
+
+            continue;
+        }
+
+        if instruction.mnemonic() == Mnemonic::Lea
+            && instruction.op0_kind() == OpKind::Register
+            && gpr(instruction.op0_register()) == Some(holder)
+            && instruction.memory_base() == Register::RSP
+            && instruction.memory_index() == Register::None
+        {
+            return true;
+        }
+
+        if clobbered(instruction).contains(&holder) {
+            return false;
+        }
+    }
+
+    false
+}
+
+fn tagged_container_layout(
+    image: &MainImage,
+    container: usize,
+    new: usize,
+    item_wrap: usize,
+    after_wrap: &[Instruction],
+) -> Option<HeaderItems> {
+    let body = until_return(decode(
+        image.code(container, TAGGED_CONTAINER_DECODE)?,
+        container,
+    ));
+
+    if body.last()?.mnemonic() != Mnemonic::Ret {
+        return None;
+    }
+
+    let frame = container_frame(&body)?;
+    let first_arg = frame + WORD;
+
+    if reads_above_first_stack_arg(&body, first_arg) || !stores_xmm0_and_leaves_xmm1(&body) {
+        return None;
+    }
+
+    let target_of = |slot| read_word(image, slot).filter(|target| image.is_code(*target));
+    let real_new = behind_thunk(image, new);
+
+    let calls_new = body.iter().any(|instruction| {
+        slot_call(instruction)
+            .and_then(target_of)
+            .is_some_and(|target| behind_thunk(image, target) == real_new)
+    });
+
+    if !calls_new {
+        return None;
+    }
+
+    let (count, last_copy) = tagged_items_copied(&body, first_arg)?;
+    let consumer = body[last_copy + 1..]
+        .iter()
+        .find_map(slot_call)
+        .and_then(target_of)?;
+    let consumer_body = until_return(decode(image.code(consumer, CONSUMER_DECODE)?, consumer));
+
+    let none_tag = consumer_none_tag(&consumer_body)?;
+    let (spacer_tag, node_at) = consumer_body.iter().find_map(|instruction| {
+        let is_got_load = instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register().is_gpr64()
+            && instruction.is_ip_rel_memory_operand();
+
+        if !is_got_load {
+            return None;
+        }
+
+        let helper = target_of(instruction.ip_rel_memory_address() as usize)?;
+        let helper_body = until_return(decode(image.code(helper, HELPER_DECODE)?, helper));
+
+        item_helper_layout(&helper_body, target_of, item_wrap)
+    })?;
+
+    let node_tag = caller_node_tag(after_wrap, none_tag, node_at)?;
+
+    (node_tag != spacer_tag).then_some(HeaderItems::Tagged {
+        count,
+        node_tag,
+        none_tag,
+        node_at,
+    })
 }
 
 fn until_tail(instructions: Vec<Instruction>) -> Vec<Instruction> {
@@ -763,7 +1224,13 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
             .flat_map(|text| [text, text - 1])
             .collect::<Vec<_>>(),
     );
+    let saved = parts::take_lost();
     let inline_styles = image.lea_references(&image.find_data(INLINE_ANCHOR));
+    let inline_lost = parts::take_lost();
+
+    for item in saved {
+        parts::lose(item);
+    }
 
     let slot_target = |slot| read_word(image, slot);
     let is_name_builder = |builder: usize| {
@@ -801,38 +1268,75 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
                 .and_then(slot_target)
                 .is_some_and(is_name_builder)
         })?;
+        let before_name = decode_up_to(image, name_call.ip() as usize, SPILL_REACH)?;
         let (spill, message_slot) =
-            rdi_spill(&decode_up_to(image, name_call.ip() as usize, SPILL_REACH)?)?;
+            rdi_spill(&before_name).or_else(|| rdi_stack_load(&before_name))?;
 
         let after = until_return(decode(image.code(lea, CONTAINER_REACH)?, lea));
-        let slot_calls: Vec<&Instruction> = after
+        let slot_calls: Vec<(usize, &Instruction)> = after
             .iter()
-            .filter(|instruction| slot_call(instruction).is_some())
+            .enumerate()
+            .filter(|(_, instruction)| slot_call(instruction).is_some())
             .collect();
-        let at = slot_calls.iter().rposition(|instruction| {
+
+        if let Some(at) = slot_calls.iter().rposition(|(_, instruction)| {
             slot_call(instruction)
                 .and_then(slot_target)
                 .is_some_and(is_container)
-        })?;
+        }) {
+            let call = slot_calls[at].1.ip() as usize;
+            let container = slot_call(slot_calls[at].1).and_then(slot_target)?;
+            let item_wrap = slot_call(slot_calls.get(at.checked_sub(1)?)?.1)
+                .and_then(slot_target)
+                .filter(|item_wrap| is_item_wrap(*item_wrap))?;
 
-        let call = slot_calls[at].ip() as usize;
-        let container = slot_call(slot_calls[at]).and_then(slot_target)?;
-        let item_wrap = slot_call(slot_calls.get(at.checked_sub(1)?)?)
-            .and_then(slot_target)
-            .filter(|item_wrap| is_item_wrap(*item_wrap))?;
+            let kept = decode(image.code(spill, call - spill)?, spill);
+            let argument = items_argument(&kept)?;
 
-        let kept = decode(image.code(spill, call - spill)?, spill);
-        let items_arg = items_argument(&kept)?;
-
-        (kept.last()?.next_ip() as usize == call && slot_kept(&kept[1..], message_slot)).then_some(
-            MessageSite {
+            return (kept.last()?.next_ip() as usize == call
+                && slot_kept(&kept[1..], message_slot))
+            .then_some(MessageSite {
                 call,
                 container,
                 item_wrap,
                 message_slot,
-                items_arg,
-            },
-        )
+                items: HeaderItems::Words { argument },
+            });
+        }
+
+        let mut tagged = slot_calls.windows(2).filter_map(|pair| {
+            let [(wrap_at, wrap_call), (call_at, container_call)] = pair else {
+                return None;
+            };
+            let item_wrap = slot_call(wrap_call)
+                .and_then(slot_target)
+                .filter(|item_wrap| is_item_wrap(*item_wrap))?;
+            let container = slot_call(container_call).and_then(slot_target)?;
+            let call = container_call.ip() as usize;
+
+            let after_wrap = after.get(wrap_at + 1..*call_at)?;
+
+            let items = tagged_container_layout(image, container, new, item_wrap, after_wrap)?;
+            let kept = decode(image.code(spill, call - spill)?, spill);
+
+            if kept.last()?.next_ip() as usize != call || !passes_stack_items(&kept) {
+                return None;
+            }
+
+            let message_slot = slot_at_call(&kept[1..], message_slot)?;
+
+            Some(MessageSite {
+                call,
+                container,
+                item_wrap,
+                message_slot,
+                items,
+            })
+        });
+
+        let only = tagged.next()?;
+
+        tagged.next().is_none().then_some(only)
     };
 
     let times = image.lea_references(&image.find_data(MESSAGE_TIME));
@@ -843,6 +1347,12 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
     sites.dedup_by_key(|site| site.call);
 
     let calls: Vec<usize> = sites.iter().map(|site| site.call).collect();
+
+    if sites.is_empty() {
+        for item in inline_lost {
+            parts::lose(item);
+        }
+    }
 
     report_unread(image, &times, &calls, "the message header");
 
@@ -1179,9 +1689,12 @@ extern "C-unwind" fn container_detour(
     else {
         return third;
     };
+    let HeaderItems::Words { argument } = site.items else {
+        return third;
+    };
     let container = function::<ContainerFn>(site.container);
 
-    let items = arguments[site.items_arg] as *const u64;
+    let items = arguments[argument] as *const u64;
     let mut replaced = [0_u64; ITEMS_READ];
 
     unsafe { std::ptr::copy_nonoverlapping(items, replaced.as_mut_ptr(), ITEMS_READ) };
@@ -1190,12 +1703,84 @@ extern "C-unwind" fn container_detour(
         icon_item(kit, site, replaced[0], frame)
     })) {
         replaced[0] = first;
-        arguments[site.items_arg] = replaced.as_ptr() as u64;
+        arguments[argument] = replaced.as_ptr() as u64;
     }
 
     let [first, second, third, fourth] = arguments;
 
     container(first, second, third, fourth)
+}
+
+#[unsafe(naked)]
+extern "C" fn tagged_container_entry<const INDEX: usize>() {
+    std::arch::naked_asm!(
+        "lea rax, [rsp + 8]",
+        "movq xmm1, rax",
+        "jmp {detour}",
+        detour = sym tagged_container_detour::<INDEX>,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+extern "C-unwind" fn tagged_container_detour<const INDEX: usize>(
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+    fifth: u64,
+    sixth: u64,
+    float: f32,
+    frame_bits: f64,
+    items: *const u8,
+) -> u64 {
+    let Some(kit) = KIT.get() else {
+        return fourth;
+    };
+    let Some(site) = kit.messages[INDEX] else {
+        return fourth;
+    };
+    let HeaderItems::Tagged {
+        count,
+        node_tag,
+        none_tag,
+        node_at,
+    } = site.items
+    else {
+        return fourth;
+    };
+    let container = function::<TaggedContainerFn>(site.container);
+    let frame = frame_bits.to_bits() as *const u8;
+
+    let bytes = count * TAGGED_ITEM_BYTES;
+    let mut replaced = TaggedItems([0; ITEMS_READ * TAGGED_ITEM_BYTES]);
+
+    unsafe { std::ptr::copy_nonoverlapping(items, replaced.0.as_mut_ptr(), bytes) };
+
+    let tag = u32::from_le_bytes(replaced.0[..4].try_into().unwrap());
+    let existing = if tag == none_tag {
+        Some(0)
+    } else if tag == node_tag {
+        Some(u64::from_le_bytes(
+            replaced.0[node_at..node_at + WORD].try_into().unwrap(),
+        ))
+    } else {
+        None
+    };
+
+    let items = if let Some(existing) = existing
+        && let Ok(Some(wrapped)) =
+            catch_unwind(AssertUnwindSafe(|| icon_item(kit, &site, existing, frame)))
+    {
+        replaced.0[..TAGGED_ITEM_BYTES].fill(0);
+        replaced.0[..4].copy_from_slice(&node_tag.to_le_bytes());
+        replaced.0[node_at..node_at + WORD].copy_from_slice(&wrapped.to_le_bytes());
+
+        replaced.0.as_ptr()
+    } else {
+        items
+    };
+
+    container(first, second, third, fourth, fifth, sixth, float, items)
 }
 
 fn missing_place(index: usize) -> Located {
@@ -1313,11 +1898,21 @@ impl<const INDEX: usize> Hook for MessagePlatforms<INDEX> {
         _kits: &Kits,
         _found: &Found,
     ) -> Result<InlineHook, HookError> {
-        if !matches!(KIT.get(), Some(kit) if kit.messages[INDEX].is_some()) {
+        let Some(site) = KIT.get().and_then(|kit| kit.messages[INDEX]) else {
             return Err(HookError::Unresolved { ip: target as u64 });
-        }
+        };
 
-        let installed = unsafe { InlineHook::redirect_call(target, container_entry as *const u8) }?;
+        let entry = match site.items {
+            HeaderItems::Words { .. } => container_entry as *const u8,
+
+            HeaderItems::Tagged { .. } => [
+                tagged_container_entry::<0> as *const u8,
+                tagged_container_entry::<1> as *const u8,
+                tagged_container_entry::<2> as *const u8,
+                tagged_container_entry::<3> as *const u8,
+            ][INDEX],
+        };
+        let installed = unsafe { InlineHook::redirect_call(target, entry) }?;
 
         refresh_in_background();
 
@@ -1601,5 +2196,106 @@ mod tests {
         assert!(!calls_into(&direct, &[0x1050], 0x40, slot_holds));
         assert!(calls_into(&through_slot, &[0x2020], 0x40, slot_holds));
         assert!(!calls_into(&through_slot, &[0x1010], 0x40, |_| None));
+    }
+
+    #[test]
+    fn a_reloaded_message_id_gives_its_slot_and_adjusts_for_stack_pushes() {
+        let direct = decode(&bytes("488b7c24484883ec084157"), 0x1000);
+        let via_copy = decode(&bytes("488b5c24384889df"), 0x1000);
+        let overwritten = decode(&bytes("488b7c2448bf01000000"), 0x1000);
+        let after_call = decode(&bytes("488b7c2448ff1500000000"), 0x1000);
+
+        assert_eq!(rdi_stack_load(&direct), Some((0x1000, 0x48)));
+        assert_eq!(rdi_stack_load(&via_copy), Some((0x1000, 0x38)));
+        assert_eq!(rdi_stack_load(&overwritten), None);
+        assert_eq!(rdi_stack_load(&after_call), None);
+
+        let pushed = decode(&bytes("4883ec084157"), 0x1000);
+        let clobbered = decode(&bytes("4883ec0848894424504157"), 0x1000);
+
+        assert_eq!(slot_at_call(&pushed, 0x48), Some(0x58));
+        assert_eq!(slot_at_call(&clobbered, 0x48), None);
+    }
+
+    #[test]
+    fn a_tagged_container_copies_contiguous_sixteen_byte_items_from_stack_arg_one() {
+        let three = decode(
+            &bytes(concat!(
+                "488b8c2420010000",
+                "0f1001",
+                "0f104910",
+                "0f105120",
+            )),
+            0x1000,
+        );
+        let gap = decode(
+            &bytes(concat!(
+                "488b8c2420010000",
+                "0f1001",
+                "0f104910",
+                "0f105130",
+            )),
+            0x1000,
+        );
+        let wrong_arg = decode(&bytes("488b8c24280100000f10010f1049100f105120"), 0x1000);
+
+        assert_eq!(tagged_items_copied(&three, 0x120), Some((3, 3)));
+        assert_eq!(tagged_items_copied(&gap, 0x120), None);
+        assert_eq!(tagged_items_copied(&wrong_arg, 0x120), None);
+    }
+
+    #[test]
+    fn the_item_consumer_and_helper_give_the_tags_and_node_offset() {
+        let consumer = decode(&bytes("83fe02750a4883c2104839c17410ebea83feff7405"), 0x1000);
+        let no_sentinel = decode(&bytes("83fe02750a4883c210"), 0x1000);
+
+        assert_eq!(consumer_none_tag(&consumer), Some(2));
+        assert_eq!(consumer_none_tag(&no_sentinel), None);
+
+        let helper = decode(&bytes("50833f01750858ff2500010000488b470859c3"), 0x1000);
+        let wrap_slot = 0x100d + 0x100;
+        let slot_holds = |slot| (slot == wrap_slot).then_some(0x2000);
+
+        assert_eq!(
+            item_helper_layout(&helper, slot_holds, 0x2000),
+            Some((1, 8))
+        );
+        assert_eq!(item_helper_layout(&helper, slot_holds, 0x3000), None);
+    }
+
+    #[test]
+    fn the_header_caller_sets_the_node_tag_and_passes_items_on_the_stack() {
+        let after_wrap = decode(
+            &bytes(concat!(
+                "31c9eb05b902000000",
+                "898c2450010000",
+                "4889842458010000",
+            )),
+            0x1000,
+        );
+        let missing_node_store = decode(&bytes("31c9eb05b902000000898c2450010000"), 0x1000);
+
+        assert_eq!(caller_node_tag(&after_wrap, 2, 8), Some(0));
+        assert_eq!(caller_node_tag(&after_wrap, 0, 8), None);
+        assert_eq!(caller_node_tag(&missing_node_store, 2, 8), None);
+
+        let via_push = decode(&bytes("4c8dbc24300100004157"), 0x1000);
+        let via_store = decode(&bytes("488d84243001000048890424"), 0x1000);
+        let not_stack = decode(&bytes("4c8d3d300100004157"), 0x1000);
+
+        assert!(passes_stack_items(&via_push));
+        assert!(passes_stack_items(&via_store));
+        assert!(!passes_stack_items(&not_stack));
+    }
+
+    #[test]
+    fn the_tagged_container_uses_xmm0_and_leaves_xmm1_free() {
+        let clean = decode(&bytes("f30f1144241cf30f104c2408f30f59c8c3"), 0x1000);
+        let reads_xmm1 = decode(&bytes("f30f1144241cf30f114c2408c3"), 0x1000);
+        let no_xmm0 = decode(&bytes("f30f104c2408c3"), 0x1000);
+
+        assert!(stores_xmm0_and_leaves_xmm1(&clean));
+        assert!(!stores_xmm0_and_leaves_xmm1(&reads_xmm1));
+        assert!(!stores_xmm0_and_leaves_xmm1(&no_xmm0));
     }
 }
