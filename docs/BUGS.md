@@ -4,15 +4,12 @@ Something built that was seen misbehaving in the real Phoenix client.
 
 ## In-client layer
 
-- [L] **Canary 2.0.102276 keeps 11 of 50 hooks off, and vibecord's pages have no headings.**
+- [M] **Canary 2.0.102276 keeps 5 of 50 hooks off.**
   `hooks --check` and a signed-out launch (30 December 2026); stable follows canary within days.
-  Off: `download-trust`, `gif-picker-favourites-2` (its event handler), `read-all-button` (the
-  Download Apps tile), `silent-typing-button` (the composer's children), `upload-tile` and
-  `file-name-toggle` (the attachment tile), `message-platforms`, and the four platform badge
-  places (`friend-row-name`). The settings pages draw as one column, so Themes and About would
-  show the plugin list, because the heading vibecord borrowed from Phoenix Dev's page is gone.
+  Off: `upload-tile` and `file-name-toggle` (the attachment tile), `message-platforms`, and two
+  platform badge places (`dm-list-platforms`, `friends-page-platforms`, missing `friend-row-name`).
   **Done when** all install there, each address read in the client, with older clients'
-  addresses unchanged, and each vibecord page draws its own sections.
+  addresses unchanged.
 - [S] **Hovering a reaction shows nobody, as the user reports.** The user could not see who
   reacted by hovering a reaction (December 2026). Phoenix draws that itself: on hover it sends
   `GET channels/<c>/messages/<m>/reactions/<emoji>` and shows a card from it (2.0.101321:

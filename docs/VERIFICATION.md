@@ -50,12 +50,25 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## In-client layer
 
-- [S] **The settings pages on the first stable build after 2.0.102204.** The settings hooks and the
-  view kit were repaired on canary 2.0.102276 and checked offline and by a signed-out launch only
-  (`inject-updates.md`). **Done when**, signed in on that build, the vibecord section shows with its
-  icons under its own name, each row opens vibecord's page, a plugin switch and a plugin's
-  **Settings** link work and save, the sidebar search narrows the rows, Phoenix Dev opened from
-  its own row draws Phoenix's page, and Phoenix's hosted pages draw their own content.
+- [S] **The settings pages on the first stable build after 2.0.102204.** The settings hooks, the
+  view kit and `leyline::hosted::display::Heading` were repaired on canary 2.0.102276 and checked
+  offline and by a signed-out launch only (`inject-updates.md`). **Done when**, signed in on that
+  build, the vibecord section shows with its icons under its own name, Plugins, Themes and About
+  each draw their own sections with headings (and an opened plugin shows its back arrow beside the
+  heading), a plugin switch and a plugin's **Settings** link work and save, the sidebar search
+  narrows the rows, Phoenix Dev opened from its own row draws Phoenix's page, and Phoenix's hosted
+  pages draw their own content.
+- [S] **Canary 2.0.102276 hooks: downloads, GIF picker, Read All, Silent Typing button.**
+  `download-trust`, `gif-picker-favourites-2` (niche-tagged event enum), `read-all-button`
+  (handler-taking rail tile builder with `ClickVtable::zero_sized`) and `silent-typing-button`
+  (`IntoIter` children call and `widgets.rs` skipping the out-of-line theme deref before
+  `Svg::colour`) were repaired and verified offline only (`inject-updates.md`). **Done when**,
+  signed in on 2.0.102276 or the next stable build, an `.exe` link opens without the dangerous
+  download dialog with Always Trust's `file` on (and shows it off), the GIF picker opens on
+  Favorites with the search box focused and **Back** returns to the tiles, the Read All tile draws
+  under Home with its tooltip and no focus-handle warnings in the log (and marks unread read when
+  pressed), and the Silent Typing keyboard button draws in the message box and toggles typing on
+  and off on click.
 - [S] **List settings and dependent rows on the plugin views.** Lists (`SettingKind::List`)
   draw one toggle row per option, and a setting whose `requires` fails is left out
   (`SettingView::shown`), on the page and the `/vibecord` panel; unit-tested, not seen in

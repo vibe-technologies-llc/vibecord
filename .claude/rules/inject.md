@@ -356,8 +356,14 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   write values of one size. `div` is the callee most often called just before that pair (at least 8
   sites), its `Location` the nearest one taken before it, `Div::child` the callee those sites agree
   on whose first slot call moves an `AnyElement`, and `into_any` the callee they agree on that
-  converts an element of the div's size. On 2.0.101652 to 2.0.102204 it picks the same four
-  functions as the anchored route. It finds no heading, so such a build draws the one-column page.
+  converts an element of the div's size. It also resolves `leyline::hosted::display::Heading`
+  (`Heading::into_any` from that type name + length store, `Div::child<Heading>` calling it and
+  copying the div's size, and the leaf `Heading::new(out, variant, &text)` voted across their
+  callers with `heading-lg/semibold`'s index from the typography table, verified against a caller's
+  `esi` immediate). Even when no heading resolves, `page_model::layout` keeps Plugins (with its
+  search bar, grid and opened plugin view), Themes and About separate, omitting only heading items
+  and keeping the **Back to all plugins** link in an opened plugin's description. On 2.0.101652 to
+  2.0.102204 `anchored_page` succeeds first and nothing changes.
 - **The switch.** `Switch::new(out, id, len, checked)` (`0x11394f42`) is the call after a
   `lea rsi` of one of four switch ids Phoenix's pages use (`a11y-sync-forced-colors`,
   `dp-persistent-codes`, `forum-post-everyone`, `access-rules-gate`) with `mov edx, <id length>`
@@ -786,12 +792,13 @@ Phoenix decides whether a link gets `link_warnings::SuspiciousDownloadDialog` in
 `/releases/download/`, `/archive/refs/`, `/raw/` and `/user-attachments/` paths through, and
 checks the file's extension against its list (`7z`, `rar`, `cab`, `iso`, `lnk`, `scr`, `hta` and
 more). Every path that finds nothing writes `usize::MAX` into the first word of `out`
-(`mov qword ptr [rbx], -1`); a flagged link gets the extension there instead. `download-trust`
-finds it from its one panic `Location`, the data word pair `{ptr, len}` whose string ends with
-`crates/markup/src/suspicious_download.rs`. It walks back from the `lea` of that `Location` to the
-prologue `push rbp … push rbx; sub rsp, imm32; mov rcx, rdx; mov rdx, rsi; mov rbx, rdi` and takes
-it only when the code between holds that `-1` write (`0x16c826a0` in 2.0.101321, called from
-three sites). While Always Trust and its `file` setting are on, the detour writes `usize::MAX`
+(`mov qword ptr [rbx], -1`); a flagged link gets the extension there instead. `download-trust` finds it from its one panic `Location`, the data word pair `{ptr, len}` whose
+string ends with `crates/markup/src/suspicious_download.rs`, taking the function holding the `lea`
+from `.eh_frame_hdr` (or falling back to the prologue pattern when no unwind table is present) only
+when the function copies `rdi` into a callee-saved register before its first call, writes `-1`
+(`u64::MAX`) to `[kept_rdi]` and returns that register in `rax` (`0x16c826a0` in 2.0.101321,
+`0x1b790280` in 2.0.102276, which drops `push rbp` and passes `(rsi, rdx)` straight to the URL
+parser). While Always Trust and its `file` setting are on, the detour writes `usize::MAX`
 itself and returns `out` without calling the check; otherwise it calls the original. Seen live
 (December 2026): `https://example.org/setup.exe` in a message opened at once with the plugin and
 `file` on, and showed **Potential Dangerous Download** with `file` off.
@@ -955,13 +962,19 @@ return to the GIF tab, makes a new entity. On the first open after a launch the 
 is still on that page, or typing would go nowhere.
 
 - **Render**: the one function calling the body through its GOT slot.
-- **`handle`**: the one function holding `gif-results-stop` whose first jump table has exactly one
-  arm reading a stack word as an index (`imul i, size; add [list+items]; cmp i, [list+len]`). That arm
-  gives the tag, the index's place in the event and the tile list.
+- **`handle`**: the one function holding `gif-results-stop` whose first jump table (allowing a
+  spill between `add` and `jmp`) has exactly one arm reading an event index (`imul i, size; add
+  [list+items]; cmp i, [list+len]`). Before 2.0.102276 the event is copied to the stack and
+  dispatched on its tag byte; in 2.0.102276 it is read directly from `[rsi]` with bit-63 niche
+  encoding (`mov r, [rsi]; btc copy, 63; test r, r; mov idx, niche; cmovs idx, copy`), so
+  `OpenTileEvent::at` sets bit 63 on the tag word (`(1 << 63) | tag`) and `open_tile` reads the
+  index from `[rsi+8]`. That arm gives the tag, its encoding, the index's place in the event and
+  the tile list.
 - **Page**: the byte stored right after the cloned tile's kind switch; one arm's callee must store
   `0xff` there. The favourites count is the list the switch's Favorites arm tests for 0.
-- **Entity**: the two halves every `notify` loads (`mov rdi,[cx]; mov esi,[cx+8]; mov edx,[cx+0xc]`).
-  The render must read both the page and the entity from its own arguments.
+- **Entity**: the two halves every `notify` loads (`mov rdi,[cx]; mov esi,[cx+8]; mov edx,[cx+0xc]`),
+  whether `cx` (`rdx`) stays in a register or is reloaded from a stack slot it was spilled to before
+  the first call. The render must read both the page and the entity from its own arguments.
 
 Seen live on 2.0.101989 (December 2026, test server): right after a relaunch, on reopening and on
 coming back from the Stickers tab it opened on Favorites with the search box focused; **Back** and
@@ -1076,6 +1089,14 @@ from `rail_item` with `(out, model, index, &kind, window, cx)`):
   `grow_one` `0xa708780`; 2.0.101321 called a push function instead.
 - `into_any(out, &tile)` is the first slot call into the image at the target of the first `jmp`
   after the push (`0x1334186b`, after a 0xF0-byte copy of the tile).
+- **Canary 2.0.102276 (`DownloadPath::Handler`)**: Phoenix moved the click handler into the tile
+  builder itself (`0xd0f9468`, two pushes before the direct call: `cx` and a click vtable): `(out,
+  &state, kind, icon, &label_bundle, handler_data, handler_vtable, cx)` with a 3-word state
+  `[&unselected, window, model]`, followed directly by `into_any` (`0x165786e3`). The detour passes
+  `ClickVtable::zero_sized(clicked)` with a non-null static data pointer (Phoenix's `Box<dyn Fn>`
+  drop calls `keep` and skips `dealloc` when `size == 0`) and resolves the tile's static element id
+  through the builder's first direct call (`0xd103ee8`) so `rail_focus::ensure` keeps its focus
+  handle present.
 
 While Read All is on, the detour draws Home into a scratch buffer, builds the tile
 (`VIBECORD_RAIL_READ_ALL`, id `rail-vibecord-read-all`, `DoubleCheckmark` 163) with the state
@@ -1202,15 +1223,16 @@ or the flex setters, the view draws the plain heading and keeps the **Back to al
 in the plugin's description.
 
 The composer collects its right-hand buttons (gift, GIF, sticker, emoji) in a `Vec` of 32-byte
-`AnyElement`s on its stack, moves it into a copy and hands that to `Div::children(out, div,
-&vec)` through a GOT slot (`0x14b0d1c0` in 2.0.101652, reading `{capacity, ptr, len}`).
-`silent-typing-button` redirects that one call (`0xf9cb97f` in 2.0.101652, `0xf93e718` in
-2.0.101321) and pushes its own button into the copy before calling the real `children`. All of
-it is decoded around the `lea` of `CHAT_ATTACH_PLUS_BUTTON_A11Y_LABEL` (three sites; only the
-composer's, `0xf9cac97`, yields one): before it, the inline pushes into a stack `Vec` of 32-byte
-items (`asm::inline_push`, the slot loop's two pushes into `[rsp+0x110]` with `grow_one`
-`0xafa6590`, which allocates 0x20-byte items), and after it the call that the `movups xmm,
-[rsp+V]; movaps [rdx], xmm` copy of that `Vec` feeds, with `rdx` untouched up to the slot call.
+`AnyElement`s on its stack and hands it to `Div::children` through a GOT slot: before 2.0.102276
+as a moved `Vec` `{capacity, ptr, len}` in `rdx` (`0x14b0d1c0` in 2.0.101652, call `0xf9cb97f`),
+and in 2.0.102276 as a 4-word `IntoIter<AnyElement>` `{buf, ptr, cap, end}` in `rsi` (`0xe98c767`,
+call `0xeea7565`, taking `(div, &mut IntoIter) -> div`). `silent-typing-button` redirects that one
+call and pushes its own button into the `Vec` (or reconstructs the `Vec` layout from `IntoIter`,
+calls `push_inline` and writes `{buf, ptr, cap, end}` back) before calling the real `children`. All
+of it is decoded around the `lea` of `CHAT_ATTACH_PLUS_BUTTON_A11Y_LABEL` (only the composer's site
+yields one): before it, the inline pushes into a stack `Vec` of 32-byte items (`asm::inline_push`),
+and after it either the `movups xmm, [rsp+V]; movaps [rdx], xmm` copy of that `Vec` or the loads of
+`capacity`, `items` and `len` (`shl 5; add`) into `[rsi+0..0x20]` feeding the slot call.
 2.0.101321 pushed through a function found with byte patterns of the slot loop
 (`49 83 fe 06 0f 84 …`) and the `Vec`'s initialisation; 2.0.101652 inlines the push and the
 loop counts up to 6 in another register, so those patterns are gone. The button is built the way
@@ -1229,11 +1251,13 @@ other buttons' icons. The scale before the `mulss` was a direct call with no arg
 kit's `scale` is vibecord's own `current_scale()` thunk, which other hooks call with no
 arguments as before. The 2.0.101652 attach button also calls four setters the kit skips (a
 `{0 px 4, 0 px 4}` length pair, `0x1335e860`; its `ta-attach` test id; a style byte at `+0x275`;
-a length from the frame at `+0x1C8`). The `Svg` is made by the slot call right before
+a length from the frame at `+0x1C8`, inlined in 2.0.102276). The `Svg` is made by the slot call right before
 `mov edi, <icon>` that has a `lea rsi, [Location]` among the three instructions before it
 (`0x1515c260`; a `mov edi, 2` for another call now comes first), then `icon_path(id) -> (ptr,
-len)`, `Svg::path`, `Svg::size` (after the second `mulss`, 20.0), the colour `(out, svg, rgba)`,
-Phoenix's group hover (skipped) and `Button::child` (`0x12afcc15`). The click slot is the offset
+len)`, `Svg::path`, `Svg::size` (after the second `mulss`, 20.0), the colour `(out, svg, rgba)`
+(the first slot call after `Svg::size` whose preceding setup writes both `rsi` and `edx`, skipping
+2.0.102276's out-of-line theme deref call `0x1743a4a0`), Phoenix's group hover (skipped) and
+`Button::child` (`0x12afcc15`). The click slot is the offset
 its on-click setter stores the `RcBox` at (`mov [rbx+D], r15; lea rax, [vtable]; mov [rbx+D+8],
 rax`, 0x6b0, `0xf477714`), which lies 0x5D5 bytes after the anchor in 2.0.101652, so the run is
 decoded for 0x800 bytes. The button becomes an element with `into_any(out, &button, &Location)`

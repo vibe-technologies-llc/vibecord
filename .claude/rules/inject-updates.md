@@ -98,8 +98,28 @@ icon. The canary build has only been through `hooks --check`.
 
 - **The settings hooks broke three ways.** `section.rs`'s panic `Location` is gone (the dispatcher
   is found by its loading ids), Phoenix Dev's page has no Folders string (the view kit falls back to
-  `shaped.rs`) and no page draws the heading vibecord borrowed, so its pages are one column there.
-  Party Mode is `NotInThisBuild`. 39 of 50 hooks install; what stays off is in `docs/BUGS.md`.
+  `shaped.rs`), and the Folders heading is gone (`shaped.rs` now resolves
+  `leyline::hosted::display::Heading` directly: `Heading::into_any` `0x16eb2a90`,
+  `Div::child<Heading>` `0xdaddadf`, leaf `Heading::new(out, variant, &text)` `0x15962df5` with
+  variant 7 `heading-lg/semibold` from table `0x1ccadd18`; `page_model::layout` also keeps Plugins,
+  Themes and About separate even without headings). Party Mode is `NotInThisBuild`.
+- **Four more hooks repaired offline against 2.0.102276** (45 of 50 install; what stays off is in
+  `docs/BUGS.md`):
+  - `download-trust` (`0x1b790280`): drops `push rbp` and passes `(rsi, rdx)` straight to the URL
+    parser; now found by `.eh_frame_hdr` + out-pointer `-1` store.
+  - `gif-picker-favourites-2` (render `0x12343c4d`, handler `0x122f4457`): event enum uses bit-63
+    niche encoding (`btc rax, 63; test rbx, rbx; mov ecx, 0xe; cmovs rcx, rax`), `open_tile` arm 2
+    reads index from `[rsi+8]`, tiles `+0x450`, page `+0x4d1`, favourites `+0x3f0`, `context`
+    spilled to `[rsp+0x18]`.
+  - `read-all-button` (`rail_item` `0xd10eed7`): Download Apps tile builder (`0xd0f9468`) now takes
+    `Option<Box<dyn Fn>>` directly with 3-word state `[&unselected, window, model]`, kind `0x0b`,
+    `into_any` `0x165786e3`, id lookup `0xd103ee8`; detour passes `ClickVtable::zero_sized`.
+  - `silent-typing-button` (`0xeea7565` -> `0xe98c767`): composer converts its stack `Vec`
+    (`[rsp+0x188]`) into a 4-word `IntoIter<AnyElement>` in `rsi` and calls `children(div, &mut
+    IntoIter) -> div`; `attach_run` calls an out-of-line theme deref (`0x1743a4a0`) before
+    `Svg::colour` (`0x174d4850`) and inlines `[rsi+0x1c8]` (leaving `theme_colours`'s inline frame
+    read off, so fallback colours are used). Unblocked `profile-platforms` (`0xc482856`) and
+    `active-now-platforms` (`0xd3d615b`).
 - Its dispatcher (`0xb9130ac`, table `0x1ae9dd8`) leaves only pages 6, 7, 12, 21, 25 and 30 an arm
   of their own. Phoenix Dev (25) is one, so the section still draws.
 - Compared offline with 2.0.102204 and matching: the switch, label, description, row, child,
