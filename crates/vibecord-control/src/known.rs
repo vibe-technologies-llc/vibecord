@@ -64,6 +64,10 @@ known! {
         },
         requests: {},
     }
+    message_logger = "message-logger" {
+        settings: {},
+        requests: { DELETED = "deleted" },
+    }
     no_call_disconnect = "no-call-disconnect" {
         settings: {},
         requests: {},

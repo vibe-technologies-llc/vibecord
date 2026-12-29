@@ -2,6 +2,7 @@ mod asm;
 mod call_timer;
 mod code_block;
 mod control_feed;
+mod deleted_tint;
 mod download_trust;
 mod ffi;
 mod file_name_toggle;
@@ -105,6 +106,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(reaction_avatars::ReactionIds),
         Box::new(reaction_avatars::ReactionPills),
         Box::new(reaction_avatars::ReactionAvatars),
+        Box::new(deleted_tint::DeletedTint),
     ]
 }
 

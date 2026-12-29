@@ -9,12 +9,14 @@ mod tests;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use vibecord_control::known::message_logger;
 use vibecord_plugin_api::{
-    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Condition, Dispatch,
-    DispatchFlow, Effect, Fetched, GatewayCommand, HookContext, Invocation, MenuIcon,
-    MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta, PluginSettings, RequestFlow,
-    RequestHead, RestRequest, RestResponse, SendFlow, SettingSpec, Snowflake, Timestamp,
+    ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Condition,
+    ControlRefusal, Dispatch, DispatchFlow, Effect, Fetched, GatewayCommand, HookContext,
+    Invocation, MenuIcon, MessageCommand, MessageInvocation, Opcode, Plugin, PluginMeta,
+    PluginSettings, RequestFlow, RequestHead, RestRequest, RestResponse, SendFlow, SettingSpec,
+    Snowflake, Timestamp,
 };
 use vibecord_surface::Surface;
 
@@ -367,6 +369,17 @@ impl MessageLogger {
                 .iter()
                 .any(|logged| logged.id == message && logged.deleted_at.is_some())
     }
+
+    fn faint_deletions(&self) -> Vec<u64> {
+        if !self.log_deletes || self.deleted_style != DeletedStyle::Faint {
+            return Vec::new();
+        }
+
+        let mut ids: Vec<u64> = self.deleted_ids().into_iter().map(|id| id.0).collect();
+
+        ids.sort_unstable();
+        ids
+    }
 }
 
 fn author_name(message: &Value) -> String {
@@ -635,6 +648,19 @@ impl Plugin for MessageLogger {
         page.sort_by_key(|message| {
             std::cmp::Reverse(Snowflake::field(message, "id").unwrap_or(Snowflake(0)))
         });
+    }
+
+    fn on_control(
+        &mut self,
+        _context: HookContext<'_>,
+        name: &str,
+        _input: &Value,
+    ) -> Result<Value, ControlRefusal> {
+        if name != message_logger::DELETED {
+            return Err(ControlRefusal::UnknownControl);
+        }
+
+        Ok(json!({ "messages": self.faint_deletions() }))
     }
 
     fn menu_commands(&self, message: Snowflake) -> Vec<&'static str> {

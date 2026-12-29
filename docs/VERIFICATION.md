@@ -57,6 +57,10 @@ They run with a test window and local plugin host without touching Discord or th
   `Auto complete tasks` draw a row per option that toggles and lands in `config.toml` as an
   array, the auto-complete rows appear when **Auto complete quests** is turned on and vanish when
   it is turned off, and the panel's multi-select for the same list saves several entries at once.
+- [S] **The deletion tint beside edit history.** `deleted-message-tint` was seen live on kept
+  deletions and on an ordinary subtext message, but never beside an earlier version: the user's
+  own edits draw none in Phoenix, and nobody else edited in the test channel. **Done when** another
+  account's edited message draws its earlier version grey beside a red deletion.
 - [S] **No Call Disconnect in a live call.** On Phoenix 2.0.101321, the debugger confirmed that the
   hook installs at the decision before `BOT_CALL_IDLE_DISCONNECT_2`. With the switch on, the
   expired timer takes Phoenix's cleanup branch. With the switch off, it calls the original

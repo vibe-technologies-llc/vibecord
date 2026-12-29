@@ -1546,6 +1546,36 @@ drawing needs the Silent Typing button's kit too (its `svg`, `svg_location`, `ic
   popout working, and the `active_now` switch removing them. The friends sidebar's `fsb-name`
   builder (`0xca75647`), an earlier target, never runs while the Active Now column draws.
 
+## Kept deletions in red (`hooks/deleted_tint.rs`)
+
+Markdown has no red outside an `ansi` code block, so a deletion Message Logger draws `faint` is
+coloured here. Phoenix's chat draws each row from the app's own row renderer (the `chat-timeline-view`
+content view has its own `message-text` elements and never runs for a channel's chat). The row
+builds its content element with a five-argument call that takes `&Theme` second and copies the
+whole theme into the element, so the hook redirects that one call and, for a deleted message,
+passes a copy of the theme whose `channels-default`, `text-default`, `text-muted` and
+`text-subtle` hold `text-feedback-critical`. Nothing Phoenix owns is written. `text-strong` is left
+alone: tinting it turned the author's name of a group's first message red, and bold text is red
+without it. Links, mentions and code keep their own colours.
+
+Everything is found from the code. The row is the one function that formats `chat-row-{id}`; the
+message id is the stack slot that format reads, which every such format before the call must
+agree on and nothing may overwrite in between. The builder is the one `call [slot]` of the row
+whose target also references `MESSAGE_EDITED` and copies a theme-sized block from its second
+argument. The call's naked stub passes the row's frame as a sixth argument. The theme's size and
+colour offsets come from `theme_colours::theme_names`.
+
+Which messages are deleted is Message Logger's answer to the control query `deleted`, never the
+`(deleted)` text anyone can type. It is empty with the plugin off, `log_deletes` off or a
+`deleted_style` other than `faint`, so Remove From Log takes the colour away with the entry. The
+whole content of a deleted message is tinted, earlier versions of it included; those of a message
+that was not deleted stay grey.
+
+Seen live on 2.0.102204 (29 December 2026, test server): older deletions red in loaded history, a
+fresh one red with its bold and italics as it was deleted, an ordinary subtext message grey, and
+no red left after Remove From Log. The offline check installs it from 2.0.101652 on, canary builds
+2.0.102180 and 2.0.102276 among them; 2.0.101321 reports the builder missing.
+
 ## Reactor avatars (`hooks/reaction_avatars.rs`)
 
 The reaction bar under a message is drawn by

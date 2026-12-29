@@ -1,5 +1,6 @@
 use http::Method;
 use serde_json::json;
+use vibecord_control::known::message_logger;
 use vibecord_plugin_api::{FetchError, FetchResponse, FetchTarget, Opcode, Session};
 
 use super::{
@@ -176,6 +177,51 @@ fn unknown_deletions_pass_through() {
         plugin.on_dispatch(context(&session), &mut delete("1")),
         DispatchFlow::Forward
     );
+}
+
+fn tinted(plugin: &mut MessageLogger) -> Value {
+    let session = Session::default();
+
+    plugin
+        .on_control(context(&session), message_logger::DELETED, &Value::Null)
+        .unwrap()
+}
+
+#[test]
+fn only_deleted_messages_are_named_for_the_tint_until_removed_from_the_log() {
+    let session = Session::default();
+    let mut plugin = logger();
+
+    plugin.on_dispatch(context(&session), &mut created("1", "7", "gone"));
+    plugin.on_dispatch(
+        context(&session),
+        &mut created("2", "7", "-# typed (deleted)"),
+    );
+    plugin.on_dispatch(context(&session), &mut edit("2", "edited"));
+
+    assert_eq!(tinted(&mut plugin), json!({ "messages": [] }));
+
+    plugin.on_dispatch(context(&session), &mut delete("1"));
+
+    assert_eq!(tinted(&mut plugin), json!({ "messages": [1] }));
+
+    invoke(&mut plugin, REMOVE_FROM_LOG, 1);
+
+    assert_eq!(tinted(&mut plugin), json!({ "messages": [] }));
+}
+
+#[test]
+fn a_deletion_drawn_in_another_style_is_not_tinted() {
+    let session = Session::default();
+
+    for style in ["red", "subtext"] {
+        let mut plugin = configured(MessageLogger::default(), json!({ "deleted_style": style }));
+
+        plugin.on_dispatch(context(&session), &mut created("1", "7", "gone"));
+        plugin.on_dispatch(context(&session), &mut delete("1"));
+
+        assert_eq!(tinted(&mut plugin), json!({ "messages": [] }), "{style}");
+    }
 }
 
 #[test]

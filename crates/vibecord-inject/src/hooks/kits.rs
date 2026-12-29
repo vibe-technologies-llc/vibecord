@@ -7,9 +7,9 @@ use std::{
 use tracing::error;
 
 use super::{
-    code_block, file_name_toggle, frames, gif_favourites, gif_host_favourites, gif_keep_open,
-    message_menu, page_links, pin_prompt, platform_badges, platform_icons, reaction_avatars,
-    settings_page, settings_view, silent_typing_button, theme_colours,
+    code_block, deleted_tint, file_name_toggle, frames, gif_favourites, gif_host_favourites,
+    gif_keep_open, message_menu, page_links, pin_prompt, platform_badges, platform_icons,
+    reaction_avatars, settings_page, settings_view, silent_typing_button, theme_colours,
 };
 use crate::{
     image::{Located, MainImage},
@@ -34,6 +34,7 @@ pub enum KitId {
     PlatformIcons,
     PlatformBadges,
     Reactions,
+    DeletedTint,
 }
 
 impl fmt::Display for KitId {
@@ -55,6 +56,7 @@ impl fmt::Display for KitId {
             Self::PlatformIcons => "the platform icon rows",
             Self::PlatformBadges => "the platform badge places",
             Self::Reactions => "the reaction bar",
+            Self::DeletedTint => "the message content",
         })
     }
 }
@@ -77,6 +79,7 @@ pub struct Kits {
     pub platform_icons: Option<platform_icons::Kit>,
     pub platform_badges: Option<platform_badges::Kit>,
     pub reactions: Option<reaction_avatars::Kit>,
+    pub deleted_tint: Option<deleted_tint::Kit>,
     log: Log,
 }
 
@@ -167,6 +170,10 @@ impl Kits {
             })
         });
 
+        let deleted_tint = log.search(KitId::DeletedTint, || {
+            deleted_tint::resolve(image, theme_names.as_ref())
+        });
+
         Self {
             settings_pages,
             view,
@@ -184,6 +191,7 @@ impl Kits {
             platform_icons,
             platform_badges,
             reactions,
+            deleted_tint,
             log,
         }
     }
@@ -244,6 +252,10 @@ impl Kits {
         if let Some(kit) = self.reactions {
             reaction_avatars::publish(kit);
         }
+
+        if let Some(kit) = self.deleted_tint {
+            deleted_tint::publish(kit);
+        }
     }
 
     pub fn has(&self, id: KitId) -> bool {
@@ -251,6 +263,7 @@ impl Kits {
             KitId::SettingsPages => self.settings_pages.is_some(),
             KitId::View => self.view.is_some(),
             KitId::ComposerButton => self.composer_button.is_some(),
+            KitId::DeletedTint => self.deleted_tint.is_some(),
             KitId::Frames => self.frames.is_some(),
             KitId::Markup => self.markup.is_some(),
             KitId::MessageMenu => self.message_menu.is_some(),

@@ -85,7 +85,7 @@ Driving it there:
   Home and open a DM.
 - Links really open: put a directory first in `PATH` with `xdg-open`, `gio` and `open` scripts that only log their
   arguments before `vibecord run`, or a click starts the user's browser.
-- `xdotool key ctrl+v` types a plain `v`; attach files with the composer's right-click menu, **Paste**.
+- Shift and Ctrl do nothing through `xdotool` (`xdotool key ctrl+v` types a plain `v`); attach files with the composer's right-click menu, **Paste**.
 - Frames lag on this display, by several seconds after a click; wait before `import`, and
   capture again when the modal looks half-faded. Never judge when something redrew from
   screenshots here: a page that re-rendered within milliseconds still shows its old state for
