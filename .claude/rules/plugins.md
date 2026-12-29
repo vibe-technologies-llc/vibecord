@@ -112,6 +112,13 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   204, and `Fetch::stored(DELETE, key)` removes it. Keys are plain file names (letters,
   digits, `.`, `_`, `-`, at most 128, no leading dot). A plugin keeps the list of its files in
   its saved document and bounds their size itself. Message Logger saves images and log exports this way.
+- **What a plugin may write or start** (the user's ruling, 2026-12-29): an export is text vibecord
+  writes itself, into the plugin's own data directory, under a name vibecord makes up. Strangers'
+  files are never saved for the user, since a file manager's thumbnailer can be attacked by a file
+  nobody opened; that rules out Equicord's DownloadAllAttachments and GuildPickerDumper. (Message
+  Logger's opt-in saved images are only read back to Phoenix, named by id alone.) Nothing
+  starts a program or opens a link of a plugin's choosing: an effect that must reach another
+  program takes a fixed enum, such as Steam's statuses.
 - **Effects:** hooks cannot do I/O, so a plugin queues `Effect`s instead and hands them over in
   `take_effects`, which the host calls after every hook: `Effect::Notify(Notice)` shows a desktop
   notification, `Effect::Save(Value)` replaces the plugin's saved document, and

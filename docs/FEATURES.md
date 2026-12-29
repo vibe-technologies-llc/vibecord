@@ -134,36 +134,21 @@ traffic. Ones that only change how Phoenix draws are in the UI-only entries abov
 and NSFW plugins were left out. Each is off by default unless its entry says otherwise, and one
 that sends anything to a third party names the host in its description.
 
-- [M: blocked decision] **Effects that write files or start programs.** Exports, Download All
-  Attachments, Server Expressions Dump and Steam Status Sync need a plugin to write files or open a
-  link, which no `Effect` can do today. The danger is strangers' bytes: a file manager's thumbnailer
-  can be attacked by a file nobody opened. The user prefers vibecord writing no files, but Phoenix
-  opens downloads in the browser (`surface.md`), so it cannot save an export for vibecord.
-  Recommendation: exports only, as text vibecord writes itself, in vibecord's own data directory
-  beside the plugins' saved state, under names it makes up; no strangers' files on disk, so Download
-  All Attachments and Server Expressions Dump go; `steam://friends/status/` with a fixed list of
-  statuses for Steam. **Done when** the user has ruled and what was chosen exists with tests.
-- [S: blocked Effects that write files or start programs] **Export Messages.** After Equicord's
-  ExportMessages: an Apps ▸ entry writing the message (JSON or text) to disk, and
-  `/export-friends` for the relationships list. **Done when** both files land where the effect
-  writes.
-- [S: blocked Effects that write files or start programs] **Download All Attachments.** After
-  Equicord's DownloadAllAttachments: an Apps ▸ entry that downloads every attachment of the
-  message to disk. **Done when** a message with three files leaves the three on disk.
-- [S: blocked Effects that write files or start programs] **Server Expressions Dump.** After
-  Equicord's GuildPickerDumper: `/dump-expressions` downloads the server's emojis and stickers
-  and writes them to disk. **Done when** the test server's expressions are on disk.
+- [S] **Export Messages.** After Equicord's ExportMessages: an Apps ▸ entry writing the message
+  (JSON or text), and `/export-friends` for the relationships list, both through the stored `PUT`
+  that `/message-log-export` uses (`plugins.md`). **Done when** both files land in the plugin's
+  data directory and the answer names them.
 - [M] **Orbolay Bridge: what the wire cannot do.** The bridge sends Orbolay the call's members and
   chat. Left for hooks: who is speaking (it travels on the voice connection, which vibecord never
   intercepts), and Orbolay's own buttons (`TOGGLE_MUTE`, `TOGGLE_DEAF`, `DISCONNECT`,
   `STOP_STREAM`, `NAVIGATE`), which are ignored today. **Done when** Orbolay shows who speaks in
   the test call and its mute button mutes, or each is ruled out here.
-- [S: blocked Effects that write files or start programs] **Save Favorite GIFs: export.** After
+- [S] **Save Favorite GIFs: export.** After
   Equicord's SaveFavoriteGIFs: `/favorite-gifs` counts them and finds dead links; what is left is
-  writing the list to disk. **Done when** the list is exported with dead links marked.
-- [S: blocked Effects that write files or start programs] **Steam Status Sync.** After Equicord's
-  SteamStatusSync: on the user's own status change, open `steam://friends/status/<status>`.
-  **Done when** setting Do Not Disturb sets Steam to busy.
+  writing the list to disk through the stored `PUT`. **Done when** the list is exported with dead links marked.
+- [S] **Steam Status Sync.** After Equicord's SteamStatusSync: on the user's own status change,
+  open `steam://friends/status/<status>`. Needs a new effect that takes a Steam status from a fixed
+  enum, never a link or a program name. **Done when** setting Do Not Disturb sets Steam to busy.
 
 ## Settings missing from built-ins
 
