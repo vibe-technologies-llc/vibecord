@@ -125,9 +125,10 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   `Effect::Fetch(fetches)` runs requests in the background from any hook (a dispatch, a
   response), handing the results to `on_background_fetched`, which returns dispatches to push to
   the client (`app.md`), `Effect::Gateway(command)` sends a gateway command to Discord through
-  every plugin's `on_command` (the sender's own included), skipping `on_client_command`, and
+  every plugin's `on_command` (the sender's own included), skipping `on_client_command`,
   `Effect::TurnOff` turns the plugin itself off immediately and saves the new state as a switch
-  click would (`plugin-host.md`, `app.md`). At launch the host
+  click would (`plugin-host.md`, `app.md`), and `Effect::SteamStatus(SteamStatus)` updates Steam's
+  friends status through the CLI's effect task while Steam is already running. At launch the host
   calls `restore` with the document saved last, after `configure`. At launch that is before the proxy routes
   background work, so a fetch, gateway command or timer queued from `restore` is dropped; arm them
   from a later hook (Scheduled Messages uses READY and the heartbeat). The document carries its own

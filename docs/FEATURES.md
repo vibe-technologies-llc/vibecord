@@ -141,9 +141,6 @@ that sends anything to a third party names the host in its description.
 - [S] **Save Favorite GIFs: export.** After
   Equicord's SaveFavoriteGIFs: `/favorite-gifs` counts them and finds dead links; what is left is
   writing the list to disk through the stored `PUT`. **Done when** the list is exported with dead links marked.
-- [S] **Steam Status Sync.** After Equicord's SteamStatusSync: on the user's own status change,
-  open `steam://friends/status/<status>`. Needs a new effect that takes a Steam status from a fixed
-  enum, never a link or a program name. **Done when** setting Do Not Disturb sets Steam to busy.
 
 ## Settings missing from built-ins
 

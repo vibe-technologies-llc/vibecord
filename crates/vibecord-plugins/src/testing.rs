@@ -2,7 +2,7 @@ use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
     Effect, Fetch, FetchResponse, Fetched, GatewayCommand, HookContext, Notice, Plugin,
-    PluginSettings, RequestHead, RestRequest, Session, SocketRequest, Timestamp,
+    PluginSettings, RequestHead, RestRequest, Session, SocketRequest, SteamStatus, Timestamp,
 };
 
 pub const NOW: Timestamp = Timestamp::from_unix_millis(1_765_400_000_000);
@@ -50,6 +50,7 @@ pub struct Queued {
     pub timers: Vec<u64>,
     pub sockets: Vec<SocketRequest>,
     pub turn_offs: usize,
+    pub steam_statuses: Vec<SteamStatus>,
 }
 
 impl Queued {
@@ -67,6 +68,7 @@ impl Queued {
                 Effect::Timer { after_millis } => queued.timers.push(after_millis),
                 Effect::Socket(request) => queued.sockets.push(request),
                 Effect::TurnOff => queued.turn_offs += 1,
+                Effect::SteamStatus(status) => queued.steam_statuses.push(status),
             }
         }
 
@@ -118,4 +120,8 @@ pub fn gateway(plugin: &mut impl Plugin) -> Vec<GatewayCommand> {
 
 pub fn timers(plugin: &mut impl Plugin) -> Vec<u64> {
     queued(plugin).timers
+}
+
+pub fn steam_statuses(plugin: &mut impl Plugin) -> Vec<SteamStatus> {
+    queued(plugin).steam_statuses
 }

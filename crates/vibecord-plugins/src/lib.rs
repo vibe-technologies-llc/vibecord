@@ -147,6 +147,7 @@ mod song_link;
 mod split_large_messages;
 mod spotify_share_commands;
 mod status_while_in_voice;
+mod steam_status_sync;
 mod sticker_blocker;
 mod target;
 mod terms;
@@ -231,9 +232,9 @@ pub use self::{
     show_song_name::ShowSongName, signature::Signature, silence_users::SilenceUsers,
     silent_messages::SilentMessages, silent_typing::SilentTyping, song_link::SongLink,
     split_large_messages::SplitLargeMessages, spotify_share_commands::SpotifyShareCommands,
-    status_while_in_voice::StatusWhileInVoice, sticker_blocker::StickerBlocker,
-    text_replace::TextReplace, translate::Translate, unindent::Unindent,
-    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
+    status_while_in_voice::StatusWhileInVoice, steam_status_sync::SteamStatusSync,
+    sticker_blocker::StickerBlocker, text_replace::TextReplace, translate::Translate,
+    unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
     user_messages_pronouns::UserMessagesPronouns, userpfp::UserPfp, usrbg::Usrbg,
     valid_reply::ValidReply, valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw,
     voice_channel_log::VoiceChannelLog, voice_chat_utilities::VoiceChatUtilities,
@@ -387,6 +388,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(ZipPreview::new(surface)),
         Box::new(SaveFavoriteGifs::default()),
         Box::new(VoiceMessageTranscriber::new(surface)),
+        Box::new(SteamStatusSync::default()),
     ]
 }
 

@@ -218,6 +218,13 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Network layer
 
+- [S] **Steam Status Sync with Steam running.** Unit-tested on the plugin, pid-file check and
+  coalescing only. With Steam Status Sync on and Steam open, switch Discord to Do Not Disturb and
+  back, then close Steam and switch status again. Unknown until then: whether Steam still honours
+  `busy`, and whether Phoenix sends op 3 for a status changed on another device. **Done when**
+  setting Do Not Disturb sets Steam to busy (or the mapping is adjusted if Steam ignores `busy`)
+  and changing status with Steam closed leaves Steam closed.
+
 - [S] **Silent Messages' `one_send` in the real client.** Tested against the fake upstream only. In
   the test server, turn Silent Messages and `one_send` on and send two messages. **Done when** the
   first carries the silent mark and the second does not, and the plugin's switch on the vibecord

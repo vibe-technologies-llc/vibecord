@@ -14,13 +14,13 @@ use vibecord_surface::path_in_install;
 use windows_sys::{
     Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation},
     Win32::{
-        Foundation::{HANDLE, UNICODE_STRING, WAIT_OBJECT_0},
+        Foundation::{HANDLE, STILL_ACTIVE, UNICODE_STRING, WAIT_OBJECT_0},
         System::{
             ProcessStatus::K32EnumProcesses,
             Threading::{
-                OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-                PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW,
-                TerminateProcess, WaitForSingleObject,
+                GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+                QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
             },
         },
     },
@@ -139,6 +139,12 @@ impl ProcessHandle {
         let milliseconds = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX - 1);
 
         unsafe { WaitForSingleObject(self.raw(), milliseconds) == WAIT_OBJECT_0 }
+    }
+
+    pub fn is_alive(&self) -> bool {
+        let mut code = 0;
+
+        unsafe { GetExitCodeProcess(self.raw(), &mut code) != 0 && code == STILL_ACTIVE as u32 }
     }
 }
 

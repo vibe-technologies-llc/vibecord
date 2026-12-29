@@ -31,6 +31,15 @@ pub enum SocketEvent {
     Closed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SteamStatus {
+    Online,
+    Away,
+    Busy,
+    Invisible,
+    Offline,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Notify(Notice),
@@ -40,4 +49,5 @@ pub enum Effect {
     Timer { after_millis: u64 },
     Socket(SocketRequest),
     TurnOff,
+    SteamStatus(SteamStatus),
 }

@@ -70,6 +70,8 @@ pub fn restore_all(host: &PluginHost, directory: &Path) {
     }
 }
 
+mod steam;
+
 #[cfg(unix)]
 mod desktop;
 #[cfg(unix)]
@@ -98,11 +100,17 @@ fn coalesce(batch: Vec<Queued>) -> Vec<Queued> {
             .iter()
             .rposition(|(owner, effect)| *owner == plugin && matches!(effect, Effect::Save(_)))
     };
+    let last_steam_status = batch
+        .iter()
+        .rposition(|(_, effect)| matches!(effect, Effect::SteamStatus(_)));
+
     let keep: Vec<bool> = batch
         .iter()
         .enumerate()
-        .map(|(index, (plugin, effect))| {
-            !matches!(effect, Effect::Save(_)) || last_save(plugin) == Some(index)
+        .map(|(index, (plugin, effect))| match effect {
+            Effect::Save(_) => last_save(plugin) == Some(index),
+            Effect::SteamStatus(_) => last_steam_status == Some(index),
+            _ => true,
         })
         .collect();
 
@@ -185,6 +193,7 @@ pub fn start(directory: PathBuf) -> Arc<EffectQueue> {
                     }
 
                     Effect::Notify(notice) => notifier.show(plugin, &notice).await,
+                    Effect::SteamStatus(status) => steam::apply(plugin, status),
 
                     Effect::Fetch(_)
                     | Effect::Gateway(_)
@@ -237,6 +246,33 @@ mod tests {
                 ("b", Effect::Save(json!(2))),
                 ("a", notice),
                 ("a", Effect::Save(json!(3))),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_the_newest_steam_status_of_a_burst_is_run() {
+        use vibecord_plugin_api::SteamStatus;
+
+        let notice = Effect::Notify(Notice::new("t", "b"));
+        let batch = vec![
+            ("steam-status-sync", Effect::SteamStatus(SteamStatus::Away)),
+            ("other", notice.clone()),
+            ("steam-status-sync", Effect::SteamStatus(SteamStatus::Busy)),
+            (
+                "steam-status-sync",
+                Effect::SteamStatus(SteamStatus::Online),
+            ),
+        ];
+
+        assert_eq!(
+            coalesce(batch),
+            vec![
+                ("other", notice),
+                (
+                    "steam-status-sync",
+                    Effect::SteamStatus(SteamStatus::Online),
+                ),
             ]
         );
     }
