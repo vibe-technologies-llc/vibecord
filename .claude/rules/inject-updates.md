@@ -94,6 +94,33 @@ Seen live on 2.0.102170 (a private X display): 51 of 51 hooks; the vibecord sect
 plugin grid, a plugin's view redrawing on a click and its back arrow; the Silent Typing button's own
 icon. The canary build has only been through `hooks --check`.
 
+## Canary 2.0.102276 (December 2026)
+
+- **The settings hooks broke three ways.** `section.rs`'s panic `Location` is gone (the dispatcher
+  is found by its loading ids), Phoenix Dev's page has no Folders string (the view kit falls back to
+  `shaped.rs`) and no page draws the heading vibecord borrowed, so its pages are one column there.
+  Party Mode is `NotInThisBuild`. 39 of 50 hooks install; what stays off is in `docs/BUGS.md`.
+- Its dispatcher (`0xb9130ac`, table `0x1ae9dd8`) leaves only pages 6, 7, 12, 21, 25 and 30 an arm
+  of their own. Phoenix Dev (25) is one, so the section still draws.
+- Compared offline with 2.0.102204 and matching: the switch, label, description, row, child,
+  `into_any`, `div` and flex code, the switch's checked byte, click slot and field size, the click
+  handler's vtable slot, the translate calls' arguments, the dispatcher arm's provider protocol, the
+  view wrapper, the title and search prologues and the section table's layout.
+- The client run with `HOME` elsewhere kept its profile in `$XDG_CONFIG_HOME/discord-phoenix`.
+
+Run signed out on it (a private X display): the login screen, 38 hooks, no crash. Nothing signed in.
+
+## How a hosted settings page is drawn (2.0.102204)
+
+Traced in the running client. A page with an arm of its own is drawn by the `PageContent` view,
+whose render updates the `UserSettings` entity, which calls the content dispatcher. A hosted page
+never renders `PageContent` and never reaches the dispatcher: its body is an entity of its own type
+(`appearance::AppearancePage`) built by a factory that Phoenix's component framework calls, as it
+calls the `frame::PageArea` factory for the other pages. Opening either kind runs the page-opened
+handler and the category builder (a jump table by page), but the categories do not decide the body:
+Build Overrides and PhoenixSwitch both have none, and only Build Overrides reaches the dispatcher.
+Pointing a hosted page's jump-table entry at vibecord's stub therefore draws an empty page.
+
 ## 2.0.101989 (December 2026)
 
 Addresses to start from next time; nothing in the code depends on them.

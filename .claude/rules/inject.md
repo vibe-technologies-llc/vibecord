@@ -217,9 +217,11 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   title's jump table. The detour answers the borrowed page with vibecord's own key, hash and
   default text, so the sidebar row and the page header say vibecord.
 - `settings-body-phoenix-dev` / `settings-body-party-mode` redirect the provider call in that
-  page's arm of the content dispatcher (the function holding the `Location` of
-  `src/nav/settings/user/host/section.rs` whose one jump table directly follows a load of a byte from memory;
-  `phoenix-switch-loading`, the anchor before, left in 2.0.101989. In 2.0.101652 the
+  page's arm of the content dispatcher (the function that `lea`s one of the loading ids
+  `family-center-loading`, `accessibility-loading`, `overlay-loading` or `billing-loading`, tried in
+  that order, and whose one jump table directly follows a load of a byte from memory. The panic
+  `Location` of `src/nav/settings/user/host/section.rs`, the anchor before, left in canary
+  2.0.102276. In 2.0.101652 the
   dispatcher is `0xa5f56f1`, its table `0x17fcd34`, Phoenix Dev's arm `0xa5f66ee` and Party
   Mode's `0xa5f5ee8`) through a pointer slot
   of vibecord's (`InlineHook::redirect_call`, which rewrites only the `call [rip+slot]`
@@ -348,6 +350,14 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   from memory and sets `rsi` in the two instructions before; and `Div::child<AnyElement>(out,
   div, &element)` (`0x14b0cde0`), the one callee there whose first slot call is an `AnyElement`
   move (`mov rax, rdi`, four `movups`/`movaps` of 32 bytes, `ret`).
+- **The page without its anchor** (`shaped.rs`, used when the Folders page is not found; canary
+  2.0.102276 has no `DESKTOP_PHOENIX_FOLDERS`). The flex setters are the functions that only set
+  one style flag: `display: flex` and `flex_col` are the one pair whose flags sit a byte apart and
+  write values of one size. `div` is the callee most often called just before that pair (at least 8
+  sites), its `Location` the nearest one taken before it, `Div::child` the callee those sites agree
+  on whose first slot call moves an `AnyElement`, and `into_any` the callee they agree on that
+  converts an element of the div's size. On 2.0.101652 to 2.0.102204 it picks the same four
+  functions as the anchored route. It finds no heading, so such a build draws the one-column page.
 - **The switch.** `Switch::new(out, id, len, checked)` (`0x11394f42`) is the call after a
   `lea rsi` of one of four switch ids Phoenix's pages use (`a11y-sync-forced-colors`,
   `dp-persistent-codes`, `forum-post-everyone`, `access-rules-gate`) with `mov edx, <id length>`
@@ -364,7 +374,9 @@ value moves through out-pointers, so each step writes into a 4 KiB, 16-aligned s
   `AnyElement`, is the function holding the `lea` of the type name `leyline::hosted::Switch`
   followed within four instructions by a store of its length, its start the highest function
   pointer in read-only data within 0x200 bytes before the `lea` that decodes to it without a
-  `ret`; its first `mov edx, imm32` is the switch's size (0x258).
+  `ret`; its first `mov edx, imm32` is the switch's size (0x258). Canary 2.0.102276 reaches the
+  setters through one-jump wrappers and builds switches that are seeded elsewhere, so the field
+  size is read through the wrapper and a site counts only when it seeds the switch itself.
 - `label` and `description` write only the switch's first `field_size` bytes into `out` (the
   last `mov edx, imm32` before their `ret`, 0x1e8, the shared field part), so each writes into a
   spare scratch and vibecord copies those bytes back over the switch before the next step.

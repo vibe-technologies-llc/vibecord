@@ -50,6 +50,12 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## In-client layer
 
+- [S] **The settings pages on the first stable build after 2.0.102204.** The settings hooks and the
+  view kit were repaired on canary 2.0.102276 and checked offline and by a signed-out launch only
+  (`inject-updates.md`). **Done when**, signed in on that build, the vibecord section shows with its
+  icons under its own name, each row opens vibecord's page, a plugin switch and a plugin's
+  **Settings** link work and save, the sidebar search narrows the rows, Phoenix Dev opened from
+  its own row draws Phoenix's page, and Phoenix's hosted pages draw their own content.
 - [S] **List settings and dependent rows on the plugin views.** Lists (`SettingKind::List`)
   draw one toggle row per option, and a setting whose `requires` fails is left out
   (`SettingView::shown`), on the page and the `/vibecord` panel; unit-tested, not seen in
