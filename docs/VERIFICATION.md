@@ -50,16 +50,13 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## In-client layer
 
-- [S] **Member Counts in the real client.** `member-counts` resolves cleanly offline on 2.0.101652
-  through 2.0.102276 (`inject.md`), and the plugin, control query and hook finders are
-  unit-tested, but the banner has not been seen live in Phoenix. With Member Counts on in the test
-  server, open a server channel with the member list visible, toggle `online` and `total` in its
-  `show` setting, switch between servers and a group DM, and turn the plugin off. **Done when**
-  the line (`● N online  ○ M members`) draws at the top of the server member list above the
-  scroller in the theme's muted colour (dark and light themes), stays above any referral banner if
-  one is present, updates on joins, leaves and online changes, respects `show` (`online` alone,
-  `total` alone, or both), shows nothing in group DMs or while the plugin is off, and leaves the
-  list untouched when the plugin is off.
+- [S] **Member Counts: the cases not seen yet.** Seen live on 2.0.102204 (30 December 2026, the
+  test server, dark theme): `● 1 online  ○ 1 member` above the list in the muted colour, the
+  online count a few seconds after the total. Left: a server with a referral banner, joins and
+  leaves, `show` with one option, a light theme, a group DM, turning the plugin off while the list
+  is open, and all of it on 2.0.102276 or the next stable build. **Done when** the line stays above
+  the banner, follows the counts, respects `show`, reads well on a light theme, and shows nothing
+  in group DMs or once the plugin is off.
 - [S] **The settings pages on the first stable build after 2.0.102204.** The settings hooks, the
   view kit and `leyline::hosted::display::Heading` were repaired on canary 2.0.102276 and checked
   offline and by a signed-out launch only (`inject-updates.md`). **Done when**, signed in on that
