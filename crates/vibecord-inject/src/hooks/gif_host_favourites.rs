@@ -4,7 +4,7 @@ use iced_x86::{Instruction, MemorySize, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 
 use super::{
-    asm::{self, WORD, byte_store, only_after_dedup, register_copy},
+    asm::{self, WORD, byte_store, general_register, only_after_dedup, register_copy},
     ffi::{Original, function},
     gif_favourites::{self, MOST_TILES, SWITCH_LEN, read_at},
     kits::{KitId, Kits},
@@ -22,6 +22,9 @@ const RESULTS_STOP_ID: &[u8] = b"gif-results-stop";
 
 const FRONT_PAGE: u8 = 0xff;
 const MOST_EVENTS: usize = 0x40;
+const JUMP_REACH: usize = 4;
+const JUMP_ENTRY: u32 = size_of::<i32>() as u32;
+const HIGH_TAG_BIT: u64 = 63;
 const OPEN_TILE_REACH: usize = 12;
 const ARM_CALL_REACH: usize = 3;
 const PAGE_STORE_AT: usize = SWITCH_LEN + 1;
@@ -59,9 +62,30 @@ struct OpenTile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TagEncoding {
+    Byte,
+    HighBit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpenTileEvent {
     pub tag: u8,
+    pub encoding: TagEncoding,
     pub index: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Dispatch {
+    at: usize,
+    table: usize,
+    index: Register,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EventLayout {
+    StackByte(usize),
+    PointerByte,
+    PointerHighBit { niche: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,7 +172,16 @@ impl OpenTileEvent {
     fn at(self, index: usize) -> Event {
         let mut bytes = [0; EVENT_LEN];
 
-        bytes[0] = self.tag;
+        match self.encoding {
+            TagEncoding::Byte => bytes[0] = self.tag,
+
+            TagEncoding::HighBit => {
+                let word = (1_u64 << HIGH_TAG_BIT) | u64::from(self.tag);
+
+                bytes[..WORD].copy_from_slice(&word.to_le_bytes());
+            }
+        }
+
         bytes[self.index..self.index + WORD].copy_from_slice(&index.to_le_bytes());
 
         Event(bytes)
@@ -172,6 +205,20 @@ fn copies_of(argument: Register, code: &[Instruction]) -> Vec<Register> {
     copies
 }
 
+fn spilled_slots(code: &[Instruction], registers: &[Register]) -> Vec<usize> {
+    code.iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
+        .filter_map(|instruction| {
+            (instruction.mnemonic() == Mnemonic::Mov
+                && instruction.op0_kind() == OpKind::Memory
+                && instruction.op1_kind() == OpKind::Register
+                && registers.contains(&instruction.op1_register()))
+            .then(|| asm::offset_from(instruction, Register::RSP))
+            .flatten()
+        })
+        .collect()
+}
+
 fn loaded_from(instruction: &Instruction, bases: &[Register]) -> Option<(Register, usize)> {
     (instruction.mnemonic() == Mnemonic::Mov
         && instruction.op0_kind() == OpKind::Register
@@ -186,15 +233,158 @@ fn loaded_from(instruction: &Instruction, bases: &[Register]) -> Option<(Registe
     .flatten()
 }
 
-fn event_slot(load: &Instruction) -> Option<usize> {
-    (load.mnemonic() == Mnemonic::Movzx
-        && load.op1_kind() == OpKind::Memory
-        && load.memory_size() == MemorySize::UInt8)
-        .then(|| asm::offset_from(load, Register::RSP))
-        .flatten()
+fn first_jump_table(code: &[Instruction]) -> Option<Dispatch> {
+    code.iter().enumerate().find_map(|(at, lea)| {
+        if lea.mnemonic() != Mnemonic::Lea || !lea.is_ip_rel_memory_operand() {
+            return None;
+        }
+
+        let table = lea.op0_register();
+        let load = code.get(at + 1)?;
+        let add = code.get(at + 2)?;
+        let entry = load.op0_register();
+
+        let indexed = load.mnemonic() == Mnemonic::Movsxd
+            && load.memory_base() == table
+            && load.memory_index_scale() == JUMP_ENTRY
+            && add.mnemonic() == Mnemonic::Add
+            && add.op0_register() == entry
+            && add.op1_register() == table;
+
+        if !indexed {
+            return None;
+        }
+
+        let entry_family = general_register(entry)?.0;
+
+        let jumps = code
+            .get(at + 3..)?
+            .iter()
+            .take(JUMP_REACH)
+            .take_while(|instruction| {
+                instruction.mnemonic() == Mnemonic::Jmp
+                    || instruction.op0_kind() != OpKind::Register
+                    || general_register(instruction.op0_register()).map(|(full, _)| full)
+                        != Some(entry_family)
+            })
+            .any(|instruction| {
+                instruction.mnemonic() == Mnemonic::Jmp
+                    && instruction.op0_kind() == OpKind::Register
+                    && instruction.op0_register() == entry
+            });
+
+        jumps.then(|| Dispatch {
+            at,
+            table: lea.ip_rel_memory_address() as usize,
+            index: load.memory_index(),
+        })
+    })
 }
 
-fn open_tile(arm: &[Instruction], picker: &[Register]) -> Option<OpenTile> {
+fn byte_tag_source(load: &Instruction, event: &[Register]) -> Option<EventLayout> {
+    if load.mnemonic() != Mnemonic::Movzx
+        || load.op1_kind() != OpKind::Memory
+        || load.memory_size() != MemorySize::UInt8
+    {
+        return None;
+    }
+
+    if let Some(slot) = asm::offset_from(load, Register::RSP) {
+        return Some(EventLayout::StackByte(slot));
+    }
+
+    (event.contains(&load.memory_base()) && asm::offset_from(load, load.memory_base()) == Some(0))
+        .then_some(EventLayout::PointerByte)
+}
+
+fn high_bit_tag_source(
+    before: &[Instruction],
+    index: Register,
+    event: &[Register],
+) -> Option<EventLayout> {
+    let index_family = general_register(index)?.0;
+
+    let mut word = None;
+    let mut copies = Vec::new();
+    let mut flipped = None;
+    let mut tested = false;
+    let mut niche = None;
+
+    for instruction in before {
+        if let Some((loaded, 0)) = loaded_from(instruction, event)
+            && instruction.memory_size() == MemorySize::UInt64
+        {
+            word = Some(loaded);
+            copies = vec![loaded];
+            flipped = None;
+            tested = false;
+            niche = None;
+            continue;
+        }
+
+        if let Some((to, from)) = register_copy(instruction)
+            && copies.contains(&from)
+        {
+            copies.push(to);
+            continue;
+        }
+
+        if instruction.mnemonic() == Mnemonic::Btc
+            && instruction.op0_kind() == OpKind::Register
+            && copies.contains(&instruction.op0_register())
+            && instruction.try_immediate(1).ok() == Some(HIGH_TAG_BIT)
+        {
+            flipped = Some(instruction.op0_register());
+            continue;
+        }
+
+        if instruction.mnemonic() == Mnemonic::Test
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op1_kind() == OpKind::Register
+            && Some(instruction.op0_register()) == word
+            && Some(instruction.op1_register()) == word
+        {
+            tested = true;
+            continue;
+        }
+
+        if instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Register
+            && general_register(instruction.op0_register()).map(|(full, _)| full)
+                == Some(index_family)
+            && let Ok(value) = instruction.try_immediate(1)
+        {
+            niche = usize::try_from(value).ok();
+            continue;
+        }
+
+        if instruction.mnemonic() == Mnemonic::Cmovs
+            && tested
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op1_kind() == OpKind::Register
+            && general_register(instruction.op0_register()).map(|(full, _)| full)
+                == Some(index_family)
+            && Some(instruction.op1_register()) == flipped
+        {
+            return Some(EventLayout::PointerHighBit { niche: niche? });
+        }
+    }
+
+    None
+}
+
+fn event_layout(
+    before: &[Instruction],
+    index: Register,
+    event: &[Register],
+) -> Option<EventLayout> {
+    before
+        .last()
+        .and_then(|load| byte_tag_source(load, event))
+        .or_else(|| high_bit_tag_source(before, index, event))
+}
+
+fn open_tile(arm: &[Instruction], picker: &[Register], event: &[Register]) -> Option<OpenTile> {
     let arm = &arm[..arm.len().min(OPEN_TILE_REACH)];
 
     let multiply = arm.iter().find(|instruction| {
@@ -205,7 +395,7 @@ fn open_tile(arm: &[Instruction], picker: &[Register]) -> Option<OpenTile> {
 
     let (_, index_slot) = arm
         .iter()
-        .filter_map(|instruction| loaded_from(instruction, &[Register::RSP]))
+        .filter_map(|instruction| loaded_from(instruction, event))
         .find(|(loaded, _)| *loaded == index)?;
     let (list, field) = arm
         .iter()
@@ -274,13 +464,24 @@ fn favourites_count(arm: &[Instruction], picker: &[Register]) -> Option<Favourit
     })
 }
 
-fn entity_field(code: &[Instruction], context: &[Register]) -> Option<usize> {
+fn entity_field(code: &[Instruction], context: &[Register], slots: &[usize]) -> Option<usize> {
     only_after_dedup(
         code.windows(NOTIFY_LEN)
-            .filter_map(|run| {
-                let app = loaded_from(&run[0], context)?;
-                let index = loaded_from(&run[1], context)?;
-                let version = loaded_from(&run[2], context)?;
+            .enumerate()
+            .filter_map(|(at, run)| {
+                let mut bases = context.to_vec();
+
+                if let Some(previous) = at.checked_sub(1).and_then(|at| code.get(at))
+                    && let Some((reloaded, slot)) = loaded_from(previous, &[Register::RSP])
+                    && slots.contains(&slot)
+                {
+                    bases.push(reloaded);
+                }
+
+                let app = loaded_from(&run[0], &bases)?;
+                let base = run[0].memory_base();
+                let index = loaded_from(&run[1], &[base])?;
+                let version = loaded_from(&run[2], &[base])?;
 
                 (app == (Register::RDI, 0)
                     && index.0 == Register::ESI
@@ -323,12 +524,13 @@ fn from_address(code: &[Instruction], address: usize) -> &[Instruction] {
 fn handler_at(image: &MainImage, start: usize) -> Option<Handler> {
     let function = image.function_at(start)?;
     let code = image.function_code(start)?;
-    let dispatch = asm::jump_tables(&code).into_iter().next()?;
-
-    let event = event_slot(code.get(dispatch.at.checked_sub(1)?)?)?;
+    let dispatch = first_jump_table(&code)?;
 
     let picker = copies_of(Register::RDI, &code);
+    let event = copies_of(Register::RSI, &code);
     let context = copies_of(Register::RDX, &code);
+    let context_slots = spilled_slots(&code, &context);
+    let layout = event_layout(&code[..dispatch.at], dispatch.index, &event)?;
 
     let arms: Vec<usize> = (0..MOST_EVENTS)
         .map_while(|tag| {
@@ -336,15 +538,36 @@ fn handler_at(image: &MainImage, start: usize) -> Option<Handler> {
         })
         .collect();
 
+    let tile_bases: &[Register] = match layout {
+        EventLayout::StackByte(_) => &[Register::RSP],
+        EventLayout::PointerByte | EventLayout::PointerHighBit { .. } => &event,
+    };
+
     let (tag, opened) = only_after_dedup(
         arms.iter()
             .enumerate()
-            .filter_map(|(tag, &arm)| Some((tag, open_tile(from_address(&code, arm), &picker)?)))
+            .filter_map(|(tag, &arm)| {
+                Some((
+                    tag,
+                    open_tile(from_address(&code, arm), &picker, tile_bases)?,
+                ))
+            })
             .collect(),
     )?;
-    let index = opened.index_slot.checked_sub(event)?;
+
+    let (encoding, index) = match layout {
+        EventLayout::StackByte(slot) => (TagEncoding::Byte, opened.index_slot.checked_sub(slot)?),
+        EventLayout::PointerByte => (TagEncoding::Byte, opened.index_slot),
+
+        EventLayout::PointerHighBit { niche } if tag != niche => {
+            (TagEncoding::HighBit, opened.index_slot)
+        }
+
+        EventLayout::PointerHighBit { .. } => return None,
+    };
+
     let choice = page_choice(&code, &picker)?;
-    let entity = entity_field(&code, &context)?;
+    let entity = entity_field(&code, &context, &context_slots)?;
 
     (index > 0
         && index + WORD <= EVENT_LEN
@@ -353,6 +576,7 @@ fn handler_at(image: &MainImage, start: usize) -> Option<Handler> {
         start: function.start,
         event: OpenTileEvent {
             tag: u8::try_from(tag).ok()?,
+            encoding,
             index,
         },
         tiles: opened.tiles,
@@ -584,8 +808,11 @@ mod tests {
 
     #[test]
     fn reads_the_tile_list_from_the_arm_that_opens_a_tile() {
+        let from_pointer = "4c 8b 76 08 49 8b 87 50 04 00 00 48 85 c0 74 10 \
+                            49 6b ce 38 48 03 48 18 31 f6 4c 3b 70 20 48 0f 42 f1";
+
         assert_eq!(
-            open_tile(&code(OPEN_TILE_ARM), &PICKER),
+            open_tile(&code(OPEN_TILE_ARM), &PICKER, &[Register::RSP]),
             Some(OpenTile {
                 index_slot: 0x58,
                 tiles: SharedTiles {
@@ -596,7 +823,22 @@ mod tests {
                 },
             })
         );
-        assert_eq!(open_tile(&code(KIND_SWITCH), &PICKER), None);
+        assert_eq!(
+            open_tile(&code(from_pointer), &PICKER, &[Register::RSI]),
+            Some(OpenTile {
+                index_slot: 0x08,
+                tiles: SharedTiles {
+                    field: 0x450,
+                    items: 0x18,
+                    len: 0x20,
+                    stride: 0x38,
+                },
+            })
+        );
+        assert_eq!(
+            open_tile(&code(KIND_SWITCH), &PICKER, &[Register::RSP]),
+            None
+        );
     }
 
     #[test]
@@ -613,6 +855,8 @@ mod tests {
 
     #[test]
     fn reads_the_favourites_count_and_the_entity() {
+        let spilled_notify = "48 8b 44 24 18 48 8b 38 8b 70 08 8b 50 0c ff 15 00 00 00 00";
+
         assert_eq!(
             favourites_count(&code(FAVOURITES_ARM), &PICKER),
             Some(FavouritesCount {
@@ -620,17 +864,71 @@ mod tests {
                 count: 0x28,
             })
         );
-        assert_eq!(entity_field(&code(NOTIFY), &CONTEXT), Some(8));
-        assert_eq!(entity_field(&code(NOTIFY), &PICKER), None);
+        assert_eq!(entity_field(&code(NOTIFY), &CONTEXT, &[]), Some(8));
+        assert_eq!(entity_field(&code(NOTIFY), &PICKER, &[]), None);
+        assert_eq!(
+            entity_field(&code(spilled_notify), &[Register::RDX], &[0x18]),
+            Some(8)
+        );
+        assert_eq!(
+            entity_field(&code(spilled_notify), &[Register::RDX], &[0x20]),
+            None
+        );
+    }
+
+    #[test]
+    fn reads_a_high_bit_niche_dispatch_with_a_spill_before_the_jump() {
+        let dispatch = "48 8b 1e 48 89 d8 48 0f ba f8 3f 48 85 db b9 0e 00 00 00 48 0f 48 c8 \
+                        49 89 ff 48 8d 05 10 00 00 00 48 63 0c 88 48 01 c1 48 89 74 24 38 ff e1";
+        let wrong_bit = "48 8b 1e 48 89 d8 48 0f ba f8 3e 48 85 db b9 0e 00 00 00 48 0f 48 c8 \
+                         48 8d 05 10 00 00 00 48 63 0c 88 48 01 c1 ff e1";
+        let clobbered = "48 8d 05 10 00 00 00 48 63 0c 88 48 01 c1 31 c9 ff e1";
+
+        let instructions = code(dispatch);
+        let found = first_jump_table(&instructions).unwrap();
+
+        assert_eq!(found.index, Register::RCX);
+        assert_eq!(
+            event_layout(&instructions[..found.at], found.index, &[Register::RSI]),
+            Some(EventLayout::PointerHighBit { niche: 0x0e })
+        );
+
+        let wrong_instructions = code(wrong_bit);
+        let wrong_dispatch = first_jump_table(&wrong_instructions).unwrap();
+
+        assert_eq!(
+            event_layout(
+                &wrong_instructions[..wrong_dispatch.at],
+                wrong_dispatch.index,
+                &[Register::RSI],
+            ),
+            None
+        );
+        assert_eq!(first_jump_table(&code(clobbered)), None);
     }
 
     #[test]
     fn the_event_carries_its_tag_and_the_tile() {
-        let Event(bytes) = OpenTileEvent { tag: 2, index: 8 }.at(3);
+        let Event(byte_tag) = OpenTileEvent {
+            tag: 2,
+            encoding: TagEncoding::Byte,
+            index: 8,
+        }
+        .at(3);
+        let Event(high_bit_tag) = OpenTileEvent {
+            tag: 2,
+            encoding: TagEncoding::HighBit,
+            index: 8,
+        }
+        .at(3);
 
         assert_eq!(
-            bytes[..16],
+            byte_tag[..16],
             [2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            high_bit_tag[..16],
+            [2, 0, 0, 0, 0, 0, 0, 0x80, 3, 0, 0, 0, 0, 0, 0, 0]
         );
     }
 
