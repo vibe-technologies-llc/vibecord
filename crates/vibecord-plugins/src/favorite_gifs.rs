@@ -1,22 +1,26 @@
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::Method;
-use serde_json::Value;
+use serde_json::{Value, json};
 use vibecord_plugin_api::{
     ChatCommand, ChatInvocation, ChatOption, ChatOptionKind, CommandReply, Dispatch, Effect, Fetch,
     Fetched, HookContext, Invocation, MAX_FETCHES_PER_ROUND, Notice, Plugin, PluginMeta, Timestamp,
 };
 
-use crate::{background, refusal};
+use crate::{background, exported_file, refusal};
 
+const PLUGIN_ID: &str = "save-favorite-gifs";
 const COMMAND: &str = "favorite-gifs";
 const CHECK_OPTION: &str = "check";
+const EXPORT_OPTION: &str = "export";
 const SETTINGS_TAG: &str = "settings";
 const CHECK_TAG: &str = "check:";
+const EXPORT_TAG_PREFIX: &str = "export:";
+const EXPORT_AFTER_CHECK_TAG_PREFIX: &str = "export-checked:";
 const SETTINGS_ROUTE: &str = "/users/@me/settings-proto/2";
 const FAVORITES_FIELD: u64 = 2;
 const GIF_ENTRY_FIELD: u64 = 1;
@@ -28,6 +32,9 @@ const MAX_ENCODED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_FAVORITES: usize = 10_000;
 const MAX_CHECKED: usize = 100;
 const INLINE_ROUNDS: usize = 3;
+const INLINE_ROUNDS_WITH_EXPORT: usize = 2;
+const EXPORT_VERSION: u64 = 1;
+const UNCHECKED_STATUS: &str = "unchecked";
 const MAX_REPLY_CHARS: usize = 3800;
 const MAX_LINK_CHARS: usize = 300;
 const NOT_FOUND: u16 = 404;
@@ -36,29 +43,38 @@ const HTTPS: &str = "https://";
 const TITLE: &str = "Favourite GIFs";
 const UNREADABLE: &str = "Your favourite GIFs could not be read from Discord's settings.";
 const BUSY: &str = "The links are still being checked; a notification says when it is done.";
+const EXPORT_NOTE: &str = "-# This file is not encrypted and stays until you delete it.";
 
 static META: PluginMeta = PluginMeta {
-    id: "save-favorite-gifs",
+    id: PLUGIN_ID,
     name: "Save Favorite GIFs",
-    description: "Adds /favorite-gifs: how many GIFs you have favourited and, only when asked with check, which links no longer load, by asking each link's host.",
+    description: "Adds /favorite-gifs: count your favourite GIFs, find dead links when asked with check (by asking each link's host), and export the list to vibecord's data folder.",
     authors: &["vibecord"],
     enabled_by_default: false,
     required: false,
     message_commands: &[],
     chat_commands: &[ChatCommand {
         name: COMMAND,
-        description: "Count your favourite GIFs and find dead links",
-        options: &[ChatOption {
-            name: CHECK_OPTION,
-            description: "Also check links still load: one request to its host for each, up to 100",
-            kind: ChatOptionKind::Bool,
-            required: false,
-        }],
+        description: "Count, check or export your favourite GIFs",
+        options: &[
+            ChatOption {
+                name: CHECK_OPTION,
+                description: "Also check links still load: one request to its host for each, up to 100",
+                kind: ChatOptionKind::Bool,
+                required: false,
+            },
+            ChatOption {
+                name: EXPORT_OPTION,
+                description: "Save the list to a JSON file in vibecord's data folder",
+                kind: ChatOptionKind::Bool,
+                required: false,
+            },
+        ],
     }],
     settings: &[],
 };
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Favorite {
     link: String,
     source: String,
@@ -72,11 +88,22 @@ enum Verdict {
     Unknown,
 }
 
+impl Verdict {
+    const fn status(self) -> &'static str {
+        match self {
+            Self::Loads => "loads",
+            Self::Dead => "dead",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 struct Report {
     total: usize,
     checked: usize,
     dead: Vec<String>,
     unknown: usize,
+    verdicts: HashMap<String, Verdict>,
 }
 
 struct Job {
@@ -85,6 +112,7 @@ struct Job {
     links: Vec<String>,
     waiting: VecDeque<(usize, Option<String>)>,
     verdicts: Vec<Verdict>,
+    export_favorites: Option<Vec<Favorite>>,
     active: Timestamp,
 }
 
@@ -295,7 +323,7 @@ fn listing(total: usize, report: &Report, dead: &[&String]) -> String {
 }
 
 impl Job {
-    fn new(number: u64, favorites: &[Favorite], now: Timestamp) -> Self {
+    fn new(number: u64, favorites: &[Favorite], export_inline: bool, now: Timestamp) -> Self {
         let checked = &favorites[..favorites.len().min(MAX_CHECKED)];
 
         Self {
@@ -304,6 +332,7 @@ impl Job {
             links: checked.iter().map(|gif| gif.link.clone()).collect(),
             waiting: checked.iter().map(check_url).enumerate().collect(),
             verdicts: vec![Verdict::Unknown; checked.len()],
+            export_favorites: export_inline.then(|| favorites.to_vec()),
             active: now,
         }
     }
@@ -356,21 +385,29 @@ impl Job {
             .filter(|&&verdict| verdict == Verdict::Unknown)
             .count();
 
-        let dead = self
-            .links
-            .into_iter()
-            .zip(&self.verdicts)
-            .filter(|(_, verdict)| **verdict == Verdict::Dead)
-            .map(|(link, _)| link)
-            .collect();
+        let mut dead = Vec::new();
+        let mut verdicts = HashMap::with_capacity(self.links.len());
+
+        for (link, verdict) in self.links.into_iter().zip(self.verdicts) {
+            if verdict == Verdict::Dead {
+                dead.push(link.clone());
+            }
+
+            verdicts.insert(link, verdict);
+        }
 
         Report {
             total: self.total,
-            checked: self.verdicts.len(),
+            checked: verdicts.len(),
             dead,
             unknown,
+            verdicts,
         }
     }
+}
+
+fn plural<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
+    if count == 1 { singular } else { plural }
 }
 
 impl SaveFavoriteGifs {
@@ -400,6 +437,64 @@ impl SaveFavoriteGifs {
         CommandReply::text(listing(total, report, &dead))
     }
 
+    fn export_fetch(&self, favorites: &[Favorite], now: Timestamp, tag_prefix: &str) -> Fetch {
+        let gifs: Vec<Value> = favorites
+            .iter()
+            .map(|gif| {
+                let status = self
+                    .report
+                    .as_ref()
+                    .and_then(|report| report.verdicts.get(&gif.link))
+                    .map_or(UNCHECKED_STATUS, |verdict| verdict.status());
+
+                json!({
+                    "link": gif.link,
+                    "source": gif.source,
+                    "status": status,
+                })
+            })
+            .collect();
+        let document = json!({
+            "version": EXPORT_VERSION,
+            "gifs": gifs,
+        });
+        let file = exported_file::file_name("favorite-gifs", now, "json");
+        let data = serde_json::to_vec_pretty(&document).unwrap_or_default();
+        let tag = format!("{tag_prefix}{}", favorites.len());
+
+        exported_file::write_json(file, data, tag)
+    }
+
+    fn finish_export(
+        &self,
+        item: &Fetched,
+        tag_prefix: &str,
+        include_summary: bool,
+    ) -> CommandReply {
+        let count = item
+            .fetch
+            .tag
+            .strip_prefix(tag_prefix)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        let export_answer =
+            exported_file::outcome(item).answer(PLUGIN_ID, "your favourite GIFs", |path| {
+                format!(
+                    "Exported {count} favourite {} to `{path}` in vibecord's data folder.\n{EXPORT_NOTE}",
+                    plural(count, "GIF", "GIFs")
+                )
+            });
+
+        if include_summary && let Some(report) = &self.report {
+            let dead: Vec<&String> = report.dead.iter().collect();
+            let summary = listing(report.total, report, &dead);
+
+            return CommandReply::text(format!("{summary}\n{export_answer}"));
+        }
+
+        CommandReply::text(export_answer)
+    }
+
     fn finished(&mut self) -> Option<String> {
         let report = self.job.take()?.report();
         let dead: Vec<&String> = report.dead.iter().collect();
@@ -411,19 +506,40 @@ impl SaveFavoriteGifs {
         Some(answer)
     }
 
-    fn check(&mut self, favorites: &[Favorite], now: Timestamp) -> CommandReply {
+    fn check(
+        &mut self,
+        favorites: &[Favorite],
+        wants_export: bool,
+        now: Timestamp,
+    ) -> CommandReply {
         self.jobs += 1;
 
-        let mut job = Job::new(self.jobs, favorites, now);
+        let inline_rounds = if wants_export {
+            INLINE_ROUNDS_WITH_EXPORT
+        } else {
+            INLINE_ROUNDS
+        };
+        let checked = favorites.len().min(MAX_CHECKED);
 
-        let checked = job.verdicts.len();
-        let inline = checked <= INLINE_ROUNDS * MAX_FETCHES_PER_ROUND;
+        let inline = checked <= inline_rounds * MAX_FETCHES_PER_ROUND;
+        let mut job = Job::new(self.jobs, favorites, wants_export && inline, now);
+
         let batch = job.next_batch();
 
         self.job = Some(job);
 
         if batch.is_empty() {
-            return CommandReply::text(self.finished().unwrap_or_default());
+            let summary = self.finished().unwrap_or_default();
+
+            if wants_export {
+                return CommandReply::fetching(vec![self.export_fetch(
+                    favorites,
+                    now,
+                    EXPORT_AFTER_CHECK_TAG_PREFIX,
+                )]);
+            }
+
+            return CommandReply::text(summary);
         }
 
         if inline {
@@ -431,6 +547,13 @@ impl SaveFavoriteGifs {
         }
 
         self.effects.push(Effect::Fetch(batch));
+
+        if wants_export {
+            return CommandReply::text(format!(
+                "{} Checking {checked} of them, newest first. A notification says when it is done; run `/{COMMAND}` with `export` then to save the list.",
+                counted(favorites.len())
+            ));
+        }
 
         CommandReply::text(format!(
             "{} Checking {checked} of them, newest first. A notification says when it is done; `/{COMMAND}` then lists the dead ones.",
@@ -442,6 +565,7 @@ impl SaveFavoriteGifs {
         &mut self,
         context: HookContext<'_>,
         wants_check: bool,
+        wants_export: bool,
         settings: &Fetched,
     ) -> CommandReply {
         if let Some(problem) = refusal::of(settings) {
@@ -458,7 +582,7 @@ impl SaveFavoriteGifs {
             return CommandReply::text("You have no favourite GIFs.");
         }
 
-        if !wants_check {
+        if !wants_check && !wants_export {
             return self.count(&favorites);
         }
 
@@ -466,7 +590,15 @@ impl SaveFavoriteGifs {
             return CommandReply::text(BUSY);
         }
 
-        self.check(&favorites, context.now)
+        if !wants_check {
+            return CommandReply::fetching(vec![self.export_fetch(
+                &favorites,
+                context.now,
+                EXPORT_TAG_PREFIX,
+            )]);
+        }
+
+        self.check(&favorites, wants_export, context.now)
     }
 }
 
@@ -484,7 +616,10 @@ impl Plugin for SaveFavoriteGifs {
         context: HookContext<'_>,
         invocation: &ChatInvocation<'_>,
     ) -> CommandReply {
-        if invocation.bool(CHECK_OPTION) == Some(true) && self.busy(context.now) {
+        let wants_check = invocation.bool(CHECK_OPTION) == Some(true);
+        let wants_export = invocation.bool(EXPORT_OPTION) == Some(true);
+
+        if (wants_check || wants_export) && self.busy(context.now) {
             return CommandReply::text(BUSY);
         }
 
@@ -505,8 +640,23 @@ impl Plugin for SaveFavoriteGifs {
 
         if let Some(settings) = Fetched::tagged(fetched, SETTINGS_TAG) {
             let wants_check = invocation.bool(CHECK_OPTION) == Some(true);
+            let wants_export = invocation.bool(EXPORT_OPTION) == Some(true);
 
-            return self.settings_answered(context, wants_check, settings);
+            return self.settings_answered(context, wants_check, wants_export, settings);
+        }
+
+        if let Some(item) = fetched
+            .iter()
+            .find(|item| item.fetch.tag.starts_with(EXPORT_TAG_PREFIX))
+        {
+            return self.finish_export(item, EXPORT_TAG_PREFIX, false);
+        }
+
+        if let Some(item) = fetched
+            .iter()
+            .find(|item| item.fetch.tag.starts_with(EXPORT_AFTER_CHECK_TAG_PREFIX))
+        {
+            return self.finish_export(item, EXPORT_AFTER_CHECK_TAG_PREFIX, true);
         }
 
         let Some(job) = self.job.as_mut() else {
@@ -520,7 +670,18 @@ impl Plugin for SaveFavoriteGifs {
         let batch = job.next_batch();
 
         if batch.is_empty() {
-            return CommandReply::text(self.finished().unwrap_or_default());
+            let export_favorites = job.export_favorites.take();
+            let summary = self.finished().unwrap_or_default();
+
+            if let Some(favorites) = export_favorites {
+                return CommandReply::fetching(vec![self.export_fetch(
+                    &favorites,
+                    context.now,
+                    EXPORT_AFTER_CHECK_TAG_PREFIX,
+                )]);
+            }
+
+            return CommandReply::text(summary);
         }
 
         CommandReply::fetching(batch)
@@ -846,6 +1007,211 @@ mod tests {
         assert_eq!(
             reply.content,
             "Discord did not send your favourite GIFs: Missing Access"
+        );
+    }
+
+    fn run_with(
+        plugin: &mut SaveFavoriteGifs,
+        check: bool,
+        export: bool,
+        blob: &[u8],
+    ) -> CommandReply {
+        let session = Session::default();
+        let opts = vec![
+            (CHECK_OPTION.to_owned(), json!(check)),
+            (EXPORT_OPTION.to_owned(), json!(export)),
+        ];
+
+        let mut first = plugin.on_chat_command(context(&session), &invocation(&opts));
+
+        let request = first.fetches.remove(0);
+        let body = json!({ "settings": STANDARD.encode(blob) });
+
+        plugin.on_fetched(
+            context(&session),
+            Invocation::Chat(invocation(&opts)),
+            &[answered(request, 200, body)],
+        )
+    }
+
+    #[test]
+    fn exports_gifs_with_loads_dead_unknown_and_unchecked_marks() {
+        let mut plugin = SaveFavoriteGifs::default();
+        let session = Session::default();
+        let checked_blob = settings(&[
+            ("https://h.example/ok", "https://h.example/ok.gif", 4),
+            ("https://h.example/gone", "https://h.example/gone.gif", 3),
+            ("https://h.example/no", "https://h.example/403.gif", 2),
+            ("http://plain.example/x", "http://plain.example/x.gif", 1),
+        ]);
+
+        let checks = run(&mut plugin, true, &checked_blob).fetches;
+        let results = statuses(&checks, |url| match url {
+            "https://h.example/ok.gif" => 200,
+            "https://h.example/gone.gif" => 404,
+            _ => 403,
+        });
+
+        resumed(&mut plugin, true, &results);
+
+        let with_new = settings(&[
+            ("https://h.example/new", "https://h.example/new.gif", 5),
+            ("https://h.example/ok", "https://h.example/ok.gif", 4),
+            ("https://h.example/gone", "https://h.example/gone.gif", 3),
+            ("https://h.example/no", "https://h.example/403.gif", 2),
+            ("http://plain.example/x", "http://plain.example/x.gif", 1),
+        ]);
+        let opts = vec![(EXPORT_OPTION.to_owned(), json!(true))];
+        let write_fetch = run_with(&mut plugin, false, true, &with_new)
+            .fetches
+            .remove(0);
+        let expected_name = format!("favorite-gifs-{}.json", crate::testing::NOW.unix_millis);
+
+        assert_eq!(write_fetch.method, Method::PUT);
+        assert_eq!(
+            write_fetch.target,
+            FetchTarget::Stored {
+                key: expected_name.clone()
+            }
+        );
+
+        let written: Value =
+            serde_json::from_slice(&write_fetch.raw.as_ref().unwrap().data).unwrap();
+
+        assert_eq!(
+            written,
+            json!({
+                "version": 1,
+                "gifs": [
+                    { "link": "https://h.example/new", "source": "https://h.example/new.gif", "status": "unchecked" },
+                    { "link": "https://h.example/ok", "source": "https://h.example/ok.gif", "status": "loads" },
+                    { "link": "https://h.example/gone", "source": "https://h.example/gone.gif", "status": "dead" },
+                    { "link": "https://h.example/no", "source": "https://h.example/403.gif", "status": "unknown" },
+                    { "link": "http://plain.example/x", "source": "http://plain.example/x.gif", "status": "unknown" },
+                ]
+            })
+        );
+
+        let done = plugin.on_fetched(
+            context(&session),
+            Invocation::Chat(invocation(&opts)),
+            &[fetched(write_fetch, 204)],
+        );
+
+        assert!(done.content.contains("Exported 5 favourite GIFs"));
+        assert!(
+            done.content
+                .contains(&format!("plugins/save-favorite-gifs/{expected_name}"))
+        );
+    }
+
+    #[test]
+    fn combined_check_and_export_fits_within_four_rounds() {
+        let mut plugin = SaveFavoriteGifs::default();
+        let session = Session::default();
+        let blob = many(16);
+        let opts = vec![
+            (CHECK_OPTION.to_owned(), json!(true)),
+            (EXPORT_OPTION.to_owned(), json!(true)),
+        ];
+
+        let mut reply = plugin.on_chat_command(context(&session), &invocation(&opts));
+        let mut rounds = 0;
+        let mut exported_body = None;
+
+        while reply.is_deferred() {
+            rounds += 1;
+
+            let results: Vec<Fetched> = reply
+                .fetches
+                .into_iter()
+                .map(|fetch| match &fetch.target {
+                    FetchTarget::Discord { .. } => {
+                        answered(fetch, 200, json!({ "settings": STANDARD.encode(&blob) }))
+                    }
+
+                    FetchTarget::Web { url } => {
+                        let status = if url.ends_with("/15") { 404 } else { 200 };
+
+                        fetched(fetch, status)
+                    }
+
+                    FetchTarget::Stored { .. } => {
+                        exported_body = fetch.raw.as_ref().map(|body| body.data.clone());
+                        fetched(fetch, 204)
+                    }
+
+                    other => panic!("unexpected target {other:?}"),
+                })
+                .collect();
+
+            reply = plugin.on_fetched(
+                context(&session),
+                Invocation::Chat(invocation(&opts)),
+                &results,
+            );
+        }
+
+        assert_eq!(rounds, 4);
+        assert!(reply.content.contains("1 no longer load"));
+        assert!(reply.content.contains("Exported 16 favourite GIFs"));
+
+        let parsed: Value = serde_json::from_slice(&exported_body.unwrap()).unwrap();
+
+        assert_eq!(parsed["gifs"][0]["status"], "dead");
+        assert_eq!(parsed["gifs"][1]["status"], "loads");
+    }
+
+    #[test]
+    fn combined_check_and_export_over_inline_limit_runs_in_background() {
+        let mut plugin = SaveFavoriteGifs::default();
+        let session = Session::default();
+        let blob = many(17);
+
+        let reply = run_with(&mut plugin, true, true, &blob);
+        let busy_export = plugin.on_chat_command(
+            context(&session),
+            &invocation(&[(EXPORT_OPTION.to_owned(), json!(true))]),
+        );
+
+        assert!(reply.fetches.is_empty());
+        assert!(reply.content.contains("Checking 17 of them"));
+        assert!(reply.content.contains("with `export` then"));
+        assert!(!queued(&mut plugin).fetches.is_empty());
+        assert_eq!(busy_export.content, BUSY);
+    }
+
+    #[test]
+    fn export_reports_no_file_store_and_failed_write() {
+        let mut plugin = SaveFavoriteGifs::default();
+        let session = Session::default();
+        let blob = many(1);
+        let opts = vec![(EXPORT_OPTION.to_owned(), json!(true))];
+
+        let write_fetch = run_with(&mut plugin, false, true, &blob).fetches.remove(0);
+
+        let no_store = plugin.on_fetched(
+            context(&session),
+            Invocation::Chat(invocation(&opts)),
+            &[Fetched {
+                fetch: write_fetch.clone(),
+                result: Err(FetchError::NoFileStore),
+            }],
+        );
+        let failed = plugin.on_fetched(
+            context(&session),
+            Invocation::Chat(invocation(&opts)),
+            &[fetched(write_fetch, 500)],
+        );
+
+        assert_eq!(
+            no_store.content,
+            "Could not export your favourite GIFs: no directory for plugins' files is configured."
+        );
+        assert!(
+            failed
+                .content
+                .contains("Could not write `plugins/save-favorite-gifs/")
         );
     }
 }

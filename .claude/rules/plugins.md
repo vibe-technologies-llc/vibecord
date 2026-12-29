@@ -111,7 +111,8 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   when absent), `Fetch::stored(PUT, key).bytes(content_type, data)` writes raw bytes and answers
   204, and `Fetch::stored(DELETE, key)` removes it. Keys are plain file names (letters,
   digits, `.`, `_`, `-`, at most 128, no leading dot). A plugin keeps the list of its files in
-  its saved document and bounds their size itself. Message Logger saves images and log exports this way.
+  its saved document and bounds their size itself. Message Logger saves images and log exports this
+  way, and Export Messages and Save Favorite GIFs write their exports through it (`exported_file.rs`).
 - **What a plugin may write or start** (the user's ruling, 2026-12-29): an export is text vibecord
   writes itself, into the plugin's own data directory, under a name vibecord makes up. Strangers'
   files are never saved for the user, since a file manager's thumbnailer can be attacked by a file

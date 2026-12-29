@@ -40,6 +40,8 @@ mod emoji;
 mod encoding;
 mod exit_sounds;
 mod experiments;
+mod export_messages;
+mod exported_file;
 mod expression_cloner;
 mod fake_nitro;
 mod fake_profile_themes;
@@ -196,7 +198,7 @@ pub use self::{
     copy_user_urls::CopyUserUrls, custom_idle::CustomIdle, custom_rpc::CustomRpc, dearrow::Dearrow,
     decor::Decor, disable_cameras::DisableCameras, duplicate_category::DuplicateCategory,
     edit_users::EditUsers, exit_sounds::ExitSounds, experiments::Experiments,
-    expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
+    export_messages::ExportMessages, expression_cloner::ExpressionCloner, fake_nitro::FakeNitro,
     fake_profile_themes::FakeProfileThemes, favorite_gifs::SaveFavoriteGifs,
     file_upload::FileUpload, find_reply::FindReply, fix_discord::FixDiscord,
     fix_file_extensions::FixFileExtensions, friend_invites::FriendInvites,
@@ -387,6 +389,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(AskAi::default()),
         Box::new(ZipPreview::new(surface)),
         Box::new(SaveFavoriteGifs::default()),
+        Box::new(ExportMessages::default()),
         Box::new(VoiceMessageTranscriber::new(surface)),
         Box::new(SteamStatusSync::default()),
     ]

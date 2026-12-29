@@ -129,18 +129,11 @@ traffic. Ones that only change how Phoenix draws are in the UI-only entries abov
 and NSFW plugins were left out. Each is off by default unless its entry says otherwise, and one
 that sends anything to a third party names the host in its description.
 
-- [S] **Export Messages.** After Equicord's ExportMessages: an Apps ▸ entry writing the message
-  (JSON or text), and `/export-friends` for the relationships list, both through the stored `PUT`
-  that `/message-log-export` uses (`plugins.md`). **Done when** both files land in the plugin's
-  data directory and the answer names them.
 - [M] **Orbolay Bridge: what the wire cannot do.** The bridge sends Orbolay the call's members and
   chat. Left for hooks: who is speaking (it travels on the voice connection, which vibecord never
   intercepts), and Orbolay's own buttons (`TOGGLE_MUTE`, `TOGGLE_DEAF`, `DISCONNECT`,
   `STOP_STREAM`, `NAVIGATE`), which are ignored today. **Done when** Orbolay shows who speaks in
   the test call and its mute button mutes, or each is ruled out here.
-- [S] **Save Favorite GIFs: export.** After
-  Equicord's SaveFavoriteGIFs: `/favorite-gifs` counts them and finds dead links; what is left is
-  writing the list to disk through the stored `PUT`. **Done when** the list is exported with dead links marked.
 
 ## Settings missing from built-ins
 

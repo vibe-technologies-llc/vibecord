@@ -521,6 +521,11 @@ They run with a test window and local plugin host without touching Discord or th
   Run `/favorite-gifs`, then with `check`. **Done when** the count matches Phoenix's picker, the
   links called dead do not open, and the ones that open are not called dead (some hosts may refuse
   `HEAD`).
+- [S] **Export Messages and Save Favorite GIFs' export.** Unit-tested only. In the test server,
+  run **Apps ▸ Export Message** (in JSON and text), `/export-friends`, and `/favorite-gifs` with
+  `export` (after a `check` and combined with `check`). **Done when** each file lands under
+  `plugins/export-messages/` or `plugins/save-favorite-gifs/` in vibecord's data folder with the
+  expected contents and the reply names it.
 - [S] **Voice Message Transcriber against a real server.** Set `endpoint` to a local server
   (whisper.cpp's needs `--inference-path /v1/audio/transcriptions --convert`) and use Apps ▸
   Transcribe on a voice message in the test server, once with one that takes over 20 s.
