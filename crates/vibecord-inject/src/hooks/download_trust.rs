@@ -1,8 +1,14 @@
 use std::{collections::BTreeSet, panic::catch_unwind};
 
+use iced_x86::{Instruction, MemorySize, Mnemonic, OpKind, Register};
 use vibecord_control::known::always_trust;
 
-use super::{ffi::Original, kits::Kits, plugin_switches};
+use super::{
+    asm::{self, KEPT_REGISTERS, register_copy},
+    ffi::Original,
+    kits::Kits,
+    plugin_switches,
+};
 use crate::{
     hook::{HookError, InlineHook},
     image::{Located, MainImage},
@@ -13,24 +19,72 @@ use crate::{
 const CHECK_SOURCE: &[u8] = b"crates/markup/src/suspicious_download.rs";
 const PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec ? ? ? ? 48 89 d1 48 89 f2 48 89 fb";
 const PROLOGUE_SEARCH: usize = 0x1000;
-const WRITES_NOTHING_SUSPICIOUS: [u8; 7] = [0x48, 0xc7, 0x03, 0xff, 0xff, 0xff, 0xff];
 const NOTHING_SUSPICIOUS: usize = usize::MAX;
 
 static CHECK_ORIGINAL: Original<CheckFn> = Original::new();
 
 type CheckFn = extern "C" fn(*mut usize, *const u8, usize) -> *mut usize;
 
+fn writes_nothing_suspicious(code: &[Instruction]) -> bool {
+    let mut out = vec![Register::RDI];
+
+    for instruction in code
+        .iter()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
+    {
+        if let Some((to, from)) = register_copy(instruction)
+            && out.contains(&from)
+        {
+            out.push(to);
+        }
+    }
+
+    let kept: Vec<Register> = out
+        .into_iter()
+        .filter(|register| KEPT_REGISTERS.contains(register))
+        .collect();
+
+    if kept.is_empty() {
+        return false;
+    }
+
+    let stores_none = code.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_size() == MemorySize::UInt64
+            && kept.contains(&instruction.memory_base())
+            && asm::offset_from(instruction, instruction.memory_base()) == Some(0)
+            && instruction.try_immediate(1).ok() == Some(NOTHING_SUSPICIOUS as u64)
+    });
+
+    if !stores_none {
+        return false;
+    }
+
+    let has_return = code
+        .iter()
+        .any(|instruction| instruction.mnemonic() == Mnemonic::Ret);
+
+    !has_return
+        || code.iter().any(|instruction| {
+            register_copy(instruction)
+                .is_some_and(|(to, from)| to == Register::RAX && kept.contains(&from))
+        })
+}
+
 fn function_start(image: &MainImage, site: usize, prologue: &Pattern) -> Option<usize> {
+    if let Some(function) = image.function_at(site) {
+        let code = image.function_code(function.start)?;
+
+        return writes_nothing_suspicious(&code).then_some(function.start);
+    }
+
     let (from, window) = image.code_before(site, PROLOGUE_SEARCH)?;
 
     let start = from + prologue.find_all(window).last()?;
+    let code = asm::decode_at(image, start, site - start);
 
-    let body = image.code(start, site - start)?;
-    let answers_nothing_suspicious = body
-        .windows(WRITES_NOTHING_SUSPICIOUS.len())
-        .any(|bytes| bytes == WRITES_NOTHING_SUSPICIOUS);
-
-    answers_nothing_suspicious.then_some(start)
+    writes_nothing_suspicious(&code).then_some(start)
 }
 
 pub fn suspicious_download_check(image: &MainImage) -> Located {
@@ -118,6 +172,7 @@ mod tests {
     const LOCATION_AT: usize = 0x100;
     const PATH: &str = "/opt/phoenix/bin/discord-phoenix";
     const FULL_PATH: &[u8] = b"external/libdiscord/crates/markup/src/suspicious_download.rs";
+    const WRITES_NOTHING_SUSPICIOUS: [u8; 7] = [0x48, 0xc7, 0x03, 0xff, 0xff, 0xff, 0xff];
 
     const CHECK: [u8; 26] = [
         0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x28, 0x01,
@@ -188,5 +243,42 @@ mod tests {
         let image = image_over(&mut memory, true, FULL_PATH.len() - 3);
 
         assert_eq!(suspicious_download_check(&image), Located::NotFound);
+    }
+
+    #[test]
+    fn recognises_a_check_whatever_its_prologue_or_kept_register() {
+        let canary = asm::decode(
+            &[
+                0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x81, 0xec, 0x50, 0x01, 0x00, 0x00, 0x49, 0x89,
+                0xfe, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x49, 0xc7, 0x06, 0xff, 0xff, 0xff, 0xff, 0x4c,
+                0x89, 0xf0, 0xc3,
+            ],
+            0x1000,
+        );
+        let wrong_offset = asm::decode(
+            &[
+                0x53, 0x48, 0x89, 0xfb, 0x48, 0xc7, 0x43, 0x08, 0xff, 0xff, 0xff, 0xff, 0x48, 0x89,
+                0xd8, 0xc3,
+            ],
+            0x1000,
+        );
+        let wrong_register = asm::decode(
+            &[
+                0x53, 0x48, 0x89, 0xfb, 0x48, 0xc7, 0x04, 0x24, 0xff, 0xff, 0xff, 0xff, 0x48, 0x89,
+                0xd8, 0xc3,
+            ],
+            0x1000,
+        );
+        let wrong_return = asm::decode(
+            &[
+                0x53, 0x48, 0x89, 0xfb, 0x48, 0xc7, 0x03, 0xff, 0xff, 0xff, 0xff, 0x31, 0xc0, 0xc3,
+            ],
+            0x1000,
+        );
+
+        assert!(writes_nothing_suspicious(&canary));
+        assert!(!writes_nothing_suspicious(&wrong_offset));
+        assert!(!writes_nothing_suspicious(&wrong_register));
+        assert!(!writes_nothing_suspicious(&wrong_return));
     }
 }
