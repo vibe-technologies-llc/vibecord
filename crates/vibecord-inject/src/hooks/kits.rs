@@ -8,8 +8,9 @@ use tracing::error;
 
 use super::{
     code_block, deleted_tint, file_name_toggle, frames, gif_favourites, gif_host_favourites,
-    gif_keep_open, message_menu, page_links, pin_prompt, platform_badges, platform_icons,
-    reaction_avatars, settings_page, settings_view, silent_typing_button, theme_colours,
+    gif_keep_open, member_counts, message_menu, page_links, pin_prompt, platform_badges,
+    platform_icons, reaction_avatars, settings_page, settings_view, silent_typing_button,
+    theme_colours,
 };
 use crate::{
     image::{Located, MainImage},
@@ -35,6 +36,7 @@ pub enum KitId {
     PlatformBadges,
     Reactions,
     DeletedTint,
+    MemberCounts,
 }
 
 impl fmt::Display for KitId {
@@ -57,6 +59,7 @@ impl fmt::Display for KitId {
             Self::PlatformBadges => "the platform badge places",
             Self::Reactions => "the reaction bar",
             Self::DeletedTint => "the message content",
+            Self::MemberCounts => "the member list header",
         })
     }
 }
@@ -84,6 +87,7 @@ pub struct Kits {
     pub active_now: Option<platform_badges::CardNameSite>,
     pub reactions: Option<reaction_avatars::Kit>,
     pub deleted_tint: Option<deleted_tint::Kit>,
+    pub member_counts: Option<member_counts::Kit>,
     log: Log,
 }
 
@@ -200,6 +204,11 @@ impl Kits {
         let deleted_tint = log.search(KitId::DeletedTint, || {
             deleted_tint::resolve(image, theme_names.as_ref())
         });
+        let member_counts = view.and_then(|view| {
+            log.search(KitId::MemberCounts, || {
+                member_counts::resolve(image, view, theme_names.as_ref())
+            })
+        });
 
         Self {
             settings_pages,
@@ -223,6 +232,7 @@ impl Kits {
             active_now,
             reactions,
             deleted_tint,
+            member_counts,
             log,
         }
     }
@@ -294,6 +304,10 @@ impl Kits {
         if let Some(kit) = self.deleted_tint {
             deleted_tint::publish(kit);
         }
+
+        if let Some(kit) = self.member_counts {
+            member_counts::publish(kit);
+        }
     }
 
     pub fn has(&self, id: KitId) -> bool {
@@ -315,6 +329,7 @@ impl Kits {
             KitId::PlatformIcons => self.platform_icons.is_some(),
             KitId::PlatformBadges => self.platform_badges.is_some(),
             KitId::Reactions => self.reactions.is_some(),
+            KitId::MemberCounts => self.member_counts.is_some(),
         }
     }
 

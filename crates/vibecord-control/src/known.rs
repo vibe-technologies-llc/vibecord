@@ -64,6 +64,10 @@ known! {
         },
         requests: {},
     }
+    member_counts = "member-counts" {
+        settings: {},
+        requests: { COUNTS = "counts" },
+    }
     message_logger = "message-logger" {
         settings: {},
         requests: { DELETED = "deleted" },

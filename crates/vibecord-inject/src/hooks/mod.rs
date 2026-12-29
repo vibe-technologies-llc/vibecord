@@ -17,6 +17,7 @@ mod link_trust;
 mod loading_quotes;
 mod main_thread;
 mod masked_link_alert;
+mod member_counts;
 mod menu_entries;
 mod message_menu;
 mod no_call_disconnect;
@@ -107,6 +108,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(reaction_avatars::ReactionPills),
         Box::new(reaction_avatars::ReactionAvatars),
         Box::new(deleted_tint::DeletedTint),
+        Box::new(member_counts::MemberCounts),
     ]
 }
 

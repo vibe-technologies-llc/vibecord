@@ -79,6 +79,7 @@ mod logged_images;
 mod markdown;
 mod media_links;
 mod media_presence;
+mod member_counts;
 mod message_burst;
 mod message_link_embeds;
 mod message_logger;
@@ -210,7 +211,7 @@ pub use self::{
     ignore_activities::IgnoreActivities, ignore_calls::IgnoreCalls, in_role::InRole,
     jump_to_top::JumpToTop, keyword_notify::KeywordNotify, last_active::LastActive,
     loading_quotes::LoadingQuotes, local_time::LocalTime, media_links::MediaLinks,
-    media_presence::MediaRichPresence, message_burst::MessageBurst,
+    media_presence::MediaRichPresence, member_counts::MemberCounts, message_burst::MessageBurst,
     message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_notifier::MessageNotifier, message_tags::MessageTags, more_kaomoji::MoreKaomoji,
     music_rich_presence::MusicRichPresence, mutual_group_dms::MutualGroupDms,
@@ -354,6 +355,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(NoCallDisconnect),
         Box::new(CodeBlockButton),
         Box::new(PlatformIndicators::default()),
+        Box::new(MemberCounts::default()),
         Box::new(Base64Decoder),
         Box::new(CopyProfileColors),
         Box::new(CopyStatusUrls::default()),

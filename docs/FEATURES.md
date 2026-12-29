@@ -32,10 +32,6 @@
   Equicord's TypingIndicator. `TYPING_START` dispatches name the channel and user; draw a
   typing mark on each channel row someone is typing in, muted channels excluded by a setting.
   **Done when** a channel other than the open one shows the mark while someone types there.
-- [L] **Member counts.** After Equicord's
-  MemberCount. Online and total counts come from `GUILD_MEMBER_LIST_UPDATE` and the guild's
-  `approximate_member_count`; show both at the top of the member list. **Done when** the member
-  list of a guild shows its online and total counts and they follow joins and leaves.
 
 ## Plugins
 

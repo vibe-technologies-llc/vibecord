@@ -1978,6 +1978,54 @@ selection left and the caret right after the closing fence; `hello there` got a 
 selecting the inside of a bare or a `rust` block and clicking took its fences off, tag included,
 leaving the text selected.
 
+## Member counts (`hooks/member_counts.rs`)
+
+`MemberListView::render` (`0xdaa310a` in 2.0.102204, `0xe0f67b8` in 2.0.102276) populates the
+top banner slot of `member-list-aside` (directly above `member-list-scroller`) by calling
+`member_list_referral(out: *mut Option<AnyElement>, target: *const ReferralTarget, window, cx) ->
+out` (`0xdaa1212` in 2.0.102204, `0xe0f3e63` in 2.0.102276). The 16-byte `ReferralTarget` holds
+`{ tag: u64, id: u64 }`, where tag 0 is none, tag 1 is a server channel with `id` the guild id,
+and tag 2 is a group DM with `id` the channel id; `Option<AnyElement>` is 32 bytes (`[out] == 0`
+for `None`, two 16-byte moves from `into_any` for `Some`). `member-list-heading` is a 1×1
+visually hidden screen-reader label, so the banner goes in the referral slot instead. Threads
+skip `member_list_referral` and write `None` directly, so threads draw no banner.
+
+`member-counts` finds `member_list_referral` as the unique function referencing
+`member-list-referral-embed`, verified to save `rdi`/`rsi`/`rdx`, read `[rcx]`, read `[target]`
+and `[target+8]`, compare against tag 2, write 0 and two 16-byte stores to `out`, and return
+`out`. It builds its plain text line using `leyline::hosted::display::Heading` (0xC0 bytes) and
+`ViewKit`:
+
+- `Heading::into_any` (`0x151b52f0` in 2.0.102204, `0x16eb2a90` in 2.0.102276): the one function
+  holding `leyline::hosted::display::Heading` with its length stored next to the `lea` and a
+  non-zero copy size within `SCRATCH_BYTES`.
+- `Div::child<Heading>` (`0xb7a881b`, `0xdaddadf`): the small (`<= 0x100` bytes) caller of
+  `Heading::into_any`'s GOT slot that loads a `Location` and copies the `Div` size (`0x88`, read
+  from `ViewKit`'s `flex_col`).
+- `Heading::new(out, variant: u32, text: *mut SharedString) -> out` (`0x13eb0bb9`, `0x15962df5`):
+  voted among leaf callees right before calls to `Div::child<Heading>` that return `rdi`, read a
+  24-byte `SharedString` from `rdx`, and store `si` as `u16`.
+- Typography variant: index of `body-xs/medium` (`13`) in the 5-word table starting at
+  `heading-*` (`0x1ab2ad48`, `0x1ccadd18`).
+- Muted colour (`field_offset 0x40`, tag `3`): found from the colour jump table of `Heading`'s
+  style helper (`0x149a6750` and inlined in `0x14ddd940` on 2.0.102204; `0x16581f60` on
+  2.0.102276), reached via `Heading`'s `dyn Fn` render wrapper and `Heading::render`, cross-checked
+  against `Heading::new`'s default colour store (`1u32`) and `theme_colours::ThemeNames::field_of`
+  for `text-muted` (`0xAD0`); all stylers found must agree on one `(field_offset, tag)`.
+- `Div::flex_none` (`0x16281650`, `0x174d0cd0`): small function storing `1u64` at two adjacent
+  words (`flex_grow`/`flex_shrink`) and `u32::MAX` (`Auto` `flex_basis`) on `style_mut` (verified
+  against `ViewKit`'s `padding.style`), copying the `Div` size, so the banner keeps its height
+  above the `size_full` scroller.
+
+While Member Counts is off (`plugin_switches::is_on`), `target.tag != 1`, or the plugin has not
+answered yet, the detour does nothing beyond calling the original. Otherwise it asks `query`
+`member-counts` `counts <guild_id>` through `control_feed` (cached per guild, re-queried every
+5 s while shown, redrawing the main window on change), formats `● N online  ○ M members` (or
+whichever `show` keeps), wraps it in a padded `flex_none` `Div` with `Heading` set to `body-xs/medium`
+and `TextColor::Muted`, and writes it into `out` (stacking it above any `Some` referral element in
+a `flex_col` `Div` if the original returned one). Verified offline on 2.0.101652 through
+2.0.102276; live check pending (`docs/VERIFICATION.md`).
+
 ## What a real hook attaches to
 
 Two facts from the earlier live runs steer the targets:

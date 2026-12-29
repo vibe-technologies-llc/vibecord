@@ -45,6 +45,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `decorations` | It mentions `avatar_decoration_data` and `/avatar-decoration-presets/`, which Decor fills in and answers; warns otherwise |
 | `badges` | It mentions `/badge-icons/`, the CDN route of profile badge icons Global Badges answers; warns otherwise |
 | `platforms` | It mentions `client_status` and `GUILD_MEMBER_LIST_UPDATE`, the presence field and member list event Platform Indicators reads people's platforms from; warns otherwise |
+| `member-counts` | It mentions `online_count`, `member_count`, `approximate_member_count`, `approximate_presence_count`, `GUILD_MEMBER_LIST_UPDATE`, `GUILD_MEMBER_ADD` and `GUILD_MEMBER_REMOVE`, the fields and events Member Counts reads server counts from; warns otherwise |
 | `roles` | It mentions `merged_members` and `GUILD_MEMBER_UPDATE`, where Relationship Notifier's `role_removals` reads the user's own roles; warns otherwise |
 | `web-search` | It holds `SEARCH_WITH_GOOGLE` and `https://www.google.com/search?q=`, the link the message menu's Search with Google opens and Replace Google Search rewrites; warns otherwise |
 | `silent` | It mentions `SUPPRESS_NOTIFICATIONS`, the message flag (`1 << 12`) Silent Messages sets on sends and One Ping Per DM on received DMs; warns that both may stop silencing otherwise |
