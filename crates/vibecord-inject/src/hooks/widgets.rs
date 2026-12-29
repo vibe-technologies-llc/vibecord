@@ -185,6 +185,21 @@ fn pixels(value: f32) -> u64 {
     u64::from(value.to_bits()) << 32
 }
 
+fn sets_colour_arguments(arguments: &[Instruction]) -> bool {
+    let sets_svg = arguments.iter().any(|instruction| {
+        instruction.op_count() > 0
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register() == Register::RSI
+    });
+    let sets_colour = arguments.iter().any(|instruction| {
+        instruction.op_count() > 0
+            && instruction.op0_kind() == OpKind::Register
+            && matches!(instruction.op0_register(), Register::EDX | Register::RDX)
+    });
+
+    sets_svg && sets_colour
+}
+
 pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
     let run = decode_at(image, site, RUN_DECODE);
     let slot_calls: Vec<usize> = (0..run.len())
@@ -230,7 +245,10 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
     let icon_path_at = next_slot_call(icon_id_at)?;
     let path_at = next_slot_call(icon_path_at)?;
     let svg_size_at = next_slot_call(second_mulss)?;
-    let colour_at = next_slot_call(svg_size_at)?;
+    let colour_at = slot_calls
+        .windows(2)
+        .find(|pair| pair[0] >= svg_size_at && sets_colour_arguments(&run[pair[0] + 1..pair[1]]))
+        .map(|pair| pair[1])?;
     let hover_at = next_slot_call(colour_at)?;
     let child_at = next_slot_call(hover_at)?;
 
@@ -240,15 +258,23 @@ pub fn attach_run(image: &MainImage, site: usize) -> Option<ButtonKit> {
         .filter_map(|&index| click_slot(image, target(index)?))
         .next()?;
 
+    let inset_left = slot_calls
+        .iter()
+        .filter(|&&index| index > variant_at && index < first_mulss)
+        .find_map(|&index| inset_left(image, target(index)?, size))
+        .or_else(|| {
+            left_of_inset(
+                &run[variant_at + 1..first_mulss],
+                &decode_at(image, size, LENGTH_DECODE),
+            )
+        });
+
     Some(ButtonKit {
         new,
         variant,
         variant_value,
         size,
-        inset_left: slot_calls
-            .iter()
-            .filter(|&&index| index > variant_at && index < first_mulss)
-            .find_map(|&index| inset_left(image, target(index)?, size)),
+        inset_left,
         centring,
         scale: current_scale as *const () as usize,
         scale_call,
@@ -560,6 +586,21 @@ mod tests {
         assert_eq!(immediate_in_edx(&moved), Some(4));
         assert_eq!(immediate_in_edx(&pushed), Some(4));
         assert_eq!(immediate_in_edx(&unknown), None);
+    }
+
+    #[test]
+    fn skips_a_theme_deref_call_before_the_svg_colour_setter() {
+        let theme_deref = decode(&[0x48, 0x8d, 0xbc, 0x24, 0x70, 0x02, 0x00, 0x00], 0x1000);
+        let colour_setter = decode(
+            &[
+                0x8b, 0x90, 0xb0, 0x06, 0x00, 0x00, 0x48, 0x8d, 0xbc, 0x24, 0x80, 0x20, 0x00, 0x00,
+                0x48, 0x8d, 0xb4, 0x24, 0x90, 0x05, 0x00, 0x00,
+            ],
+            0x1000,
+        );
+
+        assert!(!sets_colour_arguments(&theme_deref));
+        assert!(sets_colour_arguments(&colour_setter));
     }
 
     #[test]
