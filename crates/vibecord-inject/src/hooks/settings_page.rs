@@ -35,7 +35,12 @@ const TAIL_DECODE_LIMIT: usize = 4;
 const PROVIDER_DECODE_LIMIT: usize = 3;
 const MAX_PAGES: usize = 256;
 
-const DISPATCH_SOURCE: &[u8] = b"src/nav/settings/user/host/section.rs";
+const DISPATCH_FALLBACKS: [&[u8]; 4] = [
+    b"family-center-loading",
+    b"accessibility-loading",
+    b"overlay-loading",
+    b"billing-loading",
+];
 
 const VISIBILITY_FILTER: &str =
     "41 56 53 50 4c 8b 37 49 8b 3e 0f b6 1e 89 de e8 ? ? ? ? 84 c0 74 ? 49 8b 46 08";
@@ -670,10 +675,13 @@ fn arm_index(image: &MainImage, title: usize, site: usize) -> Option<u8> {
 }
 
 fn dispatch_table(image: &MainImage) -> Option<usize> {
-    let locations = image.locations_naming(DISPATCH_SOURCE);
+    let fallbacks: Vec<usize> = DISPATCH_FALLBACKS
+        .iter()
+        .flat_map(|name| image.find_data(name))
+        .collect();
 
     let functions: BTreeSet<usize> = image
-        .lea_references(&locations)
+        .lea_references(&fallbacks)
         .into_iter()
         .filter_map(|site| Some(image.function_at(site)?.start))
         .collect();

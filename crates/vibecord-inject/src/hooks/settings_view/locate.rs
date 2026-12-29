@@ -2,10 +2,13 @@ use std::collections::HashMap;
 
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
-use super::super::{
-    asm::{self, behind_thunk, read_word, slot_call},
-    flex_style::{self, CellSetters},
-    text_field::{self, TextFieldKit},
+use super::{
+    super::{
+        asm::{self, behind_thunk, read_word, slot_call},
+        flex_style::{self, CellSetters},
+        text_field::{self, TextFieldKit},
+    },
+    shaped,
 };
 use crate::{image::MainImage, parts::Part};
 
@@ -200,7 +203,7 @@ fn search_query_after(image: &MainImage, site: usize) -> Option<SearchFilter> {
         })
 }
 
-fn decode(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction> {
+pub(super) fn decode(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction> {
     let Some(code) = image.code(at, bytes).or_else(|| image.code(at, 15)) else {
         return Vec::new();
     };
@@ -346,35 +349,41 @@ pub struct SiteCall {
     pub hashed: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SiteRoles {
-    pub label: Option<usize>,
-    pub rich_translate: Option<usize>,
-    pub description: Option<usize>,
-}
-
-pub fn site_roles(calls: &[SiteCall], switch: usize, translate: usize) -> SiteRoles {
-    let plain = |call: &&SiteCall| call.target != switch && call.target != translate;
-
-    let Some(label_at) = calls.iter().position(|call| plain(&call) && !call.hashed) else {
-        return SiteRoles::default();
-    };
-    let rich_at = calls[label_at + 1..]
+pub fn label_setter(calls: &[SiteCall], switch: usize, translate: usize) -> Option<usize> {
+    calls
         .iter()
-        .position(|call| plain(&call) && call.hashed)
-        .map(|offset| label_at + 1 + offset);
-
-    SiteRoles {
-        label: Some(calls[label_at].target),
-        rich_translate: rich_at.map(|at| calls[at].target),
-        description: rich_at
-            .and_then(|at| calls.get(at + 1))
-            .filter(plain)
-            .map(|call| call.target),
-    }
+        .find(|call| !call.hashed && call.target != switch && call.target != translate)
+        .map(|call| call.target)
 }
 
-fn call_target(image: &MainImage, instruction: &Instruction) -> Option<usize> {
+pub fn rich_call(calls: &[SiteCall], switch: usize, translate: usize) -> Option<(usize, usize)> {
+    let plain = |call: &SiteCall| call.target != switch && call.target != translate;
+
+    let label_at = calls.iter().position(|call| plain(call) && !call.hashed)?;
+    let rich_at = label_at
+        + 1
+        + calls[label_at + 1..]
+            .iter()
+            .position(|call| plain(call) && call.hashed)?;
+
+    Some((rich_at, calls[rich_at].target))
+}
+
+pub fn described_by(
+    calls: &[SiteCall],
+    switch: usize,
+    translate: usize,
+    setter_of: impl FnOnce(usize) -> Option<usize>,
+) -> Option<(usize, usize)> {
+    let (rich_at, rich) = rich_call(calls, switch, translate)?;
+    let next = calls
+        .get(rich_at + 1)
+        .filter(|call| call.target != switch && call.target != translate)?;
+
+    Some((rich, setter_of(next.target)?))
+}
+
+pub(super) fn call_target(image: &MainImage, instruction: &Instruction) -> Option<usize> {
     if instruction.mnemonic() != Mnemonic::Call {
         return None;
     }
@@ -390,7 +399,7 @@ fn call_target(image: &MainImage, instruction: &Instruction) -> Option<usize> {
     image.is_code(target).then(|| behind_thunk(image, target))
 }
 
-fn writes(instruction: &Instruction, register: Register) -> bool {
+pub(super) fn writes(instruction: &Instruction, register: Register) -> bool {
     instruction.op_count() > 0
         && instruction.op0_kind() == OpKind::Register
         && instruction.op0_register() == register
@@ -450,14 +459,14 @@ pub fn is_element_copy(instructions: &[Instruction]) -> bool {
     moves_out && copies_words && last.mnemonic() == Mnemonic::Ret
 }
 
-fn decode_function(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction> {
+pub(super) fn decode_function(image: &MainImage, at: usize, bytes: usize) -> Vec<Instruction> {
     decode(image, at, bytes)
         .into_iter()
         .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
         .collect()
 }
 
-fn takes_any_element(image: &MainImage, child: usize) -> bool {
+pub(super) fn takes_any_element(image: &MainImage, child: usize) -> bool {
     let first_slot = decode_function(image, child, CHILD_DECODE_BYTES)
         .iter()
         .find_map(slot_call)
@@ -499,7 +508,7 @@ pub fn attaches_a_handler(code: &[Instruction], is_vtable: impl Fn(usize) -> boo
     })
 }
 
-fn decode_before(image: &MainImage, site: usize, bytes: usize) -> Vec<Instruction> {
+pub(super) fn decode_before(image: &MainImage, site: usize, bytes: usize) -> Vec<Instruction> {
     let Some((from, window)) = image.code_before(site, bytes) else {
         return Vec::new();
     };
@@ -529,6 +538,17 @@ struct PageAnchor {
 }
 
 fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
+    anchored_page(image, translate).or_else(|| {
+        shaped::resolve(image).map(|page| PageAnchor {
+            picks: page.picks,
+            heading: None,
+            into_any: page.into_any,
+            child: page.child,
+        })
+    })
+}
+
+fn anchored_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
     let keys = image.find_data(HEADING_ANCHOR);
     let [site] = image.lea_references(&keys)[..] else {
         return None;
@@ -538,7 +558,7 @@ fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
         .iter()
         .filter_map(|instruction| step_of(image, instruction))
         .collect();
-    let picks = pick_page(&before).part("picks")?;
+    let picks = pick_page(&before)?;
 
     let after = decode(image, site, PAGE_AFTER_BYTES);
     let after_steps: Vec<Step> = after
@@ -546,8 +566,7 @@ fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
         .filter_map(|instruction| step_of(image, instruction))
         .collect();
 
-    let into_any =
-        vote_unanimous(element_calls(&after, |call| call_target(image, call))).part("into any")?;
+    let into_any = vote_unanimous(element_calls(&after, |call| call_target(image, call)))?;
 
     let mut children: Vec<usize> = after
         .iter()
@@ -626,7 +645,29 @@ fn names_switch_element(image: &MainImage, site: usize) -> bool {
         })
 }
 
-fn seeded_switch(image: &MainImage) -> Option<usize> {
+pub fn fills_beyond(code: &[Instruction], offset: u64) -> bool {
+    let out: Vec<Register> = code
+        .iter()
+        .filter(|copy| {
+            copy.mnemonic() == Mnemonic::Mov
+                && copy.op0_kind() == OpKind::Register
+                && copy.op1_kind() == OpKind::Register
+                && copy.op1_register() == Register::RDI
+        })
+        .map(Instruction::op0_register)
+        .chain([Register::RDI])
+        .collect();
+
+    code.iter().any(|store| {
+        store.op_count() > 1
+            && store.op0_kind() == OpKind::Memory
+            && out.contains(&store.memory_base())
+            && store.memory_index() == Register::None
+            && store.memory_displacement64() >= offset
+    })
+}
+
+fn seeded_switch(image: &MainImage, element_size: usize) -> Option<usize> {
     let ballots = SWITCH_SEEDS.iter().flat_map(|seed| {
         let ids = image.find_data(seed);
 
@@ -634,6 +675,11 @@ fn seeded_switch(image: &MainImage) -> Option<usize> {
             .lea_references(&ids)
             .into_iter()
             .filter_map(|site| switch_call_after(image, site, seed.len()))
+            .filter(|&switch| {
+                let code = decode_function(image, switch, TAIL_DECODE_BYTES);
+
+                fills_beyond(&code, element_size as u64 / 2)
+            })
             .collect::<Vec<_>>()
     });
 
@@ -704,12 +750,41 @@ fn site_click_slot(image: &MainImage, calls: &[SiteCall], label: usize) -> Optio
     })
 }
 
+fn field_setter_of(
+    image: &MainImage,
+    callee: usize,
+    others: [usize; 2],
+    field_size: usize,
+) -> Option<usize> {
+    let is_setter = |target: usize| {
+        !others.contains(&target) && is_plain_field_setter(image, target, field_size)
+    };
+
+    if is_setter(callee) {
+        return Some(callee);
+    }
+
+    let mut inside: Vec<usize> = decode_function(image, callee, TAIL_DECODE_BYTES)
+        .iter()
+        .filter_map(|call| call_target(image, call))
+        .filter(|&target| is_setter(target))
+        .collect();
+
+    inside.sort_unstable();
+    inside.dedup();
+
+    match inside[..] {
+        [setter] => Some(setter),
+        _ => None,
+    }
+}
+
 fn resolve_switch(
     image: &MainImage,
     translate: usize,
     element: &SwitchElement,
 ) -> Option<SwitchPicks> {
-    let switch = seeded_switch(image).part("switch")?;
+    let switch = seeded_switch(image, element.size).part("switch")?;
 
     let slots = image.words_within(switch..switch + 1);
     let sites: Vec<Vec<SiteCall>> = image
@@ -718,25 +793,42 @@ fn resolve_switch(
         .map(|site| site_calls(image, site))
         .collect();
 
-    let roles: Vec<SiteRoles> = sites
-        .iter()
-        .map(|calls| site_roles(calls, switch, translate))
-        .collect();
-
-    let label = vote(roles.iter().filter_map(|roles| roles.label), MIN_VOTES).part("label")?;
-    let rich_translate = vote(
-        roles.iter().filter_map(|roles| roles.rich_translate),
+    let label = vote(
+        sites
+            .iter()
+            .filter_map(|calls| label_setter(calls, switch, translate)),
         MIN_VOTES,
     )
-    .part("rich translate")?;
+    .part("label")?;
     let field_size = tail_copy(image, label).part("field size")?;
 
-    let description = vote(
-        roles
+    let mut setters: HashMap<usize, Option<usize>> = HashMap::new();
+
+    let described: Vec<(usize, usize)> = sites
+        .iter()
+        .filter_map(|calls| {
+            described_by(calls, switch, translate, |callee| {
+                *setters
+                    .entry(callee)
+                    .or_insert_with(|| field_setter_of(image, callee, [switch, label], field_size))
+            })
+        })
+        .collect();
+    let rich_translate = vote(
+        sites
             .iter()
-            .filter(|roles| roles.rich_translate == Some(rich_translate))
-            .filter_map(|roles| roles.description)
-            .filter(|setter| is_plain_field_setter(image, *setter, field_size)),
+            .filter_map(|calls| rich_call(calls, switch, translate))
+            .map(|(_, rich)| rich)
+            .filter(|rich| described.iter().any(|(described, _)| described == rich)),
+        1,
+    )
+    .part("rich translate")?;
+
+    let description = vote(
+        described
+            .iter()
+            .filter(|(rich, _)| *rich == rich_translate)
+            .map(|(_, setter)| *setter),
         1,
     )
     .part("description")?;
@@ -842,7 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_site_names_its_label_rich_translate_and_description() {
+    fn a_switch_site_names_its_label_and_what_describes_it() {
         let site = [
             site_call(SWITCH, false),
             site_call(TRANSLATE, true),
@@ -852,34 +944,26 @@ mod tests {
             site_call(0x205, false),
             site_call(0x206, false),
         ];
-        let undescribed = [
-            site_call(SWITCH, false),
-            site_call(TRANSLATE, true),
-            site_call(0x202, false),
-            site_call(0x204, true),
-            site_call(SWITCH, false),
-        ];
+        let setter_of = |callee| (callee == 0x205).then_some(0x300);
 
+        assert_eq!(label_setter(&site, SWITCH, TRANSLATE), Some(0x202));
+        assert_eq!(label_setter(&site[..2], SWITCH, TRANSLATE), None);
         assert_eq!(
-            site_roles(&site, SWITCH, TRANSLATE),
-            SiteRoles {
-                label: Some(0x202),
-                rich_translate: Some(0x204),
-                description: Some(0x205),
-            }
+            described_by(&site, SWITCH, TRANSLATE, setter_of),
+            Some((0x204, 0x300))
         );
-        assert_eq!(
-            site_roles(&undescribed, SWITCH, TRANSLATE),
-            SiteRoles {
-                label: Some(0x202),
-                rich_translate: Some(0x204),
-                description: None,
-            }
-        );
-        assert_eq!(
-            site_roles(&site[..2], SWITCH, TRANSLATE),
-            SiteRoles::default()
-        );
+        assert_eq!(described_by(&site[..5], SWITCH, TRANSLATE, setter_of), None);
+    }
+
+    #[test]
+    fn a_switch_fills_more_of_its_out_pointer_than_a_string_does() {
+        let switch = decoded(&[
+            0x48, 0x89, 0xfb, 0x40, 0x88, 0xab, 0x58, 0x02, 0x00, 0x00, 0xc3,
+        ]);
+        let string = decoded(&[0x48, 0x89, 0xfb, 0x48, 0x89, 0x43, 0x10, 0xc3]);
+
+        assert!(fills_beyond(&switch, 0x130));
+        assert!(!fills_beyond(&string, 0x130));
     }
 
     #[test]

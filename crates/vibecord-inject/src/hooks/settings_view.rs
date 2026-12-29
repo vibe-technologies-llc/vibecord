@@ -3,6 +3,7 @@ mod locate;
 mod messages;
 mod page;
 mod rows;
+mod shaped;
 
 use std::{
     collections::HashMap,
