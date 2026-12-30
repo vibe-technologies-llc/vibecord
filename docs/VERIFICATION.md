@@ -83,18 +83,12 @@ They run with a test window and local plugin host without touching Discord or th
   is open, and all of it on 2.0.102276 or the next stable build. **Done when** the line stays above
   the banner, follows the counts, respects `show`, reads well on a light theme, and shows nothing
   in group DMs or once the plugin is off.
-- [S] **Channel Typing in the channel list.** `channel-typing` redirects the converged
-  `set_keyed_id("row", 3, channel_id)` call of `ChannelListManaView`'s row builder and appends
-  Phoenix's animated `typing_dots` in the live `text-muted` colour; verified offline with zero
-  missing parts on 2.0.101966 through 2.0.102276 (`inject.md`), never run live. Unknown until a
-  live check: whether `Window::refresh` rebuilds `ChannelListManaView`'s retained `VirtualList`
-  rows without pointer motion or hover. **Done when**, signed in on 2.0.102204 and 2.0.102276 in
-  the test server with Channel Typing on, animated typing dots appear on another channel row (both
-  with and without action icons) when another account types there and vanish within 10 s or on
-  their message with the pointer still, own typing draws nothing, muted servers/categories/channels
-  and blocked users stay hidden unless `include_muted`/`include_blocked` is on, the dots read well
-  in dark and light themes without clipping channel names or action buttons, and turning Channel
-  Typing off clears them.
+- [S: blocked Channel Typing's dots do not follow the typing] **Channel Typing: the cases not seen
+  yet.** Seen live on 2.0.102204 (30 December 2026, own typing let through by a throwaway build):
+  the dots on a row without and, under the pointer, with action icons, in the dark theme. **Done
+  when** another account's typing shows, muted servers, categories and channels and blocked users
+  stay out unless `include_muted` or `include_blocked` is on, turning the plugin off clears the
+  dots, and they read well in the light theme and on 2.0.102276 or the next stable build.
 - [S] **The settings pages on the first stable build after 2.0.102204.** The settings hooks, the
   view kit and `leyline::hosted::display::Heading` were repaired on canary 2.0.102276 and checked
   offline and by a signed-out launch only (`inject-updates.md`). **Done when**, signed in on that

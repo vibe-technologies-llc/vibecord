@@ -2137,8 +2137,11 @@ The detour checks `plugin_switches::is_on` and watches `query` `channel-typing` 
 or `Feed::latest`, avoiding the worker `desk` deadlock). While channels are drawn, the worker
 polls every 500 ms and triggers a main-window redraw only when the typing channel set changes; a
 `null` answer (plugin off) stops watching and redraws only if marks were shown. Resolved cleanly
-with zero missing parts on 2.0.101966 through 2.0.102276; live check pending
-(`docs/VERIFICATION.md`).
+with zero missing parts on 2.0.101966 through 2.0.102276.
+
+**That redraw does not reach the rows.** Seen live on 2.0.102204 (December 2026): the dots draw
+right, but neither `Window::refresh` nor hovering runs the row builder again, only a change in
+Phoenix's data for the row, so dots appear and leave late (`docs/BUGS.md`).
 
 ## What a real hook attaches to
 

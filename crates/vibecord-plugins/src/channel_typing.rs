@@ -24,8 +24,9 @@ static META: PluginMeta = PluginMeta {
     id: channel_typing::ID,
     name: "Channel Typing",
     description: "Shows a typing mark on each channel row in a server's channel list while \
-                  someone is typing there. Works through the in-client layer (the \
-                  channel-typing hook) and sends nothing.",
+                  someone is typing there. Phoenix redraws a row only when something else about it \
+                  changes, so for now a mark can appear late and stay after the typing ends. Works \
+                  through the in-client layer (the channel-typing hook) and sends nothing.",
     authors: &["vibecord"],
     enabled_by_default: false,
     required: false,
