@@ -238,7 +238,7 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   candidate page it asks the original closure about every candidate whose body hook installed,
   records the borrowed page, and reports it visible. It requires one of the body hooks, so a
   borrowed page can never show Phoenix's body under vibecord's name.
-- **The vibecord section** (`settings-section-arms`, `settings-section`). The page enum has 31
+- **The vibecord section** (`settings-hosted-pages`, `settings-section-arms`, `settings-section`). The page enum has 31
   values; its `Debug` names sit space-separated in the binary (`Profiles Account DataPrivacy
   Privacy Devices Mfa AccountStanding FamilyCenter … PartyMode Keybinds Language PhoenixSwitch
   …`). The sidebar's sections are a static table of 0x40-byte entries `{flag, key, key len,
@@ -263,10 +263,14 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     settings both open the separate profile editor. Party Mode is last, so it lands on
     About. The section takes as many rows as Phoenix hides pages, up to three, and
     `Role::section(rows)` names them: three are Plugins, Themes and About, two drop Themes (still
-    a stub), and one is the combined page. A page is taken only when its arm of the content dispatcher
-    is its own: the pages Phoenix moved to its hosted path share one arm and never reach the
-    dispatcher (`inject-updates.md`), so 2.0.101989 rules out PhoenixSwitch. Only when no such page is hidden does the section stay off and the single borrowed row above apply; requiring all three left that desktop
-    account with no section at all.
+    a stub), and one is the combined page. When `settings-hosted-pages` installs, every page in the
+    content dispatcher's jump table (`dispatch_pages`) is eligible — hosted pages included — in the
+    same preference order, so accounts that work today keep the same pages and builds where every
+    hidden page is hosted still get all three rows. Without `settings-hosted-pages`, a page is taken
+    only when its arm of the content dispatcher is its own (`own_arms`), since hosted pages share
+    one arm and never reach the dispatcher (`inject-updates.md`). Only when no eligible page is
+    hidden does the section stay off and the single borrowed row above apply; requiring all three
+    left that desktop account with no section at all.
   - **Layout.** The Staff Only entry becomes `VIBECORD_SECTION` / `vibecord` with the slots
     (`Role::section` of the slot count); every other entry loses the slot pages, since the
     visibility detour answers a slot as shown wherever it is listed; Other's entry takes Staff
@@ -279,6 +283,20 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     distinct slot set's page lists are leaked once and reused. The entries' page is kept
     writable and each change writes lengths down before pointers so no reader sees a slice
     longer than its data.
+  - **Hosted pages (`settings-hosted-pages`).** `UserSettingsFrame` keeps a `HashMap<Page, Rc<dyn
+    Factory>>` of hosted page overrides alongside its `FrameHost`. Inside its `us-sidebar-native`
+    render body (found as the single `us-sidebar-native` function reached by a call chain from the
+    non-generic `discord_desktop_user_settings_view::view::UserSettingsFrame` type name, excluding
+    `UserSettingsFrame<GuildSettingsSection>` for server settings from 2.0.102180 on), it checks
+    `contains_key(&overrides, &page)` (`call [slot]; test al, al; je <fallback>`) and then an
+    indirect `FrameHost` vtable call (`test al, al; je <hosted>`) before `<fallback>`; when
+    `contains_key` answers false it clears any cached hosted page and builds `PageArea`, which
+    renders `PageContent` and reaches the content dispatcher. `settings-hosted-pages` redirects that
+    one GOT call site (by pointer `[rsi]` on 2.0.101652+, or by value `esi` on 2.0.101321),
+    returning `false` whenever `role_of(page)` is `Some(_)` and calling Phoenix's original
+    otherwise. It runs before `settings-section-arms` so its install state decides whether hosted
+    pages are eligible in `slot_preference`, and returns `NotInThisBuild` on a build whose
+    dispatcher has no shared arms.
   - **Bodies.** Only Phoenix Dev's dispatcher arm can take a vibecord body (Staff Only arms use
     other provider protocols: Experiments reads state from the view, Developer Options' getter
     returns a builder of another signature), so `settings-section-arms` builds a stub per

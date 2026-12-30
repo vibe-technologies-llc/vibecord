@@ -57,6 +57,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(settings_page::SettingsTitle),
         Box::new(settings_page::SettingsBody::<0>),
         Box::new(settings_page::SettingsBody::<1>),
+        Box::new(settings_page::SettingsHostedPages),
         Box::new(settings_page::SettingsSectionArms),
         Box::new(settings_page::SettingsSection),
         Box::new(settings_page::SettingsSidebarEntry),

@@ -2,16 +2,6 @@
 
 ## In-client integration
 
-- [M] **The vibecord pages when Phoenix's hidden pages are all hosted.** Phoenix is moving its
-  settings pages to a path that never calls the content dispatcher (`inject-updates.md`), and a
-  vibecord page can only be borrowed where a page still has an arm of its own. Canary 2.0.102020
-  leaves the two-page staff account one such page, so vibecord falls back to the single combined
-  page, and a later build may leave none and no page at all. The pane is traced as far as
-  `inject-updates.md` ("How a hosted settings page is drawn"): pointing the dispatcher at a hosted
-  page is not enough, because the dispatcher is never reached for one. Direction: find where the
-  component framework is handed the `PageArea` factory for one page and a page entity's factory for
-  another, and answer a borrowed page with `PageArea`'s. **Done when** Plugins, Themes and About
-  draw on a build where no hidden page has an arm of its own.
 - [M] **Who reacted: avatars inside each pill.** After Equicord's WhoReacted, whose avatars sit
   inside each reaction pill beside its count. `reaction-avatars` (`inject.md`) already draws each
   reaction's own reactors right after its pill, by wrapping the element the pill's render closure

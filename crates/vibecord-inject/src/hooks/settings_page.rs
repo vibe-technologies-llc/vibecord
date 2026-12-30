@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     ffi::c_void,
     panic::catch_unwind,
     sync::{
@@ -41,6 +41,13 @@ const DISPATCH_FALLBACKS: [&[u8]; 4] = [
     b"overlay-loading",
     b"billing-loading",
 ];
+
+const USER_SETTINGS_FRAME: &[u8] = b"discord_desktop_user_settings_view::view::UserSettingsFrame";
+const SIDEBAR_NATIVE_ID: &[u8] = b"us-sidebar-native";
+const FRAME_CALL_DEPTH: usize = 8;
+const FRAME_WALK_LIMIT: usize = 4096;
+const FRAME_WRAPPER_MAX_LEN: usize = 0x400;
+const HOSTED_ARG_LOOKBACK: usize = 6;
 
 const VISIBILITY_FILTER: &str =
     "41 56 53 50 4c 8b 37 49 8b 3e 0f b6 1e 89 de e8 ? ? ? ? 84 c0 74 ? 49 8b 46 08";
@@ -148,6 +155,7 @@ pub struct SettingsPages {
     pub spares: [Option<u8>; SPARES],
     pub dispatch: Option<usize>,
     pub own_arms: PageSet,
+    pub dispatch_pages: PageSet,
     pub sections: Option<SectionTable>,
     pub view: Option<ViewKit>,
 }
@@ -158,6 +166,31 @@ impl SettingsPages {
             && self.dispatch.is_some()
             && self.candidate_pages[index].is_some_and(|page| !self.own_arms.contains(page))
     }
+
+    pub fn has_hosted_pages(&self) -> bool {
+        self.dispatch.is_some() && self.own_arms != self.dispatch_pages
+    }
+
+    pub fn eligible_pages(&self, hosted_routed: bool) -> PageSet {
+        if hosted_routed {
+            self.dispatch_pages
+        } else {
+            self.own_arms
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostedPageArg {
+    ByPointer,
+    ByValue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HostedCheck {
+    site: usize,
+    callee: usize,
+    arg: HostedPageArg,
 }
 
 struct ArmPatch {
@@ -191,6 +224,9 @@ static VISIBLE_ORIGINAL: Original<VisibleFn> = Original::new();
 static BORROWED: AtomicU16 = AtomicU16::new(NO_PAGE);
 static BODY_READY: [AtomicBool; CANDIDATES] = [const { AtomicBool::new(false) }; CANDIDATES];
 static BODY_ORIGINAL: [Original<ProviderFn>; CANDIDATES] = [const { Original::new() }; CANDIDATES];
+static HOSTED_ROUTE_READY: AtomicBool = AtomicBool::new(false);
+static HOSTED_BY_PTR_ORIGINAL: Original<HostedByPtrFn> = Original::new();
+static HOSTED_BY_VAL_ORIGINAL: Original<HostedByValFn> = Original::new();
 static SECTION: Mutex<Option<SectionState>> = Mutex::new(None);
 static ARMS: Mutex<Option<ArmPatch>> = Mutex::new(None);
 static OPENED_PAGE: AtomicU8 = AtomicU8::new(u8::MAX);
@@ -230,9 +266,11 @@ pub fn resolve(image: &MainImage) -> Option<SettingsPages> {
     let (title, translate) = resolve_title(image).part("title, translate")?;
     let table = dispatch_table(image).part("dispatch table");
 
-    let own_arms = table
-        .map(|table| pages_with_an_arm_of_their_own(&dispatch_arms(image, table)))
+    let arms = table
+        .map(|table| dispatch_arms(image, table))
         .unwrap_or_default();
+    let own_arms = pages_with_an_arm_of_their_own(&arms);
+    let dispatch_pages: PageSet = (0_u8..).take(arms.len()).collect();
 
     let candidate_pages =
         CANDIDATE_KEYS.map(|key| candidate_page(image, title, key).part("candidates"));
@@ -254,6 +292,7 @@ pub fn resolve(image: &MainImage) -> Option<SettingsPages> {
         spares,
         dispatch: table,
         own_arms,
+        dispatch_pages,
         sections,
         view,
     })
@@ -342,7 +381,11 @@ fn entry_pages(entry: usize) -> &'static [u8] {
     unsafe { std::slice::from_raw_parts(words[6] as *const u8, words[7]) }
 }
 
-fn slot_preference(pages: &SettingsPages) -> Option<Vec<u8>> {
+fn hosted_route_ready() -> bool {
+    HOSTED_ROUTE_READY.load(Ordering::Acquire)
+}
+
+fn slot_preference(pages: &SettingsPages, hosted_routed: bool) -> Option<Vec<u8>> {
     let table = pages.sections?;
     let plugins = pages.candidates[PLUGINS_BODY]?;
 
@@ -352,7 +395,7 @@ fn slot_preference(pages: &SettingsPages) -> Option<Vec<u8>> {
         plugins.page,
         staff.get(..STAFF_SLOTS)?,
         &pages.spares,
-        pages.own_arms,
+        pages.eligible_pages(hosted_routed),
     ))
     .filter(|preference| !preference.is_empty())
 }
@@ -361,7 +404,7 @@ pub fn preference_order(
     plugins_page: u8,
     staff: &[u8],
     spares: &[Option<u8>],
-    own_arms: PageSet,
+    eligible: PageSet,
 ) -> Vec<u8> {
     let mut order = Vec::new();
 
@@ -369,7 +412,7 @@ pub fn preference_order(
         .chain(staff.iter().copied())
         .chain(spares.iter().flatten().copied())
     {
-        if own_arms.contains(page) && !order.contains(&page) {
+        if eligible.contains(page) && !order.contains(&page) {
             order.push(page);
         }
     }
@@ -727,6 +770,205 @@ pub fn pages_with_an_arm_of_their_own(arms: &[usize]) -> PageSet {
         .collect()
 }
 
+fn is_test_al(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Test
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register() == Register::AL
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op1_register() == Register::AL
+}
+
+fn je_forward_target(instruction: &Instruction) -> Option<usize> {
+    (instruction.mnemonic() == Mnemonic::Je)
+        .then(|| instruction.near_branch_target() as usize)
+        .filter(|&target| target > instruction.next_ip() as usize)
+}
+
+fn is_vtable_call(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Call
+        && instruction.op0_kind() == OpKind::Memory
+        && !instruction.is_ip_rel_memory_operand()
+}
+
+fn hosted_page_arg(before: &[Instruction]) -> Option<HostedPageArg> {
+    let writes_byte_to_rsi = before.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RSI
+            && instruction.memory_index() == Register::None
+            && instruction.memory_displacement64() == 0
+            && instruction.memory_size() == MemorySize::UInt8
+            && instruction.op1_kind() == OpKind::Register
+    });
+    let points_rsi_at_stack_byte = before.iter().enumerate().any(|(at, instruction)| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register() == Register::RSI
+            && asm::offset_from(instruction, Register::RSP).is_some_and(|slot| {
+                before[..at].iter().any(|store| {
+                    store.mnemonic() == Mnemonic::Mov
+                        && store.op0_kind() == OpKind::Memory
+                        && store.memory_size() == MemorySize::UInt8
+                        && store.op1_kind() == OpKind::Register
+                        && asm::offset_from(store, Register::RSP) == Some(slot)
+                })
+            })
+    });
+
+    let by_pointer = writes_byte_to_rsi || points_rsi_at_stack_byte;
+
+    let by_value = before.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Movzx
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register() == Register::ESI
+            && instruction.op1_kind() == OpKind::Memory
+            && instruction.memory_size() == MemorySize::UInt8
+    });
+
+    match (by_pointer, by_value) {
+        (true, false) => Some(HostedPageArg::ByPointer),
+        (false, true) => Some(HostedPageArg::ByValue),
+        _ => None,
+    }
+}
+
+fn has_fallback_override_check(code: &[Instruction], from: usize, fallback: usize) -> bool {
+    for index in from..code.len().saturating_sub(2) {
+        if code[index].ip() as usize >= fallback {
+            break;
+        }
+
+        if is_vtable_call(&code[index])
+            && is_test_al(&code[index + 1])
+            && je_forward_target(&code[index + 2]).is_some_and(|hosted| hosted > fallback)
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn hosted_check_in(image: &MainImage, code: &[Instruction]) -> Option<HostedCheck> {
+    let mut found = Vec::new();
+
+    for index in 0..code.len().saturating_sub(2) {
+        let Some(callee) = asm::slot_call_target(image, &code[index]) else {
+            continue;
+        };
+
+        if !is_test_al(&code[index + 1]) {
+            continue;
+        }
+
+        let Some(fallback) = je_forward_target(&code[index + 2]) else {
+            continue;
+        };
+
+        if !has_fallback_override_check(code, index + 3, fallback) {
+            continue;
+        }
+
+        let before = &code[index.saturating_sub(HOSTED_ARG_LOOKBACK)..index];
+
+        let Some(arg) = hosted_page_arg(before) else {
+            continue;
+        };
+
+        found.push(HostedCheck {
+            site: code[index].ip() as usize,
+            callee,
+            arg,
+        });
+    }
+
+    asm::only(found)
+}
+
+fn frame_render_body(image: &MainImage) -> Option<usize> {
+    let sidebar_sites = image.lea_references(&image.find_data(SIDEBAR_NATIVE_ID));
+    let sidebar_fns: BTreeSet<usize> = image
+        .functions_holding(&sidebar_sites)
+        .into_iter()
+        .map(|bounds| bounds.start)
+        .collect();
+
+    if sidebar_fns.is_empty() {
+        return None.part("the settings frame body");
+    }
+
+    let frame_names: Vec<usize> = image
+        .find_data(USER_SETTINGS_FRAME)
+        .into_iter()
+        .filter(|&address| {
+            !matches!(
+                image.readable(address + USER_SETTINGS_FRAME.len(), 1),
+                Some([b'<' | b'>'])
+            )
+        })
+        .collect();
+    let frame_roots: Vec<usize> = image
+        .functions_holding(&image.lea_references(&frame_names))
+        .into_iter()
+        .map(|bounds| bounds.start)
+        .collect();
+
+    if frame_roots.is_empty() {
+        return None.part("UserSettingsFrame");
+    }
+
+    let mut visited = BTreeSet::new();
+    let mut frontier = VecDeque::new();
+    let mut matched = Vec::new();
+
+    for root in frame_roots {
+        if visited.insert(root) {
+            frontier.push_back((root, 0));
+        }
+    }
+
+    while let Some((function, depth)) = frontier.pop_front() {
+        if sidebar_fns.contains(&function) {
+            matched.push(function);
+            continue;
+        }
+
+        if depth >= FRAME_CALL_DEPTH || visited.len() >= FRAME_WALK_LIMIT {
+            continue;
+        }
+
+        let Some(code) = image.function_code(function) else {
+            continue;
+        };
+
+        for instruction in &code {
+            let Some(callee) = asm::call_target(image, instruction) else {
+                continue;
+            };
+
+            let small_enough = sidebar_fns.contains(&callee)
+                || image
+                    .function_at(callee)
+                    .is_some_and(|bounds| bounds.end - bounds.start <= FRAME_WRAPPER_MAX_LEN);
+
+            if small_enough && visited.len() < FRAME_WALK_LIMIT && visited.insert(callee) {
+                frontier.push_back((callee, depth + 1));
+            }
+        }
+    }
+
+    asm::only(matched).part("the UserSettingsFrame render body")
+}
+
+fn locate_hosted_check(image: &MainImage) -> Option<HostedCheck> {
+    let body = frame_render_body(image)?;
+    let code = image
+        .function_code(body)
+        .part("the UserSettingsFrame render code")?;
+
+    hosted_check_in(image, &code).part("the hosted page check")
+}
+
 fn loads_a_byte_before(code: &[Instruction], at: usize) -> bool {
     at.checked_sub(1)
         .and_then(|before| code.get(before))
@@ -810,6 +1052,36 @@ type TranslateFn =
     extern "C" fn(*mut c_void, *const u8, usize, u64, *const MessageDefault) -> *mut c_void;
 type VisibleFn = extern "C" fn(*const c_void, *const u8) -> bool;
 type ProviderFn = extern "C" fn(*mut c_void) -> Provider;
+type HostedByPtrFn = extern "C-unwind" fn(*const c_void, *const u8) -> bool;
+type HostedByValFn = extern "C-unwind" fn(*const c_void, u8) -> bool;
+
+pub fn route_hosted_page(
+    page: u8,
+    role_of: impl Fn(u8) -> Option<Role>,
+    phoenix_hosted: impl FnOnce() -> bool,
+) -> bool {
+    if role_of(page).is_some() {
+        return false;
+    }
+
+    phoenix_hosted()
+}
+
+extern "C-unwind" fn hosted_by_ptr_detour(map: *const c_void, page: *const u8) -> bool {
+    let original = HOSTED_BY_PTR_ORIGINAL.get();
+
+    if page.is_null() {
+        return original(map, page);
+    }
+
+    route_hosted_page(unsafe { *page }, role_of, || original(map, page))
+}
+
+extern "C-unwind" fn hosted_by_val_detour(frame: *const c_void, page: u8) -> bool {
+    let original = HOSTED_BY_VAL_ORIGINAL.get();
+
+    route_hosted_page(page, role_of, || original(frame, page))
+}
 
 extern "C" fn title_detour(out: *mut c_void, page: u8) -> *mut c_void {
     if let Some(role) = role_of(page)
@@ -1019,6 +1291,72 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
     }
 }
 
+pub struct SettingsHostedPages;
+
+impl Hook for SettingsHostedPages {
+    fn id(&self) -> &'static str {
+        "settings-hosted-pages"
+    }
+
+    fn summary(&self) -> &'static str {
+        "routes borrowed hosted settings pages through PageArea so vibecord can draw their body"
+    }
+
+    fn requires(&self) -> &'static [Need] {
+        &[
+            Need::Kit(KitId::SettingsPages),
+            Need::Hook(HookName::BodyPhoenixDev),
+        ]
+    }
+
+    fn locate(&self, image: &MainImage, kits: &Kits, found: &mut Found) -> Located {
+        let Some(pages) = kits.settings_pages else {
+            return Located::NotFound;
+        };
+
+        if !pages.has_hosted_pages() {
+            return Located::NotInThisBuild;
+        }
+
+        let Some(check) = locate_hosted_check(image) else {
+            return Located::NotFound;
+        };
+
+        found.keep(check);
+
+        Located::At(check.site)
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        let Some(&check) = found.get::<HostedCheck>() else {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        };
+
+        let installed = match check.arg {
+            HostedPageArg::ByPointer => {
+                HOSTED_BY_PTR_ORIGINAL.set(check.callee);
+
+                unsafe { InlineHook::redirect_call(target, hosted_by_ptr_detour as *const u8) }?
+            }
+
+            HostedPageArg::ByValue => {
+                HOSTED_BY_VAL_ORIGINAL.set(check.callee);
+
+                unsafe { InlineHook::redirect_call(target, hosted_by_val_detour as *const u8) }?
+            }
+        };
+
+        HOSTED_ROUTE_READY.store(true, Ordering::Release);
+
+        Ok(installed)
+    }
+}
+
 pub struct SettingsSectionArms;
 
 impl Hook for SettingsSectionArms {
@@ -1045,7 +1383,7 @@ impl Hook for SettingsSectionArms {
     fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
         let found = kits
             .settings_pages
-            .filter(|pages| slot_preference(pages).is_some())
+            .filter(|pages| slot_preference(pages, hosted_route_ready()).is_some())
             .and_then(|pages| pages.dispatch);
 
         found.map_or(Located::NotFound, Located::At)
@@ -1060,9 +1398,12 @@ impl Hook for SettingsSectionArms {
         let unresolved = HookError::Unresolved { ip: target as u64 };
         let table = target as usize;
 
-        let Some((preference, plugins)) = resolved()
-            .and_then(|pages| Some((slot_preference(&pages)?, pages.candidates[PLUGINS_BODY]?)))
-        else {
+        let Some((preference, plugins)) = resolved().and_then(|pages| {
+            Some((
+                slot_preference(&pages, hosted_route_ready())?,
+                pages.candidates[PLUGINS_BODY]?,
+            ))
+        }) else {
             return Err(unresolved);
         };
         let Some(arm) = table_target_live(table, plugins.page) else {
@@ -1151,9 +1492,11 @@ impl Hook for SettingsSection {
         let Some(pages) = resolved() else {
             return Err(unresolved);
         };
-        let (Some(table), Some(preference), Some(arms)) =
-            (pages.sections, slot_preference(&pages), ARMS.lock().take())
-        else {
+        let (Some(table), Some(preference), Some(arms)) = (
+            pages.sections,
+            slot_preference(&pages, hosted_route_ready()),
+            ARMS.lock().take(),
+        ) else {
             return Err(unresolved);
         };
 
@@ -1590,5 +1933,225 @@ mod tests {
         assert_eq!(choose_borrowed(&candidates, |page| page == 25), Some(13));
         assert_eq!(choose_borrowed(&candidates, |_| true), None);
         assert_eq!(choose_borrowed(&[None, Some(13)], |_| false), Some(13));
+    }
+
+    fn pages_with_arms(own_arms: PageSet, dispatch_pages: PageSet) -> SettingsPages {
+        SettingsPages {
+            title: 0x1000,
+            translate: 0x1100,
+            candidate_pages: [Some(25), Some(13)],
+            candidates: [None, None],
+            spares: [Some(16), Some(0), Some(13)],
+            dispatch: Some(0x2000),
+            own_arms,
+            dispatch_pages,
+            sections: None,
+            view: None,
+        }
+    }
+
+    #[test]
+    fn hosted_pages_are_eligible_only_when_hosted_routing_installed() {
+        let own_arms: PageSet = [0, 13, 22, 23, 25].into_iter().collect();
+        let dispatch_pages: PageSet = (0_u8..31).collect();
+
+        let pages = pages_with_arms(own_arms, dispatch_pages);
+
+        assert!(pages.has_hosted_pages());
+        assert_eq!(pages.eligible_pages(false), own_arms);
+        assert_eq!(pages.eligible_pages(true), dispatch_pages);
+        assert_eq!(
+            preference_order(
+                25,
+                &[22, 23],
+                &[Some(16), Some(0), Some(13)],
+                pages.eligible_pages(false),
+            ),
+            [25, 22, 23, 0, 13]
+        );
+        assert_eq!(
+            preference_order(
+                25,
+                &[22, 23],
+                &[Some(16), Some(0), Some(13), Some(31)],
+                pages.eligible_pages(true),
+            ),
+            [25, 22, 23, 16, 0, 13]
+        );
+
+        let normal_without = plan_section(
+            &preference_order(
+                25,
+                &[22, 23],
+                &[Some(16), Some(0), Some(13)],
+                pages.eligible_pages(false),
+            ),
+            &[22, 23, 24],
+            |page| !NORMAL_HIDDEN.contains(&page),
+        )
+        .unwrap();
+        let normal_with = plan_section(
+            &preference_order(
+                25,
+                &[22, 23],
+                &[Some(16), Some(0), Some(13)],
+                pages.eligible_pages(true),
+            ),
+            &[22, 23, 24],
+            |page| !NORMAL_HIDDEN.contains(&page),
+        )
+        .unwrap();
+
+        assert_eq!(normal_without.slots, [25, 22, 23]);
+        assert_eq!(normal_with.slots, [25, 22, 23]);
+    }
+
+    #[test]
+    fn a_build_where_no_hidden_page_has_an_arm_of_its_own_still_fills_the_section() {
+        let own_arms: PageSet = [6, 7, 12, 21, 25, 30].into_iter().collect();
+        let dispatch_pages: PageSet = (0_u8..31).collect();
+
+        let pages = pages_with_arms(own_arms, dispatch_pages);
+        let spares = [Some(16), Some(0), Some(13)];
+
+        let without = preference_order(25, &[22, 23], &spares, pages.eligible_pages(false));
+        let with = preference_order(25, &[22, 23], &spares, pages.eligible_pages(true));
+
+        assert_eq!(without, [25]);
+        assert_eq!(with, [25, 22, 23, 16, 0, 13]);
+
+        assert_eq!(
+            plan_section(&without, &[22, 23, 24], |page| !STAFF_HIDDEN
+                .contains(&page)),
+            None
+        );
+
+        let staff =
+            plan_section(&with, &[22, 23, 24], |page| !STAFF_HIDDEN.contains(&page)).unwrap();
+        let two_hidden = plan_section(&with, &[22, 23, 24], |page| {
+            !PARTY_MODE_SHOWN_HIDDEN.contains(&page)
+        })
+        .unwrap();
+        let normal_without = plan_section(&without, &[22, 23, 24], |page| {
+            !NORMAL_HIDDEN.contains(&page)
+        })
+        .unwrap();
+        let normal_with =
+            plan_section(&with, &[22, 23, 24], |page| !NORMAL_HIDDEN.contains(&page)).unwrap();
+
+        assert_eq!(staff.slots, [16, 0, 13]);
+        assert!(staff.staff_below);
+        assert_eq!(two_hidden.slots, [0, 13]);
+        assert!(two_hidden.staff_below);
+        assert_eq!(normal_without.slots, [25]);
+        assert_eq!(normal_with.slots, [25, 22, 23]);
+    }
+
+    #[test]
+    fn route_hosted_page_sends_borrowed_pages_to_page_area_and_keeps_phoenix_pages() {
+        let role = |page| (page == 16).then_some(Role::Plugins);
+
+        assert!(!route_hosted_page(16, role, || panic!(
+            "borrowed pages never ask Phoenix"
+        )));
+        assert!(route_hosted_page(11, role, || true));
+        assert!(!route_hosted_page(25, role, || false));
+    }
+
+    #[test]
+    fn finds_by_pointer_and_by_value_hosted_checks_and_refuses_incomplete_code() {
+        let mut memory = vec![0x90_u8; CODE_LEN * 2];
+
+        let code = memory.as_ptr() as usize;
+        let data = code + CODE_LEN;
+        let callee = code + 0x180;
+
+        put(&mut memory, 0x180, &[0xc3]);
+        put(
+            &mut memory,
+            CODE_LEN + SLOT_AT,
+            &(callee as u64).to_le_bytes(),
+        );
+
+        let mut by_ptr = vec![
+            0x48, 0x8d, 0x74, 0x24, 0x10, 0x88, 0x06, 0x49, 0x8d, 0x7e, 0x38,
+        ];
+
+        let ptr_call_at = by_ptr.len();
+
+        by_ptr.extend([0xff, 0x15]);
+        by_ptr.extend(rel32(code + by_ptr.len() + 4, data + SLOT_AT));
+        by_ptr.extend([
+            0x84, 0xc0, 0x74, 0x07, 0xff, 0x51, 0x38, 0x84, 0xc0, 0x74, 0x05, 0x90, 0x90, 0x90,
+            0x90, 0x90, 0xc3,
+        ]);
+        put(&mut memory, 0, &by_ptr);
+
+        let mut by_val = vec![0x0f, 0xb6, 0x74, 0x24, 0x28, 0x4c, 0x89, 0xf7];
+        let val_base = 0x80;
+
+        let val_call_at = val_base + by_val.len();
+
+        by_val.extend([0xff, 0x15]);
+        by_val.extend(rel32(code + val_base + by_val.len() + 4, data + SLOT_AT));
+        by_val.extend([
+            0x84, 0xc0, 0x74, 0x07, 0xff, 0x51, 0x30, 0x84, 0xc0, 0x74, 0x05, 0x90, 0x90, 0x90,
+            0x90, 0x90, 0xc3,
+        ]);
+        put(&mut memory, val_base, &by_val);
+
+        let mut missing_override = vec![
+            0x48, 0x8d, 0x74, 0x24, 0x10, 0x88, 0x06, 0x49, 0x8d, 0x7e, 0x38, 0xff, 0x15,
+        ];
+        let missing_base = 0x100;
+
+        missing_override.extend(rel32(
+            code + missing_base + missing_override.len() + 4,
+            data + SLOT_AT,
+        ));
+        missing_override.extend([0x84, 0xc0, 0x74, 0x02, 0x90, 0x90, 0xc3]);
+        put(&mut memory, missing_base, &missing_override);
+
+        let image = image_over(&memory);
+
+        let found_ptr = hosted_check_in(&image, &asm::decode(&by_ptr, code));
+        let found_val = hosted_check_in(&image, &asm::decode(&by_val, code + val_base));
+        let found_missing =
+            hosted_check_in(&image, &asm::decode(&missing_override, code + missing_base));
+
+        assert_eq!(
+            found_ptr,
+            Some(HostedCheck {
+                site: code + ptr_call_at,
+                callee,
+                arg: HostedPageArg::ByPointer,
+            })
+        );
+        assert_eq!(
+            found_val,
+            Some(HostedCheck {
+                site: code + val_call_at,
+                callee,
+                arg: HostedPageArg::ByValue,
+            })
+        );
+        assert_eq!(found_missing, None);
+    }
+
+    #[test]
+    fn hosted_pages_hook_is_left_out_where_no_hosted_path_exists() {
+        let memory = vec![0x90_u8; CODE_LEN * 2];
+        let image = image_over(&memory);
+        let all_own: PageSet = (0_u8..31).collect();
+        let mut kits = Kits::default();
+        let mut found = Found::default();
+
+        kits.settings_pages = Some(pages_with_arms(all_own, all_own));
+
+        assert!(!kits.settings_pages.unwrap().has_hosted_pages());
+        assert_eq!(
+            SettingsHostedPages.locate(&image, &kits, &mut found),
+            Located::NotInThisBuild
+        );
     }
 }

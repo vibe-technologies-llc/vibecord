@@ -152,16 +152,25 @@ icon. The canary build has only been through `hooks --check`.
 
 Run signed out on it (a private X display): the login screen, 38 hooks, no crash. Nothing signed in.
 
-## How a hosted settings page is drawn (2.0.102204)
+## How a hosted settings page is drawn (2.0.102204, 2.0.102276)
 
-Traced in the running client. A page with an arm of its own is drawn by the `PageContent` view,
-whose render updates the `UserSettings` entity, which calls the content dispatcher. A hosted page
-never renders `PageContent` and never reaches the dispatcher: its body is an entity of its own type
-(`appearance::AppearancePage`) built by a factory that Phoenix's component framework calls, as it
-calls the `frame::PageArea` factory for the other pages. Opening either kind runs the page-opened
-handler and the category builder (a jump table by page), but the categories do not decide the body:
-Build Overrides and PhoenixSwitch both have none, and only Build Overrides reaches the dispatcher.
-Pointing a hosted page's jump-table entry at vibecord's stub therefore draws an empty page.
+Traced in the running client and confirmed statically across 2.0.101321–2.0.102276. A page with an
+arm of its own is drawn by the `PageContent` view, whose render updates the `UserSettings` entity,
+which calls the content dispatcher. A hosted page never renders `PageContent` and never reaches the
+dispatcher: `UserSettingsFrame` holds a `HashMap<Page, Rc<dyn Factory>>` of hosted page overrides
+(`+0x38` on 2.0.101652–2.0.102204, `+0xe8` on 2.0.102180/2.0.102276) alongside its `FrameHost`
+(`+0x80` / `+0x130`). In its `us-sidebar-native` render body (`0xb0fa24a` on 2.0.102204,
+`0xb9f9f55` on 2.0.102276), it calls `contains_key(&overrides, &page)` (`0xb0fa43b` / `0xb9f9fe3`;
+a 20-byte by-value wrapper on 2.0.101321) and then `host.should_use_fallback(page, cx)` through the
+host vtable (`+0x30` / `+0x38`). When `contains_key` returns `false`, it clears any cached hosted
+page and calls `host.build_page_area(page, cx)`, which builds `frame::PageArea` -> `PageContent` ->
+content dispatcher, where every page `0..31` still has a jump-table entry (even hosted ones, pointing
+at the shared catch-all arm). From 2.0.102180 on, `UserSettingsFrame<GuildSettingsSection>` (server
+settings) emits a second `us-sidebar-native` render body (`0x1066c695` on 2.0.102180, `0x115ad009`
+on 2.0.102276); following calls only from the non-generic `UserSettingsFrame` type name selects the
+user settings frame uniquely. `settings-hosted-pages` redirects that `contains_key` call site to
+return `false` for borrowed pages (`role_of(page).is_some()`), making hosted pages eligible in
+`slot_preference` so `settings-section-arms` can answer them (`docs/VERIFICATION.md`).
 
 ## 2.0.101989 (December 2026)
 
