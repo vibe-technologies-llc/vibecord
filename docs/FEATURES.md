@@ -9,16 +9,6 @@
   2.0.102276 still keeps it). Direction: take the provider call of another arm with the same
   protocol, or answer in `PageContent` ahead of the dispatcher. **Done when** the pages install on a
   build, or a made-up dispatcher in a test, where Phoenix Dev has no arm of its own.
-- [M] **Who reacted: avatars inside each pill.** After Equicord's WhoReacted, whose avatars sit
-  inside each reaction pill beside its count. `reaction-avatars` (`inject.md`) already draws each
-  reaction's own reactors right after its pill, by wrapping the element the pill's render closure
-  (`0xce86cb5` in 2.0.101321) returns in a row. Inside the pill means building them into the
-  pill's own row before its count: find, in that closure, the `child` call that adds the count
-  (the `reaction-count-{}-{}` id is formatted in the bar's render and stored in the closure's
-  data) and add the avatars before it, keyed by the closure data `reaction-pill-views` already
-  ties to the message and emoji. **Done when** each pill in the test channel draws its reactors'
-  avatars between its emoji and its count, the pill growing to fit, and a click on one still
-  opens that person's profile.
 - [L] **Latency badges in messages.** After
   Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
   exactly than the client and serve it over the control socket, the way Platform Indicators

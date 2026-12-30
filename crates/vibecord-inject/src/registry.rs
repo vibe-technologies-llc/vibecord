@@ -27,6 +27,7 @@ pub enum HookName {
     UploadTile,
     ReactionIds,
     ReactionPills,
+    ReactionAvatars,
 }
 
 impl HookName {
@@ -40,6 +41,7 @@ impl HookName {
             Self::UploadTile => "upload-tile",
             Self::ReactionIds => "reaction-pill-ids",
             Self::ReactionPills => "reaction-pill-views",
+            Self::ReactionAvatars => "reaction-avatars",
         }
     }
 }

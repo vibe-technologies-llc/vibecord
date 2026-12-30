@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::HashMap,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -16,11 +17,12 @@ use vibecord_control::{Request, Response, known::who_reacted};
 
 use super::{
     asm::{
-        WORD, decode, decode_at, decode_up_to, last_before, only, read_word, saved_registers_start,
-        slot_call,
+        KEPT_REGISTERS, WORD, behind_thunk, call_target, decode, decode_at, decode_up_to,
+        general_register, last_before, only, read_word, register_copy, saved_registers_start,
+        slot_call, until_return, writes_its_first_operand,
     },
     control_feed::{Answer, Due, Pace, Schedule, Source, nudge, settle_owed_redraw},
-    ffi::{ClickVtable, Interner, Original, Scratch, Shared, function, leaked_handler},
+    ffi::{ClickVtable, Interner, Original, ScopedCell, Scratch, Shared, function, leaked_handler},
     kits::{KitId, Kits},
     main_thread,
     platform_badges::{Places, avatar_builder},
@@ -37,9 +39,14 @@ use crate::{
 };
 
 const ID_FORMAT: &[u8] = b"reaction-{}-{}reaction-skin-";
+const COUNT_SLOT_NAME: &[u8] = b"count";
 const AVATAR_TYPE: &[u8] = b"mana_gpui::components::avatar::Avatar";
 const AVATAR_ANY_PROLOGUE: &str = "53 48 81 ec ? ? ? ? 48 89 fb";
 const HASH_BEFORE: usize = 0x200;
+const COUNT_SCAN_BYTES: usize = 0x1400;
+const COUNT_SETUP_WINDOW: usize = 16;
+const FACTORY_SCAN_BYTES: usize = 0x200;
+const COUNT_CLOSURE_BYTES: usize = 0x200;
 const STR_TERMINATOR: u64 = 0xFF;
 const AVATAR_PROVIDER_CALL: &str = "ff 90 ? ? ? ? 48 83 c4 30 ba";
 const SUB_RSP_IMM32: &str = "48 81 ec";
@@ -138,6 +145,7 @@ pub struct Kit {
     id_original: usize,
     builder: PillBuilder,
     build: usize,
+    count: Option<usize>,
     avatar: usize,
     avatar_any: usize,
     view: ViewKit,
@@ -170,6 +178,13 @@ struct Drawn {
 struct Pill {
     drawn: Drawn,
     app: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingPill {
+    message: u64,
+    app: usize,
+    reactors: Vec<Reactor>,
 }
 
 #[derive(Default)]
@@ -283,6 +298,7 @@ static KIT: OnceLock<Kit> = OnceLock::new();
 static ID_ORIGINAL: Original<WriteFn> = Original::new();
 static BUILD_ORIGINAL: Original<BuildFn> = Original::new();
 static RENDER_ORIGINAL: Original<RenderFn> = Original::new();
+static COUNT_ORIGINAL: Original<RenderFn> = Original::new();
 static IDS_SEEN: AtomicBool = AtomicBool::new(false);
 static PILLS_SEEN: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Option<Drawn>> = Mutex::new(None);
@@ -293,6 +309,28 @@ static NAMES: Interner = Interner::new(NAMES_KEPT);
 static REACTOR_IDS: Mutex<Option<HashMap<u64, &'static str>>> = Mutex::new(None);
 static REACTOR_DATA: Mutex<Option<HashMap<(u64, u64), &'static ClickData>>> = Mutex::new(None);
 static REACTOR_CLICK: ClickVtable = ClickVtable::new(reactor_clicked);
+
+thread_local! {
+    static DRAWING_PILL: Cell<*mut Option<PendingPill>> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+fn with_pending<R>(pending: Option<PendingPill>, run: impl FnOnce() -> R) -> R {
+    let mut slot = pending;
+
+    let _scope = ScopedCell::enter(&DRAWING_PILL, std::ptr::from_mut(&mut slot));
+
+    run()
+}
+
+fn take_pending() -> Option<PendingPill> {
+    let slot = DRAWING_PILL.get();
+
+    if slot.is_null() {
+        return None;
+    }
+
+    unsafe { (*slot).take() }
+}
 
 fn reactor_id(user: u64) -> &'static str {
     REACTOR_IDS
@@ -631,6 +669,173 @@ pub fn publish(kit: Kit) {
     let _ = KIT.set(kit);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoundVtable {
+    None,
+    One(DynFnVtable),
+    Ambiguous,
+}
+
+fn writes_register(instruction: &Instruction, target: Register) -> bool {
+    instruction.op0_kind() == OpKind::Register
+        && writes_its_first_operand(instruction)
+        && general_register(instruction.op0_register())
+            .is_some_and(|(register, _)| register == target)
+}
+
+pub fn count_slot_call(
+    instructions: &[Instruction],
+    is_count_name: impl Fn(usize) -> bool,
+) -> Option<Instruction> {
+    let calls: Vec<usize> = instructions
+        .iter()
+        .enumerate()
+        .filter(|(_, instruction)| instruction.mnemonic() == Mnemonic::Call)
+        .map(|(at, _)| at)
+        .collect();
+
+    let found = calls.iter().enumerate().filter_map(|(nth, &at)| {
+        let setup = setup_of(instructions, &calls, nth);
+        let window = &setup[setup.len().saturating_sub(COUNT_SETUP_WINDOW)..];
+
+        let name = window
+            .iter()
+            .rev()
+            .find(|instruction| writes_register(instruction, Register::RSI))?;
+        let len = window
+            .iter()
+            .rev()
+            .find(|instruction| writes_register(instruction, Register::RDX))?;
+
+        let loads_name = name.mnemonic() == Mnemonic::Lea
+            && name.is_ip_rel_memory_operand()
+            && is_count_name(name.ip_rel_memory_address() as usize);
+        let loads_len = sets_immediate(len, Register::EDX, COUNT_SLOT_NAME.len() as u64);
+
+        (loads_name && loads_len).then_some(instructions[at])
+    });
+
+    only(found)
+}
+
+pub fn vtable_in(
+    instructions: &[Instruction],
+    vtable_at: impl Fn(usize) -> Option<DynFnVtable>,
+) -> FoundVtable {
+    let mut found: Vec<(usize, DynFnVtable)> = instructions
+        .iter()
+        .filter(|instruction| {
+            instruction.mnemonic() == Mnemonic::Lea && instruction.is_ip_rel_memory_operand()
+        })
+        .filter_map(|instruction| {
+            let at = instruction.ip_rel_memory_address() as usize;
+
+            vtable_at(at).map(|vtable| (at, vtable))
+        })
+        .collect();
+
+    found.sort_by_key(|(at, _)| *at);
+    found.dedup_by_key(|(at, _)| *at);
+
+    match found.as_slice() {
+        [] => FoundVtable::None,
+        [(_, vtable)] => FoundVtable::One(*vtable),
+        _ => FoundVtable::Ambiguous,
+    }
+}
+
+pub fn is_count_closure(instructions: &[Instruction]) -> bool {
+    if instructions.last().map(Instruction::mnemonic) != Some(Mnemonic::Ret) {
+        return false;
+    }
+
+    if frame_size(instructions).is_none() {
+        return false;
+    }
+
+    let calls: Vec<usize> = instructions
+        .iter()
+        .enumerate()
+        .filter(|(_, instruction)| instruction.mnemonic() == Mnemonic::Call)
+        .map(|(at, _)| at)
+        .collect();
+    let (Some(&first_call), Some(&last_call)) = (calls.first(), calls.last()) else {
+        return false;
+    };
+
+    let prologue = &instructions[..first_call];
+    let Some(out_reg) = prologue
+        .iter()
+        .rev()
+        .filter_map(register_copy)
+        .find(|(dst, src)| *src == Register::RDI && KEPT_REGISTERS.contains(dst))
+        .map(|(dst, _)| dst)
+    else {
+        return false;
+    };
+
+    let reads_data = prologue.iter().any(|instruction| {
+        register_copy(instruction).is_some_and(|(_, src)| src == Register::RSI)
+            || (instruction.op1_kind() == OpKind::Memory
+                && instruction.memory_base() == Register::RSI
+                && instruction.memory_index() == Register::None)
+    });
+
+    let last_setup = setup_of(instructions, &calls, calls.len() - 1);
+    let passes_out = last_setup
+        .iter()
+        .rev()
+        .find(|instruction| writes_register(instruction, Register::RDI))
+        .and_then(register_copy)
+        == Some((Register::RDI, out_reg));
+
+    let epilogue = &instructions[last_call + 1..instructions.len() - 1];
+    let returns_out = epilogue
+        .iter()
+        .rev()
+        .find(|instruction| writes_register(instruction, Register::RAX))
+        .and_then(register_copy)
+        == Some((Register::RAX, out_reg));
+
+    reads_data && passes_out && returns_out
+}
+
+fn count_closure(image: &MainImage, pill_render: usize) -> Option<usize> {
+    let bytes = image
+        .function_at(pill_render)
+        .map_or(COUNT_SCAN_BYTES, |function| function.end - pill_render);
+    let render = decode_at(image, pill_render, bytes);
+    let call = count_slot_call(&render, |address| {
+        image.readable(address, COUNT_SLOT_NAME.len()) == Some(COUNT_SLOT_NAME)
+    })?;
+
+    let factory = behind_thunk(image, call_target(image, &call)?);
+    let factory_code = until_return(decode_at(image, factory, FACTORY_SCAN_BYTES));
+
+    let vtable = match vtable_in(&factory_code, |at| vtable_at(image, at)) {
+        FoundVtable::One(vtable) => vtable,
+        FoundVtable::Ambiguous => return None,
+
+        FoundVtable::None => {
+            let inner_call = factory_code
+                .iter()
+                .rev()
+                .find(|instruction| instruction.mnemonic() == Mnemonic::Call)?;
+            let inner = behind_thunk(image, call_target(image, inner_call)?);
+            let inner_code = until_return(decode_at(image, inner, FACTORY_SCAN_BYTES));
+
+            match vtable_in(&inner_code, |at| vtable_at(image, at)) {
+                FoundVtable::One(vtable) => vtable,
+                FoundVtable::None | FoundVtable::Ambiguous => return None,
+            }
+        }
+    };
+
+    let closure = until_return(decode_at(image, vtable.call, COUNT_CLOSURE_BYTES));
+
+    is_count_closure(&closure).then_some(vtable.call)
+}
+
 pub fn resolve(
     image: &MainImage,
     view: ViewKit,
@@ -652,12 +857,14 @@ pub fn resolve(
         .filter(|target| image.is_code(*target))
         .part("id original")?;
     let avatar_any = avatar_any(image).part("avatar any")?;
+    let count = count_closure(image, builder.closure.call);
 
     Some(Kit {
         ids,
         id_original,
         builder,
         build,
+        count,
         avatar: own_avatar_builder(image, avatar_any)
             .or_else(|| places.and_then(|places| avatar_builder(image, places)))?,
         avatar_any,
@@ -919,16 +1126,22 @@ fn pill_at(data: *const u8) -> Option<Pill> {
     PILLS.lock().as_ref()?.get(&(data as usize)).cloned()
 }
 
-fn avatars_for(kit: &Kit, data: *const u8) -> Vec<Box<Scratch>> {
-    let Some(pill) = pill_at(data) else {
-        return Vec::new();
-    };
-
+fn pending_for(data: *const u8) -> Option<PendingPill> {
+    let pill = pill_at(data)?;
     let reactors = reactors_of(&pill.drawn);
 
-    reactors
-        .into_iter()
-        .map(|reactor| avatar_element(kit, reactor, pill.drawn.message, pill.app as *mut c_void))
+    (!reactors.is_empty()).then_some(PendingPill {
+        message: pill.drawn.message,
+        app: pill.app,
+        reactors,
+    })
+}
+
+fn build_avatars(kit: &Kit, pending: &PendingPill) -> Vec<Box<Scratch>> {
+    pending
+        .reactors
+        .iter()
+        .map(|&reactor| avatar_element(kit, reactor, pending.message, pending.app as *mut c_void))
         .collect()
 }
 
@@ -974,7 +1187,7 @@ pub fn cell_gaps(index: usize, count: usize) -> [f32; 2] {
     [before, after]
 }
 
-fn assemble(kit: &Kit, pill: *mut u8, mut avatars: Vec<Box<Scratch>>, out: *mut u8) {
+fn assemble_after(kit: &Kit, pill: *mut u8, mut avatars: Vec<Box<Scratch>>, out: *mut u8) {
     let picks = kit.view.picks;
 
     let mut current = Scratch::new();
@@ -993,6 +1206,30 @@ fn assemble(kit: &Kit, pill: *mut u8, mut avatars: Vec<Box<Scratch>>, out: *mut 
         function::<ChildFn>(picks.child)(spare.at(), current.at(), cell.at());
         std::mem::swap(&mut current, &mut spare);
     }
+
+    function::<RestyleFn>(kit.view.into_any)(out, current.at());
+}
+
+fn assemble_before(kit: &Kit, mut avatars: Vec<Box<Scratch>>, count_el: *mut u8, out: *mut u8) {
+    let picks = kit.view.picks;
+
+    let mut current = Scratch::new();
+    let mut spare = Scratch::new();
+
+    row(kit, &mut current, &mut spare);
+
+    let total = avatars.len();
+
+    for (index, avatar) in avatars.iter_mut().enumerate() {
+        let mut cell = Scratch::new();
+
+        avatar_cell(kit, avatar.at(), cell_gaps(index, total), cell.at());
+        function::<ChildFn>(picks.child)(spare.at(), current.at(), cell.at());
+        std::mem::swap(&mut current, &mut spare);
+    }
+
+    function::<ChildFn>(picks.child)(spare.at(), current.at(), count_el);
+    std::mem::swap(&mut current, &mut spare);
 
     function::<RestyleFn>(kit.view.into_any)(out, current.at());
 }
@@ -1082,7 +1319,20 @@ extern "C-unwind" fn render_detour(
         return original(out, data, window, cx);
     };
 
-    let avatars = catch_unwind(AssertUnwindSafe(|| avatars_for(kit, data))).unwrap_or_default();
+    let pending = catch_unwind(AssertUnwindSafe(|| pending_for(data)))
+        .ok()
+        .flatten();
+
+    if COUNT_ORIGINAL.is_set() {
+        return with_pending(pending, || original(out, data, window, cx));
+    }
+
+    let Some(pending) = pending else {
+        return original(out, data, window, cx);
+    };
+
+    let avatars =
+        catch_unwind(AssertUnwindSafe(|| build_avatars(kit, &pending))).unwrap_or_default();
 
     if avatars.is_empty() {
         return original(out, data, window, cx);
@@ -1092,7 +1342,43 @@ extern "C-unwind" fn render_detour(
 
     original(pill.at(), data, window, cx);
 
-    let _ = catch_unwind(AssertUnwindSafe(|| assemble(kit, pill.at(), avatars, out)));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        assemble_after(kit, pill.at(), avatars, out);
+    }));
+
+    out
+}
+
+extern "C-unwind" fn count_detour(
+    out: *mut u8,
+    data: *const u8,
+    window: *mut c_void,
+    cx: *mut c_void,
+) -> *mut u8 {
+    let original = COUNT_ORIGINAL.get();
+
+    let Some(kit) = kit() else {
+        return original(out, data, window, cx);
+    };
+
+    let avatars = catch_unwind(AssertUnwindSafe(|| {
+        take_pending().map(|pending| build_avatars(kit, &pending))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+
+    if avatars.is_empty() {
+        return original(out, data, window, cx);
+    }
+
+    let mut count = Scratch::new();
+
+    original(count.at(), data, window, cx);
+
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        assemble_before(kit, avatars, count.at(), out);
+    }));
 
     out
 }
@@ -1190,12 +1476,16 @@ pub struct ReactionAvatars;
 
 impl Hook for ReactionAvatars {
     fn id(&self) -> &'static str {
-        "reaction-avatars"
+        HookName::ReactionAvatars.id()
+    }
+
+    fn name(&self) -> Option<HookName> {
+        Some(HookName::ReactionAvatars)
     }
 
     fn summary(&self) -> &'static str {
-        "draws the avatars of the first people who reacted with each emoji right after its \
-         reaction (Who Reacted)"
+        "draws the avatars of the first people who reacted with each emoji inside its reaction \
+         pill, falling back to right after it (Who Reacted)"
     }
 
     fn requires(&self) -> &'static [Need] {
@@ -1225,6 +1515,53 @@ impl Hook for ReactionAvatars {
         let hook = unsafe {
             InlineHook::install_with(target, render_detour as *const u8, |trampoline| {
                 RENDER_ORIGINAL.set(trampoline as usize);
+            })
+        }?;
+
+        Ok(hook)
+    }
+}
+
+pub struct ReactionPillCount;
+
+impl Hook for ReactionPillCount {
+    fn id(&self) -> &'static str {
+        "reaction-pill-count"
+    }
+
+    fn summary(&self) -> &'static str {
+        "inserts each reaction pill's reactor avatars before its count inside the pill (Who \
+         Reacted)"
+    }
+
+    fn requires(&self) -> &'static [Need] {
+        &[
+            Need::Kit(KitId::Reactions),
+            Need::Hook(HookName::ReactionIds),
+            Need::Hook(HookName::ReactionPills),
+            Need::Hook(HookName::ReactionAvatars),
+        ]
+    }
+
+    fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        kits.reactions
+            .and_then(|kit| kit.count)
+            .map_or(Located::NotFound, Located::At)
+    }
+
+    unsafe fn install(
+        &self,
+        target: *mut u8,
+        _kits: &Kits,
+        _found: &Found,
+    ) -> Result<InlineHook, HookError> {
+        if kit().is_none() {
+            return Err(HookError::Unresolved { ip: target as u64 });
+        }
+
+        let hook = unsafe {
+            InlineHook::install_with(target, count_detour as *const u8, |trampoline| {
+                COUNT_ORIGINAL.set(trampoline as usize);
             })
         }?;
 
@@ -1536,5 +1873,229 @@ mod tests {
         assert!(is_plausible_message(1_581_748_798_986_649_895));
         assert!(!is_plausible_message(0x7));
         assert!(!is_plausible_message(u64::MAX));
+    }
+
+    const COUNT_CALL_AT: usize = 0x0d15_47cf;
+    const COUNT_NAME_AT: usize = 0x0196_32bf;
+    const COUNT_CALL: &str = "48 8d 35 e9 ea 80 f4 48 8d bc 24 e0 07 00 00 48 8d 8c 24 e0 01 00 00 \
+         ba 05 00 00 00 ff 15 57 f2 48 0e";
+    const COUNT_CLOSURE_204_AT: usize = 0x0d13_c9a7;
+    const COUNT_CLOSURE_204: &str = "55 41 57 41 56 53 48 81 ec 98 00 00 00 49 89 f6 48 89 fb 4c \
+         8b 7e 50 48 8d 7c 24 30 e8 51 e3 0c 00 41 8a 6e 6c 49 8d 76 28 48 8d 7c 24 08 e8 3f e3 \
+         0c 00 41 8b 56 68 49 83 c6 58 48 8d 7c 24 58 48 8d 74 24 08 4c 89 f1 ff 15 ab 9e 4a 0e \
+         48 8d 15 c4 0c b4 0d 48 8d 7c 24 08 48 8d 74 24 58 ff 15 54 48 42 0e 40 0f b6 d5 48 8d \
+         74 24 30 48 8d 4c 24 08 48 89 df 41 ff d7 48 89 d8 48 81 c4 98 00 00 00 5b 41 5e 41 5f \
+         5d c3";
+    const COUNT_CLOSURE_276_AT: usize = 0x0d6e_c51e;
+    const COUNT_CLOSURE_276: &str = "55 41 57 41 56 53 48 81 ec b8 00 00 00 49 89 f6 48 89 fb 4c \
+         8b 7e 10 48 83 c6 18 48 8d 7c 24 08 e8 d1 48 0c 00 41 8a 6e 6c 49 8d 76 40 48 8d 7c 24 \
+         30 e8 bf 48 0c 00 41 8b 56 68 48 8d 7c 24 78 48 8d 74 24 30 4c 89 f1 ff 15 2c 57 09 10 \
+         41 8a 46 6d 48 8d 7c 24 78 88 47 3c 0f 10 07 0f 10 4f 10 0f 10 57 20 48 8d 74 24 30 0f \
+         29 06 0f 29 4e 10 0f 29 56 20 48 8b 47 30 48 89 46 30 8b 47 38 89 46 38 8a 47 3c 88 46 \
+         3c 0f b7 47 3d 66 89 46 3d 8a 47 3f 88 46 3f 48 8d 15 6c 18 6d 0f ff 15 de 56 09 10 40 \
+         0f b6 d5 48 8d 74 24 08 48 8d 4c 24 78 48 89 df 41 ff d7 48 89 d8 48 81 c4 b8 00 00 00 \
+         5b 41 5e 41 5f 5d c3";
+    const FACTORY_TAIL_AT: usize = 0x0d0c_1112;
+    const FACTORY_TAIL: &str = "4c 8d 05 97 6b bb 0d 4c 89 f7 4c 89 e6 4c 89 fa 48 89 e9 4d 89 e9 \
+         ff 15 6a fb 4a 0e 4c 89 f0 48 81 c4 08 01 00 00 5b 41 5c 41 5d 41 5e 41 5f 5d c3";
+    const COUNT_VTABLE_AT: usize = 0x1ac7_7cb0;
+    const COUNT_VTABLE_WORDS: [usize; 6] =
+        [0x0d0a_3a1c, 0x70, 8, 0x0d16_ac17, 0x0d13_c9a7, 0x0d13_c9a7];
+
+    fn count_vtable(at: usize) -> Option<DynFnVtable> {
+        (at == COUNT_VTABLE_AT)
+            .then(|| DynFnVtable::from_words(COUNT_VTABLE_WORDS, is_code))
+            .flatten()
+    }
+
+    #[test]
+    fn the_count_slot_call_is_found_by_its_name_and_length() {
+        let code = decode(&bytes(COUNT_CALL), COUNT_CALL_AT);
+
+        let call = count_slot_call(&code, |at| at == COUNT_NAME_AT).unwrap();
+
+        assert_eq!(call.ip() as usize, 0x0d15_47eb);
+        assert_eq!(slot_call(&call), Some(0x1b5e_3a48));
+    }
+
+    #[test]
+    fn a_count_slot_call_with_another_length_or_duplicate_is_refused() {
+        let mut wrong_len = bytes(COUNT_CALL);
+
+        let imm = wrong_len
+            .windows(5)
+            .position(|window| window == bytes("ba 05 00 00 00"))
+            .unwrap();
+
+        wrong_len[imm + 1] = 0x06;
+
+        assert_eq!(
+            count_slot_call(&decode(&wrong_len, COUNT_CALL_AT), |at| {
+                at == COUNT_NAME_AT
+            }),
+            None
+        );
+
+        let one = decode(&bytes(COUNT_CALL), COUNT_CALL_AT);
+        let mut two = one.clone();
+
+        two.extend(one);
+
+        assert_eq!(count_slot_call(&two, |at| at == COUNT_NAME_AT), None);
+    }
+
+    #[test]
+    fn a_count_slot_call_whose_name_register_is_overwritten_is_refused() {
+        let mut code = bytes(COUNT_CALL);
+
+        let call_at = code.len() - 6;
+
+        code.splice(call_at..call_at, bytes("48 89 fe"));
+
+        let decoded = decode(&code, COUNT_CALL_AT);
+
+        assert_eq!(count_slot_call(&decoded, |at| at == COUNT_NAME_AT), None);
+    }
+
+    #[test]
+    fn the_count_slot_factory_holds_one_closure_vtable() {
+        let tail = decode(&bytes(FACTORY_TAIL), FACTORY_TAIL_AT);
+
+        assert_eq!(
+            vtable_in(&tail, count_vtable),
+            FoundVtable::One(DynFnVtable {
+                size: 0x70,
+                align: 8,
+                call: 0x0d13_c9a7,
+            })
+        );
+        assert_eq!(vtable_in(&tail, |_| None), FoundVtable::None);
+
+        let mut both = tail.clone();
+
+        both.extend(decode(&bytes(FACTORY_TAIL), FACTORY_TAIL_AT + 0x100));
+
+        assert_eq!(
+            vtable_in(&both, |at| {
+                (at == COUNT_VTABLE_AT || at == COUNT_VTABLE_AT + 0x100)
+                    .then(|| DynFnVtable::from_words(COUNT_VTABLE_WORDS, is_code))
+                    .flatten()
+            }),
+            FoundVtable::Ambiguous
+        );
+    }
+
+    #[test]
+    fn count_closures_match_the_sret_layout_and_mismatches_are_refused() {
+        let closure_204 = decode(&bytes(COUNT_CLOSURE_204), COUNT_CLOSURE_204_AT);
+        let closure_276 = decode(&bytes(COUNT_CLOSURE_276), COUNT_CLOSURE_276_AT);
+
+        assert!(is_count_closure(&closure_204));
+        assert!(is_count_closure(&closure_276));
+        assert!(!is_count_closure(&closure_204[..closure_204.len() - 1]));
+
+        let mut wrong_ret = bytes(COUNT_CLOSURE_204);
+
+        let mov_rax_rbx = wrong_ret
+            .windows(3)
+            .position(|window| window == bytes("48 89 d8"))
+            .unwrap();
+
+        wrong_ret[mov_rax_rbx + 2] = 0xc0;
+
+        assert!(!is_count_closure(&decode(&wrong_ret, COUNT_CLOSURE_204_AT)));
+
+        let mut wrong_out = bytes(COUNT_CLOSURE_204);
+
+        let mov_rdi_rbx = wrong_out
+            .windows(3)
+            .position(|window| window == bytes("48 89 df"))
+            .unwrap();
+
+        wrong_out[mov_rdi_rbx + 2] = 0xf7;
+
+        assert!(!is_count_closure(&decode(&wrong_out, COUNT_CLOSURE_204_AT)));
+
+        let mut no_data = bytes(COUNT_CLOSURE_204);
+
+        let mov_r14_rsi = no_data
+            .windows(3)
+            .position(|window| window == bytes("49 89 f6"))
+            .unwrap();
+
+        no_data[mov_r14_rsi..mov_r14_rsi + 3].copy_from_slice(&[0x90, 0x90, 0x90]);
+
+        let mov_r15_rsi = no_data
+            .windows(4)
+            .position(|window| window == bytes("4c 8b 7e 50"))
+            .unwrap();
+
+        no_data[mov_r15_rsi..mov_r15_rsi + 4].copy_from_slice(&[0x90, 0x90, 0x90, 0x90]);
+
+        assert!(!is_count_closure(&decode(&no_data, COUNT_CLOSURE_204_AT)));
+    }
+
+    fn pending(message: u64, user: u64) -> PendingPill {
+        PendingPill {
+            message,
+            app: 0x1234,
+            reactors: vec![Reactor {
+                id: user,
+                name: "Alice",
+            }],
+        }
+    }
+
+    #[test]
+    fn pending_pill_state_is_taken_once_and_cleared_after_render() {
+        assert_eq!(take_pending(), None);
+
+        with_pending(Some(pending(9, 7)), || {
+            assert_eq!(take_pending(), Some(pending(9, 7)));
+            assert_eq!(take_pending(), None);
+        });
+
+        assert_eq!(take_pending(), None);
+
+        with_pending(Some(pending(10, 8)), || {
+            assert_eq!(take_pending(), Some(pending(10, 8)));
+        });
+
+        assert_eq!(take_pending(), None);
+    }
+
+    #[test]
+    fn nested_and_empty_renders_keep_each_pill_s_own_reactors() {
+        with_pending(Some(pending(9, 7)), || {
+            with_pending(Some(pending(10, 8)), || {
+                assert_eq!(take_pending(), Some(pending(10, 8)));
+                assert_eq!(take_pending(), None);
+            });
+
+            with_pending(None, || {
+                assert_eq!(take_pending(), None);
+            });
+
+            assert_eq!(take_pending(), Some(pending(9, 7)));
+            assert_eq!(take_pending(), None);
+        });
+
+        assert_eq!(take_pending(), None);
+    }
+
+    #[test]
+    fn pending_pill_state_restores_across_an_unwind() {
+        with_pending(Some(pending(9, 7)), || {
+            let unwound = catch_unwind(AssertUnwindSafe(|| {
+                with_pending(Some(pending(10, 8)), || {
+                    std::panic::resume_unwind(Box::new(()));
+                });
+            }));
+
+            assert!(unwound.is_err());
+            assert_eq!(take_pending(), Some(pending(9, 7)));
+        });
+
+        assert_eq!(take_pending(), None);
     }
 }

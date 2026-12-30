@@ -1675,8 +1675,8 @@ renders with the closure it kept. The bar then lays the pills out through an ani
 per-pill `dyn Fn` builders (`0x180c8b78`/`0x180c8b48`, the wrapper divs), so no call in the
 loop hands a pill element to the bar.
 
-So vibecord ties each pill's render to its reaction with three hooks, all found from the
-format's `lea`:
+So vibecord ties each pill's render to its reaction and draws reactors inside the pill with four
+hooks, all found from the format's `lea`:
 - `reaction-pill-ids` redirects the inlined id's key `write` (`redirect_call`, `0xce58267` in
   2.0.101652). Decoded back from the `lea` (`decode_up_to`, 0x200 bytes), the last three calls
   before it must be slot calls: the `write` with `lea rdi, [rsp+H]`, `mov rsi, [rsp+K]` and
@@ -1695,12 +1695,36 @@ format's `lea`:
   message, the key and the `&App`, then calls the original. Keyed by address, an entry is
   overwritten whenever an `Rc` is made at a reused address, and a kept closure's address
   cannot be reused while it lives.
-- `reaction-avatars` hooks the closure's `call` (`install_with`; it requires the
-  other two). For data it remembers with reactors known, it renders the pill into a
-  scratch and writes a flex row (`items_center`) of the pill and one cell per avatar: the first
-  cell against the pill (the pill carries the bar's 4 px gap after it), the others 0.25 rem
-  apart, and 0.25 rem after the last so the next pill keeps its gap. Everything else calls the
-  original. Each avatar is built with Phoenix's avatar builder (`0x11cd1e09` in 2.0.101321,
+- `reaction-avatars` hooks the pill render closure's `call` (`install_with`; it requires the
+  other two). The pill render closure builds a leyline retained node (`flex`, `items_center`,
+  `justify_center`, `flex_none`, `py` 2 px, `px` 6 px, no fixed width and no overflow clip) with
+  named slots (`"pointer"`, optional `"confetti"`, `"emoji"`, `"count"`), then renders that node
+  synchronously into an `AnyElement` before returning — invoking the `"count"` slot's
+  `Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>` closure on the same stack. When
+  `reaction-pill-count` is installed (`COUNT_ORIGINAL.is_set()`), `render_detour` looks up the
+  pill's reactors, puts the `Option<PendingPill>` in a stack slot pointed to by a thread-local
+  `ScopedCell` (`DRAWING_PILL`, even when `None` so an empty nested pill cannot steal an outer
+  pill's reactors) and calls the original pill closure directly; it never wraps the pill
+  externally in that mode. When `reaction-pill-count` did not install on a build, `render_detour`
+  keeps the after-pill fallback: it renders the pill into a scratch and writes a flex row
+  (`items_center`) of the pill followed by one cell per avatar (`cell_gaps`: 0 before the first,
+  0.25 rem between avatars, 0.25 rem after the last). Everything without reactors calls the
+  original untouched.
+- `reaction-pill-count` hooks the `"count"` slot closure's `call` (`install_with`, `0xcd6c0cf` in
+  2.0.101652, `0xd13c9a7` in 2.0.102204, `0xd6ec51e` in 2.0.102276; requires the other three).
+  Inside the pill render closure, it finds the unique call whose last write to `rsi` before the
+  call `lea`s bytes starting with `"count"` and whose last write to `rdx` sets `edx = 5`. It
+  follows that slot-factory call (and, when the factory is a thin wrapper as in 2.0.102276, its
+  last call before `ret`) to the unique `DynFnVtable` loaded by RIP-relative `lea`, then checks
+  the closure's sret argument layout (`is_count_closure`: frame prologue, saves `rdi` in a
+  callee-saved register, reads `rsi`, passes that register in `rdi` to its last call, and returns
+  it in `rax` before `ret`). When the detour runs, it takes the `PendingPill` from `DRAWING_PILL`
+  (`.take()`, so repeated invocations in one render never duplicate avatars): if `None`, it calls
+  the original count closure directly; otherwise it builds the avatar cells, renders Phoenix's
+  count element into a scratch, and returns a flex row (`items_center`) of the avatar cells
+  followed by the count (`cell_gaps` leaves the pill's own emoji-to-count gap before the first
+  avatar, 0.25 rem between avatars, and 0.25 rem between the last avatar and the count).
+  Each avatar is built with Phoenix's avatar builder (`0x11cd1e09` in 2.0.101321,
   `0x12b8f7b4` in 2.0.101652): `(out 0x180, user, Option guild tag 0, guild, name, name len,
   size, flag, flag, 1, 1, &App)`, size 0 the smallest of the `f32` table `[16, 20, 24, 32, 40,
   44, 48, 56, 72, 80, 96, 120, 152, 30, 60, 100]` (`0x181d830` in 2.0.101652, read by a 17-byte
@@ -1721,6 +1745,15 @@ format's `lea`:
   and consumes the avatar). The row is `items_center` only when the platform icons' kit
   resolved (`platform_badges::centre_setter`); without it the avatars sit at the row's top.
   Names are interned and leaked, since the builder may keep them.
+  Both the reaction pill and each avatar's `element_button` (`Clickable`) render via
+  `leyline::gpui_backend::ClickBox`, whose `paint` (`0x151624b0` in 2.0.102204, `0x16e12ed0` in
+  2.0.102276) registers its own `mouse_down` and `mouse_up` listeners before painting children.
+  In GPUI's `Window::dispatch_mouse_event` (`0x166ec390` in 2.0.102204), `DispatchPhase::Bubble`
+  iterates `mouse_listeners` in reverse and breaks when `cx.propagate_event` is 0. The inner
+  avatar button's `ClickBox::on_mouseup` (`0x14d24a50` in 2.0.102204, `0x16969dc0` in 2.0.102276)
+  therefore runs before the pill's and unconditionally writes `cx.propagate_event = false`
+  (`[cx+0x5F0]=0` in 2.0.102204, `[cx+0x618]=0` in 2.0.102276) right before invoking `on_click`,
+  so clicking an avatar opens the profile popout without bubbling to toggle the reaction.
 
 Reactors come over the control socket (`query` `reactors <ids…>`, answered
 `{messages: [[id, [[key, [[user, name]…]]…], channel, guild]…]}`: per message, each reaction

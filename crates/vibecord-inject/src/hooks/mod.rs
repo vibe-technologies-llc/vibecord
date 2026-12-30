@@ -108,6 +108,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(reaction_avatars::ReactionIds),
         Box::new(reaction_avatars::ReactionPills),
         Box::new(reaction_avatars::ReactionAvatars),
+        Box::new(reaction_avatars::ReactionPillCount),
         Box::new(deleted_tint::DeletedTint),
         Box::new(member_counts::MemberCounts),
     ]
