@@ -7,10 +7,10 @@ use std::{
 use tracing::error;
 
 use super::{
-    code_block, deleted_tint, file_name_toggle, frames, gif_favourites, gif_host_favourites,
-    gif_keep_open, member_counts, message_menu, page_links, pin_prompt, platform_badges,
-    platform_icons, reaction_avatars, settings_page, settings_view, silent_typing_button,
-    theme_colours,
+    channel_typing, code_block, deleted_tint, file_name_toggle, frames, gif_favourites,
+    gif_host_favourites, gif_keep_open, member_counts, message_menu, page_links, pin_prompt,
+    platform_badges, platform_icons, reaction_avatars, settings_page, settings_view,
+    silent_typing_button, theme_colours,
 };
 use crate::{
     image::{Located, MainImage},
@@ -37,6 +37,7 @@ pub enum KitId {
     Reactions,
     DeletedTint,
     MemberCounts,
+    ChannelTyping,
 }
 
 impl fmt::Display for KitId {
@@ -60,6 +61,7 @@ impl fmt::Display for KitId {
             Self::Reactions => "the reaction bar",
             Self::DeletedTint => "the message content",
             Self::MemberCounts => "the member list header",
+            Self::ChannelTyping => "the channel list row",
         })
     }
 }
@@ -88,6 +90,7 @@ pub struct Kits {
     pub reactions: Option<reaction_avatars::Kit>,
     pub deleted_tint: Option<deleted_tint::Kit>,
     pub member_counts: Option<member_counts::Kit>,
+    pub channel_typing: Option<channel_typing::Kit>,
     log: Log,
 }
 
@@ -209,6 +212,9 @@ impl Kits {
                 member_counts::resolve(image, view, theme_names.as_ref())
             })
         });
+        let channel_typing = log.search(KitId::ChannelTyping, || {
+            channel_typing::resolve(image, theme_names.as_ref())
+        });
 
         Self {
             settings_pages,
@@ -233,6 +239,7 @@ impl Kits {
             reactions,
             deleted_tint,
             member_counts,
+            channel_typing,
             log,
         }
     }
@@ -308,6 +315,10 @@ impl Kits {
         if let Some(kit) = self.member_counts {
             member_counts::publish(kit);
         }
+
+        if let Some(kit) = self.channel_typing {
+            channel_typing::publish(kit);
+        }
     }
 
     pub fn has(&self, id: KitId) -> bool {
@@ -330,6 +341,7 @@ impl Kits {
             KitId::PlatformBadges => self.platform_badges.is_some(),
             KitId::Reactions => self.reactions.is_some(),
             KitId::MemberCounts => self.member_counts.is_some(),
+            KitId::ChannelTyping => self.channel_typing.is_some(),
         }
     }
 

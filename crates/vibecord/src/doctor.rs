@@ -180,6 +180,7 @@ const MEMBER_COUNTS_NEEDLES: &[&[u8]] = &[
     b"GUILD_MEMBER_ADD",
     b"GUILD_MEMBER_REMOVE",
 ];
+const CHANNEL_TYPING_NEEDLES: &[&[u8]] = &[b"TYPING_START", b"USER_GUILD_SETTINGS_UPDATE"];
 const ROLE_NEEDLES: &[&[u8]] = &[b"merged_members", b"GUILD_MEMBER_UPDATE"];
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
@@ -303,6 +304,7 @@ fn probe_binary(
     needles.extend(PLATFORM_NEEDLES);
     needles.extend(MESSAGE_LATENCY_NEEDLES);
     needles.extend(MEMBER_COUNTS_NEEDLES);
+    needles.extend(CHANNEL_TYPING_NEEDLES);
     needles.extend(ROLE_NEEDLES);
 
     needles.extend(&compression_names);
@@ -729,6 +731,20 @@ fn probe_binary(
             "member-counts",
             Verdict::Warn,
             "client no longer mentions online_count, member_count, approximate counts or member list/join/leave events; Member Counts may stop showing server counts",
+        )
+    });
+
+    findings.push(if CHANNEL_TYPING_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "channel-typing",
+            Verdict::Pass,
+            "client carries TYPING_START and USER_GUILD_SETTINGS_UPDATE, where Channel Typing learns active typers and mute changes",
+        )
+    } else {
+        Finding::new(
+            "channel-typing",
+            Verdict::Warn,
+            "client no longer mentions TYPING_START or USER_GUILD_SETTINGS_UPDATE; Channel Typing may stop showing typing marks or honouring mutes",
         )
     });
 
@@ -1367,6 +1383,7 @@ mod tests {
             PLATFORM_NEEDLES,
             MESSAGE_LATENCY_NEEDLES,
             MEMBER_COUNTS_NEEDLES,
+            CHANNEL_TYPING_NEEDLES,
             ROLE_NEEDLES,
             #[cfg(unix)]
             &[b"getaddrinfo", b"\0connect\0", b"SSL_CERT_FILE"],
@@ -1441,6 +1458,11 @@ mod tests {
             findings
                 .iter()
                 .any(|finding| finding.probe == "member-counts")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.probe == "channel-typing")
         );
         assert!(findings.iter().any(|finding| finding.probe == "roles"));
     }

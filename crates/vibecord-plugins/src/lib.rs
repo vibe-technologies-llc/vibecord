@@ -20,6 +20,7 @@ mod bypass_dnd;
 mod bypass_pin_prompt;
 mod call_timer;
 mod carriers;
+mod channel_typing;
 mod clean_channel_names;
 mod clear_urls;
 mod client_side_block;
@@ -193,7 +194,7 @@ pub use self::{
     better_forwards::BetterForwards, better_gif_picker::BetterGifPicker,
     better_sessions::BetterSessions, block_keywords::BlockKeywords, blur_nsfw::BlurNsfw,
     bypass_dnd::BypassDnd, bypass_pin_prompt::BypassPinPrompt, call_timer::CallTimer,
-    clean_channel_names::CleanChannelNames, clear_urls::ClearUrls,
+    channel_typing::ChannelTyping, clean_channel_names::CleanChannelNames, clear_urls::ClearUrls,
     client_side_block::ClientSideBlock, code_block_button::CodeBlockButton,
     content_warning::ContentWarning, copy_emoji_markdown::CopyEmojiMarkdown,
     copy_profile_colors::CopyProfileColors, copy_status_urls::CopyStatusUrls,
@@ -355,6 +356,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(CallTimer::default()),
         Box::new(NoCallDisconnect),
         Box::new(CodeBlockButton),
+        Box::new(ChannelTyping::default()),
         Box::new(PlatformIndicators::default()),
         Box::new(MessageLatency::default()),
         Box::new(MemberCounts::default()),

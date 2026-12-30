@@ -45,6 +45,10 @@ known! {
         settings: {},
         requests: { CALL = "call" },
     }
+    channel_typing = "channel-typing" {
+        settings: {},
+        requests: { TYPING = "typing" },
+    }
     code_block_button = "code-block-button" {
         settings: { DETECT_LANGUAGE = "detect_language" },
         requests: {},

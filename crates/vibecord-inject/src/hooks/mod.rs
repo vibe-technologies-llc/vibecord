@@ -1,5 +1,6 @@
 mod asm;
 mod call_timer;
+mod channel_typing;
 mod code_block;
 mod control_feed;
 mod deleted_tint;
@@ -112,6 +113,7 @@ pub fn builtin() -> Vec<Box<dyn Hook>> {
         Box::new(reaction_avatars::ReactionPillCount),
         Box::new(deleted_tint::DeletedTint),
         Box::new(member_counts::MemberCounts),
+        Box::new(channel_typing::ChannelTyping),
     ]
 }
 

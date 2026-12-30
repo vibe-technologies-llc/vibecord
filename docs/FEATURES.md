@@ -9,10 +9,6 @@
   2.0.102276 still keeps it). Direction: take the provider call of another arm with the same
   protocol, or answer in `PageContent` ahead of the dispatcher. **Done when** the pages install on a
   build, or a made-up dispatcher in a test, where Phoenix Dev has no arm of its own.
-- [L] **Typing in the channel list.** After
-  Equicord's TypingIndicator. `TYPING_START` dispatches name the channel and user; draw a
-  typing mark on each channel row someone is typing in, muted channels excluded by a setting.
-  **Done when** a channel other than the open one shows the mark while someone types there.
 
 ## Plugins
 

@@ -2104,6 +2104,42 @@ and `TextColor::Muted`, and writes it into `out` (stacking it above any `Some` r
 a `flex_col` `Div` if the original returned one). Verified offline on 2.0.101652 through
 2.0.102276; live check pending (`docs/VERIFICATION.md`).
 
+## Channel typing (`hooks/channel_typing.rs`)
+
+Phoenix's server channel list (`channel-list-box`) renders
+`discord_desktop_channel_list::mana_list::ChannelListManaView` through a `leyline` retained
+`VirtualList` whose row builder (`0xdb03628` in 2.0.102204, `0xe15a3c8` in 2.0.102276) is the
+unique function referencing `ch-actions-line` (introduced in 2.0.101966; absent in 2.0.101321 and
+2.0.101652). Its `rdi` argument (`&ChannelRowProps`) carries `channel_id: u64` (`[rdi+0xD8]` in
+2.0.102204, `[rdi+0x110]` in 2.0.102276), spilled to a stack slot in the prologue and passed as
+`rcx` to both the inner `"ch"` keyed id and the converged row's
+`set_keyed_id(row_node, "row", 3, channel_id) -> row_node` (`0xdb04c38` in 2.0.102204,
+`0xe15b984` in 2.0.102276), where both the with-actions (`channel-row`) and without-actions
+(`sidebar-channel`) horizontal flex rows meet.
+
+`channel-typing` redirects that `set_keyed_id` GOT call through `frame_entry!` and resolves its
+retained-node helpers directly from the row builder and client:
+
+- `new_node` (`0x14ff78f0` in 2.0.102204, `0x105b4cd0` in 2.0.102276) and `append(parent, child)`
+  (`0xdab8e3f`, `0xe10ae17`), verified across the branch merge.
+- Phoenix's own 216-byte animated `typing_dots(key: u64, colour: u32, size: f32, opacity: f32) ->
+  node` (`0x14f448f0` in 2.0.102204, `0x16bbb710` in 2.0.102276), found uniquely from
+  `typing-dots`, calling `new_node`, clamping opacity with `maxss`/`minss` against `1.0f`, and
+  attaching custom `typing-dots` paint; called with `channel_id`, size `4.0` (scaled internally),
+  and opacity `1.0`.
+- Optional `flex_none`, `padding_left` (`4.0 * ui_scale`), `ui_scale` thread-local reader, and
+  live `text-muted` colour read directly from the row builder's frame right after `set_keyed_id`
+  (either the inline tagged-theme frame slots on 2.0.101966–2.0.102204 or the 53-byte leaf
+  `theme_deref` call on 2.0.102276, falling back to `0x949ba4ff`).
+
+The detour checks `plugin_switches::is_on` and watches `query` `channel-typing` `typing` via
+`control_feed` (`TypingSource::due` locks only its own state and never reaches `nudge`, `fire`,
+or `Feed::latest`, avoiding the worker `desk` deadlock). While channels are drawn, the worker
+polls every 500 ms and triggers a main-window redraw only when the typing channel set changes; a
+`null` answer (plugin off) stops watching and redraws only if marks were shown. Resolved cleanly
+with zero missing parts on 2.0.101966 through 2.0.102276; live check pending
+(`docs/VERIFICATION.md`).
+
 ## What a real hook attaches to
 
 Two facts from the earlier live runs steer the targets:
