@@ -62,6 +62,26 @@ They run with a test window and local plugin host without touching Discord or th
   reaction kept, a click on the pill still toggling it, and the `avatars` setting taking effect at
   the pill's next redraw. **Done when** a pill with several reactors, a super reaction beside a
   normal one, and a pill on 2.0.102276 or the next stable build are seen drawing right.
+- [S] **Message Latency in the real client.** Plugin timing, thresholds, both measures (`sent` and
+  `arrived`), clock offset correction, history exclusion and text node resolution were verified by
+  unit tests and offline across 2.0.101652–2.0.102276 (`message-platforms` and
+  `message-platforms-2` resolving `typography`, `nowrap`, `text_color`, `child_text` and
+  `RawStringLayout` on 2.0.102204 and 2.0.102276). **Done when**, signed in on 2.0.102204 and
+  2.0.102276 or the next stable build, in the test server: with Message Latency on and Platform
+  Indicators off, a delayed message (or one with `threshold_ms` lowered to 100 ms) shows its
+  delay (`2.4 s`, `1 min 5 s`) after the author's name in the muted text colour on dark and light
+  themes without overlapping the timestamp; `ignore_self` hides own messages; `arrived` marks only
+  live delayed messages and never loaded history; with both Message Latency and Platform Indicators
+  on, the latency mark sits cleanly beside the platform icons; and with Message Latency off,
+  Platform Indicators' drawing is unchanged and no marks appear.
+- [S] **Hosted settings pages borrowed by vibecord (`settings-hosted-pages`).** Checked offline on
+  all 11 cached clients (installed on 2.0.101652–2.0.102276, including `0xb0fa43b` on 2.0.102204
+  and `0xb9f9fe3` on 2.0.102276) and by unit tests only. **Done when**, signed in on 2.0.102204
+  (staff account, borrowing hosted `PhoenixSwitch` for Plugins) and on 2.0.102276 or the next
+  stable build (where Experiments, Build Overrides, PhoenixSwitch, Profiles and Party Mode are all
+  hosted), Plugins, Themes and About each draw vibecord's page body cleanly, switching between them
+  and Phoenix's own hosted pages (Appearance, My Account) keeps Phoenix's pages intact, Phoenix Dev
+  still draws Phoenix's own page on a staff account, and Server Settings still opens normally.
 - [S] **Member Counts: the cases not seen yet.** Seen live on 2.0.102204 (30 December 2026, the
   test server, dark theme): `● 1 online  ○ 1 member` above the list in the muted colour, the
   online count a few seconds after the total. Left: a server with a referral banner, joins and

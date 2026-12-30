@@ -4,6 +4,7 @@ use std::{
 };
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
+use tracing::debug;
 
 use super::{
     asm::{
@@ -12,10 +13,12 @@ use super::{
     },
     ffi::{frame_entry, function},
     kits::{KitId, Kits},
+    message_latency::{format_latency, latency_of, muted_colour, remember_muted_colour},
     platforms::{
         PLATFORM_COUNT, Place, STATUS_COUNT, platforms_in_member_list, platforms_of_author,
         refresh_in_background, remember_colours, shows, status_colour, statuses,
     },
+    plugin_switches,
     settings_icon::{icon_index, icon_names},
     theme_colours::{self, ThemeNames},
     widgets::ButtonKit,
@@ -77,6 +80,20 @@ const STATUS_TOKENS: [&[u8]; STATUS_COUNT] = [
     b"icon-status-idle",
     b"icon-status-dnd",
 ];
+const MUTED_TOKEN: &[u8] = b"text-muted";
+const HEADING_PREFIX: &[u8] = b"heading-";
+const FONT_PREFIX: &[u8] = b"gg sans";
+const TEXT_HELPER_DECODE: usize = 0x80;
+const INTO_CHILD_DECODE: usize = 0x100;
+const DROP_STRING_DECODE: usize = 0x80;
+const DROP_CHAIN_HOPS: usize = 3;
+const TYPOGRAPHY_BODY_DECODE: usize = 0x140;
+const COLOUR_LOAD_WINDOW: usize = 8;
+const CTX_LOAD_WINDOW: usize = 6;
+const VARIANT_SETUP_WINDOW: usize = 8;
+const RAW_STRING_WORDS: usize = 3;
+const CAP_TEST_WINDOW: usize = 3;
+const HSLA_BYTES: u64 = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpecLayout {
     template: [u8; SPEC_BYTES],
@@ -140,18 +157,44 @@ pub enum HeaderItems {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RawStringLayout {
+    pub cap_word: usize,
+    pub ptr_word: usize,
+    pub len_word: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextNodeCalls {
+    pub typography: usize,
+    pub variant: u32,
+    pub nowrap: Option<usize>,
+    pub text_color: usize,
+    pub child_text: usize,
+    pub string_layout: RawStringLayout,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeaderColour {
+    pub ctx_slot: usize,
+    pub colour_offset: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MessageSite {
     pub call: usize,
     pub container: usize,
     pub item_wrap: usize,
     pub message_slot: usize,
     pub items: HeaderItems,
+    pub text_node: Option<TextNodeCalls>,
+    pub header_colour: Option<HeaderColour>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Kit {
     icons: [Option<u16>; PLATFORM_COUNT],
     colours: [Option<usize>; STATUS_COUNT],
+    muted_colour: Option<usize>,
     sites: [Option<Site>; SITES],
     messages: [Option<MessageSite>; MESSAGE_SITES],
     row: Option<[usize; ROW_SETTERS]>,
@@ -172,6 +215,9 @@ type IconFn = extern "C-unwind" fn(u64, *const u8) -> u64;
 type AppendFn = extern "C-unwind" fn(u64, u64) -> u64;
 type SpacingFn = extern "C-unwind" fn(u64) -> f32;
 type GapFn = extern "C-unwind" fn(u64, f32) -> u64;
+type TypographyFn = extern "C-unwind" fn(u64, u32) -> u64;
+type TextColorFn = extern "C-unwind" fn(u64, u32) -> u64;
+type ChildTextFn = extern "C-unwind" fn(u64, *mut usize) -> u64;
 type ContainerFn = extern "C-unwind" fn(u64, u64, u64, u64) -> u64;
 type TaggedContainerFn = extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f32, *const u8) -> u64;
 
@@ -1216,6 +1262,567 @@ fn first_slot_target(image: &MainImage, function: usize) -> Option<usize> {
         .and_then(|slot| read_word(image, slot))
 }
 
+fn stack_lea_offset(instruction: &Instruction, register: Register) -> Option<usize> {
+    (instruction.mnemonic() == Mnemonic::Lea
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register() == register
+        && instruction.memory_base() == Register::RSP
+        && instruction.memory_index() == Register::None)
+        .then(|| usize::try_from(instruction.memory_displacement64()).ok())
+        .flatten()
+}
+
+pub fn raw_vec_cap_offset(body: &[Instruction]) -> Option<usize> {
+    for (at, instruction) in body.iter().enumerate() {
+        let loads_cap = instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register().is_gpr64()
+            && instruction.op1_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RDI
+            && instruction.memory_index() == Register::None;
+
+        if !loads_cap {
+            continue;
+        }
+
+        let Some(offset) = usize::try_from(instruction.memory_displacement64()).ok() else {
+            continue;
+        };
+
+        if !offset.is_multiple_of(WORD) || offset >= RAW_STRING_WORDS * WORD {
+            continue;
+        }
+
+        let cap_reg = instruction.op0_register();
+        let after = body.get(at + 1..)?;
+
+        let tested = after.iter().take(CAP_TEST_WINDOW).position(|next| {
+            next.mnemonic() == Mnemonic::Test
+                && next.op0_kind() == OpKind::Register
+                && next.op0_register() == cap_reg
+                && next.op1_kind() == OpKind::Register
+                && next.op1_register() == cap_reg
+        });
+
+        let Some(tested_at) = tested else {
+            continue;
+        };
+
+        if after
+            .get(tested_at + 1)
+            .is_some_and(|branch| branch.mnemonic() == Mnemonic::Je)
+        {
+            return Some(offset);
+        }
+    }
+
+    None
+}
+
+pub fn into_child_string_layout(
+    body: &[Instruction],
+    cap_offset_of: impl Fn(usize) -> Option<usize>,
+) -> Option<RawStringLayout> {
+    if body.last()?.mnemonic() != Mnemonic::Ret {
+        return None;
+    }
+
+    let smol_at = body
+        .iter()
+        .position(|instruction| slot_call(instruction).is_some())?;
+
+    let mut out_holders = vec![gpr(Register::RDI)?];
+    let mut str_holders = vec![gpr(Register::RSI)?];
+    let mut ptr_off = None;
+    let mut len_off = None;
+
+    for instruction in &body[..smol_at] {
+        if instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op1_kind() == OpKind::Memory
+            && instruction.memory_index() == Register::None
+            && gpr(instruction.memory_base()).is_some_and(|base| str_holders.contains(&base))
+            && let Ok(disp) = usize::try_from(instruction.memory_displacement64())
+        {
+            match instruction.op0_register() {
+                Register::RSI => ptr_off = Some(disp),
+                Register::RDX => len_off = Some(disp),
+                _ => {}
+            }
+        }
+
+        if let Some((to, from)) = moved_between(instruction) {
+            if out_holders.contains(&from) && !out_holders.contains(&to) {
+                out_holders.push(to);
+            }
+
+            if str_holders.contains(&from) && !str_holders.contains(&to) {
+                str_holders.push(to);
+            }
+
+            continue;
+        }
+
+        let written = clobbered(instruction);
+
+        out_holders.retain(|held| !written.contains(held));
+        str_holders.retain(|held| !written.contains(held));
+    }
+
+    let call_clobbered = clobbered(&body[smol_at]);
+
+    out_holders.retain(|held| !call_clobbered.contains(held));
+    str_holders.retain(|held| !call_clobbered.contains(held));
+
+    let after_smol = &body[smol_at + 1..];
+    let drop_at = after_smol.iter().position(|instruction| {
+        instruction.mnemonic() == Mnemonic::Call && instruction.op0_kind() == OpKind::NearBranch64
+    })?;
+
+    let drop_arg = last_write(&after_smol[..drop_at], Register::RDI)
+        .and_then(moved_between)
+        .map(|(_, from)| from)?;
+
+    if !str_holders.contains(&drop_arg) {
+        return None;
+    }
+
+    let cap_off = cap_offset_of(after_smol[drop_at].near_branch_target() as usize)?;
+    let tail = &after_smol[drop_at + 1..];
+
+    let writes_text_tag = tail.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_index() == Register::None
+            && instruction.memory_displacement64() == 0
+            && instruction.memory_size().size() == 4
+            && gpr(instruction.memory_base()).is_some_and(|base| out_holders.contains(&base))
+            && matches!(
+                instruction.op1_kind(),
+                OpKind::Immediate32 | OpKind::Immediate8to32
+            )
+            && instruction.immediate(1) == 1
+    });
+    let returns_out = tail.iter().any(|instruction| {
+        moved_between(instruction).is_some_and(|(to, from)| to == 0 && out_holders.contains(&from))
+    });
+
+    if !writes_text_tag || !returns_out {
+        return None;
+    }
+
+    let (ptr_off, len_off) = (ptr_off?, len_off?);
+
+    let offsets = [cap_off, ptr_off, len_off];
+    let valid = offsets
+        .iter()
+        .all(|offset| offset.is_multiple_of(WORD) && *offset < RAW_STRING_WORDS * WORD)
+        && cap_off != ptr_off
+        && cap_off != len_off
+        && ptr_off != len_off;
+
+    valid.then_some(RawStringLayout {
+        cap_word: cap_off / WORD,
+        ptr_word: ptr_off / WORD,
+        len_word: len_off / WORD,
+    })
+}
+
+pub fn child_text_into_child(
+    body: &[Instruction],
+    slot_target: impl Fn(usize) -> Option<usize>,
+    is_code: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    if body.last()?.mnemonic() != Mnemonic::Ret {
+        return None;
+    }
+
+    let calls: Vec<(usize, usize)> = body
+        .iter()
+        .enumerate()
+        .filter_map(|(at, instruction)| Some((at, slot_call(instruction)?)))
+        .collect();
+
+    let [(first_at, first_slot), (second_at, _)] = calls[..] else {
+        return None;
+    };
+
+    let out_slot = body[..first_at]
+        .iter()
+        .rev()
+        .find_map(|instruction| stack_lea_offset(instruction, Register::RDI))?;
+    let between = &body[first_at + 1..second_at];
+
+    let passes_child = between
+        .iter()
+        .any(|instruction| stack_lea_offset(instruction, Register::RSI) == Some(out_slot));
+    let passes_appender = between.iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Lea
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register() == Register::RDX
+            && instruction.is_ip_rel_memory_operand()
+            && is_code(instruction.ip_rel_memory_address() as usize)
+    });
+
+    (passes_child && passes_appender)
+        .then(|| slot_target(first_slot))
+        .flatten()
+}
+
+pub fn set_hsla_matches(body: &[Instruction]) -> bool {
+    if body.last().map(Instruction::mnemonic) != Some(Mnemonic::Ret) {
+        return false;
+    }
+
+    let calls: Vec<usize> = body
+        .iter()
+        .enumerate()
+        .filter_map(|(at, instruction)| slot_call(instruction).map(|_| at))
+        .collect();
+
+    let [style_at] = calls[..] else {
+        return false;
+    };
+    let after = &body[style_at + 1..];
+
+    let Some(tag_offset) = after.iter().find_map(|instruction| {
+        (instruction.mnemonic() == Mnemonic::Mov
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RAX
+            && instruction.memory_index() == Register::None
+            && instruction.memory_size().size() == 4
+            && matches!(
+                instruction.op1_kind(),
+                OpKind::Immediate32 | OpKind::Immediate8to32
+            )
+            && instruction.immediate(1) == 1)
+            .then(|| instruction.memory_displacement64())
+    }) else {
+        return false;
+    };
+
+    after.iter().any(|instruction| {
+        matches!(instruction.mnemonic(), Mnemonic::Movups | Mnemonic::Movaps)
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_base() == Register::RAX
+            && instruction.memory_index() == Register::None
+            && instruction.memory_displacement64() == tag_offset + HSLA_BYTES
+            && instruction.op1_kind() == OpKind::Register
+            && instruction.op1_register().is_xmm()
+    })
+}
+
+pub fn text_color_setter(
+    body: &[Instruction],
+    slot_target: impl Fn(usize) -> Option<usize>,
+) -> Option<usize> {
+    if body.last()?.mnemonic() != Mnemonic::Ret {
+        return None;
+    }
+
+    let calls: Vec<(usize, usize)> = body
+        .iter()
+        .enumerate()
+        .filter_map(|(at, instruction)| Some((at, slot_call(instruction)?)))
+        .collect();
+
+    let [(first_at, _), (second_at, second_slot)] = calls[..] else {
+        return None;
+    };
+
+    let hsla_slot = body[..first_at]
+        .iter()
+        .rev()
+        .find_map(|instruction| stack_lea_offset(instruction, Register::RDI))?;
+    let between = &body[first_at + 1..second_at];
+
+    let passes_hsla = between
+        .iter()
+        .any(|instruction| stack_lea_offset(instruction, Register::RSI) == Some(hsla_slot));
+    let loads_rdx = between
+        .iter()
+        .any(|instruction| writes(instruction, Register::RDX));
+
+    (passes_hsla && !loads_rdx)
+        .then(|| slot_target(second_slot))
+        .flatten()
+}
+
+pub fn typography_tail(
+    body: &[Instruction],
+    slot_target: impl Fn(usize) -> Option<usize>,
+) -> Option<usize> {
+    let tail = body.last()?;
+
+    if tail.mnemonic() != Mnemonic::Jmp || !tail.is_ip_rel_memory_operand() {
+        return None;
+    }
+
+    let calls: Vec<usize> = body
+        .iter()
+        .enumerate()
+        .filter_map(|(at, instruction)| slot_call(instruction).map(|_| at))
+        .collect();
+
+    let [flag_at] = calls[..] else {
+        return None;
+    };
+
+    let passes_flag = body[flag_at + 1..].iter().any(|instruction| {
+        instruction.mnemonic() == Mnemonic::Movzx
+            && instruction.op0_kind() == OpKind::Register
+            && instruction.op0_register() == Register::EDX
+            && instruction.op1_kind() == OpKind::Register
+            && instruction.op1_register() == Register::AL
+    });
+
+    passes_flag
+        .then(|| slot_target(tail.ip_rel_memory_address() as usize))
+        .flatten()
+}
+
+pub fn header_colour_load(before_color_call: &[Instruction]) -> Option<(usize, usize, usize)> {
+    let window_start = before_color_call.len().saturating_sub(COLOUR_LOAD_WINDOW);
+    let window = &before_color_call[window_start..];
+
+    let (colour_rel, base, colour_offset) =
+        window
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(at, instruction)| {
+                let loads_colour = instruction.mnemonic() == Mnemonic::Mov
+                    && instruction.op0_kind() == OpKind::Register
+                    && instruction.op0_register() == Register::ESI
+                    && instruction.op1_kind() == OpKind::Memory
+                    && instruction.memory_index() == Register::None
+                    && instruction.memory_base() != Register::RSP
+                    && instruction.memory_base().is_gpr64();
+
+                loads_colour.then(|| {
+                    Some((
+                        at,
+                        instruction.memory_base(),
+                        usize::try_from(instruction.memory_displacement64()).ok()?,
+                    ))
+                })?
+            })?;
+
+    let colour_at = window_start + colour_rel;
+    let ctx_start = colour_at.saturating_sub(CTX_LOAD_WINDOW);
+
+    let ctx_window = &before_color_call[ctx_start..colour_at];
+
+    let load = ctx_window
+        .iter()
+        .rev()
+        .find(|instruction| writes(instruction, base))?;
+
+    (is_stack_read(load) && load.op0_register() == base).then(|| {
+        (
+            load.ip() as usize,
+            load.memory_displacement64() as usize,
+            colour_offset,
+        )
+    })
+}
+
+fn resolve_raw_vec_cap(image: &MainImage, mut target: usize) -> Option<usize> {
+    for _ in 0..=DROP_CHAIN_HOPS {
+        let code = image.code(target, DROP_STRING_DECODE)?;
+        let body = until_tail(decode(code, target));
+
+        if let Some(cap_offset) = raw_vec_cap_offset(&body) {
+            return Some(cap_offset);
+        }
+
+        let tail = body.last()?;
+
+        if tail.mnemonic() == Mnemonic::Jmp && tail.is_ip_rel_memory_operand() {
+            target = read_word(image, tail.ip_rel_memory_address() as usize)
+                .filter(|next| image.is_code(*next))?;
+        } else {
+            return None;
+        }
+    }
+
+    None
+}
+
+fn child_text_layout(image: &MainImage, candidate: usize) -> Option<RawStringLayout> {
+    let slot_target = |slot| read_word(image, slot).filter(|target| image.is_code(*target));
+    let body = until_return(decode(
+        image.code(candidate, TEXT_HELPER_DECODE)?,
+        candidate,
+    ));
+
+    let into_child = child_text_into_child(&body, slot_target, |address| image.is_code(address))?;
+    let into_body = until_return(decode(
+        image.code(into_child, INTO_CHILD_DECODE)?,
+        into_child,
+    ));
+
+    into_child_string_layout(&into_body, |drop| resolve_raw_vec_cap(image, drop))
+}
+
+fn is_text_color_fn(image: &MainImage, candidate: usize) -> bool {
+    let slot_target = |slot| read_word(image, slot).filter(|target| image.is_code(*target));
+    let Some(code) = image.code(candidate, TEXT_HELPER_DECODE) else {
+        return false;
+    };
+    let body = until_return(decode(code, candidate));
+
+    let Some(set_hsla) = text_color_setter(&body, slot_target) else {
+        return false;
+    };
+    let Some(setter_code) = image.code(set_hsla, TEXT_HELPER_DECODE) else {
+        return false;
+    };
+
+    set_hsla_matches(&until_return(decode(setter_code, set_hsla)))
+}
+
+fn references_typography_table(image: &MainImage, apply_typography: usize) -> bool {
+    let Some(code) = image.code(apply_typography, TYPOGRAPHY_BODY_DECODE) else {
+        return false;
+    };
+
+    decode(code, apply_typography).iter().any(|instruction| {
+        if instruction.mnemonic() != Mnemonic::Lea || !instruction.is_ip_rel_memory_operand() {
+            return false;
+        }
+
+        let table = instruction.ip_rel_memory_address() as usize;
+        let Some(first) = read_word(image, table) else {
+            return false;
+        };
+        let Some(bytes) = image.readable(first, HEADING_PREFIX.len()) else {
+            return false;
+        };
+
+        bytes.starts_with(HEADING_PREFIX) || bytes.starts_with(FONT_PREFIX)
+    })
+}
+
+fn is_typography_fn(image: &MainImage, candidate: usize) -> bool {
+    let slot_target = |slot| read_word(image, slot).filter(|target| image.is_code(*target));
+    let Some(code) = image.code(candidate, TEXT_HELPER_DECODE) else {
+        return false;
+    };
+    let body = until_tail(decode(code, candidate));
+
+    let Some(apply) = typography_tail(&body, slot_target) else {
+        return false;
+    };
+
+    references_typography_table(image, apply)
+}
+
+fn is_nowrap_fn(image: &MainImage, candidate: usize) -> bool {
+    let Some(code) = image.code(candidate, TEXT_HELPER_DECODE) else {
+        return false;
+    };
+    let body = until_return(decode(code, candidate));
+
+    if body.last().map(Instruction::mnemonic) != Some(Mnemonic::Ret) {
+        return false;
+    }
+
+    let calls = body
+        .iter()
+        .filter(|instruction| slot_call(instruction).is_some())
+        .count();
+
+    calls == 1 && byte_store(&body).is_some_and(|(_, value)| value == 1)
+}
+
+fn header_text_node(
+    image: &MainImage,
+    before: &[Instruction],
+    container_call: usize,
+) -> (Option<TextNodeCalls>, Option<HeaderColour>) {
+    let slot_target = |slot| read_word(image, slot).filter(|target| image.is_code(*target));
+    let calls: Vec<(usize, usize)> = before
+        .iter()
+        .enumerate()
+        .filter_map(|(at, instruction)| Some((at, slot_target(slot_call(instruction)?)?)))
+        .collect();
+
+    let Some((child_pos, (_, child_text, string_layout))) = calls
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(pos, &(at, target))| {
+            let layout = child_text_layout(image, target)?;
+
+            Some((pos, (at, target, layout)))
+        })
+    else {
+        return (None, None);
+    };
+
+    let Some((color_pos, (color_at, text_color))) = calls[..child_pos]
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, (_, target))| is_text_color_fn(image, *target))
+        .map(|(pos, &pair)| (pos, pair))
+    else {
+        return (None, None);
+    };
+
+    let Some((typo_pos, (typo_at, typography))) = calls[..color_pos]
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, (_, target))| is_typography_fn(image, *target))
+        .map(|(pos, &pair)| (pos, pair))
+    else {
+        return (None, None);
+    };
+
+    let variant_window = &before[typo_at.saturating_sub(VARIANT_SETUP_WINDOW)..typo_at];
+    let Some(variant) =
+        immediate_into_rsi(variant_window).and_then(|value| u32::try_from(value).ok())
+    else {
+        return (None, None);
+    };
+
+    let nowrap = typo_pos
+        .checked_sub(1)
+        .map(|prev| calls[prev].1)
+        .filter(|&candidate| is_nowrap_fn(image, candidate));
+
+    let header_colour =
+        header_colour_load(&before[..color_at]).and_then(|(load_ip, ctx_slot, colour_offset)| {
+            let span = container_call.checked_sub(load_ip)?;
+            let kept = decode(image.code(load_ip, span)?, load_ip);
+
+            if kept.last()?.next_ip() as usize != container_call {
+                return None;
+            }
+
+            let adjusted = slot_at_call(&kept[1..], ctx_slot)?;
+
+            Some(HeaderColour {
+                ctx_slot: adjusted,
+                colour_offset,
+            })
+        });
+
+    (
+        Some(TextNodeCalls {
+            typography,
+            variant,
+            nowrap,
+            text_color,
+            child_text,
+            string_layout,
+        }),
+        header_colour,
+    )
+}
+
 fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
     let probes = image.lea_references(
         &image
@@ -1292,6 +1899,7 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
 
             let kept = decode(image.code(spill, call - spill)?, spill);
             let argument = items_argument(&kept)?;
+            let (text_node, header_colour) = header_text_node(image, &before, call);
 
             return (kept.last()?.next_ip() as usize == call
                 && slot_kept(&kept[1..], message_slot))
@@ -1301,6 +1909,8 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
                 item_wrap,
                 message_slot,
                 items: HeaderItems::Words { argument },
+                text_node,
+                header_colour,
             });
         }
 
@@ -1324,6 +1934,7 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
             }
 
             let message_slot = slot_at_call(&kept[1..], message_slot)?;
+            let (text_node, header_colour) = header_text_node(image, &before, call);
 
             Some(MessageSite {
                 call,
@@ -1331,6 +1942,8 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
                 item_wrap,
                 message_slot,
                 items,
+                text_node,
+                header_colour,
             })
         });
 
@@ -1346,11 +1959,46 @@ fn message_sites(image: &MainImage, new: usize) -> Vec<MessageSite> {
     sites.sort_unstable_by_key(|site| site.call);
     sites.dedup_by_key(|site| site.call);
 
+    let shared_nowrap = sites
+        .iter()
+        .find_map(|site| site.text_node.and_then(|text| text.nowrap));
+
+    if let Some(nowrap) = shared_nowrap {
+        for site in &mut sites {
+            if let Some(text) = site.text_node.as_mut()
+                && text.nowrap.is_none()
+            {
+                text.nowrap = Some(nowrap);
+            }
+        }
+    }
+
     let calls: Vec<usize> = sites.iter().map(|site| site.call).collect();
 
     if sites.is_empty() {
         for item in inline_lost {
             parts::lose(item);
+        }
+    } else {
+        for site in &sites {
+            if site.text_node.is_none() {
+                parts::lose(format!(
+                    "the message header's text node at {:#x}",
+                    image.offset_of(site.call)
+                ));
+            } else if let Some(text) = site.text_node {
+                debug!(
+                    call = format_args!("{:#x}", image.offset_of(site.call)),
+                    typography = format_args!("{:#x}", image.offset_of(text.typography)),
+                    variant = text.variant,
+                    nowrap = ?text.nowrap.map(|address| format!("{:#x}", image.offset_of(address))),
+                    text_color = format_args!("{:#x}", image.offset_of(text.text_color)),
+                    child_text = format_args!("{:#x}", image.offset_of(text.child_text)),
+                    string_layout = ?text.string_layout,
+                    header_colour = ?site.header_colour,
+                    "resolved message header text node"
+                );
+            }
         }
     }
 
@@ -1523,6 +2171,7 @@ pub fn resolve(
         row,
         icons: PLATFORM_ICONS.map(|name| icon_index(names, name)),
         colours: STATUS_TOKENS.map(|token| theme_colours::field_offset(theme_names, token)),
+        muted_colour: theme_colours::field_offset(theme_names, MUTED_TOKEN),
         sites,
         messages,
     })
@@ -1562,7 +2211,14 @@ pub fn row_setters_of(kit: &Kit) -> Option<[usize; ROW_SETTERS]> {
 pub fn remember_theme_colours(theme: *const u8) {
     if let Some(kit) = KIT.get() {
         remember_colours(theme_colours_of(kit, theme));
+        remember_muted_colour(muted_colour_of(kit, theme));
     }
+}
+
+fn muted_colour_of(kit: &Kit, theme: *const u8) -> Option<u32> {
+    let field = kit.muted_colour.filter(|_| !theme.is_null())?;
+
+    Some(unsafe { theme.add(field).cast::<u32>().read_unaligned() })
 }
 
 pub fn append_platform_row(parent: u64, platforms: u8) -> u64 {
@@ -1630,6 +2286,7 @@ fn site_of(kit: &Kit, returned_to: usize) -> Option<&Site> {
 
 fn decorate(kit: &Kit, site: &Site, node: u64, theme: *const u8, frame: *const u8) -> u64 {
     remember_colours(theme_colours_of(kit, theme));
+    remember_muted_colour(muted_colour_of(kit, theme));
 
     let user = unsafe { frame.add(site.id_slot).cast::<u64>().read_unaligned() };
 
@@ -1639,17 +2296,59 @@ fn decorate(kit: &Kit, site: &Site, node: u64, theme: *const u8, frame: *const u
     }
 }
 
-fn icon_item(kit: &Kit, site: &MessageSite, first: u64, frame: *const u8) -> Option<u64> {
-    let member = kit.sites[0]?;
+fn header_muted_colour(site: &MessageSite, frame: *const u8) -> u32 {
+    if let Some(header_colour) = site.header_colour {
+        let context = unsafe {
+            frame
+                .add(header_colour.ctx_slot)
+                .cast::<*const u8>()
+                .read_unaligned()
+        };
 
-    if !shows(Place::Messages) {
-        return None;
+        if !context.is_null() {
+            return unsafe {
+                context
+                    .add(header_colour.colour_offset)
+                    .cast::<u32>()
+                    .read_unaligned()
+            };
+        }
     }
 
-    let message = unsafe { frame.add(site.message_slot).cast::<u64>().read_unaligned() };
-    let platforms = platforms_of_author(message);
+    muted_colour()
+}
 
-    if platforms == 0 {
+fn latency_node(calls: &CrownCalls, text: &TextNodeCalls, colour: u32, label: &str) -> u64 {
+    let node = function::<NewFn>(calls.new)();
+    let node = text
+        .nowrap
+        .map_or(node, |nowrap| function::<NodeFn>(nowrap)(node));
+    let node = function::<TypographyFn>(text.typography)(node, text.variant);
+    let node = function::<TextColorFn>(text.text_color)(node, colour);
+
+    let mut raw = [0_usize; RAW_STRING_WORDS];
+
+    raw[text.string_layout.cap_word] = 0;
+    raw[text.string_layout.ptr_word] = label.as_ptr() as usize;
+    raw[text.string_layout.len_word] = label.len();
+
+    function::<ChildTextFn>(text.child_text)(node, raw.as_mut_ptr())
+}
+
+fn icon_item(kit: &Kit, site: &MessageSite, first: u64, frame: *const u8) -> Option<u64> {
+    let member = kit.sites[0]?;
+    let message = unsafe { frame.add(site.message_slot).cast::<u64>().read_unaligned() };
+
+    let platforms = if shows(Place::Messages) {
+        platforms_of_author(message)
+    } else {
+        0
+    };
+    let latency = site
+        .text_node
+        .and_then(|text| Some((text, latency_of(message)?)));
+
+    if platforms == 0 && latency.is_none() {
         return None;
     }
 
@@ -1657,21 +2356,33 @@ fn icon_item(kit: &Kit, site: &MessageSite, first: u64, frame: *const u8) -> Opt
     let new = function::<NewFn>(calls.new);
     let append = function::<AppendFn>(calls.append);
 
-    let icons = kit
+    let row = kit
         .row
         .into_iter()
         .flatten()
         .fold(new(), |row, setter| function::<NodeFn>(setter)(row));
-    let icons = member.gap.map_or(icons, |gap| {
+    let row = member.gap.map_or(row, |gap| {
         let pixels = function::<SpacingFn>(gap.spacing)(gap.units);
 
-        function::<GapFn>(gap.setter)(icons, pixels)
+        function::<GapFn>(gap.setter)(row, pixels)
     });
-    let icons = append(icons, new());
-    let icons = append_icons(kit, &member, icons, platforms);
-    let icons = append(icons, new());
+    let row = append(row, new());
+    let row = if platforms != 0 {
+        append_icons(kit, &member, row, platforms)
+    } else {
+        row
+    };
+    let row = if let Some((text, millis)) = latency {
+        let label = format_latency(millis);
+        let colour = header_muted_colour(site, frame);
 
-    let item = function::<NodeFn>(site.item_wrap)(icons);
+        append(row, latency_node(calls, &text, colour, &label))
+    } else {
+        row
+    };
+    let row = append(row, new());
+
+    let item = function::<NodeFn>(site.item_wrap)(row);
     let item = kit
         .row
         .map_or(item, |[_, centre]| function::<NodeFn>(centre)(item));
@@ -1913,10 +2624,11 @@ impl<const INDEX: usize> Hook for MessagePlatforms<INDEX> {
 
     fn summary(&self) -> &'static str {
         if INDEX == 0 {
-            "draws the author's platforms as icons after their name on messages (Platform \
-             Indicators)"
+            "draws the author's platforms and latency mark after their name on messages (Platform \
+             Indicators, Message Latency)"
         } else {
-            "the same for another of the message header's builders (Platform Indicators)"
+            "the same for another of the message header's builders (Platform Indicators, Message \
+             Latency)"
         }
     }
 
@@ -1957,6 +2669,7 @@ impl<const INDEX: usize> Hook for MessagePlatforms<INDEX> {
         let installed = unsafe { InlineHook::redirect_call(target, entry) }?;
 
         refresh_in_background();
+        plugin_switches::refresh_in_background();
 
         Ok(installed)
     }
@@ -2339,5 +3052,139 @@ mod tests {
         assert!(stores_xmm0_and_leaves_xmm1(&clean));
         assert!(!stores_xmm0_and_leaves_xmm1(&reads_xmm1));
         assert!(!stores_xmm0_and_leaves_xmm1(&no_xmm0));
+    }
+
+    #[test]
+    fn raw_vec_drop_and_into_child_verify_string_layout() {
+        let raw_vec_drop = decode(
+            &bytes(concat!(
+                "488d4424f0",
+                "4885d2741c",
+                "488b0f",
+                "4885c97414",
+                "c3",
+            )),
+            0x1000,
+        );
+
+        assert_eq!(raw_vec_cap_offset(&raw_vec_drop), Some(0));
+
+        let into_child = decode(
+            &bytes(concat!(
+                "4156534883ec38",
+                "4989f64889fb",
+                "488b7608498b5610",
+                "4889e7ff1500010000",
+                "4c89f7e800020000",
+                "c70301000000",
+                "4889d84883c4385b415ec3",
+            )),
+            0x2000,
+        );
+        let drop_target = 0x2000 + 38 + 0x200;
+
+        assert_eq!(
+            into_child_string_layout(&into_child, |target| {
+                (target == drop_target).then_some(0)
+            }),
+            Some(RawStringLayout {
+                cap_word: 0,
+                ptr_word: 1,
+                len_word: 2,
+            })
+        );
+        assert_eq!(into_child_string_layout(&into_child, |_| Some(8)), None);
+        assert_eq!(into_child_string_layout(&into_child, |_| None), None);
+    }
+
+    #[test]
+    fn child_text_text_color_typography_and_header_colour_decode_from_code() {
+        let child_text = decode(
+            &bytes(concat!(
+                "534883ec30",
+                "4889fb48897c2408",
+                "488d7c2410ff1500010000",
+                "488d1500020000",
+                "488d7424104889dfff1500030000",
+                "4883c4305bc3",
+            )),
+            0x3000,
+        );
+        let into_slot = 0x3000 + 24;
+
+        assert_eq!(
+            child_text_into_child(
+                &child_text,
+                |slot| (slot == into_slot + 0x100).then_some(0x9000),
+                |_| true
+            ),
+            Some(0x9000)
+        );
+        assert_eq!(
+            child_text_into_child(&child_text, |_| Some(0x9000), |_| false),
+            None
+        );
+
+        let text_color = decode(
+            &bytes(concat!(
+                "534883ec20",
+                "4889fb48897c2408",
+                "488d7c2410ff1500010000",
+                "488d7424104889dfff1500020000",
+                "4883c4205bc3",
+            )),
+            0x4000,
+        );
+        let set_slot = 0x4000 + 38;
+
+        assert_eq!(
+            text_color_setter(&text_color, |slot| {
+                (slot == set_slot + 0x200).then_some(0xa000)
+            }),
+            Some(0xa000)
+        );
+
+        let set_hsla = decode(
+            &bytes(concat!(
+                "534883ec104889f3",
+                "ff1500010000",
+                "c7808800000001000000",
+                "0f10030f11808c000000",
+                "4883c4105bc3",
+            )),
+            0x5000,
+        );
+
+        assert!(set_hsla_matches(&set_hsla));
+
+        let typography = decode(
+            &bytes(concat!(
+                "41565350",
+                "89f34989fe48893c24",
+                "ff1500010000",
+                "0fb6d04c89f789de",
+                "4883c4085b415e",
+                "ff2500020000",
+            )),
+            0x6000,
+        );
+        let tail_slot = 0x6000 + 40;
+
+        assert_eq!(
+            typography_tail(&typography, |slot| {
+                (slot == tail_slot + 0x200).then_some(0xb000)
+            }),
+            Some(0xb000)
+        );
+
+        let before_color = decode(
+            &bytes(concat!("488b8c24a0020000", "8bb1380d0000", "4889c7",)),
+            0x7000,
+        );
+
+        assert_eq!(
+            header_colour_load(&before_color),
+            Some((0x7000, 0x2a0, 0xd38))
+        );
     }
 }

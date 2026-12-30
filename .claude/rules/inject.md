@@ -1479,6 +1479,30 @@ the platform icon row wrapped into the first item. The header's theme argument i
 struct, so the icons take the colours the member list (or the retained-node Friends page) last read
 (Discord's own until one has drawn).
 
+**Message latency** (`hooks/message_latency.rs`, shared with `message-platforms`, `-2`). The same
+header container detour acts whenever either Platform Indicators (`messages`) or Message Latency
+(`plugin_switches::is_on`) is on, leaving Platform Indicators' row unchanged while Message Latency
+is off and appending the latency text node inside the same flex row (after any platform icons, or
+alone when Platform Indicators is off) when a message has a delay above `threshold_ms`. Each
+message header already builds its timestamp text node ahead of `message-time-text`, and
+`header_text_node` resolves those calls from the header's own code: `child_text(node, &mut String)`
+(`0x114f240e` in 2.0.102204, `0x12895c1d` in 2.0.102276; two slot calls passing a stack `Child`
+and a code appender, whose first callee `into_child` loads `ptr` and `len` into `SmolStr::new`,
+calls `drop_string` whose tail chain to `RawVec::drop` verifies the `cap == 0` skip-dealloc word,
+and writes tag `1`, proving the three-word `RawStringLayout` so passing `cap = 0` allocates nothing
+and frees nothing), `text_color(node, rgba: u32)` (`0x1414342c`, `0x15cb72bd`; two slot calls
+passing stack `Hsla` to a setter storing `dword [rax+S] = 1` and `movups [rax+S+4]`),
+`typography(node, variant: u32)` (`0x12beee5f`, `0x146c7a50`; tail-jumping to a function that
+loads the `heading-` / `gg sans` tables, with the timestamp's immediate variant `13`,
+`body-xs/medium`), and optional `nowrap(node)` (`0x1140b60c`, `0x1288ec32`, shared across header
+copies). The muted text colour is read live from the header frame slot that `text_color` itself
+loaded (`HeaderColour`, stack-depth-adjusted by `slot_at_call`), falling back to `text-muted` read
+from `&Theme` in `remember_theme_colours` / `decorate`, or `0x9d9ea5ff`. `hooks/message_latency.rs`
+batches message ids to `query` `message-latency` `latency [ids…]`, tracks `epoch` for setting and
+clock-offset updates, formats `2.4 s` under a minute and `1 min` / `1 min 5 s` from there, and
+triggers a main-window refresh when any drawn message's latency changes. Verified offline across
+2.0.101652–2.0.102276; live check pending (`docs/VERIFICATION.md`).
+
 Earlier versions wrapped or extended the name node instead, and every one drew wrong (seen live,
 December 2026): icons appended to the name, even styled `inline-block`, landed under it; a row of
 the name and the icons put them beside the name but the time still sat where the name alone

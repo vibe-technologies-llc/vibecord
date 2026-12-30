@@ -19,6 +19,7 @@ mod main_thread;
 mod masked_link_alert;
 mod member_counts;
 mod menu_entries;
+mod message_latency;
 mod message_menu;
 mod no_call_disconnect;
 mod open_dm_bubble;

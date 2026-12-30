@@ -9,12 +9,6 @@
   2.0.102276 still keeps it). Direction: take the provider call of another arm with the same
   protocol, or answer in `PageContent` ahead of the dispatcher. **Done when** the pages install on a
   build, or a made-up dispatcher in a test, where Phoenix Dev has no arm of its own.
-- [L] **Latency badges in messages.** After
-  Equicord's MessageLatency. The proxy can time each `MESSAGE_CREATE` against its snowflake more
-  exactly than the client and serve it over the control socket, the way Platform Indicators
-  answers `platforms`; the decoration draws a latency mark after the author's name, through the
-  same name builder `message-platforms` redirects. **Done when** a delayed message shows its
-  delay.
 - [L] **Typing in the channel list.** After
   Equicord's TypingIndicator. `TYPING_START` dispatches name the channel and user; draw a
   typing mark on each channel row someone is typing in, muted channels excluded by a setting.

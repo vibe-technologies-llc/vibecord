@@ -68,6 +68,10 @@ known! {
         settings: {},
         requests: { COUNTS = "counts" },
     }
+    message_latency = "message-latency" {
+        settings: {},
+        requests: { LATENCY = "latency" },
+    }
     message_logger = "message-logger" {
         settings: {},
         requests: { DELETED = "deleted" },

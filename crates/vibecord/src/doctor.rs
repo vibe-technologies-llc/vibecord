@@ -170,6 +170,7 @@ const DECORATION_NEEDLES: &[&[u8]] = &[b"/avatar-decoration-presets/", b"avatar_
 const BADGE_NEEDLES: &[&[u8]] = &[b"/badge-icons/"];
 const WEB_SEARCH_NEEDLES: &[&[u8]] = &[b"SEARCH_WITH_GOOGLE", b"https://www.google.com/search?q="];
 const PLATFORM_NEEDLES: &[&[u8]] = &[b"client_status", b"GUILD_MEMBER_LIST_UPDATE"];
+const MESSAGE_LATENCY_NEEDLES: &[&[u8]] = &[b"MESSAGE_CREATE", b"nonce"];
 const MEMBER_COUNTS_NEEDLES: &[&[u8]] = &[
     b"online_count",
     b"member_count",
@@ -300,6 +301,7 @@ fn probe_binary(
     needles.extend(BADGE_NEEDLES);
     needles.extend(WEB_SEARCH_NEEDLES);
     needles.extend(PLATFORM_NEEDLES);
+    needles.extend(MESSAGE_LATENCY_NEEDLES);
     needles.extend(MEMBER_COUNTS_NEEDLES);
     needles.extend(ROLE_NEEDLES);
 
@@ -699,6 +701,20 @@ fn probe_binary(
             "platforms",
             Verdict::Warn,
             "client no longer mentions client_status or GUILD_MEMBER_LIST_UPDATE; Platform Indicators may stop knowing people's platforms",
+        )
+    });
+
+    findings.push(if MESSAGE_LATENCY_NEEDLES.iter().all(|needle| has(needle)) {
+        Finding::new(
+            "message-latency",
+            Verdict::Pass,
+            "client carries MESSAGE_CREATE and message nonces, where Message Latency reads send and arrival delays",
+        )
+    } else {
+        Finding::new(
+            "message-latency",
+            Verdict::Warn,
+            "client no longer mentions MESSAGE_CREATE or nonce; Message Latency may stop measuring message delays",
         )
     });
 
@@ -1349,6 +1365,7 @@ mod tests {
             BADGE_NEEDLES,
             WEB_SEARCH_NEEDLES,
             PLATFORM_NEEDLES,
+            MESSAGE_LATENCY_NEEDLES,
             MEMBER_COUNTS_NEEDLES,
             ROLE_NEEDLES,
             #[cfg(unix)]
@@ -1415,6 +1432,11 @@ mod tests {
         assert!(findings.iter().any(|finding| finding.probe == "badges"));
         assert!(findings.iter().any(|finding| finding.probe == "web-search"));
         assert!(findings.iter().any(|finding| finding.probe == "platforms"));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.probe == "message-latency")
+        );
         assert!(
             findings
                 .iter()
