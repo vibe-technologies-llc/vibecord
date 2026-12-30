@@ -92,6 +92,7 @@ mod message_tags;
 mod more_kaomoji;
 mod multipart;
 mod music_rich_presence;
+mod mutes;
 mod mutual_group_dms;
 mod new_guild_settings;
 mod no_blocked_messages;

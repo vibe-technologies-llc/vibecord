@@ -1,42 +1,24 @@
 use serde_json::{Value, json};
 use vibecord_control::known::channel_typing;
 use vibecord_plugin_api::{
-    ControlRefusal, Dispatch, DispatchFlow, HookContext, Plugin, PluginMeta, PluginSettings,
-    SettingSpec, Snowflake, Timestamp,
+    ControlRefusal, Dispatch, DispatchFlow, GatewayCommand, HookContext, Opcode, Plugin,
+    PluginMeta, PluginSettings, SendFlow, SettingSpec, Snowflake, Timestamp,
 };
 
-use crate::bounded::Bounded;
+use crate::{
+    bounded::Bounded,
+    mutes::{self, Mutes},
+};
 
 const READY: &str = "READY";
 const TYPING_START: &str = "TYPING_START";
 const MESSAGE_CREATE: &str = "MESSAGE_CREATE";
-const USER_GUILD_SETTINGS_UPDATE: &str = "USER_GUILD_SETTINGS_UPDATE";
-const GUILD_CREATE: &str = "GUILD_CREATE";
-const GUILD_DELETE: &str = "GUILD_DELETE";
-const CHANNEL_CREATE: &str = "CHANNEL_CREATE";
-const CHANNEL_UPDATE: &str = "CHANNEL_UPDATE";
 const CHANNEL_DELETE: &str = "CHANNEL_DELETE";
-const THREAD_CREATE: &str = "THREAD_CREATE";
-const WATCHED_EVENTS: [&str; 10] = [
-    READY,
-    TYPING_START,
-    MESSAGE_CREATE,
-    USER_GUILD_SETTINGS_UPDATE,
-    GUILD_CREATE,
-    GUILD_DELETE,
-    CHANNEL_CREATE,
-    CHANNEL_UPDATE,
-    CHANNEL_DELETE,
-    THREAD_CREATE,
-];
 const INCLUDE_MUTED: &str = "include_muted";
 const INCLUDE_BLOCKED: &str = "include_blocked";
 const TYPING_DURATION_MILLIS: i64 = 10_000;
 const MAX_TYPING_CHANNELS: usize = 256;
 const MAX_TYPERS_PER_CHANNEL: usize = 32;
-const MAX_GUILDS: usize = 512;
-const MAX_OVERRIDES_PER_GUILD: usize = 1024;
-const MAX_CHANNELS: usize = 16_384;
 
 static META: PluginMeta = PluginMeta {
     id: channel_typing::ID,
@@ -63,38 +45,16 @@ static META: PluginMeta = PluginMeta {
     ],
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Mute {
-    until: Option<Timestamp>,
-}
-
-impl Mute {
-    fn of(value: &Value) -> Option<Self> {
-        (value.get("muted").and_then(Value::as_bool) == Some(true)).then(|| Self {
-            until: value
-                .pointer("/mute_config/end_time")
-                .and_then(Value::as_str)
-                .and_then(Timestamp::parse_iso8601),
-        })
-    }
-
-    fn holds(self, now: Timestamp) -> bool {
-        self.until.is_none_or(|until| until > now)
-    }
-}
-
-struct GuildMutes {
-    server: Option<Mute>,
-    channels: Bounded<Snowflake, Mute>,
+struct ActiveChannel {
+    guild: Option<Snowflake>,
+    typers: Bounded<Snowflake, Timestamp>,
 }
 
 pub struct ChannelTyping {
     include_muted: bool,
     include_blocked: bool,
-    typing: Bounded<Snowflake, Bounded<Snowflake, Timestamp>>,
-    mutes: Bounded<Option<Snowflake>, GuildMutes>,
-    parents: Bounded<Snowflake, Snowflake>,
-    channel_guilds: Bounded<Snowflake, Snowflake>,
+    typing: Bounded<Snowflake, ActiveChannel>,
+    mutes: Mutes,
 }
 
 impl Default for ChannelTyping {
@@ -103,15 +63,9 @@ impl Default for ChannelTyping {
             include_muted: false,
             include_blocked: false,
             typing: Bounded::new(MAX_TYPING_CHANNELS),
-            mutes: Bounded::new(MAX_GUILDS),
-            parents: Bounded::new(MAX_CHANNELS),
-            channel_guilds: Bounded::new(MAX_CHANNELS),
+            mutes: Mutes::default(),
         }
     }
-}
-
-fn items(value: Option<&Value>) -> impl Iterator<Item = &Value> {
-    value.and_then(Value::as_array).into_iter().flatten()
 }
 
 fn expiry(now: Timestamp) -> Timestamp {
@@ -119,94 +73,6 @@ fn expiry(now: Timestamp) -> Timestamp {
 }
 
 impl ChannelTyping {
-    fn observe_settings_list(&mut self, settings: Option<&Value>) {
-        let Some(settings) = settings else {
-            return;
-        };
-
-        let partial = settings.get("partial").and_then(Value::as_bool) == Some(true);
-        let entries = settings.get("entries").unwrap_or(settings);
-
-        if !partial {
-            self.mutes.clear();
-        }
-
-        for entry in items(Some(entries)) {
-            self.observe_settings(entry);
-        }
-    }
-
-    fn observe_settings(&mut self, entry: &Value) {
-        if !entry.is_object() {
-            return;
-        }
-
-        let guild = Snowflake::field(entry, "guild_id");
-        let mut channels = Bounded::new(MAX_OVERRIDES_PER_GUILD);
-
-        for channel in items(entry.get("channel_overrides")) {
-            if let (Some(id), Some(mute)) =
-                (Snowflake::field(channel, "channel_id"), Mute::of(channel))
-            {
-                channels.insert(id, mute);
-            }
-        }
-
-        self.mutes.insert(
-            guild,
-            GuildMutes {
-                server: Mute::of(entry),
-                channels,
-            },
-        );
-    }
-
-    fn observe_guild(&mut self, guild: &Value) {
-        let guild_id = Snowflake::field(guild, "id");
-
-        for channel in items(guild.get("channels")).chain(items(guild.get("threads"))) {
-            self.observe_channel(channel, guild_id);
-        }
-    }
-
-    fn observe_channel(&mut self, channel: &Value, fallback_guild: Option<Snowflake>) {
-        let Some(id) = Snowflake::field(channel, "id") else {
-            return;
-        };
-
-        if let Some(guild_id) = fallback_guild.or_else(|| Snowflake::field(channel, "guild_id")) {
-            self.channel_guilds.insert(id, guild_id);
-        }
-
-        match Snowflake::field(channel, "parent_id") {
-            Some(parent) => self.parents.insert(id, parent),
-            None => self.parents.remove(&id),
-        }
-    }
-
-    fn forget_guild(&mut self, guild: &Value) {
-        if guild.get("unavailable").and_then(Value::as_bool) == Some(true) {
-            return;
-        }
-
-        let Some(guild_id) = Snowflake::field(guild, "id") else {
-            return;
-        };
-
-        let channels: Vec<Snowflake> = self
-            .channel_guilds
-            .keys()
-            .copied()
-            .filter(|channel| self.channel_guilds.get(channel) == Some(&guild_id))
-            .collect();
-
-        for channel in channels {
-            self.channel_guilds.remove(&channel);
-            self.parents.remove(&channel);
-            self.typing.remove(&channel);
-        }
-    }
-
     fn note_typing(&mut self, context: HookContext<'_>, data: &Value) {
         let Some(channel) = Snowflake::field(data, "channel_id") else {
             return;
@@ -219,19 +85,21 @@ impl ChannelTyping {
             return;
         }
 
-        if let Some(guild_id) = Snowflake::field(data, "guild_id") {
-            self.channel_guilds.insert(channel, guild_id);
-        }
-
-        let until = expiry(context.now);
+        let guild = Snowflake::field(data, "guild_id")
+            .or_else(|| context.session.guild_of_channel(channel));
 
         if !self.typing.contains(&channel) {
-            self.typing
-                .insert(channel, Bounded::new(MAX_TYPERS_PER_CHANNEL));
+            self.typing.insert(
+                channel,
+                ActiveChannel {
+                    guild,
+                    typers: Bounded::new(MAX_TYPERS_PER_CHANNEL),
+                },
+            );
         }
 
-        if let Some(typers) = self.typing.get_mut(&channel) {
-            typers.insert(user, until);
+        if let Some(active) = self.typing.get_mut(&channel) {
+            active.typers.insert(user, expiry(context.now));
         }
     }
 
@@ -247,9 +115,9 @@ impl ChannelTyping {
         };
 
         let empty = match self.typing.get_mut(&channel) {
-            Some(typers) => {
-                typers.remove(&author);
-                typers.is_empty()
+            Some(active) => {
+                active.typers.remove(&author);
+                active.typers.is_empty()
             }
 
             None => return,
@@ -260,38 +128,12 @@ impl ChannelTyping {
         }
     }
 
-    fn lineage(&self, channel: Snowflake) -> impl Iterator<Item = Snowflake> {
-        let parent = self.parents.get(&channel).copied();
-        let grandparent = parent.and_then(|parent| self.parents.get(&parent).copied());
-
-        [Some(channel), parent, grandparent].into_iter().flatten()
-    }
-
-    fn is_muted(&self, context: HookContext<'_>, channel: Snowflake) -> bool {
-        let guild = context
-            .session
-            .guild_of_channel(channel)
-            .or_else(|| self.channel_guilds.get(&channel).copied());
-
-        let Some(mutes) = self.mutes.get(&guild) else {
-            return false;
-        };
-
-        mutes.server.is_some_and(|mute| mute.holds(context.now))
-            || self.lineage(channel).any(|ancestor| {
-                mutes
-                    .channels
-                    .get(&ancestor)
-                    .is_some_and(|mute| mute.holds(context.now))
-            })
-    }
-
     fn prune_expired(&mut self, now: Timestamp) {
         let channels: Vec<Snowflake> = self.typing.keys().copied().collect();
 
         for channel in channels {
             let empty = match self.typing.get_mut(&channel) {
-                Some(typers) => {
+                Some(ActiveChannel { typers, .. }) => {
                     let expired: Vec<Snowflake> = typers
                         .keys()
                         .copied()
@@ -314,6 +156,19 @@ impl ChannelTyping {
         }
     }
 
+    fn shows(&self, context: HookContext<'_>, channel: Snowflake, active: &ActiveChannel) -> bool {
+        let muted = !self.include_muted
+            && self
+                .mutes
+                .is_muted(Some(channel), active.guild, context.now);
+
+        !muted
+            && active.typers.keys().any(|user| {
+                !context.session.is_self(*user)
+                    && (self.include_blocked || !context.session.blocked_users.contains(user))
+            })
+    }
+
     fn active_channels(&mut self, context: HookContext<'_>) -> Vec<u64> {
         self.prune_expired(context.now);
 
@@ -321,15 +176,10 @@ impl ChannelTyping {
             .typing
             .keys()
             .copied()
-            .filter(|&channel| self.include_muted || !self.is_muted(context, channel))
-            .filter(|&channel| {
-                self.typing.get(&channel).is_some_and(|typers| {
-                    typers.keys().copied().any(|user| {
-                        !context.session.is_self(user)
-                            && (self.include_blocked
-                                || !context.session.blocked_users.contains(&user))
-                    })
-                })
+            .filter(|channel| {
+                self.typing
+                    .get(channel)
+                    .is_some_and(|active| self.shows(context, *channel, active))
             })
             .map(|channel| channel.0)
             .collect();
@@ -349,37 +199,33 @@ impl Plugin for ChannelTyping {
         self.include_blocked = settings.bool(INCLUDE_BLOCKED);
     }
 
+    fn wants_command(&self, op: Opcode) -> bool {
+        !self.include_muted && op == Opcode::IDENTIFY
+    }
+
+    fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
+        mutes::ask_for_full_guild_settings(&mut command.data);
+
+        SendFlow::Forward
+    }
+
     fn wants_dispatch(&self, name: &str) -> bool {
-        WATCHED_EVENTS.contains(&name)
+        matches!(name, TYPING_START | MESSAGE_CREATE | CHANNEL_DELETE) || mutes::observes(name)
     }
 
     fn on_dispatch(&mut self, context: HookContext<'_>, event: &mut Dispatch) -> DispatchFlow {
+        self.mutes.observe(event);
+
         let data = &event.data;
 
         match event.name.as_str() {
-            READY => {
-                self.typing.clear();
-                self.parents.clear();
-                self.channel_guilds.clear();
-                self.observe_settings_list(data.get("user_guild_settings"));
-
-                for guild in items(data.get("guilds")) {
-                    self.observe_guild(guild);
-                }
-            }
-
+            READY => self.typing.clear(),
             TYPING_START => self.note_typing(context, data),
             MESSAGE_CREATE => self.clear_typer(data),
-            USER_GUILD_SETTINGS_UPDATE => self.observe_settings(data),
-            GUILD_CREATE => self.observe_guild(data),
-            GUILD_DELETE => self.forget_guild(data),
-            CHANNEL_CREATE | CHANNEL_UPDATE | THREAD_CREATE => self.observe_channel(data, None),
 
             CHANNEL_DELETE => {
                 if let Some(id) = Snowflake::field(data, "id") {
                     self.typing.remove(&id);
-                    self.parents.remove(&id);
-                    self.channel_guilds.remove(&id);
                 }
             }
 
@@ -691,7 +537,7 @@ mod tests {
             &mut plugin,
             &session,
             at(1_500),
-            USER_GUILD_SETTINGS_UPDATE,
+            "USER_GUILD_SETTINGS_UPDATE",
             json!({ "guild_id": "11", "muted": false, "channel_overrides": [] }),
         );
 
@@ -769,5 +615,32 @@ mod tests {
             plugin.on_control(ctx(&session, at(1_000)), "other", &Value::Null),
             Err(ControlRefusal::UnknownControl)
         );
+    }
+
+    #[test]
+    fn sign_in_asks_for_every_mute_unless_muted_channels_are_included() {
+        let session = Session::default();
+        let mut plugin = ChannelTyping::default();
+        let mut identify = GatewayCommand {
+            op: Opcode::IDENTIFY,
+            data: json!({
+                "client_state": {
+                    "user_guild_settings_version": 4,
+                    "guild_versions": { "1": "2" }
+                }
+            }),
+        };
+
+        plugin.on_command(ctx(&session, NOW), &mut identify);
+
+        assert!(plugin.wants_command(Opcode::IDENTIFY));
+        assert_eq!(
+            identify.data["client_state"],
+            json!({ "user_guild_settings_version": -1, "guild_versions": {} })
+        );
+
+        reconfigure(&mut plugin, json!({ "include_muted": true }));
+
+        assert!(!plugin.wants_command(Opcode::IDENTIFY));
     }
 }

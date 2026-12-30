@@ -30,7 +30,7 @@ use crate::{
     background,
     bounded::Bounded,
     logged_images::{Keep, LoggedImages},
-    routes,
+    mutes, routes,
 };
 
 const REMOVALS_REMEMBERED: usize = 64;
@@ -567,7 +567,7 @@ impl Plugin for MessageLogger {
     }
 
     fn on_command(&mut self, _context: HookContext<'_>, command: &mut GatewayCommand) -> SendFlow {
-        scope::ask_for_full_guild_settings(&mut command.data);
+        mutes::ask_for_full_guild_settings(&mut command.data);
 
         SendFlow::Forward
     }
@@ -576,7 +576,7 @@ impl Plugin for MessageLogger {
         match name {
             "MESSAGE_CREATE" | "MESSAGE_UPDATE" => self.log_deletes || self.log_edits,
             "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" => self.log_deletes,
-            _ => scope::observes(name),
+            _ => mutes::observes(name),
         }
     }
 
