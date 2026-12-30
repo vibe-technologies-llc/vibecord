@@ -50,14 +50,12 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## In-client layer
 
-- [S] **Hosted settings pages borrowed by vibecord (`settings-hosted-pages`).** Checked offline on
-  all 11 cached clients (installed on 2.0.101652–2.0.102276, including `0xb0fa43b` on 2.0.102204
-  and `0xb9f9fe3` on 2.0.102276) and by unit tests only. **Done when**, signed in on 2.0.102204
-  (staff account, borrowing hosted `PhoenixSwitch` for Plugins) and on 2.0.102276 or the next
-  stable build (where Experiments, Build Overrides, PhoenixSwitch, Profiles and Party Mode are all
-  hosted), Plugins, Themes and About each draw vibecord's page body cleanly, switching between them
-  and Phoenix's own hosted pages (Appearance, My Account) keeps Phoenix's pages intact, Phoenix Dev
-  still draws Phoenix's own page on a staff account, and Server Settings still opens normally.
+- [S] **Hosted settings pages on a build after 2.0.102204.** Seen live on 2.0.102204 (30 December
+  2026, the staff account): Plugins on the hosted `PhoenixSwitch` page, Themes and About all drew
+  their bodies and icons, and Appearance and Phoenix Dev kept Phoenix's own pages when switching
+  between them. **Done when**, signed in on 2.0.102276 or the next stable build, where every
+  borrowed page but Phoenix Dev is hosted, the three pages draw on a staff and on a normal account,
+  and Server Settings, which shares the frame's code there, still opens normally.
 - [S] **Member Counts: the cases not seen yet.** Seen live on 2.0.102204 (30 December 2026, the
   test server, dark theme): `● 1 online  ○ 1 member` above the list in the muted colour, the
   online count a few seconds after the total. Left: a server with a referral banner, joins and
