@@ -56,16 +56,12 @@ They run with a test window and local plugin host without touching Discord or th
   between them. **Done when**, signed in on 2.0.102276 or the next stable build, where every
   borrowed page but Phoenix Dev is hosted, the three pages draw on a staff and on a normal account,
   and Server Settings, which shares the frame's code there, still opens normally.
-- [S] **Who Reacted: reactor avatars inside each pill.** `reaction-pill-count` hooks the reaction
-  pill's `"count"` slot closure (`inject.md`) and inserts the reactor avatar cells before the
-  count inside the pill instead of after it, resolved offline on 2.0.101652 through 2.0.102276
-  (verified offline only). **Done when**, signed in on 2.0.102204 and 2.0.102276 in the test
-  channel with Who Reacted on, each normal reaction pill with known reactors draws its 16 px
-  avatars inside the pill's border between the emoji and the count (no avatars after the pill,
-  the pill growing cleanly without clipping or stretching vertically), pills without known
-  reactors and super reactions draw identically to Phoenix, toggling Who Reacted off removes the
-  avatars, and clicking an avatar opens that reactor's profile popout without toggling the
-  reaction.
+- [S] **Reactor avatars inside a pill: the cases not seen yet.** Seen live on 2.0.102204 (30
+  December 2026, the test server): the avatar between emoji and count, the pill grown to fit, a new
+  reaction drawn with its avatar at once, a click on the avatar opening the profile with the
+  reaction kept, a click on the pill still toggling it, and the `avatars` setting taking effect at
+  the pill's next redraw. **Done when** a pill with several reactors, a super reaction beside a
+  normal one, and a pill on 2.0.102276 or the next stable build are seen drawing right.
 - [S] **Member Counts: the cases not seen yet.** Seen live on 2.0.102204 (30 December 2026, the
   test server, dark theme): `● 1 online  ○ 1 member` above the list in the muted colour, the
   online count a few seconds after the total. Left: a server with a referral banner, joins and

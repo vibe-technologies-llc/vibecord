@@ -50,7 +50,7 @@ static META: PluginMeta = PluginMeta {
     settings: &[
         SettingSpec::bool(
             "avatars",
-            "Draw the avatars of the first people who reacted with each emoji right after its reaction.",
+            "Draw the avatars of the first people who reacted with each emoji inside its reaction, before the count.",
             true,
         ),
         SettingSpec::integer(
