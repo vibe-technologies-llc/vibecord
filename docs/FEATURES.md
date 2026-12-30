@@ -2,6 +2,13 @@
 
 ## In-client integration
 
+- [M] **The vibecord pages when Phoenix hosts Phoenix Dev itself.** `settings-hosted-pages` lets
+  vibecord borrow a hosted page, but every borrowed page still jumps to Phoenix Dev's arm of the
+  content dispatcher, whose provider `settings-body-phoenix-dev` answers. A build that moves Phoenix
+  Dev to the hosted path too leaves that arm shared, and vibecord then has no page (canary
+  2.0.102276 still keeps it). Direction: take the provider call of another arm with the same
+  protocol, or answer in `PageContent` ahead of the dispatcher. **Done when** the pages install on a
+  build, or a made-up dispatcher in a test, where Phoenix Dev has no arm of its own.
 - [M] **Who reacted: avatars inside each pill.** After Equicord's WhoReacted, whose avatars sit
   inside each reaction pill beside its count. `reaction-avatars` (`inject.md`) already draws each
   reaction's own reactors right after its pill, by wrapping the element the pill's render closure
