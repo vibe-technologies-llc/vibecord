@@ -250,7 +250,7 @@ impl Source for MessageLatencies {
     }
 
     fn due(&self, now: Instant) -> Option<Due> {
-        if !plugin_switches::is_on(message_latency::ID) {
+        if !plugin_switches::was_last_on(message_latency::ID) {
             return None;
         }
 

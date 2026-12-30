@@ -55,6 +55,12 @@ pub fn is_on(plugin: &str) -> bool {
         .is_some_and(|plugins| running(&plugins, plugin).is_some())
 }
 
+pub fn was_last_on(plugin: &str) -> bool {
+    PLUGINS
+        .last_known()
+        .is_some_and(|plugins| running(&plugins, plugin).is_some())
+}
+
 pub fn is_switched_on(plugin: &str, setting: &str) -> bool {
     PLUGINS
         .latest()

@@ -5,6 +5,7 @@ mod schedule;
 mod tests;
 
 use std::{
+    cell::Cell,
     collections::VecDeque,
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
@@ -23,6 +24,7 @@ pub use self::{
 };
 use self::{line::Line, schedule::Next};
 use super::{
+    ffi::ScopedCell,
     frames::refresh_main_window_after_frame,
     main_thread::{self, Job},
 };
@@ -79,6 +81,10 @@ enum Work {
 static WORKER: Worker = Worker::new(None, redraw);
 static REDRAW_OWED: AtomicBool = AtomicBool::new(false);
 
+thread_local! {
+    static HOLDS_THE_DESK: Cell<bool> = const { Cell::new(false) };
+}
+
 fn is_same(one: &'static dyn Source, other: &'static dyn Source) -> bool {
     std::ptr::addr_eq(one, other)
 }
@@ -121,6 +127,15 @@ impl Worker {
     }
 
     fn nudge(&'static self, source: &'static dyn Source) {
+        if HOLDS_THE_DESK.get() {
+            warn!(
+                source = source.name(),
+                "a nudge from inside due was ignored"
+            );
+
+            return;
+        }
+
         let running = {
             let mut desk = self.desk.lock();
 
@@ -139,6 +154,16 @@ impl Worker {
     }
 
     fn fire(&'static self, action: Action) {
+        if HOLDS_THE_DESK.get() {
+            warn!(
+                action = action.name,
+                "an action from inside due was refused"
+            );
+            finish(action.done, action.name, None);
+
+            return;
+        }
+
         let refused = {
             let mut desk = self.desk.lock();
 
@@ -181,13 +206,7 @@ impl Worker {
 
         loop {
             let now = Instant::now();
-            let dues: Vec<Option<Due>> = desk
-                .sources
-                .iter()
-                .map(|source| {
-                    catch_unwind(AssertUnwindSafe(|| source.due(now))).unwrap_or_default()
-                })
-                .collect();
+            let dues = dues_of(&desk.sources, now);
 
             match schedule::next(!desk.actions.is_empty(), &dues, now) {
                 Next::Act => {
@@ -206,6 +225,15 @@ impl Worker {
             }
         }
     }
+}
+
+fn dues_of(sources: &[&'static dyn Source], now: Instant) -> Vec<Option<Due>> {
+    let _holding = ScopedCell::enter(&HOLDS_THE_DESK, true);
+
+    sources
+        .iter()
+        .map(|source| catch_unwind(AssertUnwindSafe(|| source.due(now))).unwrap_or_default())
+        .collect()
 }
 
 fn act(line: &mut Line, action: Action) {

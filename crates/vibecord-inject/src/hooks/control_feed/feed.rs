@@ -70,6 +70,10 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> Feed<T> {
     pub fn latest(&'static self) -> Option<Arc<T>> {
         self.refresh();
 
+        self.last_known()
+    }
+
+    pub fn last_known(&self) -> Option<Arc<T>> {
         self.state.lock().latest.clone()
     }
 

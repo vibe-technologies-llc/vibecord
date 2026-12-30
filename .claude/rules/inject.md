@@ -698,7 +698,10 @@ It starts with the first question; if it cannot start, the last answers stand. H
   that differs from the last one redraws the main window.
 - **`Source`** is the trait under it, for questions that carry state: `platforms.rs` and
   `reaction_avatars.rs` (batched ids), `menu_entries.rs`, and `text_field.rs`'s delayed saves. `due` must be
-  quick and must not call `nudge` or `fire`: the worker calls it holding its own lock.
+  quick and must not reach `nudge` or `fire`, not even through `plugin_switches::is_on` (use `was_last_on`,
+  which only reads the last list): the worker calls it holding its own lock. Message Latency's first `due`
+  did, and froze the client within seconds of opening a channel (seen live, December 2026), so the worker
+  now ignores a nudge and refuses an action from inside `due`, with a warning.
 - **`fire(name, request, done)`** sends one action. `done` gets the response, or `None` when it was refused
   or lost, which the worker has already logged.
 

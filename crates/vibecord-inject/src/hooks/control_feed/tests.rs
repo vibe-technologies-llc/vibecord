@@ -3,7 +3,7 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -416,4 +416,70 @@ fn a_click_that_got_no_answer_leaves_the_question_to_the_worker() {
 
     assert_eq!(answer, None);
     assert!(is_known);
+}
+
+struct NudgesFromDue {
+    worker: OnceLock<&'static Worker>,
+    refused: AtomicUsize,
+}
+
+impl Source for NudgesFromDue {
+    fn name(&self) -> &'static str {
+        "nudges from due"
+    }
+
+    fn due(&self, _now: Instant) -> Option<Due> {
+        static OTHER: NudgesFromDue = NudgesFromDue::new();
+
+        let worker = self.worker.get()?;
+
+        worker.nudge(&OTHER);
+        worker.fire(act_named("from due", |response| {
+            assert!(response.is_none());
+        }));
+        self.refused.fetch_add(1, Ordering::SeqCst);
+
+        None
+    }
+
+    fn question(&self, _now: Instant) -> Option<Request> {
+        None
+    }
+
+    fn answered(&self, _now: Instant, _response: Response) -> Answer {
+        Answer::Unchanged
+    }
+
+    fn failed(&self, _now: Instant) -> bool {
+        false
+    }
+}
+
+impl NudgesFromDue {
+    const fn new() -> Self {
+        Self {
+            worker: OnceLock::new(),
+            refused: AtomicUsize::new(0),
+        }
+    }
+}
+
+#[test]
+fn a_due_that_nudges_or_fires_cannot_freeze_the_worker() {
+    static SOURCE: NudgesFromDue = NudgesFromDue::new();
+
+    let server = serve(|_, _| say(1));
+
+    let worker = worker(&server.path, nothing);
+    let (sender, receiver) = channel();
+
+    let _ = SOURCE.worker.set(worker);
+
+    worker.nudge(&SOURCE);
+    eventually("a due that nudged", || {
+        SOURCE.refused.load(Ordering::SeqCst) > 0
+    });
+    worker.fire(act_named("clicked", told(&sender, "clicked")));
+
+    assert_eq!(heard(&receiver), "clicked:true");
 }
