@@ -51,9 +51,11 @@ impl ControlServer {
     ) -> Result<Self, ControlSocketError> {
         let listener = StdListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
             .map_err(ControlSocketError::Bind)?;
+
         listener
             .set_nonblocking(true)
             .map_err(ControlSocketError::Bind)?;
+
         let address = listener
             .local_addr()
             .map_err(ControlSocketError::LocalAddress)?;
@@ -104,6 +106,7 @@ impl ControlServer {
 
 fn random_token() -> Result<String, ControlSocketError> {
     let mut bytes = [0_u8; TOKEN_BYTES];
+
     let status = unsafe {
         BCryptGenRandom(
             std::ptr::null_mut(),
@@ -118,6 +121,7 @@ fn random_token() -> Result<String, ControlSocketError> {
     }
 
     const HEX: &[u8; 16] = b"0123456789abcdef";
+
     let mut token = String::with_capacity(TOKEN_BYTES * 2);
 
     for byte in bytes {
@@ -152,6 +156,7 @@ async fn authorize<R: AsyncRead + Unpin>(
     expected: &str,
 ) -> io::Result<bool> {
     let mut line = String::new();
+
     let read = (&mut *reader)
         .take(AUTHORIZATION_LIMIT as u64 + 1)
         .read_line(&mut line)
@@ -289,6 +294,7 @@ mod tests {
         let mut line = String::new();
 
         server.read_line(&mut line).await.unwrap();
+
         assert!(matches!(
             serde_json::from_str::<Request>(&line),
             Ok(Request::List)

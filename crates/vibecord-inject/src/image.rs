@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "linux", test))]
+use std::fs;
 use std::{
     io,
     ops::Range,
@@ -7,9 +9,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-
-#[cfg(any(target_os = "linux", test))]
-use std::fs;
 
 use iced_x86::Instruction;
 
@@ -329,10 +328,6 @@ impl MainImage {
 
         let sites = scan();
 
-        // An empty scan can be caused by a partial process start or a newly
-        // supported image layout.  Treat it as a miss so the next launch can
-        // discover the target instead of making that transient failure stick
-        // for the lifetime of this executable version.
         if !sites.is_empty() {
             memo.keep(
                 query,
@@ -347,12 +342,6 @@ impl MainImage {
     pub fn find_data(&self, needle: &[u8]) -> Vec<usize> {
         let sites = self.recall_data(needle);
 
-        // Rust source-location anchors use `/` in the source tree, but the
-        // Windows Phoenix build can preserve a mix of `/` and `\\` in the
-        // same path. Keep the authored anchor canonical, but accept either
-        // separator at each source-path boundary. Its cache key is separate
-        // from an exact data scan, so both forms continue to validate before
-        // reuse.
         let sites = if sites.is_empty() && needle.contains(&b'/') {
             self.recall_path_data(needle)
         } else {
@@ -657,6 +646,7 @@ impl MainImage {
                 memchr::memchr_iter(0xe8, searchable).filter_map(move |at| {
                     let displacement = i32::from_le_bytes(code[at + 1..at + 5].try_into().ok()?);
                     let site = range.start + at;
+
                     let reached = (site + 5).wrapping_add_signed(displacement as isize);
 
                     (reached == target).then_some(site)
@@ -1059,6 +1049,7 @@ mod tests {
             0x90_u8, 0xe8, 9, 0, 0, 0, 0x90, 0xe8, 3, 0, 0, 0, 0x90, 0x90, 0x90, 0xc3,
         ]));
         let base = code.as_ptr() as usize;
+
         let image = MainImage::from_segments(
             PathBuf::from("fixture"),
             &[Segment {
@@ -1136,7 +1127,9 @@ mod tests {
         let mut memory = vec![0_u8; 0x200];
         let path = b"src\\nav\\settings.rs";
         let at = memory.len() / 2 + 0x30;
+
         memory[at..at + path.len()].copy_from_slice(path);
+
         let image = image_over(&memory, &directory);
 
         assert_eq!(
@@ -1153,15 +1146,19 @@ mod tests {
         let mut memory = vec![0_u8; 0x200];
         let path = b"async-task-4.8.0/src\\task.rs";
         let at = memory.len() / 2 + 0x30;
+
         let expected = memory.as_ptr() as usize + at;
 
         memory[at..at + path.len()].copy_from_slice(path);
 
         let first = image_over(&memory, &directory);
+
         assert_eq!(first.find_data(b"async-task-4.8.0/src/task.rs"), [expected]);
+
         first.save_memo().unwrap();
 
         let second = image_over(&memory, &directory);
+
         assert_eq!(
             second.find_data(b"async-task-4.8.0/src/task.rs"),
             [expected]

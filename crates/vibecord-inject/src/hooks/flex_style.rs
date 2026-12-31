@@ -137,10 +137,6 @@ fn stores_byte_through(instruction: &Instruction, base: Register) -> bool {
 fn sets_copy_size(instruction: &Instruction) -> bool {
     instruction.mnemonic() == Mnemonic::Mov
         && instruction.op0_kind() == OpKind::Register
-        // The settings view's fluent element builders use System V's third
-        // argument register on Linux and Win64's on Windows.  The rest of
-        // this resolver derives its byte pattern from the live function, so
-        // accepting both only covers the ABI difference.
         && matches!(instruction.op0_register(), Register::EDX | Register::R8D)
         && instruction.op1_kind() == OpKind::Immediate32
 }
@@ -279,11 +275,6 @@ fn gutter<'a>(
         .filter_map(|at| padding_fields(shape, window, at).map(|padding| (at, padding)))
         .collect();
 
-    // Linux currently exposes the 0.75rem edge preset verbatim. The Win64
-    // build uses an equivalent four-edge method with a folded constant, so
-    // prefer the known preset but accept the first verified edge setter. Its
-    // stores still name adjacent style fields and it has the exact fluent
-    // builder shape derived above.
     let preferred = candidates.iter().find(|(at, _)| {
         let Some(displacement) = field_at(window, at + load_at + FOUR_SIDES_CONSTANT_AT) else {
             return false;
@@ -426,9 +417,6 @@ mod tests {
     fn background_setter() -> Vec<u8> {
         let mut setter = FLEX_COLUMN[..35].to_vec();
 
-        // `bg(Hsla)` has the same fluent-element entry as the sizing
-        // setters. It records the solid fill tag, copies its 16-byte HSLA
-        // value, then clears the remaining gradient payload.
         setter.extend_from_slice(&[
             0x48, 0xc7, 0x80, 0x50, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x10, 0x02,
             0x0f, 0x11, 0x80, 0x58, 0x01, 0x00, 0x00, 0x0f, 0x57, 0xc0, 0x0f, 0x11, 0x80, 0x68,

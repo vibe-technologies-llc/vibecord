@@ -90,6 +90,7 @@ fn shim_fingerprint(library: &[u8]) -> Option<&str> {
 fn native_shim(path: &Path) -> bool {
     let library = match fs::read(path) {
         Ok(library) => library,
+
         Err(error) => {
             warn!(%error, path = %path.display(), "the native injection DLL is unavailable");
             return false;
@@ -98,6 +99,7 @@ fn native_shim(path: &Path) -> bool {
 
     match shim_fingerprint(&library) {
         Some(found) if found == FINGERPRINT_TAG => true,
+
         found => {
             warn!(
                 path = %path.display(),
@@ -226,6 +228,7 @@ impl NativeLaunch {
         }
 
         self.configure(command, client, &status);
+
         let child = clients
             .start_suspended(command)
             .map_err(|source| LaunchError::Spawn {
@@ -412,6 +415,7 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
         Arc::clone(&updates),
     ) {
         Ok(control) => Some(control),
+
         Err(error) => {
             warn!(%error, "the Windows control endpoint is unavailable");
             None
@@ -448,12 +452,15 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
             None,
         ),
     };
+
     let native_ready = match (&native, launch_status) {
         (Some(native), Some(status)) => {
             let ready = wait_for_native_settings(&status, &install.launcher, &mut child).await;
+
             keep_latest_report(&status, &native.stable_status);
             ready
         }
+
         _ => false,
     };
 

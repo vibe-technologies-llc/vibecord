@@ -144,6 +144,7 @@ fn segments(base: usize, headers: &[u8]) -> Result<Vec<Segment>, ImageError> {
             .ok_or_else(|| invalid("truncated section address"))?;
         let characteristics = double(headers, entry + SECTION_CHARACTERISTICS_AT)
             .ok_or_else(|| invalid("truncated section characteristics"))?;
+
         let len = virtual_len.max(raw_len);
 
         if len == 0 || characteristics & (SECTION_EXECUTABLE | SECTION_READABLE) == 0 {
@@ -180,6 +181,7 @@ fn module_path(module: HMODULE) -> Result<PathBuf, ImageError> {
 
     loop {
         let mut wide = vec![0_u16; capacity];
+
         let len =
             unsafe { GetModuleFileNameW(module, wide.as_mut_ptr(), capacity as u32) } as usize;
 
@@ -213,6 +215,7 @@ pub fn current() -> Result<(PathBuf, Vec<Segment>), ImageError> {
     let base = module as usize;
     let probe = unsafe { slice::from_raw_parts(base as *const u8, HEADER_PROBE) };
     let preliminary = layout(probe)?;
+
     let headers = if preliminary.header_len <= probe.len() {
         probe
     } else {
@@ -233,6 +236,7 @@ mod tests {
 
     fn put(bytes: &mut [u8], at: usize, value: impl AsRef<[u8]>) {
         let value = value.as_ref();
+
         bytes[at..at + value.len()].copy_from_slice(value);
     }
 
@@ -285,6 +289,7 @@ mod tests {
         );
 
         let read_only = sections + SECTION_LEN;
+
         put(
             &mut image,
             read_only + SECTION_VIRTUAL_SIZE_AT,
@@ -302,6 +307,7 @@ mod tests {
         );
 
         let writable = sections + 2 * SECTION_LEN;
+
         put(
             &mut image,
             writable + SECTION_VIRTUAL_SIZE_AT,

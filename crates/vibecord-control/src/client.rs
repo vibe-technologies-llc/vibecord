@@ -1,10 +1,9 @@
+#[cfg(windows)]
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     time::Duration,
 };
-
-#[cfg(windows)]
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 #[cfg(unix)]
 use std::{
     os::unix::net::UnixStream,
@@ -124,6 +123,7 @@ impl Client {
     pub fn connect(endpoint: &str, timeout: Duration) -> Result<Self, ClientError> {
         let Endpoint { address, token } = Endpoint::parse(endpoint)?;
         let timeout = timeout.max(Duration::from_millis(1));
+
         let mut stream = TcpStream::connect_timeout(&address, timeout)
             .map_err(|source| ClientError::Connect { address, source })?;
 
@@ -135,6 +135,7 @@ impl Client {
 
         let mut authorization =
             serde_json::to_vec(&Authorization { token: &token }).map_err(ClientError::Encode)?;
+
         authorization.push(b'\n');
         stream
             .write_all(&authorization)

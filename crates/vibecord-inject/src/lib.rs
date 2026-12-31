@@ -15,14 +15,15 @@ mod status;
 #[cfg(unix)]
 mod stored;
 
-use std::{path::PathBuf, sync::OnceLock};
-
 #[cfg(unix)]
 use std::path::Path;
+use std::{path::PathBuf, sync::OnceLock};
 
 use parking_lot::Mutex;
 use tracing::{info, warn};
 
+#[cfg(unix)]
+pub use crate::stored::StoredImageError;
 pub use crate::{
     hook::{HookError, InlineHook, Trampoline},
     image::{ImageError, Located, MainImage},
@@ -31,9 +32,6 @@ pub use crate::{
     scan::{FindResult, Pattern, PatternError},
     status::{HookReport, HookState, InjectReport, STATUS_PATH_ENV},
 };
-
-#[cfg(unix)]
-pub use crate::stored::StoredImageError;
 
 pub const FINGERPRINT_TAG: &str = concat!(
     "vibecord-inject-fingerprint:",

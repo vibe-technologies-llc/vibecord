@@ -25,8 +25,6 @@ use crate::{
 
 #[cfg(not(windows))]
 const URL_SOURCE: &[u8] = b"mana-foundation/src/external_url.rs";
-// Windows embeds a shorter source-location path. The filename remains enough
-// to identify the surrounding source-location record.
 #[cfg(windows)]
 const URL_SOURCE: &[u8] = b"external_url.rs";
 #[cfg(not(windows))]
@@ -45,9 +43,6 @@ const REFRESH_OF_A_SHARED_INVALIDATOR: &str = "48 89 f8 48 8b bf ? ? ? ? 48 b9 f
      80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9";
 const REFRESH_OF_AN_OWN_INVALIDATOR: &str = "48 8b 87 ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 48 10 73 ? 0f b6 40 ? 04 fd 3c fd 77 ? \
      c6 87 ? ? ? ? 01 48 81 c7 ? ? ? ? be 01 00 00 00 ff 25";
-// Win64 uses RCX for the window and an 8-bit second argument.  The structural
-// body (shared invalidator, discriminant check, dirty bit, then tail call)
-// stays stable across the Windows Discord builds without retaining an RVA.
 #[cfg(windows)]
 const REFRESH_WIN64: &str = "48 83 ec ? 48 89 c8 48 8b 89 ? ? ? ? 48 ba ff ff ff ff ff ff ff 7f \
      48 39 51 10 73 ? 0f b6 51 ? 80 c2 fd 80 fa fd 77 ? c6 80 ? ? ? ? 01 b2 01 \
@@ -241,9 +236,6 @@ fn spawning_opener(image: &MainImage) -> Located {
     let locations = image.locations_naming(URL_SOURCE);
     let sites = image.lea_references(&locations);
 
-    // The source record identifies the external URL implementation. The
-    // prologue proves the native four-argument shape: out, app, URL bytes,
-    // and URL length in RCX/RDX/R8/R9.
     let mut entries: Vec<usize> = image
         .functions_holding(&sites)
         .into_iter()
@@ -252,6 +244,7 @@ fn spawning_opener(image: &MainImage) -> Located {
             (prologue.find_all(code) == [0]).then_some(function.start)
         })
         .collect();
+
     entries.sort_unstable();
     entries.dedup();
 

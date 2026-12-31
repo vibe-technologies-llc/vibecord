@@ -149,6 +149,7 @@ unsafe fn with_writable<T>(
     let outcome = body();
     let flushed = flush(target, len);
     let mut discarded = 0;
+
     let restored = unsafe { VirtualProtect(target.cast(), len, old, &mut discarded) };
 
     flushed?;
@@ -209,6 +210,7 @@ mod tests {
         let anchor =
             executable_buffers_are_near_and_sealed_with_the_requested_bytes as *const () as usize;
         let code = [0x31, 0xc0, 0xc3];
+
         let mut buffer = ExecBuffer::reserve_near(anchor, code.len()).unwrap();
 
         assert!(buffer.as_ptr().addr().abs_diff(anchor) <= MAX_DISTANCE);

@@ -149,9 +149,6 @@ impl Functions {
             let begin = double(entry, PE_FUNCTION_BEGIN_AT)? as usize;
             let end = double(entry, PE_FUNCTION_END_AT)? as usize;
 
-            // Windows permits multiple runtime-function records with the same
-            // start RVA (Discord has them in its generated .pdata).  They are
-            // still ordered; only a backwards entry makes the table invalid.
             if begin >= end || end > image_len || previous.is_some_and(|last| begin < last) {
                 return None;
             }
@@ -178,6 +175,7 @@ impl Functions {
             Self::Unwind { table, entries } => {
                 Some(table.wrapping_add_signed(offset(entries, index * ENTRY_LEN)?))
             }
+
             Self::Pdata { base, entries } => base
                 .checked_add(
                     double(entries, index.checked_mul(PE_RUNTIME_FUNCTION_LEN)?)? as usize,
@@ -198,6 +196,7 @@ impl Functions {
 
                 Some(start..start + len)
             }
+
             Self::Pdata { base, entries } => {
                 let at = index.checked_mul(PE_RUNTIME_FUNCTION_LEN)?;
                 let start =
@@ -239,13 +238,13 @@ impl Functions {
                 return Some(function);
             }
 
-            // Runtime-function records can share a start RVA.  Check every
-            // member of that group before deciding the address is unknown.
             let start = function.start;
             let previous = index.checked_sub(1)?;
+
             if self.start(previous)? != start {
                 return None;
             }
+
             index = previous;
         }
     }
@@ -402,6 +401,7 @@ mod tests {
         let ranges = [(0x1000, 0x1040), (0x1040, 0x1060), (0x1100, 0x1110)];
         let image = pe_image(&ranges);
         let base = image.base();
+
         let functions = Functions::of(&image, base).unwrap();
         let around = |address: usize| functions.containing(&image, base + address);
 
@@ -418,6 +418,7 @@ mod tests {
         let ranges = [(0x1000, 0x1010), (0x1000, 0x1040), (0x1100, 0x1110)];
         let image = pe_image(&ranges);
         let base = image.base();
+
         let functions = Functions::of(&image, base).unwrap();
 
         assert_eq!(

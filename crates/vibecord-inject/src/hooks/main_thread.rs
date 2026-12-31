@@ -137,6 +137,7 @@ fn windows_dispatch(image: &MainImage) -> Located {
             let Some(function) = image.function_at(entry) else {
                 return false;
             };
+
             if function.start != entry
                 || !image
                     .code(entry, dispatch.len())
@@ -144,6 +145,7 @@ fn windows_dispatch(image: &MainImage) -> Located {
             {
                 return false;
             }
+
             let Some(instructions) = image.function_code(entry) else {
                 return false;
             };
@@ -151,6 +153,7 @@ fn windows_dispatch(image: &MainImage) -> Located {
                 instruction.mnemonic() == Mnemonic::Jmp
                     && instruction.op0_kind() == OpKind::NearBranch64
             });
+
             let Some(tail) = jumps.next() else {
                 return false;
             };

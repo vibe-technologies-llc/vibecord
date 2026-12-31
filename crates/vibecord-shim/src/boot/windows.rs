@@ -31,11 +31,6 @@ fn is_target_client() -> bool {
     same_path(client, executable)
 }
 
-/// Called by the launcher only after the DLL has been mapped into Phoenix.
-///
-/// `DllMain` must stay minimal: queueing an APC there is unreliable because a
-/// loader thread is not required to enter an alertable wait. The launcher calls
-/// this export on a dedicated remote thread after `LoadLibraryW` completes.
 #[unsafe(no_mangle)]
 pub extern "system" fn vibecord_shim_start(_: *mut c_void) -> u32 {
     if !is_target_client() {

@@ -16,10 +16,6 @@ const MESSAGE_TASK: usize = 8;
 #[cfg(not(windows))]
 const NANOSECONDS_WIDTH: usize = 4;
 
-// `Task::poll` is the one source-level anchor that async-task keeps in every
-// optimized Phoenix build: its `expect` records this exact source position.
-// From that wrapper we can reach the header code and verify the layout below.
-// Do not loosen these checks: a mismatch must leave the main-thread hook off.
 #[cfg(any(windows, test))]
 const WINDOWS_TASK_SOURCE: &[u8] = b"async-task-4.8.0/src/task.rs";
 #[cfg(any(windows, test))]
@@ -38,13 +34,9 @@ const WINDOWS_STATE: &str = "f0 48 0f b1 56 08";
 const WINDOWS_VTABLE: &str = "48 8b 0e 48 89 f2 e8";
 #[cfg(any(windows, test))]
 const WINDOWS_LAYOUT: TaskLayout = TaskLayout {
-    // async-task 4.8.0's verified Header layout in this build:
-    // vtable, state, awaiter (two words), propagate_panic, then RunnableMeta.
-    // HeaderWithMetadata is repr(C), and RunnableMeta starts with Location.
     state: 1,
     vtable: 0,
     location: 5,
-    // TaskVTable::run is its fifth word in async-task 4.8.0.
     run: 4,
 };
 
@@ -469,6 +461,7 @@ mod tests {
         const HEADER_AT: usize = 0x100;
 
         let mut memory = vec![0xcc_u8; WINDOWS_SEGMENT * 2];
+
         let code = memory.as_ptr() as usize;
         let data = code + WINDOWS_SEGMENT;
         let source_at = WINDOWS_SEGMENT;
@@ -494,20 +487,21 @@ mod tests {
             0, 0xc3,
         ];
         let call_next = code + WRAPPER_AT + 12;
+
         wrapper[8..12].copy_from_slice(
             ((code + HEADER_AT - call_next) as i32)
                 .to_le_bytes()
                 .as_ref(),
         );
+
         let lea_next = code + WRAPPER_AT + 33;
+
         wrapper[29..33].copy_from_slice(
             ((code + location_at - lea_next) as i32)
                 .to_le_bytes()
                 .as_ref(),
         );
 
-        // Keep the source anchor's direct call first, exactly as the release
-        // wrapper does.  The remainder checks the state and vtable offsets.
         header.extend([0xc3]);
         put(&mut memory, WRAPPER_AT, wrapper.as_slice());
         put(&mut memory, HEADER_AT, header.as_slice());
@@ -596,7 +590,9 @@ mod tests {
         );
 
         let mut changed = verified_windows_header();
+
         let state = WINDOWS_STATE.parse::<Pattern>().unwrap().find_all(&changed)[0];
+
         changed[state + 5] = 0x10;
 
         assert_eq!(windows_resolve(changed), None);
