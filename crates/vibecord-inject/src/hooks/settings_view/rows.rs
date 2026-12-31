@@ -1,11 +1,10 @@
+#[cfg(windows)]
+use std::sync::OnceLock;
 use std::{
     collections::HashMap,
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
 };
-
-#[cfg(windows)]
-use std::sync::OnceLock;
 
 use serde_json::Value;
 use vibecord_control::{
@@ -240,16 +239,27 @@ struct RowSpec {
 }
 
 impl RowSpec {
-    fn plugin(plugin: &PluginView) -> Self {
-        let linked = links_ready();
-        let description = page_model::card_description(plugin, linked);
+    fn plugin(plugin: &PluginView, compact: bool) -> Self {
+        let (layout, part, description) = if compact {
+            (
+                "compact",
+                "COMPACT_DESCRIPTION",
+                page_model::compact_card(plugin),
+            )
+        } else {
+            (
+                "card",
+                "CARD_DESCRIPTION",
+                page_model::card_description(plugin, links_ready()),
+            )
+        };
 
         Self {
-            cache_key: format!("card/{}", plugin.id),
+            cache_key: format!("{layout}/{}", plugin.id),
             switch_id: format!("vibecord-switch-{}", plugin.id),
             name_key: message_key(&plugin.id, "NAME"),
             name: plugin.name.clone(),
-            description_key: description_key(plugin, "CARD_DESCRIPTION", &description),
+            description_key: description_key(plugin, part, &description),
             description,
             links: vec![(SETTINGS_ARGUMENT, PageLink::Plugin(plugin.id.clone()).url())],
         }
@@ -463,7 +473,11 @@ fn row_text(spec: RowSpec, handler_value: impl FnOnce() -> usize) -> &'static Ro
 }
 
 pub(super) fn plugin_row(index: usize, plugin: &PluginView) -> &'static RowText {
-    row_text(RowSpec::plugin(plugin), || index)
+    row_text(RowSpec::plugin(plugin, false), || index)
+}
+
+pub(super) fn plugin_card(index: usize, plugin: &PluginView) -> &'static RowText {
+    row_text(RowSpec::plugin(plugin, cfg!(windows)), || index)
 }
 
 pub(super) fn opened_row(index: usize, plugin: &PluginView) -> &'static RowText {
@@ -700,6 +714,20 @@ mod tests {
         );
         assert_eq!(spec.name, "Log deletes");
         assert_eq!(spec.description, "log_deletes description");
-        assert_ne!(spec.switch_id, RowSpec::plugin(&plugin).switch_id);
+        assert_ne!(spec.switch_id, RowSpec::plugin(&plugin, false).switch_id);
+    }
+
+    #[test]
+    fn compact_cards_and_search_results_share_the_switch_but_cache_separate_text() {
+        let plugin = plugin_with(true);
+
+        let row = RowSpec::plugin(&plugin, false);
+        let card = RowSpec::plugin(&plugin, true);
+
+        assert_eq!(card.switch_id, row.switch_id);
+        assert_eq!(card.links, row.links);
+        assert_eq!(card.description, page_model::compact_card(&plugin));
+        assert_ne!(card.cache_key, row.cache_key);
+        assert_ne!(card.description_key, row.description_key);
     }
 }

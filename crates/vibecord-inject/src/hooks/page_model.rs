@@ -219,8 +219,6 @@ pub fn card_description(plugin: &PluginView, linked: bool) -> String {
     }
 }
 
-// Without a width setter the native layout measures the longest unwrapped
-// line. Keep the preview short even for a URL or an identifier with no spaces.
 const PREVIEW_LINES: usize = 2;
 const PREVIEW_COLUMNS: usize = 38;
 
@@ -234,16 +232,18 @@ fn preview_width(ch: char) -> usize {
 
 fn preview_lines(mut text: &str) -> String {
     let mut preview = String::new();
+
     for line in 0..PREVIEW_LINES {
         text = text.trim_start();
+
         if text.is_empty() {
             break;
         }
+
         if line != 0 {
             preview.push('\n');
         }
 
-        // Reserve room for the ellipsis only when the last line will clip.
         let clipped = line + 1 == PREVIEW_LINES
             && text
                 .chars()
@@ -259,11 +259,14 @@ fn preview_lines(mut text: &str) -> String {
         let mut width = 0;
         let mut space = None;
         let mut end = text.len();
+
         for (index, ch) in text.char_indices() {
             if ch.is_whitespace() {
                 space = Some(index);
             }
+
             width += preview_width(ch);
+
             if width > limit {
                 end = space.unwrap_or(index);
                 break;
@@ -271,12 +274,14 @@ fn preview_lines(mut text: &str) -> String {
         }
 
         let (part, rest) = text.split_at(end);
+
         if clipped {
             preview.push_str(part.trim_end_matches([' ', ',', '.', ':', '-']));
             preview.push('…');
         } else {
             preview.push_str(part.trim_end());
         }
+
         text = rest;
     }
     preview
@@ -288,8 +293,7 @@ pub fn compact_card(plugin: &PluginView) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     let mut body = preview_lines(&summary);
-    // Prefer a complete sentence over a clipped start to the next one.
-    // Keep short status notes together with the actual plugin description.
+
     if !plugin.faulted
         && !plugin.required
         && body.ends_with('…')
@@ -300,16 +304,17 @@ pub fn compact_card(plugin: &PluginView) -> String {
     {
         body.truncate(end + 1);
     }
-    // Keep the action on the same baseline in both cells. The complete
-    // description is available on the detail page even without settings.
+
     for _ in body.lines().count().max(1)..PREVIEW_LINES {
         body.push('\n');
     }
+
     let action = if plugin.settings.is_empty() {
         "Details"
     } else {
         "Settings"
     };
+
     body.push('\n');
     body.push_str(&link(action, SETTINGS_ARGUMENT));
     body
@@ -1023,6 +1028,7 @@ mod tests {
     fn compact_actions_line_up_and_use_the_existing_detail_route() {
         let with = plugin(&[("logs", SettingKindView::Bool { default: false })]);
         let mut without = plugin(&[]);
+
         assert_eq!(
             compact_card(&with),
             "Keeps (deleted) messages.\n\n[Settings]({settingsUrl})"
@@ -1031,16 +1037,21 @@ mod tests {
             compact_card(&without),
             "Keeps (deleted) messages.\n\n[Details]({settingsUrl})"
         );
+
         without.description.clear();
+
         assert_eq!(compact_card(&without), "\n\n[Details]({settingsUrl})");
     }
 
     #[test]
     fn compact_previews_break_long_words_and_keep_the_full_description_in_details() {
         let mut plugin = plugin(&[]);
+
         plugin.description = format!("More\n   than one line. {} last word.", "猫".repeat(90));
+
         let card = compact_card(&plugin);
         let lines: Vec<_> = card.lines().collect();
+
         assert_eq!(lines.len(), PREVIEW_LINES + 1);
         assert_eq!(lines[0], "More than one line.");
         assert_eq!(
@@ -1054,16 +1065,21 @@ mod tests {
     #[test]
     fn a_wide_preview_always_leaves_the_third_line_for_the_action() {
         let mut plugin = plugin(&[]);
+
         for ch in ['a', 'W', '猫'] {
             for count in [34, 35, 36, 37, 70, 71, 72, 73, 240] {
                 plugin.description = ch.to_string().repeat(count);
+
                 let card = compact_card(&plugin);
                 let lines: Vec<_> = card.lines().collect();
+
                 assert_eq!(lines.len(), 3);
                 assert_eq!(lines[2], "[Details]({settingsUrl})");
+
                 for line in &lines[..2] {
                     assert!(line.chars().map(preview_width).sum::<usize>() <= PREVIEW_COLUMNS);
                 }
+
                 assert_eq!(
                     lines[1].ends_with('…'),
                     count * preview_width(ch) > PREVIEW_LINES * PREVIEW_COLUMNS
@@ -1075,11 +1091,17 @@ mod tests {
     #[test]
     fn short_previews_keep_status_and_exact_fit_text_without_an_ellipsis() {
         let mut plugin = plugin(&[]);
+
         plugin.description = "a".repeat(PREVIEW_LINES * PREVIEW_COLUMNS);
+
         assert!(!compact_card(&plugin).contains('…'));
+
         plugin.required = true;
+
         assert!(compact_card(&plugin).starts_with(REQUIRED_NOTE));
+
         plugin.faulted = true;
+
         assert!(
             compact_card(&plugin)
                 .replace('\n', " ")
@@ -1090,8 +1112,11 @@ mod tests {
     #[test]
     fn a_complete_sentence_is_preferred_over_half_of_a_second_one() {
         let mut plugin = plugin(&[]);
+
         plugin.description = "Gives your uploads random names or timestamps. A switch beside each file lets you override this.".into();
+
         let card = compact_card(&plugin);
+
         assert!(card.contains("timestamps.\n[Details]"));
         assert!(!card.contains("switch"));
     }

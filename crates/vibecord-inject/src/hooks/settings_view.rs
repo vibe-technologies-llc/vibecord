@@ -22,7 +22,6 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
 use vibecord_control::{AboutView, PluginView};
-
 #[cfg(windows)]
 use windows_sys::Win32::System::{
     Memory::{
@@ -44,8 +43,8 @@ use self::{
     locate::SearchQuery,
     page::{GridCell, Page},
     rows::{
-        RowText, inject_row, inject_vtable, opened_row, plugin_row, toggle_vtable, updates_row,
-        updates_vtable,
+        RowText, inject_row, inject_vtable, opened_row, plugin_card, plugin_row, toggle_vtable,
+        updates_row, updates_vtable,
     },
 };
 use super::{
@@ -74,9 +73,6 @@ static REFRESH: AtomicUsize = AtomicUsize::new(0);
 #[cfg(unix)]
 static PROVIDER_DATA: u8 = 1;
 
-// All indirect calls into the injector must be valid Control Flow Guard
-// targets on current Discord builds. The bridges live in a private RX page
-// and keep the call ABI intact while tail-jumping to the Rust callback.
 #[cfg(windows)]
 static CALLBACK_BRIDGES: OnceLock<Result<CallbackBridges, CallbackTargetError>> = OnceLock::new();
 
@@ -152,15 +148,17 @@ fn renderer_targets() -> [usize; RENDERER_BRIDGE_COUNT] {
 #[cfg(windows)]
 fn absolute_bridge(target: usize) -> [u8; CALLBACK_BRIDGE_STRIDE] {
     let mut bridge = [0x90; CALLBACK_BRIDGE_STRIDE];
-    bridge[..2].copy_from_slice(&[0x48, 0xb8]); // mov rax, target
+
+    bridge[..2].copy_from_slice(&[0x48, 0xb8]);
     bridge[2..10].copy_from_slice(&(target as u64).to_le_bytes());
-    bridge[10..12].copy_from_slice(&[0xff, 0xe0]); // jmp rax
+    bridge[10..12].copy_from_slice(&[0xff, 0xe0]);
     bridge
 }
 
 #[cfg(windows)]
 fn cfg_enabled() -> Result<bool, CallbackTargetError> {
     let mut policy = PROCESS_MITIGATION_CONTROL_FLOW_GUARD_POLICY::default();
+
     let queried = unsafe {
         GetProcessMitigationPolicy(
             GetCurrentProcess(),
@@ -169,6 +167,7 @@ fn cfg_enabled() -> Result<bool, CallbackTargetError> {
             std::mem::size_of_val(&policy),
         )
     };
+
     if queried == 0 {
         return Err(CallbackTargetError::Policy { errno: os_error() });
     }
@@ -188,6 +187,7 @@ fn region_offset(target: usize, base: usize, len: usize) -> Result<usize, Callba
     let Some(end) = base.checked_add(len) else {
         return Err(CallbackTargetError::OutsideRegion { target, base, len });
     };
+
     if !(base..end).contains(&target) {
         return Err(CallbackTargetError::OutsideRegion { target, base, len });
     }
@@ -204,7 +204,9 @@ fn register_callback_bridge_targets(
 
     let mut information = MEMORY_BASIC_INFORMATION::default();
     let expected = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+
     let returned = unsafe { VirtualQuery(bridges[0] as *const c_void, &mut information, expected) };
+
     if returned != expected {
         return Err(CallbackTargetError::Query {
             target: bridges[0],
@@ -212,12 +214,14 @@ fn register_callback_bridge_targets(
             errno: (returned == 0).then(os_error).unwrap_or(0),
         });
     }
+
     if information.State != MEM_COMMIT || !is_executable(information.Protect) {
         return Err(CallbackTargetError::NotExecutable { target: bridges[0] });
     }
 
     let base = information.BaseAddress as usize;
     let len = information.RegionSize;
+
     let mut targets: Vec<CFG_CALL_TARGET_INFO> = bridges
         .iter()
         .copied()
@@ -228,7 +232,9 @@ fn register_callback_bridge_targets(
             })
         })
         .collect::<Result<_, _>>()?;
+
     let count = u32::try_from(targets.len()).map_err(|_| CallbackTargetError::TooMany { base })?;
+
     if unsafe {
         SetProcessValidCallTargets(
             GetCurrentProcess(),
@@ -245,6 +251,7 @@ fn register_callback_bridge_targets(
             errno: os_error(),
         });
     }
+
     if let Some(target) = targets
         .iter()
         .find(|target| target.Flags & CFG_CALL_TARGET_PROCESSED == 0)
@@ -260,6 +267,7 @@ fn register_callback_bridge_targets(
 fn register_callback_bridges() -> Result<CallbackBridges, CallbackTargetError> {
     let renderers = renderer_targets();
     let callbacks = rows::callback_targets();
+
     let targets: [usize; CALLBACK_BRIDGE_COUNT] = std::array::from_fn(|index| {
         if index < RENDERER_BRIDGE_COUNT {
             renderers[index]
@@ -270,19 +278,24 @@ fn register_callback_bridges() -> Result<CallbackBridges, CallbackTargetError> {
     let mut buffer =
         ExecBuffer::reserve_near(targets[0], CALLBACK_BRIDGE_STRIDE * CALLBACK_BRIDGE_COUNT)
             .map_err(|source| CallbackTargetError::Bridge { source })?;
+
     let base = buffer.as_ptr() as usize;
     let mut code = Vec::with_capacity(CALLBACK_BRIDGE_STRIDE * CALLBACK_BRIDGE_COUNT);
+
     for target in targets {
         code.extend_from_slice(&absolute_bridge(target));
     }
+
     buffer
         .seal(&code)
         .map_err(|source| CallbackTargetError::Bridge { source })?;
+
     let bridges = std::array::from_fn(|index| base + index * CALLBACK_BRIDGE_STRIDE);
 
     if let Err(error) = register_callback_bridge_targets(&bridges) {
         warn!(%error, "could not explicitly register Settings callback bridges; relying on default RX CFG targets");
     }
+
     if !rows::install_callback_bridges(std::array::from_fn(|index| {
         bridges[RENDERER_BRIDGE_COUNT + index]
     })) {
@@ -291,7 +304,6 @@ fn register_callback_bridges() -> Result<CallbackBridges, CallbackTargetError> {
         });
     }
 
-    // Phoenix retains these code pointers for the process lifetime.
     std::mem::forget(buffer);
     Ok(CallbackBridges {
         renderers: std::array::from_fn(|index| bridges[index]),
@@ -689,7 +701,7 @@ fn draw_item(
                 .into_iter()
                 .map(|index| GridCell {
                     checked: page_model::switched_on(&plugins[index]),
-                    text: plugin_row(index, &plugins[index]),
+                    text: plugin_card(index, &plugins[index]),
                 })
                 .collect();
 
