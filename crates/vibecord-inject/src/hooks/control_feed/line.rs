@@ -16,9 +16,16 @@ impl Line {
     }
 
     fn connect(&self, timeout: Duration) -> Result<Client, ClientError> {
+        #[cfg(unix)]
         match &self.socket {
             Some(path) => Client::connect(path, timeout),
             None => Client::from_env(timeout),
+        }
+
+        #[cfg(windows)]
+        {
+            let _ = &self.socket;
+            Client::from_env(timeout)
         }
     }
 

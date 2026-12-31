@@ -1,5 +1,5 @@
 use std::{
-    fs, io,
+    io,
     ops::Range,
     path::{Path, PathBuf},
     sync::{
@@ -8,7 +8,13 @@ use std::{
     },
 };
 
+#[cfg(any(target_os = "linux", test))]
+use std::fs;
+
 use iced_x86::Instruction;
+
+#[cfg(windows)]
+mod windows;
 
 use crate::{
     functions::{Functions, Memory},
@@ -30,6 +36,10 @@ pub enum ImageError {
     },
     #[error("the running executable {path} has no executable mapping")]
     NoExecutableMapping { path: PathBuf },
+    #[error("the running executable has invalid PE metadata: {reason}")]
+    InvalidPortableExecutable { reason: &'static str },
+    #[error("the injection engine does not support this platform")]
+    UnsupportedPlatform,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +50,7 @@ pub struct Segment {
 }
 
 impl Segment {
+    #[cfg(any(target_os = "linux", test))]
     fn parse(line: &str, want_path: &str) -> Option<Self> {
         let mut fields = line.splitn(6, ' ').filter(|field| !field.is_empty());
 
@@ -67,6 +78,7 @@ impl Segment {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub fn parse_maps(contents: &str, want_path: &str) -> Vec<Segment> {
     contents
         .lines()
@@ -106,6 +118,34 @@ fn is_wide_rex(byte: u8) -> bool {
     byte & 0xf8 == 0x48 && byte & 0x02 == 0
 }
 
+fn longest_path_part(path: &[u8]) -> Option<(usize, &[u8])> {
+    let mut longest = None;
+    let mut start = 0;
+
+    for end in 0..=path.len() {
+        if end != path.len() && path[end] != b'/' {
+            continue;
+        }
+
+        let part = &path[start..end];
+
+        if longest.is_none_or(|(_, longest): (usize, &[u8])| part.len() > longest.len()) {
+            longest = Some((start, part));
+        }
+
+        start = end + 1;
+    }
+
+    longest.filter(|(_, part)| !part.is_empty())
+}
+
+fn path_matches(authored: &[u8], found: &[u8]) -> bool {
+    authored.len() == found.len()
+        && authored.iter().zip(found).all(|(&authored, &found)| {
+            authored == found || (authored == b'/' && matches!(found, b'/' | b'\\'))
+        })
+}
+
 pub fn rip_lea_targets(code: &[u8], base: usize, mut found: impl FnMut(usize, usize)) {
     if code.len() < LEA_LEN {
         return;
@@ -143,6 +183,7 @@ pub fn rip_call_slots(code: &[u8], base: usize, mut found: impl FnMut(usize, usi
 }
 
 impl MainImage {
+    #[cfg(target_os = "linux")]
     pub fn current() -> Result<Self, ImageError> {
         let path = fs::read_link("/proc/self/exe").map_err(ImageError::Executable)?;
         let maps =
@@ -154,6 +195,19 @@ impl MainImage {
         Self::from_maps(path, &maps)
     }
 
+    #[cfg(windows)]
+    pub fn current() -> Result<Self, ImageError> {
+        let (path, segments) = windows::current()?;
+
+        Self::from_segments(path, &segments)
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub fn current() -> Result<Self, ImageError> {
+        Err(ImageError::UnsupportedPlatform)
+    }
+
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn from_maps(path: PathBuf, maps: &str) -> Result<Self, ImageError> {
         let want = path.to_string_lossy();
 
@@ -259,7 +313,7 @@ impl MainImage {
         };
         let base = self.span.start;
 
-        if let Some(relative) = memo.recall(&query) {
+        if let Some(relative) = memo.recall(&query).filter(|sites| !sites.is_empty()) {
             let sites: Option<Vec<usize>> = relative
                 .iter()
                 .map(|&offset| base.checked_add(offset).filter(|&site| holds(site)))
@@ -275,17 +329,35 @@ impl MainImage {
 
         let sites = scan();
 
-        memo.keep(
-            query,
-            sites.iter().map(|site| site.wrapping_sub(base)).collect(),
-            true,
-        );
+        // An empty scan can be caused by a partial process start or a newly
+        // supported image layout.  Treat it as a miss so the next launch can
+        // discover the target instead of making that transient failure stick
+        // for the lifetime of this executable version.
+        if !sites.is_empty() {
+            memo.keep(
+                query,
+                sites.iter().map(|site| site.wrapping_sub(base)).collect(),
+                true,
+            );
+        }
 
         sites
     }
 
     pub fn find_data(&self, needle: &[u8]) -> Vec<usize> {
         let sites = self.recall_data(needle);
+
+        // Rust source-location anchors use `/` in the source tree, but the
+        // Windows Phoenix build can preserve a mix of `/` and `\\` in the
+        // same path. Keep the authored anchor canonical, but accept either
+        // separator at each source-path boundary. Its cache key is separate
+        // from an exact data scan, so both forms continue to validate before
+        // reuse.
+        let sites = if sites.is_empty() && needle.contains(&b'/') {
+            self.recall_path_data(needle)
+        } else {
+            sites
+        };
 
         if sites.is_empty() {
             parts::lose_text(needle);
@@ -302,6 +374,39 @@ impl MainImage {
             || self.scan_data(needle),
             |site| Self::within(&self.data, site, needle.len()) == Some(needle),
         )
+    }
+
+    fn recall_path_data(&self, needle: &[u8]) -> Vec<usize> {
+        self.remembered(
+            Some(Query::DataPath {
+                needle: needle.to_vec(),
+            }),
+            || self.scan_path_data(needle),
+            |site| {
+                Self::within(&self.data, site, needle.len())
+                    .is_some_and(|found| path_matches(needle, found))
+            },
+        )
+    }
+
+    fn scan_path_data(&self, needle: &[u8]) -> Vec<usize> {
+        let Some((anchor_at, anchor)) = longest_path_part(needle) else {
+            return Vec::new();
+        };
+
+        let mut sites: Vec<usize> = self
+            .scan_data(anchor)
+            .into_iter()
+            .filter_map(|site| site.checked_sub(anchor_at))
+            .filter(|&site| {
+                Self::within(&self.data, site, needle.len())
+                    .is_some_and(|found| path_matches(needle, found))
+            })
+            .collect();
+
+        sites.sort_unstable();
+        sites.dedup();
+        sites
     }
 
     fn scan_data(&self, needle: &[u8]) -> Vec<usize> {
@@ -540,6 +645,24 @@ impl MainImage {
                 })
             },
         )
+    }
+
+    pub fn direct_call_references(&self, target: usize) -> Vec<usize> {
+        self.executable
+            .iter()
+            .flat_map(|range| {
+                let code = Self::region(range);
+                let searchable = &code[..code.len().saturating_sub(4)];
+
+                memchr::memchr_iter(0xe8, searchable).filter_map(move |at| {
+                    let displacement = i32::from_le_bytes(code[at + 1..at + 5].try_into().ok()?);
+                    let site = range.start + at;
+                    let reached = (site + 5).wrapping_add_signed(displacement as isize);
+
+                    (reached == target).then_some(site)
+                })
+            })
+            .collect()
     }
 
     fn scan_calls(&self, slots: &[usize]) -> Vec<usize> {
@@ -931,6 +1054,29 @@ mod tests {
     }
 
     #[test]
+    fn finds_direct_calls_to_one_function_in_executable_memory() {
+        let code = Box::leak(Box::new([
+            0x90_u8, 0xe8, 9, 0, 0, 0, 0x90, 0xe8, 3, 0, 0, 0, 0x90, 0x90, 0x90, 0xc3,
+        ]));
+        let base = code.as_ptr() as usize;
+        let image = MainImage::from_segments(
+            PathBuf::from("fixture"),
+            &[Segment {
+                range: base..base + code.len(),
+                writable: false,
+                executable: true,
+            }],
+        )
+        .unwrap();
+
+        assert_eq!(
+            image.direct_call_references(base + 15),
+            [base + 1, base + 7]
+        );
+        assert!(image.direct_call_references(base + 14).is_empty());
+    }
+
+    #[test]
     fn keeps_read_only_data_apart_from_code() {
         let image =
             MainImage::from_maps(PathBuf::from("/opt/phoenix/bin/discord-phoenix"), MAPS).unwrap();
@@ -982,6 +1128,47 @@ mod tests {
             .copy_from_slice(&(text.wrapping_sub(code + LEA_AT + 7) as i32).to_le_bytes());
 
         (text, code + LEA_AT)
+    }
+
+    #[test]
+    fn finds_a_windows_source_path_from_its_canonical_anchor() {
+        let directory = scratch_image("windows-source-path");
+        let mut memory = vec![0_u8; 0x200];
+        let path = b"src\\nav\\settings.rs";
+        let at = memory.len() / 2 + 0x30;
+        memory[at..at + path.len()].copy_from_slice(path);
+        let image = image_over(&memory, &directory);
+
+        assert_eq!(
+            image.find_data(b"src/nav/settings.rs"),
+            [memory.as_ptr() as usize + at]
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn finds_and_remembers_a_mixed_windows_source_path_from_its_canonical_anchor() {
+        let directory = scratch_image("mixed-windows-source-path");
+        let mut memory = vec![0_u8; 0x200];
+        let path = b"async-task-4.8.0/src\\task.rs";
+        let at = memory.len() / 2 + 0x30;
+        let expected = memory.as_ptr() as usize + at;
+
+        memory[at..at + path.len()].copy_from_slice(path);
+
+        let first = image_over(&memory, &directory);
+        assert_eq!(first.find_data(b"async-task-4.8.0/src/task.rs"), [expected]);
+        first.save_memo().unwrap();
+
+        let second = image_over(&memory, &directory);
+        assert_eq!(
+            second.find_data(b"async-task-4.8.0/src/task.rs"),
+            [expected]
+        );
+        assert!(!second.memo.as_ref().unwrap().is_stale());
+
+        fs::remove_dir_all(directory).unwrap();
     }
 
     fn ask(image: &MainImage) -> (Vec<usize>, Vec<usize>, Vec<usize>) {

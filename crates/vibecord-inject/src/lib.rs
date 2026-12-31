@@ -1,6 +1,6 @@
-#![cfg(target_os = "linux")]
 #![allow(clippy::missing_safety_doc)]
 
+mod abi;
 mod functions;
 mod hook;
 mod hooks;
@@ -12,12 +12,13 @@ mod registry;
 mod scan;
 mod shape;
 mod status;
+#[cfg(unix)]
 mod stored;
 
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
-};
+use std::{path::PathBuf, sync::OnceLock};
+
+#[cfg(unix)]
+use std::path::Path;
 
 use parking_lot::Mutex;
 use tracing::{info, warn};
@@ -29,8 +30,10 @@ pub use crate::{
     registry::Installed,
     scan::{FindResult, Pattern, PatternError},
     status::{HookReport, HookState, InjectReport, STATUS_PATH_ENV},
-    stored::StoredImageError,
 };
+
+#[cfg(unix)]
+pub use crate::stored::StoredImageError;
 
 pub const FINGERPRINT_TAG: &str = concat!(
     "vibecord-inject-fingerprint:",
@@ -83,6 +86,7 @@ fn run(cache: Option<PathBuf>) -> InjectReport {
     report
 }
 
+#[cfg(unix)]
 pub fn check(client: &Path) -> Result<InjectReport, StoredImageError> {
     let image = stored::load(client)?;
     let installed = install_into(&image);

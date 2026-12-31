@@ -1038,9 +1038,9 @@ pub fn diagnose(paths: &Paths) -> Vec<Finding> {
             "features",
             Verdict::Pass,
             if config.inject.enabled {
-                "Vibecord panel enabled in User Settings and the title bar. GPUI hooks and automatic restarts are Linux only"
+                "native GPUI hooks are attempted before Phoenix starts. If their settings bundle cannot attach, Vibecord relaunches with the panel fallback"
             } else {
-                "network plugins only. The Windows panel is off (set [inject] enabled = true to turn it on)"
+                "network plugins only. Set [inject] enabled = true to attempt native GPUI hooks"
             },
         ));
     }

@@ -7,6 +7,8 @@ use std::{
     },
 };
 
+#[cfg(windows)]
+use iced_x86::{Mnemonic, OpKind};
 use tracing::debug;
 
 use super::{
@@ -21,12 +23,26 @@ use crate::{
     scan::Pattern,
 };
 
+#[cfg(not(windows))]
 const DISPATCH: &str = "53 48 89 f0 48 89 fb 48 8b 7f ? 48 83 c7 10 89 d6 48 89 c2 ff 15 ? ? ? ? \
      48 85 c0 74 02 5b c3 48 83 c3 ? 48 89 df 5b ff 25";
+#[cfg(windows)]
+const WINDOWS_DISPATCH_SOURCE: &[u8] = b"gpui_platform_windows/src/dispatcher.rs";
+#[cfg(windows)]
+const WINDOWS_DISPATCH: &str = "56 48 83 ec ? 48 89 d0 48 89 ce 48 8b 09 48 83 c1 10 \
+     44 89 c2 49 89 c0 e8 ? ? ? ? 48 85 c0 74 ? 48 83 c4 ? 5e c3 48 89 f1 \
+     48 83 c4 ? 5e e9";
+#[cfg(windows)]
+const WINDOWS_POST_WAKE: &str = "55 41 57 41 56 41 55 41 54 56 57 53 48 83 ec ? 48 8d 6c 24 ? \
+     48 c7 45 ? fe ff ff ff 40 b6 01 b0 01 86 41 20 84 c0 74 ? 31 f6 eb ? \
+     48 8b 41 10 48 89 cf 4c 8b 41 18 48 89 c1 ba 02 04 00 00 45 31 c9 ff 15";
 const MEDIUM_PRIORITY: u32 = 2;
 const LOCATION_FILE: &str = "vibecord-inject/src/hooks/main_thread.rs";
 
+#[cfg(not(windows))]
 type DispatchFn = extern "C-unwind" fn(*mut c_void, *const Task, u32) -> usize;
+#[cfg(windows)]
+type DispatchFn = extern "C-unwind" fn(*mut c_void, *const Task, u32);
 
 #[repr(C)]
 struct PhoenixLocation {
@@ -101,6 +117,59 @@ extern "C-unwind" fn run_jobs(_: *const Task) -> bool {
     false
 }
 
+#[cfg(windows)]
+fn windows_dispatch(image: &MainImage) -> Located {
+    let Ok(dispatch) = WINDOWS_DISPATCH.parse::<Pattern>() else {
+        return Located::NotFound;
+    };
+    let Ok(post_wake) = WINDOWS_POST_WAKE.parse::<Pattern>() else {
+        return Located::NotFound;
+    };
+
+    if image.find_data(WINDOWS_DISPATCH_SOURCE).is_empty() {
+        return Located::NotFound;
+    }
+
+    let candidates: Vec<usize> = image
+        .find_all(&dispatch)
+        .into_iter()
+        .filter(|&entry| {
+            let Some(function) = image.function_at(entry) else {
+                return false;
+            };
+            if function.start != entry
+                || !image
+                    .code(entry, dispatch.len())
+                    .is_some_and(|code| dispatch.matches(code))
+            {
+                return false;
+            }
+            let Some(instructions) = image.function_code(entry) else {
+                return false;
+            };
+            let mut jumps = instructions.iter().filter(|instruction| {
+                instruction.mnemonic() == Mnemonic::Jmp
+                    && instruction.op0_kind() == OpKind::NearBranch64
+            });
+            let Some(tail) = jumps.next() else {
+                return false;
+            };
+
+            jumps.next().is_none()
+                && tail.ip() as usize == entry + dispatch.len() - 1
+                && image
+                    .code(tail.near_branch64() as usize, post_wake.len())
+                    .is_some_and(|code| post_wake.matches(code))
+        })
+        .collect();
+
+    match candidates.as_slice() {
+        [entry] => Located::At(*entry),
+        [] => Located::NotFound,
+        _ => Located::Ambiguous,
+    }
+}
+
 pub fn available() -> bool {
     DISPATCHER.load(Ordering::Acquire) != 0 && ORIGINAL.is_set()
 }
@@ -128,6 +197,7 @@ pub fn run_on_main_thread(job: Job) -> bool {
     true
 }
 
+#[cfg(not(windows))]
 extern "C-unwind" fn dispatch_detour(
     dispatcher: *mut c_void,
     runnable: *const Task,
@@ -138,6 +208,19 @@ extern "C-unwind" fn dispatch_detour(
     DISPATCHER.store(dispatcher as usize, Ordering::Release);
 
     original(dispatcher, runnable, priority)
+}
+
+#[cfg(windows)]
+extern "C-unwind" fn dispatch_detour(
+    dispatcher: *mut c_void,
+    runnable: *const Task,
+    priority: u32,
+) {
+    let original = ORIGINAL.get();
+
+    DISPATCHER.store(dispatcher as usize, Ordering::Release);
+
+    original(dispatcher, runnable, priority);
 }
 
 pub struct MainThread;
@@ -156,13 +239,20 @@ impl Hook for MainThread {
             return Located::NotFound;
         };
 
-        debug!(?layout, "the client's tasks are laid out");
-        found.keep(layout);
-
-        match DISPATCH.parse::<Pattern>() {
+        #[cfg(windows)]
+        let dispatch = windows_dispatch(image);
+        #[cfg(not(windows))]
+        let dispatch = match DISPATCH.parse::<Pattern>() {
             Ok(pattern) => image.locate(&pattern),
             Err(_) => Located::NotFound,
+        };
+
+        if matches!(dispatch, Located::At(_)) {
+            debug!(?layout, "the client's tasks are laid out");
+            found.keep(layout);
         }
+
+        dispatch
     }
 
     unsafe fn install(
@@ -209,6 +299,7 @@ mod tests {
         assert!(vtable.iter().all(|entry| *entry != 0));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn the_dispatch_pattern_matches_phoenix_s_bytes() {
         let code: Vec<u8> =

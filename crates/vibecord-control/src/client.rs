@@ -1,10 +1,18 @@
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::net::UnixStream,
-    path::{Path, PathBuf},
     time::Duration,
 };
 
+#[cfg(windows)]
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+#[cfg(unix)]
+use std::{
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+};
+
+#[cfg(windows)]
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::protocol::{
@@ -15,12 +23,26 @@ use crate::protocol::{
 pub enum ClientError {
     #[error("{SOCKET_ENV} is not set, so this process was not launched by vibecord")]
     NoSocket,
+    #[cfg(unix)]
     #[error("connecting to the vibecord control socket {path} failed")]
     Connect {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
+    #[cfg(windows)]
+    #[error("{SOCKET_ENV} does not name a valid local vibecord control endpoint")]
+    InvalidEndpoint,
+    #[cfg(windows)]
+    #[error("connecting to the vibecord control endpoint at {address} failed")]
+    Connect {
+        address: SocketAddr,
+        #[source]
+        source: io::Error,
+    },
+    #[cfg(windows)]
+    #[error("authorizing with the vibecord control endpoint failed")]
+    Authorize(#[source] io::Error),
     #[error("setting the control socket timeout failed")]
     Timeout(#[source] io::Error),
     #[error("encoding a control request failed")]
@@ -49,18 +71,25 @@ impl ClientError {
 }
 
 pub struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    reader: BufReader<Stream>,
+    writer: Stream,
     line: String,
 }
 
+#[cfg(unix)]
+type Stream = UnixStream;
+#[cfg(windows)]
+type Stream = TcpStream;
+
 impl Client {
+    #[cfg(unix)]
     pub fn from_env(timeout: Duration) -> Result<Self, ClientError> {
         let path = std::env::var_os(SOCKET_ENV).ok_or(ClientError::NoSocket)?;
 
         Self::connect(Path::new(&path), timeout)
     }
 
+    #[cfg(unix)]
     pub fn connect(path: &Path, timeout: Duration) -> Result<Self, ClientError> {
         let stream = UnixStream::connect(path).map_err(|source| ClientError::Connect {
             path: path.to_owned(),
@@ -78,6 +107,46 @@ impl Client {
         client.set_timeout(timeout)?;
 
         Ok(client)
+    }
+
+    #[cfg(windows)]
+    pub fn from_env(timeout: Duration) -> Result<Self, ClientError> {
+        let endpoint = match std::env::var(SOCKET_ENV) {
+            Ok(endpoint) => endpoint,
+            Err(std::env::VarError::NotPresent) => return Err(ClientError::NoSocket),
+            Err(std::env::VarError::NotUnicode(_)) => return Err(ClientError::InvalidEndpoint),
+        };
+
+        Self::connect(&endpoint, timeout)
+    }
+
+    #[cfg(windows)]
+    pub fn connect(endpoint: &str, timeout: Duration) -> Result<Self, ClientError> {
+        let Endpoint { address, token } = Endpoint::parse(endpoint)?;
+        let timeout = timeout.max(Duration::from_millis(1));
+        let mut stream = TcpStream::connect_timeout(&address, timeout)
+            .map_err(|source| ClientError::Connect { address, source })?;
+
+        stream
+            .set_read_timeout(Some(timeout))
+            .and_then(|()| stream.set_write_timeout(Some(timeout)))
+            .and_then(|()| stream.set_nodelay(true))
+            .map_err(ClientError::Timeout)?;
+
+        let mut authorization =
+            serde_json::to_vec(&Authorization { token: &token }).map_err(ClientError::Encode)?;
+        authorization.push(b'\n');
+        stream
+            .write_all(&authorization)
+            .map_err(ClientError::Authorize)?;
+
+        let writer = stream.try_clone().map_err(ClientError::Timeout)?;
+
+        Ok(Self {
+            reader: BufReader::new(stream),
+            writer,
+            line: String::new(),
+        })
     }
 
     pub fn set_timeout(&self, timeout: Duration) -> Result<(), ClientError> {
@@ -142,6 +211,47 @@ impl Client {
             }),
         }
     }
+}
+
+#[cfg(windows)]
+const TCP_PREFIX: &str = "tcp://";
+#[cfg(windows)]
+const TOKEN_HEX_LEN: usize = 64;
+
+#[cfg(windows)]
+struct Endpoint {
+    address: SocketAddr,
+    token: String,
+}
+
+#[cfg(windows)]
+impl Endpoint {
+    fn parse(endpoint: &str) -> Result<Self, ClientError> {
+        let (address, token) = endpoint
+            .strip_prefix(TCP_PREFIX)
+            .and_then(|endpoint| endpoint.rsplit_once('/'))
+            .ok_or(ClientError::InvalidEndpoint)?;
+        let address: SocketAddr = address.parse().map_err(|_| ClientError::InvalidEndpoint)?;
+        let local =
+            matches!(address, SocketAddr::V4(address) if *address.ip() == Ipv4Addr::LOCALHOST);
+        let token_is_valid =
+            token.len() == TOKEN_HEX_LEN && token.as_bytes().iter().all(u8::is_ascii_hexdigit);
+
+        if !local || !token_is_valid {
+            return Err(ClientError::InvalidEndpoint);
+        }
+
+        Ok(Self {
+            address,
+            token: token.to_owned(),
+        })
+    }
+}
+
+#[cfg(windows)]
+#[derive(Serialize)]
+struct Authorization<'a> {
+    token: &'a str,
 }
 
 impl Client {

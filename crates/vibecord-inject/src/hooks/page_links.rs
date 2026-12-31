@@ -3,11 +3,15 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+#[cfg(any(not(windows), test))]
+use iced_x86::{Decoder, DecoderOptions};
+use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 
+#[cfg(not(windows))]
+use super::asm::{first_call_of, last_before};
 use super::{
-    asm::{first_call_of, last_before, read_word},
+    asm::read_word,
     ffi::{Original, Scratch, function},
     kits::{KitId, Kits},
     settings_view,
@@ -19,18 +23,40 @@ use crate::{
     scan::Pattern,
 };
 
+#[cfg(not(windows))]
 const URL_SOURCE: &[u8] = b"mana-foundation/src/external_url.rs";
+// Windows embeds a shorter source-location path. The filename remains enough
+// to identify the surrounding source-location record.
+#[cfg(windows)]
+const URL_SOURCE: &[u8] = b"external_url.rs";
+#[cfg(not(windows))]
 const SPAWN_CALL_WITHIN: usize = 0x20;
+#[cfg(not(windows))]
 const OPENER_PROLOGUE: &str = "55 41 57 41 56 41 55 41 54 53 48 81 ec";
+#[cfg(windows)]
+const OPENER_PROLOGUE_WIN64: &str = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec ? ? ? ? \
+     48 8d ac 24 ? ? ? ? 48 c7 85 ? ? ? ? fe ff ff ff \
+     4c 89 cb 4d 89 c6 48 89 d7 49 89 cc";
+#[cfg(not(windows))]
 const PROLOGUE_SEARCH: usize = 0x200;
+#[cfg(not(windows))]
 const MIN_CALLERS: usize = 3;
 const REFRESH_OF_A_SHARED_INVALIDATOR: &str = "48 89 f8 48 8b bf ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 4f 10 73 ? 0f b6 4f ? 80 c1 fd \
      80 f9 fd 77 ? c6 80 ? ? ? ? 01 be 01 00 00 00 e9";
 const REFRESH_OF_AN_OWN_INVALIDATOR: &str = "48 8b 87 ? ? ? ? 48 b9 ff ff ff ff ff ff ff 7f 48 39 48 10 73 ? 0f b6 40 ? 04 fd 3c fd 77 ? \
      c6 87 ? ? ? ? 01 48 81 c7 ? ? ? ? be 01 00 00 00 ff 25";
-const WINDOW_REFRESHES: [&str; 2] = [
+// Win64 uses RCX for the window and an 8-bit second argument.  The structural
+// body (shared invalidator, discriminant check, dirty bit, then tail call)
+// stays stable across the Windows Discord builds without retaining an RVA.
+#[cfg(windows)]
+const REFRESH_WIN64: &str = "48 83 ec ? 48 89 c8 48 8b 89 ? ? ? ? 48 ba ff ff ff ff ff ff ff 7f \
+     48 39 51 10 73 ? 0f b6 51 ? 80 c2 fd 80 fa fd 77 ? c6 80 ? ? ? ? 01 b2 01 \
+     48 83 c4 ? e9";
+const WINDOW_REFRESHES: &[&str] = &[
     REFRESH_OF_A_SHARED_INVALIDATOR,
     REFRESH_OF_AN_OWN_INVALIDATOR,
+    #[cfg(windows)]
+    REFRESH_WIN64,
 ];
 const ROUTER: &str = "41 57 41 56 41 55 41 54 53 48 83 ec 10 48 89 cb 49 89 d7 49 89 f6 49 89 fc \
      48 89 cf ff 15 ? ? ? ? 48 85 c0 74 ? 48 8b 08 48 ff 01 74 ? 4c 8b 28 48 8b 40 08 4c 89 2c 24 \
@@ -77,6 +103,7 @@ impl UrlOpener {
     }
 }
 
+#[cfg(not(windows))]
 fn calls_a_slot_soon(image: &MainImage, site: usize) -> bool {
     let Some(code) = image.code(site, SPAWN_CALL_WITHIN) else {
         return false;
@@ -90,6 +117,7 @@ fn calls_a_slot_soon(image: &MainImage, site: usize) -> bool {
         })
 }
 
+#[cfg(not(windows))]
 pub fn pick_opener(candidates: &[(usize, usize)]) -> Located {
     let mut ranked: Vec<(usize, usize)> = candidates
         .iter()
@@ -186,6 +214,7 @@ fn routed_opener(image: &MainImage) -> Option<UrlOpener> {
     }
 }
 
+#[cfg(not(windows))]
 fn takes_a_link_for_the_app(image: &MainImage, entry: usize) -> bool {
     image
         .function_code(entry)
@@ -204,6 +233,36 @@ pub fn url_opener(image: &MainImage) -> Result<UrlOpener, Located> {
     }
 }
 
+#[cfg(windows)]
+fn spawning_opener(image: &MainImage) -> Located {
+    let Ok(prologue) = OPENER_PROLOGUE_WIN64.parse::<Pattern>() else {
+        return Located::NotFound;
+    };
+    let locations = image.locations_naming(URL_SOURCE);
+    let sites = image.lea_references(&locations);
+
+    // The source record identifies the external URL implementation. The
+    // prologue proves the native four-argument shape: out, app, URL bytes,
+    // and URL length in RCX/RDX/R8/R9.
+    let mut entries: Vec<usize> = image
+        .functions_holding(&sites)
+        .into_iter()
+        .filter_map(|function| {
+            let code = image.code(function.start, 64)?;
+            (prologue.find_all(code) == [0]).then_some(function.start)
+        })
+        .collect();
+    entries.sort_unstable();
+    entries.dedup();
+
+    match entries[..] {
+        [] => Located::NotFound,
+        [entry] => Located::At(entry),
+        _ => Located::Ambiguous,
+    }
+}
+
+#[cfg(not(windows))]
 fn spawning_opener(image: &MainImage) -> Located {
     let Ok(prologue) = OPENER_PROLOGUE.parse::<Pattern>() else {
         return Located::NotFound;
@@ -390,6 +449,7 @@ mod tests {
         assert_eq!(hand_over_slot(&swapped), None);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn the_opener_is_the_external_url_function_with_the_most_callers() {
         assert_eq!(

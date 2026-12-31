@@ -3,6 +3,7 @@ mod locate;
 mod messages;
 mod page;
 mod rows;
+#[cfg(unix)]
 mod shaped;
 
 use std::{
@@ -22,6 +23,17 @@ use serde_json::Value;
 use tracing::warn;
 use vibecord_control::{AboutView, PluginView};
 
+#[cfg(windows)]
+use windows_sys::Win32::System::{
+    Memory::{
+        CFG_CALL_TARGET_INFO, MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE,
+        PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY,
+        SetProcessValidCallTargets, VirtualQuery,
+    },
+    SystemServices::PROCESS_MITIGATION_CONTROL_FLOW_GUARD_POLICY,
+    Threading::{GetCurrentProcess, GetProcessMitigationPolicy, ProcessControlFlowGuardPolicy},
+};
+
 pub use self::{
     listing::search_lists_vibecord,
     locate::{ViewKit, resolve},
@@ -32,8 +44,8 @@ use self::{
     locate::SearchQuery,
     page::{GridCell, Page},
     rows::{
-        INJECT_VTABLE, RowText, TOGGLE_VTABLE, UPDATES_VTABLE, inject_row, opened_row, plugin_row,
-        updates_row,
+        RowText, inject_row, inject_vtable, opened_row, plugin_row, toggle_vtable, updates_row,
+        updates_vtable,
     },
 };
 use super::{
@@ -45,6 +57,8 @@ use super::{
     update_watch::{self, about},
 };
 use crate::hook::{HookError, InlineHook};
+#[cfg(windows)]
+use crate::patch::ExecBuffer;
 
 const QUERY_MAX_LEN: usize = 256;
 const OPENER: &str = "xdg-open";
@@ -57,16 +71,257 @@ static OPEN: Mutex<Option<String>> = Mutex::new(None);
 static LINKS_READY: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static REFRESH: AtomicUsize = AtomicUsize::new(0);
+#[cfg(unix)]
 static PROVIDER_DATA: u8 = 1;
+
+// All indirect calls into the injector must be valid Control Flow Guard
+// targets on current Discord builds. The bridges live in a private RX page
+// and keep the call ABI intact while tail-jumping to the Rust callback.
+#[cfg(windows)]
+static CALLBACK_BRIDGES: OnceLock<Result<CallbackBridges, CallbackTargetError>> = OnceLock::new();
+
+#[cfg(windows)]
+const CFG_ENABLED: u32 = 0x1;
+#[cfg(windows)]
+const CFG_CALL_TARGET_VALID: usize = 0x1;
+#[cfg(windows)]
+const CFG_CALL_TARGET_PROCESSED: usize = 0x2;
+#[cfg(windows)]
+const CFG_TARGET_ALIGNMENT: usize = 16;
+#[cfg(windows)]
+const RENDERER_BRIDGE_COUNT: usize = 4;
+#[cfg(windows)]
+const CALLBACK_BRIDGE_COUNT: usize = RENDERER_BRIDGE_COUNT + 6;
+#[cfg(windows)]
+const CALLBACK_BRIDGE_STRIDE: usize = 16;
+
+#[cfg(windows)]
+#[derive(Debug, thiserror::Error)]
+enum CallbackTargetError {
+    #[error("querying the current process CFG policy failed (errno {errno})")]
+    Policy { errno: i32 },
+    #[error(
+        "VirtualQuery for callback target {target:#x} returned {returned} bytes (errno {errno})"
+    )]
+    Query {
+        target: usize,
+        returned: usize,
+        errno: i32,
+    },
+    #[error("callback target {target:#x} is not committed executable memory")]
+    NotExecutable { target: usize },
+    #[error("callback target {target:#x} is outside its queried memory region {base:#x}+{len:#x}")]
+    OutsideRegion {
+        target: usize,
+        base: usize,
+        len: usize,
+    },
+    #[error("too many CFG targets in the memory region at {base:#x}")]
+    TooMany { base: usize },
+    #[error("registering CFG targets in memory region {base:#x}+{len:#x} failed (errno {errno})")]
+    Register { base: usize, len: usize, errno: i32 },
+    #[error("CFG did not report callback target {target:#x} as processed")]
+    Unprocessed { target: usize },
+    #[error("building a private CFG bridge failed: {source}")]
+    Bridge {
+        #[source]
+        source: HookError,
+    },
+}
+
+#[cfg(windows)]
+struct CallbackBridges {
+    renderers: [usize; RENDERER_BRIDGE_COUNT],
+}
+
+#[cfg(windows)]
+fn os_error() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)
+}
+
+#[cfg(windows)]
+fn renderer_targets() -> [usize; RENDERER_BRIDGE_COUNT] {
+    [
+        draw_combined as *const () as usize,
+        draw_plugins as *const () as usize,
+        draw_themes as *const () as usize,
+        draw_about as *const () as usize,
+    ]
+}
+
+#[cfg(windows)]
+fn absolute_bridge(target: usize) -> [u8; CALLBACK_BRIDGE_STRIDE] {
+    let mut bridge = [0x90; CALLBACK_BRIDGE_STRIDE];
+    bridge[..2].copy_from_slice(&[0x48, 0xb8]); // mov rax, target
+    bridge[2..10].copy_from_slice(&(target as u64).to_le_bytes());
+    bridge[10..12].copy_from_slice(&[0xff, 0xe0]); // jmp rax
+    bridge
+}
+
+#[cfg(windows)]
+fn cfg_enabled() -> Result<bool, CallbackTargetError> {
+    let mut policy = PROCESS_MITIGATION_CONTROL_FLOW_GUARD_POLICY::default();
+    let queried = unsafe {
+        GetProcessMitigationPolicy(
+            GetCurrentProcess(),
+            ProcessControlFlowGuardPolicy,
+            std::ptr::addr_of_mut!(policy).cast(),
+            std::mem::size_of_val(&policy),
+        )
+    };
+    if queried == 0 {
+        return Err(CallbackTargetError::Policy { errno: os_error() });
+    }
+    Ok(unsafe { policy.Anonymous.Flags } & CFG_ENABLED != 0)
+}
+
+#[cfg(windows)]
+fn is_executable(protection: u32) -> bool {
+    matches!(
+        protection & 0xff,
+        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY
+    )
+}
+
+#[cfg(windows)]
+fn region_offset(target: usize, base: usize, len: usize) -> Result<usize, CallbackTargetError> {
+    let Some(end) = base.checked_add(len) else {
+        return Err(CallbackTargetError::OutsideRegion { target, base, len });
+    };
+    if !(base..end).contains(&target) {
+        return Err(CallbackTargetError::OutsideRegion { target, base, len });
+    }
+    Ok((target - base) & !(CFG_TARGET_ALIGNMENT - 1))
+}
+
+#[cfg(windows)]
+fn register_callback_bridge_targets(
+    bridges: &[usize; CALLBACK_BRIDGE_COUNT],
+) -> Result<(), CallbackTargetError> {
+    if !cfg_enabled()? {
+        return Ok(());
+    }
+
+    let mut information = MEMORY_BASIC_INFORMATION::default();
+    let expected = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+    let returned = unsafe { VirtualQuery(bridges[0] as *const c_void, &mut information, expected) };
+    if returned != expected {
+        return Err(CallbackTargetError::Query {
+            target: bridges[0],
+            returned,
+            errno: (returned == 0).then(os_error).unwrap_or(0),
+        });
+    }
+    if information.State != MEM_COMMIT || !is_executable(information.Protect) {
+        return Err(CallbackTargetError::NotExecutable { target: bridges[0] });
+    }
+
+    let base = information.BaseAddress as usize;
+    let len = information.RegionSize;
+    let mut targets: Vec<CFG_CALL_TARGET_INFO> = bridges
+        .iter()
+        .copied()
+        .map(|bridge| {
+            region_offset(bridge, base, len).map(|offset| CFG_CALL_TARGET_INFO {
+                Offset: offset,
+                Flags: CFG_CALL_TARGET_VALID,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let count = u32::try_from(targets.len()).map_err(|_| CallbackTargetError::TooMany { base })?;
+    if unsafe {
+        SetProcessValidCallTargets(
+            GetCurrentProcess(),
+            base as *const c_void,
+            len,
+            count,
+            targets.as_mut_ptr(),
+        )
+    } == 0
+    {
+        return Err(CallbackTargetError::Register {
+            base,
+            len,
+            errno: os_error(),
+        });
+    }
+    if let Some(target) = targets
+        .iter()
+        .find(|target| target.Flags & CFG_CALL_TARGET_PROCESSED == 0)
+    {
+        return Err(CallbackTargetError::Unprocessed {
+            target: base + target.Offset,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn register_callback_bridges() -> Result<CallbackBridges, CallbackTargetError> {
+    let renderers = renderer_targets();
+    let callbacks = rows::callback_targets();
+    let targets: [usize; CALLBACK_BRIDGE_COUNT] = std::array::from_fn(|index| {
+        if index < RENDERER_BRIDGE_COUNT {
+            renderers[index]
+        } else {
+            callbacks[index - RENDERER_BRIDGE_COUNT]
+        }
+    });
+    let mut buffer =
+        ExecBuffer::reserve_near(targets[0], CALLBACK_BRIDGE_STRIDE * CALLBACK_BRIDGE_COUNT)
+            .map_err(|source| CallbackTargetError::Bridge { source })?;
+    let base = buffer.as_ptr() as usize;
+    let mut code = Vec::with_capacity(CALLBACK_BRIDGE_STRIDE * CALLBACK_BRIDGE_COUNT);
+    for target in targets {
+        code.extend_from_slice(&absolute_bridge(target));
+    }
+    buffer
+        .seal(&code)
+        .map_err(|source| CallbackTargetError::Bridge { source })?;
+    let bridges = std::array::from_fn(|index| base + index * CALLBACK_BRIDGE_STRIDE);
+
+    if let Err(error) = register_callback_bridge_targets(&bridges) {
+        warn!(%error, "could not explicitly register Settings callback bridges; relying on default RX CFG targets");
+    }
+    if !rows::install_callback_bridges(std::array::from_fn(|index| {
+        bridges[RENDERER_BRIDGE_COUNT + index]
+    })) {
+        return Err(CallbackTargetError::Bridge {
+            source: HookError::Unresolved { ip: base as u64 },
+        });
+    }
+
+    // Phoenix retains these code pointers for the process lifetime.
+    std::mem::forget(buffer);
+    Ok(CallbackBridges {
+        renderers: std::array::from_fn(|index| bridges[index]),
+    })
+}
+
+#[cfg(windows)]
+fn callback_bridges() -> Option<&'static CallbackBridges> {
+    CALLBACK_BRIDGES
+        .get_or_init(register_callback_bridges)
+        .as_ref()
+        .ok()
+}
 
 pub fn kit() -> Option<ViewKit> {
     KIT.get().copied()
 }
 
-pub fn install_kit(kit: ViewKit) {
+pub fn install_kit(kit: ViewKit) -> bool {
+    #[cfg(windows)]
+    if let Err(error) = CALLBACK_BRIDGES.get_or_init(register_callback_bridges) {
+        warn!(%error, "not exposing Settings callbacks because the CFG bridge failed");
+        return false;
+    }
+
     let _ = KIT.set(kit);
+    true
 }
 
+#[cfg(unix)]
 pub fn provider(role: Role) -> Option<(usize, usize)> {
     KIT.get()?;
 
@@ -81,6 +336,22 @@ pub fn provider(role: Role) -> Option<(usize, usize)> {
         &PROVIDER_DATA as *const u8 as usize,
         build as *const () as usize,
     ))
+}
+
+#[cfg(windows)]
+fn renderer_index(role: Role) -> usize {
+    match role {
+        Role::Combined => 0,
+        Role::Plugins => 1,
+        Role::Themes => 2,
+        Role::About => 3,
+    }
+}
+
+#[cfg(windows)]
+pub fn renderer(role: Role) -> Option<usize> {
+    KIT.get()?;
+    callback_bridges().map(|bridges| bridges.renderers[renderer_index(role)])
 }
 
 pub fn links_ready() -> bool {
@@ -231,20 +502,25 @@ pub unsafe fn install_search(target: *mut u8) -> Result<InlineHook, HookError> {
     }
 }
 
+#[cfg(unix)]
 type DrawFn = extern "C-unwind" fn(*mut u8, *mut c_void, *mut c_void, *mut c_void);
 
+#[cfg(unix)]
 extern "C-unwind" fn build_combined() -> usize {
     draw_combined as DrawFn as usize
 }
 
+#[cfg(unix)]
 extern "C-unwind" fn build_plugins() -> usize {
     draw_plugins as DrawFn as usize
 }
 
+#[cfg(unix)]
 extern "C-unwind" fn build_themes() -> usize {
     draw_themes as DrawFn as usize
 }
 
+#[cfg(unix)]
 extern "C-unwind" fn build_about() -> usize {
     draw_about as DrawFn as usize
 }
@@ -376,10 +652,10 @@ fn draw_item(
             }
         }
 
-        Item::InjectSwitch { enabled } => page.add_row(enabled, inject_row(), &INJECT_VTABLE),
+        Item::InjectSwitch { enabled } => page.add_row(enabled, inject_row(), inject_vtable()),
 
         Item::UpdatesSwitch(update) => {
-            page.add_row(update.automatic, updates_row(update), &UPDATES_VTABLE);
+            page.add_row(update.automatic, updates_row(update), updates_vtable());
         }
 
         Item::SearchField => page.add_search_field(field),
@@ -390,7 +666,7 @@ fn draw_item(
             page.add_row(
                 page_model::switched_on(plugin),
                 plugin_row(index, plugin),
-                &TOGGLE_VTABLE,
+                toggle_vtable(),
             );
         }
 
@@ -400,7 +676,7 @@ fn draw_item(
             page.add_row(
                 page_model::switched_on(plugin),
                 opened_row(index, plugin),
-                &TOGGLE_VTABLE,
+                toggle_vtable(),
             );
         }
 
@@ -417,7 +693,7 @@ fn draw_item(
                 })
                 .collect();
 
-            page.add_grid_row(flex, into_element, &cells);
+            page.add_grid_row(page.kit.heading, flex, into_element, &cells);
         }
 
         Item::Setting { plugin, setting } => page.add_setting(&plugins[plugin], setting),

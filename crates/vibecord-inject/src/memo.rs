@@ -1,9 +1,13 @@
 use std::{
     collections::HashMap,
     fs, io,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+#[cfg(windows)]
+use std::time::UNIX_EPOCH;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -14,6 +18,7 @@ pub const CACHE_PATH_ENV: &str = "VIBECORD_INJECT_CACHE";
 #[serde(tag = "scan", rename_all = "kebab-case")]
 pub enum Query {
     Data { needle: Vec<u8> },
+    DataPath { needle: Vec<u8> },
     Words { from: usize, to: usize },
     Leas { targets: Vec<usize> },
     Calls { slots: Vec<usize> },
@@ -37,13 +42,39 @@ impl Identity {
     pub fn of(image: &Path) -> Result<Self, io::Error> {
         let metadata = fs::metadata(image)?;
 
+        #[cfg(unix)]
+        let fields = (
+            metadata.size(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.dev(),
+            metadata.ino(),
+        );
+
+        #[cfg(windows)]
+        let fields = {
+            let modified = metadata.modified()?;
+            let (seconds, nanos) = match modified.duration_since(UNIX_EPOCH) {
+                Ok(duration) => (
+                    i64::try_from(duration.as_secs()).unwrap_or(i64::MAX),
+                    i64::from(duration.subsec_nanos()),
+                ),
+                Err(error) => (
+                    -i64::try_from(error.duration().as_secs()).unwrap_or(i64::MAX),
+                    -i64::from(error.duration().subsec_nanos()),
+                ),
+            };
+
+            (metadata.len(), seconds, nanos, 0, 0)
+        };
+
         Ok(Self {
             image: image.to_owned(),
-            bytes: metadata.size(),
-            modified: metadata.mtime(),
-            modified_nanos: metadata.mtime_nsec(),
-            device: metadata.dev(),
-            inode: metadata.ino(),
+            bytes: fields.0,
+            modified: fields.1,
+            modified_nanos: fields.2,
+            device: fields.3,
+            inode: fields.4,
             scans: env!("VIBECORD_INJECT_SCANS").to_owned(),
         })
     }

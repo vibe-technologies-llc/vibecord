@@ -26,7 +26,7 @@ use tokio::{net::TcpListener, sync::mpsc};
 use tracing::{debug, info};
 use vibecord_surface::Surface;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use self::control::{ControlServer, ControlSocketError};
 pub use self::{
     app::{
@@ -112,6 +112,15 @@ impl Proxy {
         updates: Arc<dyn Updates>,
     ) -> Result<ControlServer, ControlSocketError> {
         ControlServer::bind(path, Arc::clone(&self.shared), about, updates)
+    }
+
+    #[cfg(windows)]
+    pub fn bind_control(
+        &self,
+        about: About,
+        updates: Arc<dyn Updates>,
+    ) -> Result<ControlServer, ControlSocketError> {
+        ControlServer::bind(Arc::clone(&self.shared), about, updates)
     }
 
     pub async fn run(self) -> Result<(), ProxyError> {

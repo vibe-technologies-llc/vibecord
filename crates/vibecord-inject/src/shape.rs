@@ -1,27 +1,14 @@
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
-use crate::scan::Pattern;
+use crate::{
+    abi::{ARGUMENT_REGISTERS, PRESERVED_REGISTERS},
+    scan::Pattern,
+};
 
 const BITNESS: u32 = 64;
 const FILLS: [u8; 2] = [0x00, 0x11];
 const COMPLETION: usize = 8;
 const PROBE_PAGE: u64 = 0x1000;
-const KEPT: [Register; 6] = [
-    Register::RBX,
-    Register::RBP,
-    Register::R12,
-    Register::R13,
-    Register::R14,
-    Register::R15,
-];
-const ARGUMENTS: [Register; 6] = [
-    Register::RDI,
-    Register::RSI,
-    Register::RDX,
-    Register::RCX,
-    Register::R8,
-    Register::R9,
-];
 
 const FAMILIES: [Register; 16] = [
     Register::RAX,
@@ -152,7 +139,7 @@ struct Renaming {
 
 impl Renaming {
     fn accepts(&mut self, authored: Register, found: Register) -> bool {
-        if !KEPT.contains(&authored) || !KEPT.contains(&found) {
+        if !PRESERVED_REGISTERS.contains(&authored) || !PRESERVED_REGISTERS.contains(&found) {
             return authored == found;
         }
 
@@ -291,7 +278,7 @@ fn step(instruction: &Instruction) -> Action {
 fn saves_register(instruction: &Instruction) -> bool {
     instruction.mnemonic() == Mnemonic::Push
         && instruction.op0_kind() == OpKind::Register
-        && KEPT.contains(&instruction.op0_register())
+        && PRESERVED_REGISTERS.contains(&instruction.op0_register())
 }
 
 fn moves_stack_down(instruction: &Instruction) -> Option<u64> {
@@ -338,12 +325,12 @@ fn saved_argument(action: &Action) -> Option<usize> {
     };
 
     let keeps = match target {
-        Place::Register { family, .. } => KEPT.contains(family),
+        Place::Register { family, .. } => PRESERVED_REGISTERS.contains(family),
         Place::Memory { base, .. } => *base == Register::RSP,
         _ => false,
     };
 
-    ARGUMENTS
+    ARGUMENT_REGISTERS
         .iter()
         .position(|argument| argument == family)
         .filter(|_| keeps)
@@ -665,6 +652,7 @@ mod tests {
         assert!(starts(AUTHORED, collapsed).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn arguments_keep_their_registers() {
         let swapped = "55 41 57 41 56 41 55 41 54 53 48 81 ec a8 03 00 00 44 89 4c 24 2c \
@@ -673,6 +661,7 @@ mod tests {
         assert!(starts(AUTHORED, swapped).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn argument_saves_match_in_any_order() {
         let reordered = "55 41 57 41 56 53 48 83 ec 58 89 f3 49 89 d7 49 89 cc 4d 89 c5 \

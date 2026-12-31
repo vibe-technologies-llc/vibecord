@@ -2,14 +2,15 @@ use std::collections::HashMap;
 
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
-use super::{
-    super::{
-        asm::{self, behind_thunk, read_word, slot_call},
-        flex_style::{self, CellSetters},
-        text_field::{self, TextFieldKit},
-    },
-    shaped,
+#[cfg(unix)]
+use super::super::asm::slot_call;
+use super::super::{
+    asm::{self, behind_thunk, read_word},
+    flex_style::{self, CellSetters},
+    text_field::{self, TextFieldKit},
 };
+#[cfg(unix)]
+use super::shaped;
 use crate::{image::MainImage, parts::Part};
 
 const SWITCH_TYPE_NAME: &[u8] = b"leyline::hosted::Switch";
@@ -28,9 +29,13 @@ const CLICK_DECODE_LIMIT: usize = 48;
 const MAX_VTABLE_ALIGN: usize = 16;
 const COLUMN_STYLES: usize = 2;
 const PAGE_CALLS: usize = 3;
+#[cfg(unix)]
 const PAGE_BEFORE_BYTES: usize = 0x80;
+#[cfg(windows)]
+const PAGE_BEFORE_BYTES: usize = 0x100;
 const PAGE_AFTER_BYTES: usize = 0x400;
 const RESYNC_OFFSETS: usize = 16;
+#[cfg(unix)]
 const OUT_ARGUMENT_REACH: usize = 2;
 const CHILD_DECODE_BYTES: usize = 0x80;
 const ELEMENT_COPY_DECODE_BYTES: usize = 0x20;
@@ -44,6 +49,27 @@ const SITE_DECODE_BYTES: usize = 0x500;
 const SITE_CALLS: usize = 24;
 const HASH_REACH: usize = 8;
 const MIN_VOTES: usize = 2;
+
+// The same fluent GPUI builders are used on both platforms, but the
+// destination and argument registers are different.  Keeping these as ABI
+// roles makes the structural locator independent of the current executable's
+// layout.
+#[cfg(unix)]
+const OUT_REGISTER: Register = Register::RDI;
+#[cfg(windows)]
+const OUT_REGISTER: Register = Register::RCX;
+#[cfg(unix)]
+const INPUT_REGISTER: Register = Register::RSI;
+#[cfg(windows)]
+const INPUT_REGISTER: Register = Register::RDX;
+#[cfg(unix)]
+const HASH_REGISTER: Register = Register::RCX;
+#[cfg(windows)]
+const HASH_REGISTER: Register = Register::R9;
+#[cfg(unix)]
+const THIRD_WORD_REGISTER: Register = Register::EDX;
+#[cfg(windows)]
+const THIRD_WORD_REGISTER: Register = Register::R8D;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -117,9 +143,9 @@ fn calls(steps: &[Step]) -> impl Iterator<Item = Option<usize>> + '_ {
     })
 }
 
-fn stack_lea_rdi(instruction: &Instruction) -> Option<u64> {
+fn stack_lea_out(instruction: &Instruction) -> Option<u64> {
     (instruction.mnemonic() == Mnemonic::Lea
-        && instruction.op0_register() == Register::RDI
+        && instruction.op0_register() == OUT_REGISTER
         && instruction.memory_base() == Register::RSP
         && instruction.memory_index() == Register::None)
         .then(|| instruction.memory_displacement64())
@@ -150,18 +176,18 @@ pub fn search_query_in(
         .position(|instruction| {
             instruction.mnemonic() == Mnemonic::Add
                 && instruction.op0_kind() == OpKind::Register
-                && instruction.op0_register() == Register::RSI
+                && instruction.op0_register() == INPUT_REGISTER
                 && is_immediate(instruction.op1_kind())
         })?;
     let offset = usize::try_from(instructions[add].immediate(1)).ok()?;
     let after = &instructions[add + 1..];
 
     let as_str = after.windows(2).enumerate().find_map(|(at, pair)| {
-        let copy = stack_lea_rdi(&pair[0])?;
+        let copy = stack_lea_out(&pair[0])?;
         let calls_slot = pair[1].mnemonic() == Mnemonic::Call && pair[1].is_ip_rel_memory_operand();
         let filled = after[..at]
             .iter()
-            .any(|earlier| stack_lea_rdi(earlier) == Some(copy) || stores_to_stack(earlier, copy));
+            .any(|earlier| stack_lea_out(earlier) == Some(copy) || stores_to_stack(earlier, copy));
 
         (calls_slot && filled)
             .then(|| slot_target(&pair[1]))
@@ -241,7 +267,7 @@ fn step_of(image: &MainImage, instruction: &Instruction) -> Option<Step> {
         }),
 
         Mnemonic::Mov
-            if instruction.op0_register() == Register::RDI
+            if instruction.op0_register() == OUT_REGISTER
                 && instruction.op1_kind() == OpKind::Memory
                 && !instruction.is_ip_rel_memory_operand() =>
         {
@@ -353,6 +379,52 @@ pub fn vote<T: Copy + Eq + std::hash::Hash>(
 pub struct SiteCall {
     pub target: usize,
     pub hashed: bool,
+    #[cfg(windows)]
+    field_size: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SiteRoles {
+    label: Option<usize>,
+    rich_translate: Option<usize>,
+    description: Option<usize>,
+}
+
+fn site_roles(calls: &[SiteCall], switch: usize, translate: usize) -> SiteRoles {
+    let plain = |call: &&SiteCall| call.target != switch && call.target != translate;
+    let Some(label_at) = calls.iter().position(|call| plain(&call) && !call.hashed) else {
+        return SiteRoles::default();
+    };
+    let rich_at = calls[label_at + 1..]
+        .iter()
+        .position(|call| plain(&call) && call.hashed)
+        .map(|offset| label_at + 1 + offset);
+
+    SiteRoles {
+        label: Some(calls[label_at].target),
+        rich_translate: rich_at.map(|at| calls[at].target),
+        description: rich_at
+            .and_then(|at| calls.get(at + 1))
+            .filter(plain)
+            .map(|call| call.target),
+    }
+}
+
+#[cfg(windows)]
+fn win64_site_roles(
+    image: &MainImage,
+    calls: &[SiteCall],
+    switch: usize,
+    translate: usize,
+) -> SiteRoles {
+    // MSVC emits plain copies between fluent Switch calls. Real field setters
+    // retain the stable copy-back tail that we need to invoke later.
+    let calls: Vec<SiteCall> = calls
+        .iter()
+        .copied()
+        .filter(|call| call.hashed || tail_copy(image, call.target).is_some())
+        .collect();
+    site_roles(&calls, switch, translate)
 }
 
 pub fn label_setter(calls: &[SiteCall], switch: usize, translate: usize) -> Option<usize> {
@@ -412,9 +484,10 @@ pub(super) fn writes(instruction: &Instruction, register: Register) -> bool {
 }
 
 fn loads_hash(instruction: &Instruction) -> bool {
-    writes(instruction, Register::RCX) && instruction.op1_kind() == OpKind::Immediate64
+    writes(instruction, HASH_REGISTER) && instruction.op1_kind() == OpKind::Immediate64
 }
 
+#[cfg(unix)]
 fn loads_rdi_from_memory(instruction: &Instruction) -> bool {
     instruction.mnemonic() == Mnemonic::Mov
         && writes(instruction, Register::RDI)
@@ -422,6 +495,7 @@ fn loads_rdi_from_memory(instruction: &Instruction) -> bool {
         && !instruction.is_ip_rel_memory_operand()
 }
 
+#[cfg(unix)]
 pub fn element_calls(
     instructions: &[Instruction],
     target: impl Fn(&Instruction) -> Option<usize>,
@@ -433,13 +507,14 @@ pub fn element_calls(
             let before = &instructions[index.saturating_sub(OUT_ARGUMENT_REACH)..index];
 
             let converts = before.iter().any(loads_rdi_from_memory)
-                && before.iter().any(|setup| writes(setup, Register::RSI));
+                && before.iter().any(|setup| writes(setup, INPUT_REGISTER));
 
             converts.then(|| target(call)).flatten()
         })
         .collect()
 }
 
+#[cfg(unix)]
 pub fn is_element_copy(instructions: &[Instruction]) -> bool {
     let [first, copies @ .., last] = instructions else {
         return false;
@@ -448,13 +523,13 @@ pub fn is_element_copy(instructions: &[Instruction]) -> bool {
     let moves_out = first.mnemonic() == Mnemonic::Mov
         && writes(first, Register::RAX)
         && first.op1_kind() == OpKind::Register
-        && first.op1_register() == Register::RDI;
+        && first.op1_register() == OUT_REGISTER;
     let copies_words = copies.len() == ELEMENT_COPY_MOVES
         && copies.iter().all(|copy| {
             let through = if copy.op0_kind() == OpKind::Memory {
-                Register::RDI
+                OUT_REGISTER
             } else {
-                Register::RSI
+                INPUT_REGISTER
             };
 
             matches!(copy.mnemonic(), Mnemonic::Movups | Mnemonic::Movaps)
@@ -472,6 +547,7 @@ pub(super) fn decode_function(image: &MainImage, at: usize, bytes: usize) -> Vec
         .collect()
 }
 
+#[cfg(unix)]
 pub(super) fn takes_any_element(image: &MainImage, child: usize) -> bool {
     let first_slot = decode_function(image, child, CHILD_DECODE_BYTES)
         .iter()
@@ -494,7 +570,8 @@ fn tail_copy(image: &MainImage, function: usize) -> Option<usize> {
         .iter()
         .rev()
         .find(|instruction| {
-            writes(instruction, Register::EDX) && instruction.op1_kind() == OpKind::Immediate32
+            writes(instruction, THIRD_WORD_REGISTER)
+                && instruction.op1_kind() == OpKind::Immediate32
         })
         .map(|copy| copy.immediate32() as usize)
 }
@@ -543,6 +620,130 @@ struct PageAnchor {
     child: usize,
 }
 
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct PageCall {
+    target: usize,
+    three_arguments: bool,
+}
+
+#[cfg(windows)]
+fn pick_win64_builders(calls: &[PageCall], picks: PagePicks) -> Option<(usize, usize)> {
+    // The settings view builds a second column immediately after its heading.
+    // Match that relationship, rather than a code address, to find the
+    // Element conversion and child builder in a new Discord build.
+    let columns = calls
+        .windows(2)
+        .position(|pair| pair[0].target == picks.column[0] && pair[1].target == picks.column[1])?
+        + 1;
+
+    let conversion = (columns + 1..calls.len()).find(|&at| {
+        let target = calls[at].target;
+        target != picks.div
+            && target != picks.column[0]
+            && target != picks.column[1]
+            && calls[..columns].iter().any(|call| call.target == target)
+    })?;
+    let child = calls[conversion + 1..]
+        .iter()
+        .take_while(|call| call.target != picks.div)
+        .find(|call| call.three_arguments)?;
+
+    Some((calls[conversion].target, child.target))
+}
+
+#[cfg(windows)]
+fn is_win64_element_copy(instructions: &[Instruction]) -> bool {
+    let instructions: Vec<&Instruction> = instructions
+        .iter()
+        .skip_while(|instruction| instruction.mnemonic() == Mnemonic::Int3)
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Ret)
+        .collect();
+    let [first, copies @ ..] = instructions.as_slice() else {
+        return false;
+    };
+
+    let moves_out = first.mnemonic() == Mnemonic::Mov
+        && writes(first, Register::RAX)
+        && first.op1_kind() == OpKind::Register
+        && first.op1_register() == OUT_REGISTER;
+    let copies_words = copies.len() == ELEMENT_COPY_MOVES
+        && copies.iter().all(|copy| {
+            let through = if copy.op0_kind() == OpKind::Memory {
+                OUT_REGISTER
+            } else {
+                INPUT_REGISTER
+            };
+
+            matches!(copy.mnemonic(), Mnemonic::Movups | Mnemonic::Movaps)
+                && copy.memory_base() == through
+                && copy.memory_displacement64() < ELEMENT_BYTES as u64
+        });
+
+    moves_out && copies_words
+}
+
+#[cfg(windows)]
+fn takes_win64_any_element(image: &MainImage, target: usize) -> bool {
+    decode_function(image, target, CHILD_DECODE_BYTES)
+        .iter()
+        .filter_map(|instruction| call_target(image, instruction))
+        .any(|conversion| {
+            let conversion = decode(image, conversion, ELEMENT_COPY_DECODE_BYTES);
+            is_win64_element_copy(&conversion)
+        })
+}
+
+#[cfg(windows)]
+fn win64_page_builders(
+    image: &MainImage,
+    instructions: &[Instruction],
+    picks: PagePicks,
+) -> Option<(usize, usize)> {
+    let calls: Vec<PageCall> = instructions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, instruction)| {
+            let target = call_target(image, instruction)?;
+            let setup: Vec<&Instruction> = instructions[..index]
+                .iter()
+                .rev()
+                .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
+                .collect();
+            let argument_mask = [Register::RCX, Register::RDX, Register::R8, Register::R9]
+                .into_iter()
+                .enumerate()
+                .fold(0, |mask, (bit, register)| {
+                    mask | (u8::from(
+                        setup
+                            .iter()
+                            .any(|instruction| writes(instruction, register)),
+                    ) << bit)
+                });
+
+            Some(PageCall {
+                target,
+                three_arguments: argument_mask & 0b111 == 0b111,
+            })
+        })
+        .collect();
+
+    let (into_any, _) = pick_win64_builders(&calls, picks)?;
+    let mut children: Vec<usize> = calls
+        .iter()
+        .map(|call| call.target)
+        .filter(|&target| takes_win64_any_element(image, target))
+        .collect();
+    children.sort_unstable();
+    children.dedup();
+
+    let [child] = children[..] else {
+        return None;
+    };
+    Some((into_any, child))
+}
+
+#[cfg(unix)]
 fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
     anchored_page(image, translate).or_else(|| {
         shaped::resolve(image).map(|page| PageAnchor {
@@ -552,6 +753,13 @@ fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
             child: page.child,
         })
     })
+}
+
+#[cfg(windows)]
+fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
+    // The shaped fallback recognises SysV call shapes. On Win64 use the
+    // anchored structural locator instead of accepting a false match.
+    anchored_page(image, translate)
 }
 
 fn anchored_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
@@ -572,20 +780,25 @@ fn anchored_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
         .filter_map(|instruction| step_of(image, instruction))
         .collect();
 
-    let into_any = vote_unanimous(element_calls(&after, |call| call_target(image, call)))?;
+    #[cfg(unix)]
+    let (into_any, child) = {
+        let into_any = vote_unanimous(element_calls(&after, |call| call_target(image, call)))?;
+        let mut children: Vec<usize> = after
+            .iter()
+            .filter_map(|call| call_target(image, call))
+            .filter(|&target| takes_any_element(image, target))
+            .collect();
 
-    let mut children: Vec<usize> = after
-        .iter()
-        .filter_map(|call| call_target(image, call))
-        .filter(|&target| takes_any_element(image, target))
-        .collect();
+        children.sort_unstable();
+        children.dedup();
 
-    children.sort_unstable();
-    children.dedup();
-
-    let [child] = children[..] else {
-        return None;
+        let [child] = children[..] else {
+            return None;
+        };
+        (into_any, child)
     };
+    #[cfg(windows)]
+    let (into_any, child) = win64_page_builders(image, &after, picks)?;
 
     Some(PageAnchor {
         picks,
@@ -595,6 +808,7 @@ fn anchored_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
     })
 }
 
+#[cfg(unix)]
 fn vote_unanimous(ballots: Vec<usize>) -> Option<usize> {
     let first = *ballots.first()?;
 
@@ -621,7 +835,7 @@ fn resolve_switch_element(image: &MainImage) -> Option<SwitchElement> {
             let size = decode_function(image, function, site - function)
                 .iter()
                 .find(|instruction| {
-                    writes(instruction, Register::EDX)
+                    writes(instruction, THIRD_WORD_REGISTER)
                         && instruction.op1_kind() == OpKind::Immediate32
                 })?
                 .immediate32() as usize;
@@ -658,10 +872,10 @@ pub fn fills_beyond(code: &[Instruction], offset: u64) -> bool {
             copy.mnemonic() == Mnemonic::Mov
                 && copy.op0_kind() == OpKind::Register
                 && copy.op1_kind() == OpKind::Register
-                && copy.op1_register() == Register::RDI
+                && copy.op1_register() == OUT_REGISTER
         })
         .map(Instruction::op0_register)
-        .chain([Register::RDI])
+        .chain([OUT_REGISTER])
         .collect();
 
     code.iter().any(|store| {
@@ -696,7 +910,7 @@ fn switch_call_after(image: &MainImage, site: usize, len: usize) -> Option<usize
     let following = decode(image, site, SEED_REACH * 15);
     let lea = following.first()?;
 
-    if !writes(lea, Register::RSI) {
+    if !writes(lea, INPUT_REGISTER) {
         return None;
     }
 
@@ -706,7 +920,7 @@ fn switch_call_after(image: &MainImage, site: usize, len: usize) -> Option<usize
         .position(|instruction| instruction.mnemonic() == Mnemonic::Call)?;
 
     let sets_len = rest[..call_at].iter().any(|setup| {
-        writes(setup, Register::EDX)
+        writes(setup, THIRD_WORD_REGISTER)
             && is_immediate(setup.op1_kind())
             && setup.immediate(1) == len as u64
     });
@@ -737,13 +951,30 @@ fn site_calls(image: &MainImage, site: usize) -> Vec<SiteCall> {
                 .iter()
                 .rev()
                 .take_while(|setup| setup.mnemonic() != Mnemonic::Call)
-                .find(|setup| writes(setup, Register::RCX))
+                .find(|setup| writes(setup, HASH_REGISTER))
                 .is_some_and(loads_hash);
 
-            Some(SiteCall { target, hashed })
+            Some(SiteCall {
+                target,
+                hashed,
+                #[cfg(windows)]
+                field_size: call_field_size(&instructions, index),
+            })
         })
         .take(SITE_CALLS)
         .collect()
+}
+
+#[cfg(windows)]
+fn call_field_size(instructions: &[Instruction], call: usize) -> Option<usize> {
+    instructions[..call]
+        .iter()
+        .rev()
+        .take_while(|instruction| instruction.mnemonic() != Mnemonic::Call)
+        .find(|instruction| {
+            writes(instruction, THIRD_WORD_REGISTER) && is_immediate(instruction.op1_kind())
+        })
+        .and_then(|instruction| usize::try_from(instruction.immediate(1)).ok())
 }
 
 fn site_click_slot(image: &MainImage, calls: &[SiteCall], label: usize) -> Option<usize> {
@@ -756,6 +987,7 @@ fn site_click_slot(image: &MainImage, calls: &[SiteCall], label: usize) -> Optio
     })
 }
 
+#[cfg(unix)]
 fn field_setter_of(
     image: &MainImage,
     callee: usize,
@@ -785,6 +1017,7 @@ fn field_setter_of(
     }
 }
 
+#[cfg(unix)]
 fn resolve_switch(
     image: &MainImage,
     translate: usize,
@@ -858,6 +1091,83 @@ fn resolve_switch(
     })
 }
 
+#[cfg(windows)]
+fn resolve_switch(
+    image: &MainImage,
+    translate: usize,
+    element: &SwitchElement,
+) -> Option<SwitchPicks> {
+    let switch = seeded_switch(image, element.size).part("switch")?;
+    let slots = image.words_within(switch..switch + 1);
+    let mut call_sites = image.call_references(&slots);
+    call_sites.extend(image.direct_call_references(switch));
+    call_sites.sort_unstable();
+    call_sites.dedup();
+
+    let sites: Vec<Vec<SiteCall>> = call_sites
+        .into_iter()
+        .map(|site| site_calls(image, site))
+        .collect();
+    let roles: Vec<SiteRoles> = sites
+        .iter()
+        .map(|calls| win64_site_roles(image, calls, switch, translate))
+        .collect();
+
+    let label = vote(roles.iter().filter_map(|roles| roles.label), MIN_VOTES).part("label")?;
+    let rich_translate = vote(
+        roles.iter().filter_map(|roles| roles.rich_translate),
+        MIN_VOTES,
+    )
+    .part("rich translate")?;
+    let click_slot = vote(
+        sites
+            .iter()
+            .filter_map(|calls| site_click_slot(image, calls, label)),
+        MIN_VOTES,
+    )
+    .part("click slot")?;
+    let field_size = tail_copy(image, label)
+        .or_else(|| {
+            vote(
+                sites
+                    .iter()
+                    .flat_map(|calls| calls.iter())
+                    .filter(|call| call.target == label)
+                    .filter_map(|call| call.field_size)
+                    .filter(|size| *size <= click_slot),
+                MIN_VOTES,
+            )
+        })
+        .part("field size")?;
+
+    let description = vote(
+        roles
+            .iter()
+            .zip(&sites)
+            .filter(|(roles, _)| roles.rich_translate == Some(rich_translate))
+            .filter_map(|(roles, calls)| {
+                let setter = roles.description?;
+                let plain = is_plain_field_setter(image, setter, field_size)
+                    || calls
+                        .iter()
+                        .any(|call| call.target == setter && call.field_size == Some(field_size));
+                plain.then_some(setter)
+            }),
+        1,
+    )
+    .part("description")?;
+
+    let fits = field_size <= click_slot && click_slot + 2 * size_of::<usize>() <= element.size;
+    fits.then_some(SwitchPicks {
+        switch,
+        label,
+        rich_translate,
+        description,
+        click_slot,
+        field_size,
+    })
+}
+
 pub fn resolve(image: &MainImage, translate: usize) -> Option<ViewKit> {
     let page = resolve_page(image, translate).part("page")?;
     let element = resolve_switch_element(image).part("element")?;
@@ -882,7 +1192,13 @@ pub fn resolve(image: &MainImage, translate: usize) -> Option<ViewKit> {
         into_any: page.into_any,
         click_slot: switch.click_slot,
         heading: page.heading.part("heading"),
+        #[cfg(unix)]
         search: resolve_search(image).part("search"),
+        // Search-field internals use a different Win64 call shape. A missing
+        // search enhancer must not prevent the native page itself from
+        // loading; the search box is optional in ViewKit.
+        #[cfg(windows)]
+        search: resolve_search(image),
         flex: flex_style::resolve(image, picks.column[1]).part("flex setters"),
         into_element: Some(page.into_any),
         text_field: text_field::resolve(image).part("text field"),
@@ -936,7 +1252,12 @@ mod tests {
     }
 
     fn site_call(target: usize, hashed: bool) -> SiteCall {
-        SiteCall { target, hashed }
+        SiteCall {
+            target,
+            hashed,
+            #[cfg(windows)]
+            field_size: None,
+        }
     }
 
     #[test]
@@ -961,6 +1282,7 @@ mod tests {
         assert_eq!(described_by(&site[..5], SWITCH, TRANSLATE, setter_of), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_switch_fills_more_of_its_out_pointer_than_a_string_does() {
         let switch = decoded(&[
@@ -972,6 +1294,7 @@ mod tests {
         assert!(!fills_beyond(&string, 0x130));
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_element_copy_moves_two_words_pairs_and_returns_the_out_pointer() {
         let code = [
@@ -1042,6 +1365,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_search_query_is_the_field_the_callee_copies_and_reads() {
         let code = [
@@ -1066,6 +1390,7 @@ mod tests {
         assert_eq!(search_query_in(&decoded(&code), |_| None), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_search_query_may_be_copied_by_a_store_before_it_is_read() {
         let code = [

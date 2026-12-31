@@ -1,16 +1,15 @@
-#[cfg(unix)]
 use std::ffi::OsString;
 use std::{
-    env, io,
+    env, fs, io,
     path::{Path, PathBuf},
     process::{Command, ExitCode, ExitStatus},
 };
 
-#[cfg(unix)]
 const PACKAGES: [&str; 2] = ["vibecord", "vibecord-shim"];
 #[cfg(unix)]
 const BINARY: &str = "vibecord";
-#[cfg(unix)]
+#[cfg(windows)]
+const SHIM: &str = "vibecord_shim.dll";
 const TARGET_DIR_ENV: &str = "CARGO_TARGET_DIR";
 #[cfg(windows)]
 const USAGE: &str = "usage: cargo xtask install [--debug]
@@ -44,6 +43,17 @@ enum TaskError {
         step: &'static str,
         status: ExitStatus,
     },
+    #[cfg(windows)]
+    #[error("Cargo's installation directory could not be found")]
+    NoCargoHome,
+    #[cfg(windows)]
+    #[error("copying the native injection DLL from {from} to {to} failed")]
+    CopyShim {
+        from: PathBuf,
+        to: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +62,6 @@ enum Profile {
     Debug,
 }
 
-#[cfg(unix)]
 impl Profile {
     fn directory(self) -> &'static str {
         match self {
@@ -104,14 +113,12 @@ fn workspace_root() -> PathBuf {
     manifest.parent().unwrap_or(manifest).to_owned()
 }
 
-#[cfg(unix)]
 fn target_directory(root: &Path, configured: Option<OsString>) -> PathBuf {
     configured
         .filter(|directory| !directory.is_empty())
         .map_or_else(|| root.join("target"), |directory| root.join(directory))
 }
 
-#[cfg(unix)]
 fn build_arguments(profile: Profile) -> Vec<&'static str> {
     let mut arguments = vec!["build", "--locked"];
 
@@ -146,14 +153,41 @@ fn install_arguments(profile: Profile) -> Vec<&'static str> {
 
 #[cfg(windows)]
 fn install(profile: Profile) -> Result<(), TaskError> {
+    let root = workspace_root();
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
 
     run(
-        "installing vibecord",
-        Command::new(cargo)
-            .args(install_arguments(profile))
-            .current_dir(workspace_root()),
+        "building vibecord and its native injection DLL",
+        Command::new(&cargo)
+            .args(build_arguments(profile))
+            .current_dir(&root),
     )?;
+
+    run(
+        "installing vibecord",
+        Command::new(&cargo)
+            .args(install_arguments(profile))
+            .current_dir(&root),
+    )?;
+
+    let from = target_directory(&root, env::var_os(TARGET_DIR_ENV))
+        .join(profile.directory())
+        .join(SHIM);
+    let install_root = env::var_os("CARGO_INSTALL_ROOT")
+        .or_else(|| env::var_os("CARGO_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".cargo")))
+        .ok_or(TaskError::NoCargoHome)?;
+    let to = install_root.join("bin").join(SHIM);
+
+    fs::create_dir_all(to.parent().unwrap_or(&install_root)).map_err(|source| {
+        TaskError::CopyShim {
+            from: from.clone(),
+            to: to.clone(),
+            source,
+        }
+    })?;
+    fs::copy(&from, &to).map_err(|source| TaskError::CopyShim { from, to, source })?;
 
     eprintln!("Close Discord, then run `vibecord run --temporary-trust`.");
     Ok(())
@@ -267,7 +301,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_installs_the_cli_without_the_linux_shim() {
+    fn windows_installs_the_cli_and_builds_the_native_dll() {
         let arguments = install_arguments(Profile::Release);
 
         assert_eq!(
@@ -282,6 +316,11 @@ mod tests {
             ]
         );
         assert!(install_arguments(Profile::Debug).contains(&"--debug"));
+        assert!(
+            build_arguments(Profile::Release)
+                .windows(2)
+                .any(|pair| pair == ["--package", "vibecord-shim"])
+        );
     }
 
     #[cfg(unix)]

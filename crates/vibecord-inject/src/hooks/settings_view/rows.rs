@@ -4,6 +4,9 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
+#[cfg(windows)]
+use std::sync::OnceLock;
+
 use serde_json::Value;
 use vibecord_control::{
     ChoiceOption, PluginView, SettingKindView, SettingView, UpdateView, setting_label,
@@ -27,6 +30,7 @@ use super::{
 const INJECT_CACHE_KEY: &str = "vibecord/inject";
 
 #[repr(C)]
+#[cfg(unix)]
 pub(super) struct ToggleVtable {
     drop_in_place: extern "C" fn(*mut usize),
     size: usize,
@@ -36,8 +40,36 @@ pub(super) struct ToggleVtable {
     call: Toggle,
 }
 
+#[cfg(unix)]
 type Toggle = extern "C-unwind" fn(*const usize, u8, *mut c_void, *mut c_void);
 
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct ToggleVtable {
+    drop_in_place: usize,
+    size: usize,
+    align: usize,
+    call_once: usize,
+    call_mut: usize,
+    call: usize,
+}
+
+#[cfg(windows)]
+impl ToggleVtable {
+    const fn new(drop_in_place: usize, callback: usize) -> Self {
+        Self {
+            drop_in_place,
+            size: size_of::<usize>(),
+            align: align_of::<usize>(),
+            call_once: callback,
+            call_mut: callback,
+            call: callback,
+        }
+    }
+}
+
+#[cfg(unix)]
 pub(super) static TOGGLE_VTABLE: ToggleVtable = ToggleVtable {
     drop_in_place: keep,
     size: size_of::<usize>(),
@@ -47,6 +79,7 @@ pub(super) static TOGGLE_VTABLE: ToggleVtable = ToggleVtable {
     call: toggle,
 };
 
+#[cfg(unix)]
 pub(super) static INJECT_VTABLE: ToggleVtable = ToggleVtable {
     drop_in_place: keep,
     size: size_of::<usize>(),
@@ -56,6 +89,7 @@ pub(super) static INJECT_VTABLE: ToggleVtable = ToggleVtable {
     call: flip_inject,
 };
 
+#[cfg(unix)]
 pub(super) static UPDATES_VTABLE: ToggleVtable = ToggleVtable {
     drop_in_place: keep,
     size: size_of::<usize>(),
@@ -65,6 +99,7 @@ pub(super) static UPDATES_VTABLE: ToggleVtable = ToggleVtable {
     call: flip_updates,
 };
 
+#[cfg(unix)]
 pub(super) static SETTING_VTABLE: ToggleVtable = ToggleVtable {
     drop_in_place: keep,
     size: size_of::<usize>(),
@@ -74,6 +109,7 @@ pub(super) static SETTING_VTABLE: ToggleVtable = ToggleVtable {
     call: flip_setting,
 };
 
+#[cfg(unix)]
 pub(super) static VALUE_VTABLE: ToggleVtable = ToggleVtable {
     drop_in_place: keep,
     size: size_of::<usize>(),
@@ -82,6 +118,90 @@ pub(super) static VALUE_VTABLE: ToggleVtable = ToggleVtable {
     call_mut: pick_value,
     call: pick_value,
 };
+
+#[cfg(windows)]
+static VTABLES: OnceLock<[ToggleVtable; 5]> = OnceLock::new();
+
+#[cfg(windows)]
+pub(super) fn callback_targets() -> [usize; 6] {
+    [
+        keep::<usize> as *const () as usize,
+        toggle as *const () as usize,
+        flip_inject as *const () as usize,
+        flip_updates as *const () as usize,
+        flip_setting as *const () as usize,
+        pick_value as *const () as usize,
+    ]
+}
+
+#[cfg(windows)]
+pub(super) fn install_callback_bridges(targets: [usize; 6]) -> bool {
+    VTABLES
+        .set([
+            ToggleVtable::new(targets[0], targets[1]),
+            ToggleVtable::new(targets[0], targets[2]),
+            ToggleVtable::new(targets[0], targets[3]),
+            ToggleVtable::new(targets[0], targets[4]),
+            ToggleVtable::new(targets[0], targets[5]),
+        ])
+        .is_ok()
+        || VTABLES.get().is_some()
+}
+
+pub(super) fn toggle_vtable() -> &'static ToggleVtable {
+    #[cfg(unix)]
+    {
+        &TOGGLE_VTABLE
+    }
+    #[cfg(windows)]
+    {
+        &VTABLES.get().expect("Settings callback bridges installed")[0]
+    }
+}
+
+pub(super) fn inject_vtable() -> &'static ToggleVtable {
+    #[cfg(unix)]
+    {
+        &INJECT_VTABLE
+    }
+    #[cfg(windows)]
+    {
+        &VTABLES.get().expect("Settings callback bridges installed")[1]
+    }
+}
+
+pub(super) fn updates_vtable() -> &'static ToggleVtable {
+    #[cfg(unix)]
+    {
+        &UPDATES_VTABLE
+    }
+    #[cfg(windows)]
+    {
+        &VTABLES.get().expect("Settings callback bridges installed")[2]
+    }
+}
+
+pub(super) fn setting_vtable() -> &'static ToggleVtable {
+    #[cfg(unix)]
+    {
+        &SETTING_VTABLE
+    }
+    #[cfg(windows)]
+    {
+        &VTABLES.get().expect("Settings callback bridges installed")[3]
+    }
+}
+
+pub(super) fn value_vtable() -> &'static ToggleVtable {
+    #[cfg(unix)]
+    {
+        &VALUE_VTABLE
+    }
+    #[cfg(windows)]
+    {
+        &VTABLES.get().expect("Settings callback bridges installed")[4]
+    }
+}
 
 struct SettingTarget {
     plugin: String,
@@ -461,7 +581,7 @@ impl Page {
         match &setting.kind {
             SettingKindView::Bool { .. } => {
                 if let Some(checked) = setting.value.as_bool() {
-                    self.add_row(checked, setting_row(plugin, setting), &SETTING_VTABLE);
+                    self.add_row(checked, setting_row(plugin, setting), setting_vtable());
                 }
             }
 
@@ -473,7 +593,7 @@ impl Page {
 
                     let text = value_row(spec, plugin, &setting.key, value, true);
 
-                    self.add_row(checked, text, &VALUE_VTABLE);
+                    self.add_row(checked, text, value_vtable());
                 }
             }
 
@@ -486,7 +606,7 @@ impl Page {
                 let spec = RowSpec::number(plugin, setting, row);
                 let text = value_row(spec, plugin, &setting.key, Value::from(*default), false);
 
-                self.add_row(checked, text, &VALUE_VTABLE);
+                self.add_row(checked, text, value_vtable());
             }
 
             SettingKindView::Text { .. } => self.add_text(plugin, setting),
@@ -502,7 +622,7 @@ impl Page {
             let spec = RowSpec::list_option(plugin, setting, option, &next);
             let text = value_row(spec, plugin, &setting.key, next, !checked);
 
-            self.add_row(checked, text, &VALUE_VTABLE);
+            self.add_row(checked, text, value_vtable());
         }
     }
 
@@ -533,7 +653,7 @@ impl Page {
         let spec = RowSpec::text(plugin, setting, row);
         let text = value_row(spec, plugin, &setting.key, default, false);
 
-        self.add_row(checked, text, &VALUE_VTABLE);
+        self.add_row(checked, text, value_vtable());
 
         if let Some(id) = static_id(format!("vibecord-text-{}-{}", plugin.id, setting.key)) {
             self.add_field(fields, id, &handle, TEXT_FIELD_PADDING);
