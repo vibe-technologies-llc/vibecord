@@ -50,10 +50,6 @@ const SITE_CALLS: usize = 24;
 const HASH_REACH: usize = 8;
 const MIN_VOTES: usize = 2;
 
-// The same fluent GPUI builders are used on both platforms, but the
-// destination and argument registers are different.  Keeping these as ABI
-// roles makes the structural locator independent of the current executable's
-// layout.
 #[cfg(unix)]
 const OUT_REGISTER: Register = Register::RDI;
 #[cfg(windows)]
@@ -102,7 +98,11 @@ pub struct ArmPicks {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeadingMake {
     Text(usize),
-    Variant { function: usize, variant: u32 },
+    #[cfg(unix)]
+    Variant {
+        function: usize,
+        variant: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,6 +383,7 @@ pub struct SiteCall {
     field_size: Option<usize>,
 }
 
+#[cfg(windows)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct SiteRoles {
     label: Option<usize>,
@@ -390,11 +391,13 @@ struct SiteRoles {
     description: Option<usize>,
 }
 
+#[cfg(windows)]
 fn site_roles(calls: &[SiteCall], switch: usize, translate: usize) -> SiteRoles {
     let plain = |call: &&SiteCall| call.target != switch && call.target != translate;
     let Some(label_at) = calls.iter().position(|call| plain(&call) && !call.hashed) else {
         return SiteRoles::default();
     };
+
     let rich_at = calls[label_at + 1..]
         .iter()
         .position(|call| plain(&call) && call.hashed)
@@ -417,8 +420,6 @@ fn win64_site_roles(
     switch: usize,
     translate: usize,
 ) -> SiteRoles {
-    // MSVC emits plain copies between fluent Switch calls. Real field setters
-    // retain the stable copy-back tail that we need to invoke later.
     let calls: Vec<SiteCall> = calls
         .iter()
         .copied()
@@ -427,6 +428,7 @@ fn win64_site_roles(
     site_roles(&calls, switch, translate)
 }
 
+#[cfg(any(unix, test))]
 pub fn label_setter(calls: &[SiteCall], switch: usize, translate: usize) -> Option<usize> {
     calls
         .iter()
@@ -434,6 +436,7 @@ pub fn label_setter(calls: &[SiteCall], switch: usize, translate: usize) -> Opti
         .map(|call| call.target)
 }
 
+#[cfg(any(unix, test))]
 pub fn rich_call(calls: &[SiteCall], switch: usize, translate: usize) -> Option<(usize, usize)> {
     let plain = |call: &SiteCall| call.target != switch && call.target != translate;
 
@@ -447,6 +450,7 @@ pub fn rich_call(calls: &[SiteCall], switch: usize, translate: usize) -> Option<
     Some((rich_at, calls[rich_at].target))
 }
 
+#[cfg(any(unix, test))]
 pub fn described_by(
     calls: &[SiteCall],
     switch: usize,
@@ -629,9 +633,6 @@ struct PageCall {
 
 #[cfg(windows)]
 fn pick_win64_builders(calls: &[PageCall], picks: PagePicks) -> Option<(usize, usize)> {
-    // The settings view builds a second column immediately after its heading.
-    // Match that relationship, rather than a code address, to find the
-    // Element conversion and child builder in a new Discord build.
     let columns = calls
         .windows(2)
         .position(|pair| pair[0].target == picks.column[0] && pair[1].target == picks.column[1])?
@@ -734,6 +735,7 @@ fn win64_page_builders(
         .map(|call| call.target)
         .filter(|&target| takes_win64_any_element(image, target))
         .collect();
+
     children.sort_unstable();
     children.dedup();
 
@@ -757,8 +759,6 @@ fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
 
 #[cfg(windows)]
 fn resolve_page(image: &MainImage, translate: usize) -> Option<PageAnchor> {
-    // The shaped fallback recognises SysV call shapes. On Win64 use the
-    // anchored structural locator instead of accepting a false match.
     anchored_page(image, translate)
 }
 
@@ -1100,6 +1100,7 @@ fn resolve_switch(
     let switch = seeded_switch(image, element.size).part("switch")?;
     let slots = image.words_within(switch..switch + 1);
     let mut call_sites = image.call_references(&slots);
+
     call_sites.extend(image.direct_call_references(switch));
     call_sites.sort_unstable();
     call_sites.dedup();
@@ -1126,6 +1127,7 @@ fn resolve_switch(
         MIN_VOTES,
     )
     .part("click slot")?;
+
     let field_size = tail_copy(image, label)
         .or_else(|| {
             vote(
@@ -1194,9 +1196,6 @@ pub fn resolve(image: &MainImage, translate: usize) -> Option<ViewKit> {
         heading: page.heading.part("heading"),
         #[cfg(unix)]
         search: resolve_search(image).part("search"),
-        // Search-field internals use a different Win64 call shape. A missing
-        // search enhancer must not prevent the native page itself from
-        // loading; the search box is optional in ViewKit.
         #[cfg(windows)]
         search: resolve_search(image),
         flex: flex_style::resolve(image, picks.column[1]).part("flex setters"),

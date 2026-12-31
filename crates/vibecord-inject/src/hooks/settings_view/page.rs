@@ -21,9 +21,6 @@ type HeadingText = (&'static str, &'static str);
 static CARD_GAP: LazyLock<HeadingText> = LazyLock::new(|| heading_text("\u{2002}\u{2009}"));
 const CARD_ROW_GAP: &str = "\u{200A}";
 
-// Match Discord's sidebar surface (#323339). The colour is applied through
-// GPUI's own native `bg` builder, so the switches and links remain real
-// hosted controls rather than a click-through overlay.
 #[cfg(windows)]
 #[repr(C)]
 struct Hsla {
@@ -54,6 +51,7 @@ const SEARCH_PLACEHOLDER: Placeholder = Placeholder {
 };
 
 type Make = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
+#[cfg(unix)]
 type MakeHeading = extern "C-unwind" fn(*mut u8, u32, *mut u8) -> *mut u8;
 type Restyle = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type NewSwitch = extern "C-unwind" fn(*mut u8, *const u8, usize, bool) -> *mut u8;
@@ -264,6 +262,7 @@ impl Page {
         {
             self.add_heading(heading, CARD_ROW_GAP);
         }
+
         self.grid_rows += 1;
 
         let picks = self.kit.picks;
@@ -292,6 +291,7 @@ impl Page {
             #[cfg(windows)]
             {
                 let _ = padding;
+
                 if let Some(background) = flex.background {
                     function::<Background>(background)(spare.at(), cell.at(), &CARD_BACKGROUND);
                     std::mem::swap(&mut cell, &mut spare);
@@ -370,6 +370,7 @@ impl Page {
                 function::<Restyle>(make)(self.element.at(), self.text.at());
             }
 
+            #[cfg(unix)]
             HeadingMake::Variant {
                 function: make,
                 variant,

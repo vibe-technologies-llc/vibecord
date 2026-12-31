@@ -102,7 +102,7 @@ impl Schedule {
         self.begun.is_some()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn is_wanted(&self) -> bool {
         self.wanted
     }

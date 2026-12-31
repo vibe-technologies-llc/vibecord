@@ -28,13 +28,12 @@ use windows_sys::Win32::{
         LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW},
         Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx},
         Threading::{
-            CREATE_SUSPENDED, CreateRemoteThread, GetExitCodeThread, OpenThread, ResumeThread,
-            THREAD_SUSPEND_RESUME, WaitForSingleObject,
+            CreateRemoteThread, GetExitCodeThread, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+            WaitForSingleObject,
         },
     },
 };
 
-pub const CREATION_FLAGS: u32 = CREATE_SUSPENDED;
 const REMOTE_LOAD_TIMEOUT: u32 = 15_000;
 const REMOTE_INIT_TIMEOUT: u32 = 60_000;
 const MODULE_SNAPSHOT_TRIES: usize = 8;
@@ -63,6 +62,7 @@ fn primary_thread(pid: u32) -> io::Result<OwnedHandle> {
         dwSize: size_of::<THREADENTRY32>() as u32,
         ..THREADENTRY32::default()
     };
+
     let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) } != 0;
 
     while found {
@@ -101,6 +101,7 @@ fn module_snapshot(pid: u32) -> io::Result<OwnedHandle> {
         }
 
         let error = io::Error::last_os_error();
+
         if error.raw_os_error() != Some(ERROR_BAD_LENGTH as i32)
             || attempt + 1 == MODULE_SNAPSHOT_TRIES
         {
@@ -123,6 +124,7 @@ fn remote_module(pid: u32, library: &Path) -> io::Result<usize> {
             dwSize: size_of::<MODULEENTRY32W>() as u32,
             ..MODULEENTRY32W::default()
         };
+
         let mut found = unsafe { Module32FirstW(snapshot.as_raw_handle(), &mut entry) } != 0;
 
         while found {
@@ -159,6 +161,7 @@ fn shim_entry_rva(library: &Path) -> io::Result<usize> {
     let entry = unsafe { GetProcAddress(local, c"vibecord_shim_start".as_ptr().cast()) };
     let entry = match entry {
         Some(entry) => entry as usize,
+
         None => {
             unsafe { FreeLibrary(local) };
             return Err(failed("locating the injection DLL entrypoint failed"));
@@ -206,13 +209,16 @@ fn remote_thread(
 fn waited(thread: &OwnedHandle, timeout: u32, action: &'static str) -> io::Result<u32> {
     match unsafe { WaitForSingleObject(thread.as_raw_handle(), timeout) } {
         WAIT_OBJECT_0 => {}
+
         WAIT_TIMEOUT => {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!("{action} did not finish in time"),
             ));
         }
+
         WAIT_FAILED => return Err(failed("waiting for a remote injection thread failed")),
+
         _ => {
             return Err(io::Error::other(
                 "a remote injection thread ended unexpectedly",
@@ -221,6 +227,7 @@ fn waited(thread: &OwnedHandle, timeout: u32, action: &'static str) -> io::Resul
     }
 
     let mut result = 0;
+
     if unsafe { GetExitCodeThread(thread.as_raw_handle(), &mut result) } == 0 {
         return Err(failed("reading a remote injection thread result failed"));
     }
@@ -240,6 +247,7 @@ pub fn load_and_resume(child: &Child, library: &Path) -> io::Result<()> {
     let entry_rva = shim_entry_rva(library)?;
     let path = wide(library.as_os_str());
     let bytes = path.len() * size_of::<u16>();
+
     let remote = unsafe {
         VirtualAllocEx(
             process,
@@ -255,6 +263,7 @@ pub fn load_and_resume(child: &Child, library: &Path) -> io::Result<()> {
     }
 
     let mut written = 0;
+
     let copied =
         unsafe { WriteProcessMemory(process, remote, path.as_ptr().cast(), bytes, &mut written) };
 
@@ -321,6 +330,7 @@ mod tests {
     use tokio::{process::Command, time::timeout};
     use vibecord_inject::{CACHE_PATH_ENV, InjectReport, STATUS_PATH_ENV};
     use vibecord_surface::SHIM_INJECT_CLIENT_ENV;
+    use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
 
     use super::*;
 
@@ -349,13 +359,16 @@ mod tests {
         let cache = temporary.join("cache.json");
 
         fs::create_dir_all(&temporary).unwrap();
+
         let mut command = Command::new(&client);
+
         command
-            .creation_flags(CREATION_FLAGS)
+            .creation_flags(CREATE_SUSPENDED)
             .env(SHIM_INJECT_CLIENT_ENV, &client)
             .env(STATUS_PATH_ENV, &status)
             .env(CACHE_PATH_ENV, &cache)
             .kill_on_drop(true);
+
         let mut child = command.spawn().unwrap();
 
         let report: io::Result<InjectReport> = async {
@@ -380,12 +393,15 @@ mod tests {
         let _ = fs::remove_dir_all(&temporary);
 
         let report = report.expect("the injected Phoenix process should write a hook report");
+
         assert_eq!(
             fs::canonicalize(&report.image).unwrap(),
             fs::canonicalize(&client).unwrap()
         );
         assert!(!report.hooks.is_empty());
+
         println!("{}", serde_json::to_string_pretty(&report).unwrap());
+
         assert!(
             super::super::native_settings_ready(&report, &client),
             "the injected Phoenix process should install the native Settings bundle"

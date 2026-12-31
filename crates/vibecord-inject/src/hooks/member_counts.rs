@@ -1489,8 +1489,8 @@ mod tests {
     }
 
     #[test]
-    fn recognises_referral_builder_and_rejects_near_misses() {
-        let valid = decode(&REFERRAL_SAMPLE, 0x1000);
+    fn recognises_the_sysv_referral_builder_only_on_unix_and_rejects_near_misses() {
+        let sysv = decode(&REFERRAL_SAMPLE, 0x1000);
 
         let mut wrong_tag = REFERRAL_SAMPLE;
 
@@ -1504,7 +1504,7 @@ mod tests {
 
         wrong_return[59] = 0xf0;
 
-        assert!(is_referral_builder(&valid));
+        assert_eq!(is_referral_builder(&sysv), cfg!(unix));
         assert!(!is_referral_builder(&decode(&wrong_tag, 0x1000)));
         assert!(!is_referral_builder(&decode(&no_none_store, 0x1000)));
         assert!(!is_referral_builder(&decode(&wrong_return, 0x1000)));

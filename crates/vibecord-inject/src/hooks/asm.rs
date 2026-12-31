@@ -719,11 +719,15 @@ mod tests {
         let call = first_call_of(&decode(&code, 0x1000)).unwrap();
 
         assert_eq!(call.at, 6);
-        assert!(call.keeps(&[Register::RDX, Register::RSI, Register::R8]));
+        assert!(call.keeps(&[Register::RDX, Register::R8]));
+        assert_eq!(call.keeps(&[Register::RSI]), cfg!(unix));
         assert!(!call.keeps(&[Register::RCX]));
         assert!(!call.keeps(&[Register::RDI]));
         assert_eq!(call.passes(Register::RDI), Some(Register::RDX));
-        assert_eq!(call.passes(Register::RSI), Some(Register::RDI));
+        assert_eq!(
+            call.passes(Register::RSI),
+            cfg!(unix).then_some(Register::RDI)
+        );
         assert_eq!(call.passes(Register::RDX), None);
     }
 

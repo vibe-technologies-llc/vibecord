@@ -1,6 +1,9 @@
-use std::ffi::OsString;
+#[cfg(windows)]
+use std::fs;
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsString,
+    io,
     path::{Path, PathBuf},
     process::{Command, ExitCode, ExitStatus},
 };

@@ -36,7 +36,6 @@ const ARM_DECODE_LIMIT: usize = 12;
 const TAIL_DECODE_LIMIT: usize = 4;
 #[cfg(unix)]
 const PROVIDER_DECODE_LIMIT: usize = 3;
-// MSVC keeps the original provider in RDX before calling a shared CFG thunk.
 #[cfg(windows)]
 const PROVIDER_DECODE_LIMIT: usize = 12;
 const MAX_PAGES: usize = 256;
@@ -1265,11 +1264,9 @@ fn replacement_role<const INDEX: usize>() -> Option<Role> {
     } else {
         u8::MAX
     };
-    let role = resolved()
+    resolved()
         .and_then(|pages| pages.candidates[INDEX])
-        .and_then(|candidate| role_of(if section_body { opened } else { candidate.page }));
-
-    role
+        .and_then(|candidate| role_of(if section_body { opened } else { candidate.page }))
 }
 
 #[cfg(unix)]
@@ -1285,9 +1282,6 @@ extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {
     original(cx)
 }
 
-// The Win64 arm carries its original getter in RDX (`mov rax, rdx; call
-// [guard]`) and its context in RCX. Capturing both keeps the native ABI while
-// returning the CFG-safe renderer bridge in RAX.
 #[cfg(windows)]
 extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void, original: usize) -> usize {
     if let Some(role) = replacement_role::<INDEX>()
@@ -1388,6 +1382,7 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
 
         #[cfg(windows)]
         let _ = candidate;
+
         #[cfg(unix)]
         BODY_ORIGINAL[INDEX].set(candidate.provider.getter);
 
@@ -1791,9 +1786,11 @@ fn win64_visibility_filter(image: &MainImage) -> Located {
         return Located::NotFound;
     };
     let renderers = sidebar_renderers(image);
+
     if renderers.is_empty() {
         return Located::NotFound;
     }
+
     let found: BTreeSet<usize> = image
         .find_all(&anchor)
         .into_iter()
@@ -1945,7 +1942,11 @@ mod tests {
         let mut arm = vec![0x48, 0x8d, 0x05, 0, 0, 0, 0, 0x48, 0x8d, 0x35];
 
         arm.extend(rel32(code + KEY_SITE + 7, data + KEY_AT));
-        arm.extend([0x6a, 0x13, 0x5a, 0x48, 0xb9]);
+        arm.extend([0x6a, 0x13, 0x5a]);
+        #[cfg(unix)]
+        arm.extend([0x48, 0xb9]);
+        #[cfg(windows)]
+        arm.extend([0x49, 0xb9]);
         arm.extend(0x5b94_b531_ae6f_bb0b_u64.to_le_bytes());
         arm.push(0xe9);
 
