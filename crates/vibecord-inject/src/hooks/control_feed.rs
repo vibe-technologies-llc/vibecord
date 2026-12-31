@@ -1,7 +1,7 @@
 mod feed;
 mod line;
 mod schedule;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::{

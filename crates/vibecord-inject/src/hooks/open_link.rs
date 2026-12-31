@@ -206,6 +206,7 @@ mod tests {
             .with_functions(std::iter::once(code + OPENER_AT..data).collect())
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_the_opener_from_its_portal_message() {
         let mut memory = vec![0x90_u8; CODE_LEN * 2];

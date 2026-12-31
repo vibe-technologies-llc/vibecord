@@ -235,7 +235,7 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> Source for Feed<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl<T: Clone + PartialEq + Send + Sync + 'static> Feed<T> {
     pub fn wish(&self) {
         self.state.lock().schedule.want();

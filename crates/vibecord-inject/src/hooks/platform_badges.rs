@@ -1629,8 +1629,8 @@ mod tests {
     }
 
     #[test]
-    fn the_avatar_builder_keeps_all_six_arguments_and_forwards_six_stack_arguments() {
-        let builder = bytes(
+    fn the_sysv_avatar_builder_requires_six_register_and_six_stack_arguments() {
+        let sysv = bytes(
             "55 41 57 41 56 41 55 41 54 53 48 81 ec f8 01 00 00 4d 89 ce 4d 89 c5 49 89 cc 48 89 \
              d5 48 89 f3 49 89 ff 48 8b bc 24 58 02 00 00 ff 15 00 01 00 00 ff b4 24 58 02 00 00 \
              ff b4 24 58 02 00 00 ff b4 24 58 02 00 00 41 52 41 53 41 57 4c 8b 7c 24 38 ff 90 f0 \
@@ -1647,7 +1647,7 @@ mod tests {
              58 02 00 00 ff b4 24 58 02 00 00 41 52 41 53 41 57 ff 90 f0 02 00 00 48 83 c4 30",
         );
 
-        assert!(is_avatar_builder(&decode(&builder, 0x1000)));
+        assert_eq!(is_avatar_builder(&decode(&sysv, 0x1000)), cfg!(unix));
         assert!(!is_avatar_builder(&decode(&five_pushes, 0x1000)));
         assert!(!is_avatar_builder(&decode(&drops_r9, 0x1000)));
     }

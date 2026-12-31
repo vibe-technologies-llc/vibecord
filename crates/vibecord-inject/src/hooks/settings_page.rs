@@ -21,6 +21,8 @@ use super::{
     settings_view::{self, ViewKit},
     update_watch,
 };
+#[cfg(windows)]
+use crate::scan::Pattern;
 use crate::{
     hook::{HookError, InlineHook, abs_jmp},
     image::{Located, MainImage},
@@ -32,7 +34,10 @@ use crate::{
 const TITLE_ANCHOR_KEY: &[u8] = b"DESKTOP_PHOENIX_DEV";
 const ARM_DECODE_LIMIT: usize = 12;
 const TAIL_DECODE_LIMIT: usize = 4;
+#[cfg(unix)]
 const PROVIDER_DECODE_LIMIT: usize = 3;
+#[cfg(windows)]
+const PROVIDER_DECODE_LIMIT: usize = 12;
 const MAX_PAGES: usize = 256;
 
 const DISPATCH_FALLBACKS: [&[u8]; 4] = [
@@ -49,8 +54,13 @@ const FRAME_WALK_LIMIT: usize = 4096;
 const FRAME_WRAPPER_MAX_LEN: usize = 0x400;
 const HOSTED_ARG_LOOKBACK: usize = 6;
 
+#[cfg(unix)]
 const VISIBILITY_FILTER: &str =
     "41 56 53 50 4c 8b 37 49 8b 3e 0f b6 1e 89 de e8 ? ? ? ? 84 c0 74 ? 49 8b 46 08";
+#[cfg(windows)]
+const SIDEBAR_SOURCE: &[u8] = b"src/nav/settings/user/host/sidebar.rs";
+#[cfg(windows)]
+const VISIBILITY_FILTER_WIN64_ANCHOR: &str = "56 57 53 48 83 ec 20 48 8b 39 48 8b 07 8a 1a 48 8b 30 48 8b 48 08 e8 ? ? ? ? 49 89 d1 48 89 f1";
 
 const BORROWED_DEFAULT_TAG: u64 = 1;
 
@@ -223,6 +233,7 @@ static TITLE_ORIGINAL: Original<TitleFn> = Original::new();
 static VISIBLE_ORIGINAL: Original<VisibleFn> = Original::new();
 static BORROWED: AtomicU16 = AtomicU16::new(NO_PAGE);
 static BODY_READY: [AtomicBool; CANDIDATES] = [const { AtomicBool::new(false) }; CANDIDATES];
+#[cfg(unix)]
 static BODY_ORIGINAL: [Original<ProviderFn>; CANDIDATES] = [const { Original::new() }; CANDIDATES];
 static HOSTED_ROUTE_READY: AtomicBool = AtomicBool::new(false);
 static HOSTED_BY_PTR_ORIGINAL: Original<HostedByPtrFn> = Original::new();
@@ -282,7 +293,9 @@ pub fn resolve(image: &MainImage) -> Option<SettingsPages> {
     });
     let view = settings_view::resolve(image, translate).part("view");
     let spares = SPARE_KEYS.map(|key| candidate_page(image, title, key));
-    let sections = section_table(image).part("sections");
+    let sections = table
+        .and_then(|table| section_table_near(image, table))
+        .part("sections");
 
     Some(SettingsPages {
         title,
@@ -298,7 +311,7 @@ pub fn resolve(image: &MainImage) -> Option<SettingsPages> {
     })
 }
 
-fn section_entry(image: &MainImage, key: &[u8]) -> Option<usize> {
+fn section_entries(image: &MainImage, key: &[u8]) -> Vec<usize> {
     let mut entries: Vec<usize> = image
         .find_data(key)
         .into_iter()
@@ -313,10 +326,7 @@ fn section_entry(image: &MainImage, key: &[u8]) -> Option<usize> {
     entries.sort_unstable();
     entries.dedup();
 
-    match entries[..] {
-        [entry] => Some(entry),
-        _ => None,
-    }
+    entries
 }
 
 fn section_pages_in(image: &MainImage, entry: usize) -> Option<&'static [u8]> {
@@ -351,13 +361,19 @@ fn is_section_entry(image: &MainImage, entry: usize) -> bool {
     is_key && section_pages_in(image, entry).is_some_and(|pages| !pages.is_empty())
 }
 
-fn section_table(image: &MainImage) -> Option<SectionTable> {
-    let staff = section_entry(image, STAFF_SECTION_KEY).part("staff")?;
-    let other = section_entry(image, OTHER_SECTION_KEY).part("other")?;
+fn section_tables(image: &MainImage) -> Vec<SectionTable> {
+    let staff = section_entries(image, STAFF_SECTION_KEY);
+    let other = section_entries(image, OTHER_SECTION_KEY);
 
-    if other != staff + SECTION_ENTRY_LEN {
-        return None;
-    }
+    staff
+        .into_iter()
+        .filter(|staff| other.contains(&(*staff + SECTION_ENTRY_LEN)))
+        .map(|staff| section_table_from_staff(image, staff))
+        .collect()
+}
+
+fn section_table_from_staff(image: &MainImage, staff: usize) -> SectionTable {
+    let other = staff + SECTION_ENTRY_LEN;
 
     let mut first = staff;
 
@@ -368,11 +384,33 @@ fn section_table(image: &MainImage) -> Option<SectionTable> {
         first = previous;
     }
 
-    Some(SectionTable {
+    SectionTable {
         first,
         staff,
         other,
-    })
+    }
+}
+
+#[cfg(test)]
+fn section_table(image: &MainImage) -> Option<SectionTable> {
+    match section_tables(image)[..] {
+        [table] => Some(table),
+        _ => None,
+    }
+}
+
+fn section_table_near(image: &MainImage, dispatch: usize) -> Option<SectionTable> {
+    let mut tables = section_tables(image);
+
+    tables.sort_by_key(|table| table.staff.abs_diff(dispatch));
+
+    let first = *tables.first()?;
+    let nearest = first.staff.abs_diff(dispatch);
+
+    tables
+        .get(1)
+        .is_none_or(|second| second.staff.abs_diff(dispatch) != nearest)
+        .then_some(first)
 }
 
 fn entry_pages(entry: usize) -> &'static [u8] {
@@ -981,20 +1019,48 @@ fn loads_a_byte_before(code: &[Instruction], at: usize) -> bool {
 
 fn provider_call(image: &MainImage, table: usize, page: u8) -> Option<ProviderCall> {
     let arm = asm::table_target(image, table, usize::from(page))?;
+    let instructions = decode(image, arm, PROVIDER_DECODE_LIMIT);
 
-    decode(image, arm, PROVIDER_DECODE_LIMIT)
-        .iter()
-        .find(|instruction| {
-            instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
+    #[cfg(unix)]
+    let call = instructions.iter().find(|instruction| {
+        instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
+    })?;
+    #[cfg(windows)]
+    let call = instructions
+        .windows(2)
+        .find_map(|pair| {
+            let [original, call] = pair else { return None };
+            let preserves_original = original.mnemonic() == Mnemonic::Mov
+                && original.op0_kind() == OpKind::Register
+                && original.op0_register() == Register::RAX
+                && original.op1_kind() == OpKind::Register
+                && original.op1_register() == Register::RDX;
+            (preserves_original
+                && call.mnemonic() == Mnemonic::Call
+                && call.is_ip_rel_memory_operand())
+            .then_some(call)
         })
-        .and_then(|call| {
-            let getter = read_word(image, call.ip_rel_memory_address() as usize)?;
-
-            image.is_code(getter).then_some(ProviderCall {
-                site: call.ip() as usize,
-                getter,
+        .or_else(|| {
+            instructions.iter().find(|instruction| {
+                instruction.mnemonic() == Mnemonic::Call
+                    && instruction.is_ip_rel_memory_operand()
+                    && read_word(image, instruction.ip_rel_memory_address() as usize)
+                        .is_some_and(|target| image.is_code(target))
             })
-        })
+        })?;
+
+    #[cfg(unix)]
+    let getter = read_word(image, call.ip_rel_memory_address() as usize)
+        .filter(|target| image.is_code(*target))?;
+    #[cfg(windows)]
+    let getter = read_word(image, call.ip_rel_memory_address() as usize)
+        .filter(|target| image.is_code(*target))
+        .unwrap_or_default();
+
+    Some(ProviderCall {
+        site: call.ip() as usize,
+        getter,
+    })
 }
 
 fn decode(image: &MainImage, at: usize, limit: usize) -> Vec<Instruction> {
@@ -1013,7 +1079,12 @@ fn translate_call(image: &MainImage, site: usize) -> Option<usize> {
 
     let hash_at = arm.iter().position(|instruction| {
         instruction.mnemonic() == Mnemonic::Mov
-            && instruction.op0_register() == Register::RCX
+            && instruction.op0_register()
+                == if cfg!(windows) {
+                    Register::R9
+                } else {
+                    Register::RCX
+                }
             && instruction.op1_kind() == OpKind::Immediate64
     })?;
     let after = arm.get(hash_at + 1)?;
@@ -1026,10 +1097,16 @@ fn translate_call(image: &MainImage, site: usize) -> Option<usize> {
 
     decode_following(image, tail, TAIL_DECODE_LIMIT)
         .iter()
-        .find(|instruction| {
-            instruction.mnemonic() == Mnemonic::Call && instruction.is_ip_rel_memory_operand()
+        .find(|instruction| instruction.mnemonic() == Mnemonic::Call)
+        .and_then(|call| {
+            if call.op0_kind() == OpKind::NearBranch64 {
+                Some(call.near_branch64() as usize)
+            } else if call.is_ip_rel_memory_operand() {
+                read_word(image, call.ip_rel_memory_address() as usize)
+            } else {
+                None
+            }
         })
-        .and_then(|call| read_word(image, call.ip_rel_memory_address() as usize))
         .filter(|target| image.is_code(*target))
 }
 
@@ -1041,6 +1118,7 @@ struct MessageDefault {
     reserved: u64,
 }
 
+#[cfg(unix)]
 #[repr(C)]
 struct Provider {
     data: usize,
@@ -1051,7 +1129,10 @@ type TitleFn = extern "C" fn(*mut c_void, u8) -> *mut c_void;
 type TranslateFn =
     extern "C" fn(*mut c_void, *const u8, usize, u64, *const MessageDefault) -> *mut c_void;
 type VisibleFn = extern "C" fn(*const c_void, *const u8) -> bool;
+#[cfg(unix)]
 type ProviderFn = extern "C" fn(*mut c_void) -> Provider;
+#[cfg(windows)]
+type ProviderFn = extern "C" fn(*mut c_void) -> usize;
 type HostedByPtrFn = extern "C-unwind" fn(*const c_void, *const u8) -> bool;
 type HostedByValFn = extern "C-unwind" fn(*const c_void, u8) -> bool;
 
@@ -1175,7 +1256,7 @@ extern "C" fn visible_detour(filter: *const c_void, page: *const u8) -> bool {
     original_visible(filter, page)
 }
 
-extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {
+fn replacement_role<const INDEX: usize>() -> Option<Role> {
     let section_body = INDEX == PLUGINS_BODY && SECTION_ON.load(Ordering::Acquire);
 
     let opened = if section_body {
@@ -1183,11 +1264,14 @@ extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {
     } else {
         u8::MAX
     };
-    let role = resolved()
+    resolved()
         .and_then(|pages| pages.candidates[INDEX])
-        .and_then(|candidate| role_of(if section_body { opened } else { candidate.page }));
+        .and_then(|candidate| role_of(if section_body { opened } else { candidate.page }))
+}
 
-    if let Some(role) = role {
+#[cfg(unix)]
+extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {
+    if let Some(role) = replacement_role::<INDEX>() {
         let (data, build) = settings_view::provider(role).unwrap_or((0, 0));
 
         return Provider { data, build };
@@ -1195,6 +1279,18 @@ extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void) -> Provider {
 
     let original = BODY_ORIGINAL[INDEX].get();
 
+    original(cx)
+}
+
+#[cfg(windows)]
+extern "C" fn body_detour<const INDEX: usize>(cx: *mut c_void, original: usize) -> usize {
+    if let Some(role) = replacement_role::<INDEX>()
+        && let Some(renderer) = settings_view::renderer(role)
+    {
+        return renderer;
+    }
+
+    let original: ProviderFn = unsafe { std::mem::transmute(original) };
     original(cx)
 }
 
@@ -1274,10 +1370,20 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
         _kits: &Kits,
         _found: &Found,
     ) -> Result<InlineHook, HookError> {
-        let Some(candidate) = resolved().and_then(|pages| pages.candidates[INDEX]) else {
+        let Some((candidate, view)) =
+            resolved().and_then(|pages| Some((pages.candidates[INDEX]?, pages.view?)))
+        else {
             return Err(HookError::Unresolved { ip: target as u64 });
         };
 
+        if !settings_view::install_kit(view) {
+            return Err(HookError::CallbackTargets { ip: target as u64 });
+        }
+
+        #[cfg(windows)]
+        let _ = candidate;
+
+        #[cfg(unix)]
         BODY_ORIGINAL[INDEX].set(candidate.provider.getter);
 
         let installed =
@@ -1525,6 +1631,185 @@ impl Hook for SettingsSection {
 
 pub struct SettingsSidebarEntry;
 
+#[cfg(windows)]
+fn copies(instruction: &Instruction, into: Register, from: Register) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register() == into
+        && instruction.op1_kind() == OpKind::Register
+        && instruction.op1_register() == from
+}
+
+#[cfg(windows)]
+fn reads(instruction: &Instruction, into: Register, base: Register, offset: u64) -> bool {
+    instruction.mnemonic() == Mnemonic::Mov
+        && instruction.op0_kind() == OpKind::Register
+        && instruction.op0_register() == into
+        && instruction.op1_kind() == OpKind::Memory
+        && instruction.memory_base() == base
+        && instruction.memory_index() == Register::None
+        && instruction.memory_displacement64() == offset
+}
+
+#[cfg(windows)]
+fn reads_byte(instruction: &Instruction, into: Register, base: Register) -> bool {
+    reads(instruction, into, base, 0) && instruction.memory_size() == MemorySize::UInt8
+}
+
+#[cfg(windows)]
+fn direct_call(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Call && instruction.op0_kind() == OpKind::NearBranch64
+}
+
+#[cfg(windows)]
+fn tests_filter_result(instruction: &Instruction) -> bool {
+    instruction.mnemonic() == Mnemonic::Test
+        && instruction.op0_register() == Register::AL
+        && instruction.op1_register() == Register::AL
+}
+
+#[cfg(windows)]
+fn branches_on_filter_result(instruction: &Instruction) -> bool {
+    matches!(instruction.mnemonic(), Mnemonic::Je | Mnemonic::Jne)
+        && instruction.op0_kind() == OpKind::NearBranch64
+}
+
+#[cfg(windows)]
+fn is_win64_visibility_filter(code: &[Instruction], at: usize) -> bool {
+    let Some(start) = code
+        .iter()
+        .position(|instruction| instruction.ip() as usize == at)
+    else {
+        return false;
+    };
+    let tail = &code[start..];
+    let Some(
+        [
+            push_rsi,
+            push_rdi,
+            push_rbx,
+            stack,
+            filter,
+            filter_state,
+            page,
+            matcher,
+            matcher_context,
+            first_call,
+            retain_page,
+            matcher_input,
+            page_value,
+            matcher_result,
+            second_call,
+            result,
+            branch,
+            section,
+            section_state,
+            section_page,
+            ..,
+        ],
+    ) = tail.get(..20)
+    else {
+        return false;
+    };
+
+    push_rsi.mnemonic() == Mnemonic::Push
+        && push_rsi.op0_register() == Register::RSI
+        && push_rdi.mnemonic() == Mnemonic::Push
+        && push_rdi.op0_register() == Register::RDI
+        && push_rbx.mnemonic() == Mnemonic::Push
+        && push_rbx.op0_register() == Register::RBX
+        && stack.mnemonic() == Mnemonic::Sub
+        && stack.op0_register() == Register::RSP
+        && stack.immediate64() == 0x20
+        && reads(filter, Register::RDI, Register::RCX, 0)
+        && reads(filter_state, Register::RAX, Register::RDI, 0)
+        && reads_byte(page, Register::BL, Register::RDX)
+        && reads(matcher, Register::RSI, Register::RAX, 0)
+        && reads(matcher_context, Register::RCX, Register::RAX, 8)
+        && direct_call(first_call)
+        && copies(retain_page, Register::R9, Register::RDX)
+        && copies(matcher_input, Register::RCX, Register::RSI)
+        && (copies(page_value, Register::EDX, Register::EBX)
+            || (page_value.mnemonic() == Mnemonic::Movzx
+                && page_value.op0_register() == Register::EDX
+                && page_value.op1_register() == Register::BL))
+        && copies(matcher_result, Register::R8, Register::RAX)
+        && direct_call(second_call)
+        && tests_filter_result(result)
+        && branches_on_filter_result(branch)
+        && reads(section, Register::RAX, Register::RDI, 8)
+        && reads(section_state, Register::RDX, Register::RAX, 0)
+        && copies(section_page, Register::ECX, Register::EBX)
+}
+
+#[cfg(windows)]
+fn sidebar_renderers(image: &MainImage) -> BTreeSet<usize> {
+    let locations = image.locations_naming(SIDEBAR_SOURCE);
+    image
+        .lea_references(&locations)
+        .into_iter()
+        .filter_map(|site| image.function_at(site).map(|function| function.start))
+        .collect()
+}
+
+#[cfg(windows)]
+fn is_called_from_sidebar(image: &MainImage, target: usize, renderers: &BTreeSet<usize>) -> bool {
+    image
+        .direct_call_references(target)
+        .into_iter()
+        .any(|site| {
+            let Some(filter_map) = image.function_at(site) else {
+                return false;
+            };
+            let Some(code) = image.function_code(filter_map.start) else {
+                return false;
+            };
+            let Some(index) = code
+                .iter()
+                .position(|instruction| instruction.ip() as usize == site)
+            else {
+                return false;
+            };
+            code.get(index + 1).is_some_and(tests_filter_result)
+                && code.get(index + 2).is_some_and(branches_on_filter_result)
+                && image
+                    .direct_call_references(filter_map.start)
+                    .into_iter()
+                    .filter_map(|caller| image.function_at(caller).map(|function| function.start))
+                    .any(|caller| renderers.contains(&caller))
+        })
+}
+
+#[cfg(windows)]
+fn win64_visibility_filter(image: &MainImage) -> Located {
+    let Ok(anchor) = VISIBILITY_FILTER_WIN64_ANCHOR.parse::<Pattern>() else {
+        return Located::NotFound;
+    };
+    let renderers = sidebar_renderers(image);
+
+    if renderers.is_empty() {
+        return Located::NotFound;
+    }
+
+    let found: BTreeSet<usize> = image
+        .find_all(&anchor)
+        .into_iter()
+        .filter_map(|site| {
+            let function = image.function_at(site)?;
+            let code = image.function_code(function.start)?;
+            (function.start == site
+                && is_win64_visibility_filter(&code, site)
+                && is_called_from_sidebar(image, function.start, &renderers))
+            .then_some(function.start)
+        })
+        .collect();
+    match found.into_iter().collect::<Vec<_>>()[..] {
+        [] => Located::NotFound,
+        [target] => Located::At(target),
+        _ => Located::Ambiguous,
+    }
+}
+
 impl Hook for SettingsSidebarEntry {
     fn id(&self) -> &'static str {
         "settings-sidebar-entry"
@@ -1542,9 +1827,17 @@ impl Hook for SettingsSidebarEntry {
     }
 
     fn locate(&self, image: &MainImage, _kits: &Kits, _found: &mut Found) -> Located {
-        match VISIBILITY_FILTER.parse() {
-            Ok(pattern) => image.locate(&pattern),
-            Err(_) => Located::NotFound,
+        #[cfg(unix)]
+        {
+            match VISIBILITY_FILTER.parse() {
+                Ok(pattern) => image.locate(&pattern),
+                Err(_) => Located::NotFound,
+            }
+        }
+
+        #[cfg(windows)]
+        {
+            win64_visibility_filter(image)
         }
     }
 
@@ -1649,7 +1942,11 @@ mod tests {
         let mut arm = vec![0x48, 0x8d, 0x05, 0, 0, 0, 0, 0x48, 0x8d, 0x35];
 
         arm.extend(rel32(code + KEY_SITE + 7, data + KEY_AT));
-        arm.extend([0x6a, 0x13, 0x5a, 0x48, 0xb9]);
+        arm.extend([0x6a, 0x13, 0x5a]);
+        #[cfg(unix)]
+        arm.extend([0x48, 0xb9]);
+        #[cfg(windows)]
+        arm.extend([0x49, 0xb9]);
         arm.extend(0x5b94_b531_ae6f_bb0b_u64.to_le_bytes());
         arm.push(0xe9);
 

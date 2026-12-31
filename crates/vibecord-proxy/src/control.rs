@@ -1,5 +1,7 @@
 #[cfg(unix)]
 mod unix;
+#[cfg(windows)]
+mod windows;
 
 use std::{fmt::Debug, path::PathBuf, sync::Arc};
 
@@ -14,6 +16,8 @@ use vibecord_plugin_api::{ControlRefusal, Fetch, Fetched, SettingKind, Snowflake
 
 #[cfg(unix)]
 pub use self::unix::{ControlServer, ControlSocketError};
+#[cfg(windows)]
+pub use self::windows::{ControlServer, ControlSocketError};
 use crate::{
     App, ControlError, Interaction, PluginState, Shared, StoreError,
     app::{Origin, describe},

@@ -1,21 +1,33 @@
+#[cfg(unix)]
 use std::{ptr, slice};
 
+#[cfg(unix)]
 use crate::hook::HookError;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
+
+#[cfg(unix)]
 fn page_size() -> usize {
     let reported = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
 
     usize::try_from(reported).unwrap_or(0).max(4096)
 }
 
+#[cfg(unix)]
 pub struct ExecBuffer {
     pointer: *mut u8,
     len: usize,
 }
 
+#[cfg(unix)]
 const STEP: usize = 2 * 1024 * 1024;
+#[cfg(unix)]
 const MAX_STEPS: usize = 256;
 
+#[cfg(unix)]
 impl ExecBuffer {
     fn map(hint: *mut libc::c_void, len: usize, flags: i32) -> *mut libc::c_void {
         unsafe { libc::mmap(hint, len, libc::PROT_READ | libc::PROT_WRITE, flags, -1, 0) }
@@ -96,6 +108,7 @@ impl ExecBuffer {
     }
 }
 
+#[cfg(unix)]
 impl Drop for ExecBuffer {
     fn drop(&mut self) {
         unsafe {
@@ -104,6 +117,7 @@ impl Drop for ExecBuffer {
     }
 }
 
+#[cfg(unix)]
 unsafe fn with_writable<T>(
     target: *mut u8,
     len: usize,
@@ -135,6 +149,7 @@ unsafe fn with_writable<T>(
     Ok(outcome)
 }
 
+#[cfg(unix)]
 pub unsafe fn overwrite(target: *mut u8, bytes: &[u8]) -> Result<(), HookError> {
     unsafe {
         with_writable(target, bytes.len(), || {
@@ -143,6 +158,7 @@ pub unsafe fn overwrite(target: *mut u8, bytes: &[u8]) -> Result<(), HookError> 
     }
 }
 
+#[cfg(unix)]
 pub unsafe fn make_data_writable(target: *mut u8, len: usize) -> Result<(), HookError> {
     let page = page_size();
     let start = (target as usize) & !(page - 1);
@@ -166,18 +182,22 @@ pub unsafe fn make_data_writable(target: *mut u8, len: usize) -> Result<(), Hook
     }
 }
 
+#[cfg(unix)]
 pub unsafe fn write_data(target: *mut u8, bytes: &[u8]) {
     unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len()) };
 }
 
+#[cfg(unix)]
 pub unsafe fn restore(target: *mut u8, original: &[u8]) -> Result<(), HookError> {
     unsafe { overwrite(target, original) }
 }
 
+#[cfg(unix)]
 pub unsafe fn read_prologue<'a>(target: *const u8, len: usize) -> &'a [u8] {
     unsafe { slice::from_raw_parts(target, len) }
 }
 
+#[cfg(unix)]
 fn errno() -> i32 {
     unsafe { *libc::__errno_location() }
 }

@@ -24,12 +24,16 @@ pub enum HookError {
     Allocate { errno: i32 },
     #[error("changing memory protection at {address:#x} failed (errno {errno})")]
     Protect { address: usize, errno: i32 },
+    #[error("flushing instructions at {address:#x} failed (errno {errno})")]
+    Flush { address: usize, errno: i32 },
     #[error("the instruction at {ip:#x} is not a `call qword ptr [rip+disp32]`")]
     NotIndirectCall { ip: u64 },
     #[error("the instruction at {ip:#x} is not a `call rel32`")]
     NotDirectCall { ip: u64 },
     #[error("the hook was asked to install at {ip:#x} before its target was resolved")]
     Unresolved { ip: u64 },
+    #[error("the Settings callbacks could not be made safe for CFG at {ip:#x}")]
+    CallbackTargets { ip: u64 },
     #[error("a pointer slot for the call at {ip:#x} could not be placed within 2 GB of it")]
     SlotOutOfReach { ip: u64 },
 }
@@ -337,7 +341,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    #[cfg(all(target_arch = "x86_64", any(target_os = "linux", windows)))]
     mod live {
         use std::sync::atomic::{AtomicUsize, Ordering};
 

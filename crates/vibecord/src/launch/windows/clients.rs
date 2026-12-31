@@ -115,6 +115,14 @@ impl Clients {
         self.job.start(command)
     }
 
+    pub(super) fn start_suspended(&self, command: &mut Command) -> io::Result<Child> {
+        self.job.start_suspended(command)
+    }
+
+    pub(super) fn resume(&self, child: &Child) -> io::Result<()> {
+        self.job.resume(child)
+    }
+
     pub(super) fn can_follow(&self, install: &Install) -> bool {
         fs::canonicalize(&install.launcher)
             .is_ok_and(|launcher| self.layout.role(&launcher) == Role::Client)
@@ -396,6 +404,7 @@ mod tests {
             phoenix: &phoenix,
             port,
             front: watch::channel(None).0,
+            native: None,
         };
 
         let mut child = clients.start(helper(port).env(RESTART_FIRST, "1")).unwrap();

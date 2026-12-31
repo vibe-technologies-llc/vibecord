@@ -13,8 +13,9 @@ pub trait Part: Sized {
             let place = Location::caller();
             let file = place
                 .file()
-                .rsplit_once('/')
-                .map_or(place.file(), |(_, file)| file);
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(place.file());
 
             lose(format!("{name} ({file}:{})", place.line()));
         }

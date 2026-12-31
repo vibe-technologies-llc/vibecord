@@ -1,6 +1,6 @@
-#![cfg(target_os = "linux")]
 #![allow(clippy::missing_safety_doc)]
 
+mod abi;
 mod functions;
 mod hook;
 mod hooks;
@@ -12,16 +12,18 @@ mod registry;
 mod scan;
 mod shape;
 mod status;
+#[cfg(unix)]
 mod stored;
 
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
-};
+#[cfg(unix)]
+use std::path::Path;
+use std::{path::PathBuf, sync::OnceLock};
 
 use parking_lot::Mutex;
 use tracing::{info, warn};
 
+#[cfg(unix)]
+pub use crate::stored::StoredImageError;
 pub use crate::{
     hook::{HookError, InlineHook, Trampoline},
     image::{ImageError, Located, MainImage},
@@ -29,7 +31,6 @@ pub use crate::{
     registry::Installed,
     scan::{FindResult, Pattern, PatternError},
     status::{HookReport, HookState, InjectReport, STATUS_PATH_ENV},
-    stored::StoredImageError,
 };
 
 pub const FINGERPRINT_TAG: &str = concat!(
@@ -83,6 +84,7 @@ fn run(cache: Option<PathBuf>) -> InjectReport {
     report
 }
 
+#[cfg(unix)]
 pub fn check(client: &Path) -> Result<InjectReport, StoredImageError> {
     let image = stored::load(client)?;
     let installed = install_into(&image);

@@ -3567,6 +3567,7 @@ dependencies = [
  "thiserror 2.0.27",
  "tracing",
  "vibecord-control",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3647,6 +3648,7 @@ dependencies = [
  "vibecord-plugins",
  "vibecord-surface",
  "webpki-roots",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3680,6 +3682,7 @@ dependencies = [
  "libc",
  "vibecord-inject",
  "vibecord-surface",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

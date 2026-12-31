@@ -103,6 +103,14 @@ impl Job {
     }
 
     pub(super) fn start(&self, command: &mut Command) -> io::Result<Child> {
+        let child = self.start_suspended(command)?;
+
+        self.resume(&child)?;
+
+        Ok(child)
+    }
+
+    pub(super) fn start_suspended(&self, command: &mut Command) -> io::Result<Child> {
         let mut child = command.creation_flags(CREATE_SUSPENDED).spawn()?;
 
         if let Err(error) = self.adopt(&child) {
@@ -114,13 +122,21 @@ impl Job {
         Ok(child)
     }
 
+    pub(super) fn resume(&self, child: &Child) -> io::Result<()> {
+        let Some(pid) = child.id() else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
+
+        resume(pid)
+    }
+
     fn adopt(&self, child: &Child) -> io::Result<()> {
         let (Some(process), Some(pid)) = (child.raw_handle(), child.id()) else {
             return Err(io::ErrorKind::NotFound.into());
         };
 
-        checked(unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process) })?;
-        resume(pid)
+        let _ = pid;
+        checked(unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process) })
     }
 
     pub(super) fn contains(&self, process: &ProcessHandle) -> io::Result<bool> {

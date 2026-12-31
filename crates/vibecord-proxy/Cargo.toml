@@ -32,6 +32,9 @@ vibecord-plugin-api.workspace = true
 vibecord-surface.workspace = true
 webpki-roots.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Security_Cryptography"] }
+
 [dev-dependencies]
 http-body-util = { workspace = true, features = ["channel"] }
 ruzstd.workspace = true

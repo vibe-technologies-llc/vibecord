@@ -21,6 +21,10 @@ const FOUR_SIDES_FIRST_FIELD_AT: usize = 10;
 const FOUR_SIDES_SECOND_FIELD_AT: usize = 17;
 const EDGE_PAIR_BYTES: usize = 16;
 const LENGTH_BYTES: usize = 8;
+const BACKGROUND_FROM_RDX: &str = "48 c7 80 ? ? ? ? 00 00 00 00 0f 10 02 0f 11 80 ? ? ? ? \
+    0f 57 c0 0f 11 80 ? ? ? ? 0f 11 80 ? ? ? ? 0f 11 80 ? ? ? ?";
+const BACKGROUND_FROM_R8: &str = "48 c7 80 ? ? ? ? 00 00 00 00 41 0f 10 00 0f 11 80 ? ? ? ? \
+    0f 57 c0 0f 11 80 ? ? ? ? 0f 11 80 ? ? ? ? 0f 11 80 ? ? ? ?";
 const ARENA_POINTER_AT: usize = 8;
 const REMS_TAG: u64 = 1;
 const NO_LENGTH: u64 = 0;
@@ -79,6 +83,7 @@ pub struct CellSetters {
     pub full_width: usize,
     pub overflow_hidden: usize,
     pub gutter: usize,
+    pub background: Option<usize>,
     pub padding: PaddingFields,
 }
 
@@ -129,10 +134,10 @@ fn stores_byte_through(instruction: &Instruction, base: Register) -> bool {
         && instruction.op1_kind() == OpKind::Immediate8
 }
 
-fn sets_size(instruction: &Instruction) -> bool {
+fn sets_copy_size(instruction: &Instruction) -> bool {
     instruction.mnemonic() == Mnemonic::Mov
         && instruction.op0_kind() == OpKind::Register
-        && instruction.op0_register() == Register::EDX
+        && matches!(instruction.op0_register(), Register::EDX | Register::R8D)
         && instruction.op1_kind() == OpKind::Immediate32
 }
 
@@ -146,7 +151,7 @@ pub fn setter_shape(code: &[u8], start: usize) -> Option<SetterShape> {
     let at = instructions.windows(4).position(|window| {
         loads_through(&window[0], None).is_some_and(|element| {
             loads_through(&window[1], Some(element)).is_some_and(|style| {
-                stores_byte_through(&window[2], style) && sets_size(&window[3])
+                stores_byte_through(&window[2], style) && sets_copy_size(&window[3])
             })
         })
     })?;
@@ -160,7 +165,8 @@ pub fn setter_shape(code: &[u8], start: usize) -> Option<SetterShape> {
     let entry_len = instructions
         .iter()
         .position(|instruction| {
-            loads_through(instruction, None).is_some() && instruction.memory_base() == Register::RSI
+            loads_through(instruction, None).is_some()
+                && matches!(instruction.memory_base(), Register::RSI | Register::RDX)
         })
         .filter(|entry| *entry > 0 && *entry <= at)?;
 
@@ -263,21 +269,40 @@ fn gutter<'a>(
 ) -> Option<(usize, PaddingFields)> {
     let load_at = shape.prefix.len();
 
-    let at = pattern(shape, FOUR_SIDES)?
+    let candidates: Vec<(usize, PaddingFields)> = pattern(shape, FOUR_SIDES)?
         .find_all(window)
         .into_iter()
-        .find(|at| {
-            let Some(displacement) = field_at(window, at + load_at + FOUR_SIDES_CONSTANT_AT) else {
-                return false;
-            };
+        .filter_map(|at| padding_fields(shape, window, at).map(|padding| (at, padding)))
+        .collect();
 
-            let constant = (base + at + load_at + FOUR_SIDES_LOAD_LEN)
-                .wrapping_add_signed(displacement as i32 as isize);
+    let preferred = candidates.iter().find(|(at, _)| {
+        let Some(displacement) = field_at(window, at + load_at + FOUR_SIDES_CONSTANT_AT) else {
+            return false;
+        };
 
-            read(constant, GUTTER_SIDES.len()) == Some(&GUTTER_SIDES[..])
-        })?;
+        let constant = (base + at + load_at + FOUR_SIDES_LOAD_LEN)
+            .wrapping_add_signed(displacement as i32 as isize);
 
-    Some((at, padding_fields(shape, window, at)?))
+        read(constant, GUTTER_SIDES.len()) == Some(&GUTTER_SIDES[..])
+    });
+
+    preferred.copied().or_else(|| candidates.into_iter().next())
+}
+
+fn background(shape: &SetterShape, window: &[u8]) -> Option<usize> {
+    let candidates: Vec<usize> = [BACKGROUND_FROM_RDX, BACKGROUND_FROM_R8]
+        .into_iter()
+        .flat_map(|store| {
+            pattern(shape, store)
+                .into_iter()
+                .flat_map(|pattern| pattern.find_all(window))
+        })
+        .collect();
+
+    match candidates.as_slice() {
+        [setter] => Some(*setter),
+        _ => None,
+    }
 }
 
 pub fn pick_setters<'a>(
@@ -316,6 +341,7 @@ pub fn pick_setters<'a>(
         full_width: base + at,
         overflow_hidden: base + overflow_hidden(shape, window)?,
         gutter: base + gutter,
+        background: background(shape, window).map(|setter| base + setter),
         padding,
     })
 }
@@ -388,6 +414,18 @@ mod tests {
         0x00,
     ];
 
+    fn background_setter() -> Vec<u8> {
+        let mut setter = FLEX_COLUMN[..35].to_vec();
+
+        setter.extend_from_slice(&[
+            0x48, 0xc7, 0x80, 0x50, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x10, 0x02,
+            0x0f, 0x11, 0x80, 0x58, 0x01, 0x00, 0x00, 0x0f, 0x57, 0xc0, 0x0f, 0x11, 0x80, 0x68,
+            0x01, 0x00, 0x00, 0x0f, 0x11, 0x80, 0x78, 0x01, 0x00, 0x00, 0x0f, 0x11, 0x80, 0x88,
+            0x01, 0x00, 0x00, 0xba, 0x88, 0x00, 0x00, 0x00,
+        ]);
+        setter
+    }
+
     fn padding_constant(window_base: usize, padding_at: usize) -> usize {
         window_base + padding_at + 35 + 7 + 0x1000
     }
@@ -419,16 +457,18 @@ mod tests {
     #[test]
     fn finds_the_full_width_setter_from_the_full_size_one_beside_the_flex_column() {
         let shape = setter_shape(&FLEX_COLUMN, 0x1000).unwrap();
+        let background = background_setter();
         let (bytes, starts) = window(&[
             &FLEX_COLUMN,
             &FULL_HEIGHT_SETTER,
             &FULL_SIZE_SETTER,
             &FULL_WIDTH_SETTER,
             &OVERFLOW_HIDDEN_SETTER,
+            &background,
             &PADDING_SETTER,
             &PADDING_SETTER,
         ]);
-        let wanted = padding_constant(0x10_0000, starts[6]);
+        let wanted = padding_constant(0x10_0000, starts[7]);
         let read = |address: usize, len: usize| {
             (address == wanted && len == GUTTER_SIDES.len()).then_some(&GUTTER_SIDES[..])
         };
@@ -438,7 +478,8 @@ mod tests {
             Some(CellSetters {
                 full_width: 0x10_0000 + starts[3],
                 overflow_hidden: 0x10_0000 + starts[4],
-                gutter: 0x10_0000 + starts[6],
+                gutter: 0x10_0000 + starts[7],
+                background: Some(0x10_0000 + starts[5]),
                 padding: PaddingFields {
                     style: 0x410,
                     top: 0x198,

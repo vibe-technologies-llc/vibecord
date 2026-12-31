@@ -13,5 +13,17 @@ libc.workspace = true
 vibecord-inject.workspace = true
 vibecord-surface.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+vibecord-inject.workspace = true
+vibecord-surface.workspace = true
+windows-sys = {
+    workspace = true,
+    features = [
+        "Win32_Foundation",
+        "Win32_System_LibraryLoader",
+        "Win32_System_Threading"
+    ]
+}
+
 [lints]
 workspace = true

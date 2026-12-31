@@ -174,6 +174,7 @@ mod tests {
             .with_functions(functions)
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_start_typing_behind_its_panic_locations() {
         let mut memory = vec![0x90_u8; CODE_LEN * 2];
@@ -212,6 +213,7 @@ mod tests {
         assert_eq!(start_typing(&image), Located::NotFound);
     }
 
+    #[cfg(unix)]
     #[test]
     fn two_functions_with_the_prologue_are_ambiguous() {
         let mut memory = vec![0x90_u8; CODE_LEN * 2];

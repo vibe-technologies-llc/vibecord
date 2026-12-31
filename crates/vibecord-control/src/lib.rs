@@ -1,11 +1,11 @@
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod client;
 pub mod known;
 mod protocol;
 mod quotes;
 mod update;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use self::client::{Client, ClientError};
 pub use self::{
     protocol::{

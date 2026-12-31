@@ -1,7 +1,11 @@
 use iced_x86::{Decoder, DecoderOptions, Instruction, MemorySize, Mnemonic, OpKind, Register};
 
 use super::ffi::function;
-use crate::{image::MainImage, scan::Pattern};
+use crate::{
+    abi::{ARGUMENT_REGISTERS, PRESERVED_REGISTERS},
+    image::MainImage,
+    scan::Pattern,
+};
 
 pub const WORD: usize = size_of::<usize>();
 const LONGEST_INSTRUCTION: usize = 15;
@@ -20,22 +24,7 @@ const JUMP_ENTRY: u32 = size_of::<i32>() as u32;
 pub const GPRS: usize = GENERAL_REGISTERS.len();
 const SLOT_CALL_LEN: usize = 6;
 
-const ARGUMENTS: [Register; 6] = [
-    Register::RDI,
-    Register::RSI,
-    Register::RDX,
-    Register::RCX,
-    Register::R8,
-    Register::R9,
-];
-pub const KEPT_REGISTERS: [Register; 6] = [
-    Register::RBX,
-    Register::RBP,
-    Register::R12,
-    Register::R13,
-    Register::R14,
-    Register::R15,
-];
+pub const KEPT_REGISTERS: &[Register] = PRESERVED_REGISTERS;
 
 const GENERAL_REGISTERS: [[Register; 4]; 16] = [
     [Register::AL, Register::AX, Register::EAX, Register::RAX],
@@ -306,7 +295,7 @@ pub fn first_call_of(code: &[Instruction]) -> Option<EntryCall> {
         .iter()
         .position(|instruction| instruction.mnemonic() == Mnemonic::Call)?;
 
-    let mut held: Vec<(Register, Register)> = ARGUMENTS
+    let mut held: Vec<(Register, Register)> = ARGUMENT_REGISTERS
         .iter()
         .map(|&argument| (argument, argument))
         .collect();
@@ -730,11 +719,15 @@ mod tests {
         let call = first_call_of(&decode(&code, 0x1000)).unwrap();
 
         assert_eq!(call.at, 6);
-        assert!(call.keeps(&[Register::RDX, Register::RSI, Register::R8]));
+        assert!(call.keeps(&[Register::RDX, Register::R8]));
+        assert_eq!(call.keeps(&[Register::RSI]), cfg!(unix));
         assert!(!call.keeps(&[Register::RCX]));
         assert!(!call.keeps(&[Register::RDI]));
         assert_eq!(call.passes(Register::RDI), Some(Register::RDX));
-        assert_eq!(call.passes(Register::RSI), Some(Register::RDI));
+        assert_eq!(
+            call.passes(Register::RSI),
+            cfg!(unix).then_some(Register::RDI)
+        );
         assert_eq!(call.passes(Register::RDX), None);
     }
 

@@ -1,4 +1,4 @@
-use std::ffi::c_void;
+use std::{ffi::c_void, sync::LazyLock};
 
 use super::{
     super::{
@@ -12,11 +12,31 @@ use super::{
     messages::{
         BORROWED_TEXT, MessageArgument, MessageDefault, heading_text, message_hash, static_default,
     },
-    rows::{RowText, TOGGLE_VTABLE, ToggleVtable},
+    rows::{RowText, ToggleVtable, toggle_vtable},
 };
 
 const GRID_CELL_PADDING: [[f32; 4]; GRID_COLUMNS] =
     [[0.75, 0.75, 0.75, 0.0], [0.75, 0.0, 0.75, 0.75]];
+type HeadingText = (&'static str, &'static str);
+static CARD_GAP: LazyLock<HeadingText> = LazyLock::new(|| heading_text("\u{2002}\u{2009}"));
+const CARD_ROW_GAP: &str = "\u{200A}";
+
+#[cfg(windows)]
+#[repr(C)]
+struct Hsla {
+    hue: f32,
+    saturation: f32,
+    lightness: f32,
+    alpha: f32,
+}
+
+#[cfg(windows)]
+const CARD_BACKGROUND: Hsla = Hsla {
+    hue: 0.642_857_13,
+    saturation: 0.065_420_56,
+    lightness: 0.209_803_92,
+    alpha: 1.0,
+};
 const ROW_PADDING: [f32; 4] = [0.5, 0.0, 0.5, 0.0];
 pub(super) const TEXT_FIELD_PADDING: [f32; 4] = [0.75, 0.0, 0.75, 0.0];
 const SEARCH_FIELD_PADDING: [f32; 4] = [0.75, 0.0, 0.25, 0.0];
@@ -31,6 +51,7 @@ const SEARCH_PLACEHOLDER: Placeholder = Placeholder {
 };
 
 type Make = extern "C-unwind" fn(*mut u8, *const c_void) -> *mut u8;
+#[cfg(unix)]
 type MakeHeading = extern "C-unwind" fn(*mut u8, u32, *mut u8) -> *mut u8;
 type Restyle = extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8;
 type NewSwitch = extern "C-unwind" fn(*mut u8, *const u8, usize, bool) -> *mut u8;
@@ -48,6 +69,8 @@ type RichTranslate = extern "C-unwind" fn(
 type FieldBuilder = extern "C-unwind" fn(*mut u8, *const Handle) -> *mut u8;
 type FieldId = extern "C-unwind" fn(*mut u8, *mut u8, *const u8, usize) -> *mut u8;
 type Combine = extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
+#[cfg(windows)]
+type Background = extern "C-unwind" fn(*mut u8, *mut u8, *const Hsla) -> *mut u8;
 
 pub(super) struct GridCell {
     pub(super) checked: bool,
@@ -65,6 +88,7 @@ pub(super) struct Page {
     spare: Box<Scratch>,
     element: Box<Scratch>,
     keyed: Box<Scratch>,
+    grid_rows: usize,
 }
 
 impl Page {
@@ -80,6 +104,7 @@ impl Page {
             spare: Scratch::new(),
             element: Scratch::new(),
             keyed: Scratch::new(),
+            grid_rows: 0,
         }
     }
 
@@ -227,10 +252,19 @@ impl Page {
 
     pub(super) fn add_grid_row(
         &mut self,
+        heading: Option<Heading>,
         flex: CellSetters,
         into_element: usize,
         cells: &[GridCell],
     ) {
+        if self.grid_rows != 0
+            && let Some(heading) = heading
+        {
+            self.add_heading(heading, CARD_ROW_GAP);
+        }
+
+        self.grid_rows += 1;
+
         let picks = self.kit.picks;
 
         let mut spare = self.empty_div();
@@ -239,16 +273,33 @@ impl Page {
         function::<Restyle>(picks.column[0])(row.at(), spare.at());
 
         for (index, padding) in GRID_CELL_PADDING.into_iter().enumerate() {
+            if index != 0
+                && let Some(heading) = heading
+            {
+                self.append_heading_to(heading, *CARD_GAP, &mut row, spare.as_mut());
+            }
+
             let mut cell = self.empty_div();
 
             function::<Restyle>(flex.overflow_hidden)(spare.at(), cell.at());
             function::<Restyle>(flex.full_width)(cell.at(), spare.at());
             function::<Restyle>(flex.gutter)(spare.at(), cell.at());
             std::mem::swap(&mut cell, &mut spare);
+            #[cfg(not(windows))]
             flex.padding.write_rems(cell.at(), padding);
 
+            #[cfg(windows)]
+            {
+                let _ = padding;
+
+                if let Some(background) = flex.background {
+                    function::<Background>(background)(spare.at(), cell.at(), &CARD_BACKGROUND);
+                    std::mem::swap(&mut cell, &mut spare);
+                }
+            }
+
             if let Some(shown) = cells.get(index) {
-                let mut element = self.make_row(shown.checked, shown.text, &TOGGLE_VTABLE);
+                let mut element = self.make_row(shown.checked, shown.text, toggle_vtable());
 
                 function::<Combine>(picks.child)(spare.at(), cell.at(), element.at());
                 std::mem::swap(&mut cell, &mut spare);
@@ -260,6 +311,19 @@ impl Page {
         }
 
         self.append_div(&mut row);
+    }
+
+    fn append_heading_to(
+        &mut self,
+        heading: Heading,
+        (key, text): HeadingText,
+        parent: &mut Scratch,
+        spare: &mut Scratch,
+    ) {
+        self.translate(key, text);
+        self.make_heading(heading.make);
+        function::<Combine>(heading.append)(spare.at(), parent.at(), self.element.at());
+        std::mem::swap(parent, spare);
     }
 
     pub(super) fn add_heading_with_back(&mut self, heading: Heading, text: &str) {
@@ -306,6 +370,7 @@ impl Page {
                 function::<Restyle>(make)(self.element.at(), self.text.at());
             }
 
+            #[cfg(unix)]
             HeadingMake::Variant {
                 function: make,
                 variant,

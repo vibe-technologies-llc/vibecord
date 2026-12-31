@@ -192,6 +192,7 @@ mod tests {
             .with_functions(functions)
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_the_check_that_reads_the_trusted_list() {
         let mut memory = vec![0x90_u8; CODE_LEN * 2];
