@@ -40,12 +40,12 @@ base64 = "0.23.1"
 gif = { version = "0.14.2", default-features = false, features = ["std", "color_quant"] }
 graviola = "0.4.6"
 iced-x86 = {
-    version = "1.22.0",
+    version = "1.23.0",
     default-features = false,
     features = ["std", "decoder", "encoder", "block_encoder"]
 }
 jiff = {
-    version = "1.1.1",
+    version = "1.2.0",
     default-features = false,
     features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"]
 }
@@ -61,9 +61,9 @@ ruzstd = "0.9.1"
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 rustls-graviola = "0.4.6"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["raw_value"] }
+serde_json = { version = "1.0.158", features = ["raw_value"] }
 tar = { version = "0.4.47", default-features = false }
-thiserror = "2.0.27"
+thiserror = "2.0.30"
 time = { version = "0.3.55", default-features = false, features = ["std", "formatting"] }
 tokio = {
     version = "1.55.1",
@@ -85,7 +85,7 @@ webview2-com = "0.39.1"
 windows = { version = "0.62.2", default-features = false }
 windows-registry = "0.101.0"
 windows-sys = { version = "0.101.0", default-features = false }
-zbus = { version = "6.11.1", default-features = false, features = ["tokio"] }
+zbus = { version = "6.12.0", default-features = false, features = ["tokio"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
