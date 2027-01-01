@@ -602,6 +602,14 @@ They run with a test window and local plugin host without touching Discord or th
   shows each status and its emoji without a relaunch, the timed one goes after a minute, clearing
   removes it, and do not disturb and the other status settings are as they were throughout.
 
+- [S] **Wait For Slot in the real client.** Tested on wire shapes only. Unknown: whether
+  `GET /channels/<id>` answers as assumed, whether `READY_SUPPLEMENTAL` lists `voice_states` for
+  every server (a server it leaves out gets no notice and no "has room" answer), and whether a
+  notice shows. In the test server, give a voice channel a limit of 1, have someone sit in it,
+  relaunch, run `/wait-for-slot` with its link, then have them leave; also try raising the limit,
+  and an empty channel with a limit. **Done when** each wait gives exactly one notice naming the
+  channel (and the server if its name is known) and the empty channel is said to have room.
+
 ## vibecord application
 
 - [S] **Save Favorite GIFs' check.** The settings were read only from a blob built by the tests.

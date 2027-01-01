@@ -179,6 +179,7 @@ mod voice_join_messages;
 mod voice_rooms;
 mod voice_stats;
 mod voice_transcriber;
+mod wait_for_slot;
 mod who_reacted;
 mod write_upper_case;
 mod youtube;
@@ -249,8 +250,9 @@ pub use self::{
     userpfp::UserPfp, usrbg::Usrbg, valid_reply::ValidReply, valid_user::ValidUser,
     view_icons::ViewIcons, view_raw::ViewRaw, voice_channel_log::VoiceChannelLog,
     voice_chat_utilities::VoiceChatUtilities, voice_join_messages::VoiceJoinMessages,
-    voice_stats::VoiceStats, voice_transcriber::VoiceMessageTranscriber, who_reacted::WhoReacted,
-    write_upper_case::WriteUpperCase, zip_preview::ZipPreview,
+    voice_stats::VoiceStats, voice_transcriber::VoiceMessageTranscriber,
+    wait_for_slot::WaitForSlot, who_reacted::WhoReacted, write_upper_case::WriteUpperCase,
+    zip_preview::ZipPreview,
 };
 
 pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
@@ -405,6 +407,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(SteamStatusSync::default()),
         Box::new(InviteDefaults::default()),
         Box::new(StatusPresets::default()),
+        Box::new(WaitForSlot::new(surface)),
     ]
 }
 

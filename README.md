@@ -1,7 +1,7 @@
 # vibecord
 
 A client mod for **Discord Phoenix**, Discord's native Rust client, in the spirit of Vencord and
-Equicord. It comes with 150 built-in plugins and optional end-to-end encrypted settings sync.
+Equicord. It comes with 151 built-in plugins and optional end-to-end encrypted settings sync.
 
 **Linux** supports network plugins and in-client features, including a settings page inside Discord.
 **[Windows](#windows)** supports network plugins and a settings panel that appears over Phoenix
@@ -353,6 +353,7 @@ machine afterwards.
   for everyone else in your channel.
 - **Exit Sounds**: plays a soundboard sound of your choice as you leave a voice channel.
 - **Orbolay Bridge**: shows your call and its chat in the Orbolay overlay (not who is speaking).
+- **Wait For Slot**: `/wait-for-slot`, a desktop notice when a full voice channel has room.
 
 **Servers and notifications**
 

@@ -81,6 +81,10 @@ impl Names {
         }
     }
 
+    pub fn guild_name(&self, guild: Snowflake) -> Option<&str> {
+        self.guilds.get(&guild).map(String::as_str)
+    }
+
     fn guild_label(&self, guild: Snowflake) -> String {
         self.guilds
             .get(&guild)

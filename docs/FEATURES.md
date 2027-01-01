@@ -87,7 +87,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   - Voice and streams: AltKrispSwitch, BlockKrisp, FollowVoiceUser, FullVCPFP,
     InstantScreenshare, LimitlessScreenshare, NeverPausePreviews, NoPushToTalk, RandomVoice,
     StreamingCodecDisabler, ToggleVideoBind, VCPanelSettings, VoiceButtons,
-    VoiceMessagesInBackground, VoiceRejoin, WaitForSlot (the slot watch is wire), WhosWatching,
+    VoiceMessagesInBackground, VoiceRejoin, WhosWatching,
     MicLoopbackTester, ClipsEnhancements, MusicControls (SpotifyControls' successor).
   - Menus, dialogs and the rest: AdvancedPermissions, BetterBanReasons,
     FlattenCopyServerInfo, StopAutoUnread, AutoJumpToMessage,
