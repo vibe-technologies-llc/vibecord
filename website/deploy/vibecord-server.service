@@ -1,0 +1,22 @@
+[Unit]
+Description=vibecord settings sync
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/vibecord-server/config.toml
+ConditionPathExists=/etc/vibecord-server/discord-secret
+
+[Service]
+ExecStart=/usr/local/bin/vibecord-server --config /etc/vibecord-server/config.toml
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+StateDirectory=vibecord-server
+StateDirectoryMode=0700
+LoadCredential=discord-secret:/etc/vibecord-server/discord-secret
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -9,6 +9,9 @@ The deployment commands here target Linux. On Windows, files inherit access perm
 from their parent directory. Use a private directory accessible only to the server account
 for the client secret and server data.
 
+`website/deploy/deploy.sh` does sections 2 and 3, except for the configuration and the secret, together
+with the website ([website.md](website.md)).
+
 ## 1. A Discord application
 
 In the Discord Developer Portal create an application (any name), open **OAuth2**, and:

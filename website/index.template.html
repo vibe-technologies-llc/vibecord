@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vibecord, plugins for Discord Phoenix</title>
+<meta name="description" content="A client mod for Discord Phoenix, the native Discord client. {{count}} built-in plugins for Linux and Windows, with encrypted settings sync.">
+<meta name="theme-color" content="#0b4f4a">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+<script src="/site.js" defer></script>
+</head>
+<body>
+<header class="hero">
+<div class="wrap">
+<div class="bar"><strong>vibecord</strong><nav><a href="#plugins">Plugins</a><a href="#install">Install</a><a href="#sync">Sync</a></nav></div>
+<div class="intro">
+<h1>Change how Discord behaves</h1>
+<p>vibecord adds {{count}} plugins to Discord Phoenix, the native Discord client, on Linux and Windows. Flip a few switches to see what they do.</p>
+</div>
+<div class="demo">
+<div class="switches" role="group" aria-label="Plugins in this demo">
+<label>Message Logger<input type="checkbox" role="switch" value="logger" checked></label>
+<label>Clear URLs<input type="checkbox" role="switch" value="urls" checked></label>
+<label>Unit Converter<input type="checkbox" role="switch" value="units"></label>
+<label>Polish Wording<input type="checkbox" role="switch" value="polish"></label>
+<label>Content Warning<input type="checkbox" role="switch" value="warning"></label>
+</div>
+<ul class="chat" aria-live="polite">
+<li data-plugin="units"><b>Mika</b><span>the trail is 12 miles, bring water</span><span data-state="on"> <mark>12 miles → 19.31 km</mark></span></li>
+<li data-plugin="logger" class="active"><b>Jules</b><span data-state="off" class="gone">This message was deleted, so you never saw it.</span><span data-state="on"><mark><s>ok who ate my leftovers</s> (deleted)</mark></span></li>
+<li data-plugin="urls" class="active"><b>You</b><span data-state="off">https://shop.example/boots?utm_source=chat&amp;fbclid=IwAR2x</span><span data-state="on"><mark>https://shop.example/boots</mark></span></li>
+<li data-plugin="polish"><b>You</b><span data-state="off">dont wait for me, ill be late</span><span data-state="on"><mark>Don’t</mark> wait for me, <mark>I’ll</mark> be late<mark>.</mark></span></li>
+<li data-plugin="warning"><b>Mika</b><span>careful, there was a </span><span data-state="off">spider</span><span data-state="on"><mark>spoiler hidden</mark></span><span> in the tent last time</span></li>
+</ul>
+</div>
+<p class="key"><mark>Pink</mark> marks what vibecord changed.</p>
+</div>
+</header>
+<main class="wrap">
+<section>
+<h2>Runs on your computer, next to Discord</h2>
+<div class="split">
+<div><h3>A local proxy</h3><p>Plugins work on the traffic between Discord and its servers, on your own machine. Anything vibecord does not understand passes through untouched, and a plugin that crashes is switched off while Discord keeps working.</p></div>
+<div><h3>Settings inside Discord</h3><p>On Linux, vibecord has its own page in Discord’s settings, with a switch for every plugin. On Windows, you open vibecord’s settings from Discord too. The <code>/vibecord</code> command works on both.</p></div>
+</div>
+</section>
+<section id="install">
+<h2>Install</h2>
+<p class="lead">You need Discord Phoenix, installed through the Discord launcher, and a current Rust toolchain. Run these from a copy of the vibecord source.</p>
+<div class="split">
+<div><h3>Linux</h3><pre><code>cargo xtask install
+vibecord doctor</code></pre><p>Discord’s menu entry now starts it with vibecord. <code>vibecord uninstall</code> puts everything back.</p></div>
+<div><h3>Windows</h3><pre><code>cargo xtask install
+vibecord run --temporary-trust</code></pre><p>Quit Discord from the tray first. While it runs, your Windows account trusts a certificate made for that session, and other apps under your account may trust it too. vibecord removes it when Discord closes.</p></div>
+</div>
+</section>
+<section id="sync">
+<h2>The same settings on every machine</h2>
+<p class="lead">Settings are encrypted on your machine with a passphrase the server never sees. All the server learns about you is your Discord user ID. This server accepts only the accounts its owner allows. You can also host your own.</p>
+<pre><code>vibecord sync login https://vibecord.xyz</code></pre>
+</section>
+<section id="plugins">
+<h2>All {{count}} plugins</h2>
+<div class="find"><input id="search" type="search" placeholder="Search plugins" aria-label="Search plugins"><output id="count" for="search"></output></div>
+{{plugins}}
+</section>
+</main>
+<footer><div class="wrap">vibecord is not made or endorsed by Discord. Client mods are against Discord’s terms of service, so use it at your own risk.</div></footer>
+</body>
+</html>

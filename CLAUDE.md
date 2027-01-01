@@ -60,6 +60,7 @@ processes. The panel is a Win32 button and a WebView2 window the launcher owns. 
 | `vibecord-update` | Finds the newest commit that passed CI, builds it for this machine's CPU and installs it |
 | `vibecord-installer` | An egui window and CLI over `vibecord-update` |
 | `vibecord-server` | The self-hosted settings-sync server: Discord OAuth sign-in, encrypted settings per allowed account (`docs/sync-server.md`) |
+| `website/` | Not a crate: the public site, built by `build.py` with the plugin list from `README.md`, and the files that deploy it with the sync server (`docs/website.md`) |
 | `xtask` | `cargo xtask install` (alias in `.cargo/config.toml`): builds `vibecord` and `vibecord-shim` together, then runs `vibecord install`; on Windows installs the CLI through Cargo |
 
 ## Invariants
@@ -110,6 +111,8 @@ cargo run -p vibecord-installer    # the installer window; also install, check, 
 cargo xtask install                # release build of vibecord and the shim, then `vibecord install` (xtask/)
 ./target/debug/vibecord sync login https://<server>   # sign in to settings sync; also status, now, exclude, include, devices, passphrase, logout
 ./target/debug/vibecord-server --config <file>        # the sync server (docs/sync-server.md)
+python3 -I website/build.py <directory>               # build the website
+website/deploy/deploy.sh <user@host>                  # deploy the website and the sync server (docs/website.md)
 ```
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: the format and comment checks, then
