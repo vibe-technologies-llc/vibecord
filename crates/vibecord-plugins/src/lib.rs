@@ -124,6 +124,7 @@ mod polish_wording;
 mod presence;
 mod profile_sets;
 mod prose;
+mod protobuf;
 mod qr_login;
 mod questify;
 mod raster;
@@ -153,6 +154,7 @@ mod silent_typing;
 mod song_link;
 mod split_large_messages;
 mod spotify_share_commands;
+mod status_presets;
 mod status_while_in_voice;
 mod steam_status_sync;
 mod sticker_blocker;
@@ -240,14 +242,14 @@ pub use self::{
     show_song_name::ShowSongName, signature::Signature, silence_users::SilenceUsers,
     silent_messages::SilentMessages, silent_typing::SilentTyping, song_link::SongLink,
     split_large_messages::SplitLargeMessages, spotify_share_commands::SpotifyShareCommands,
-    status_while_in_voice::StatusWhileInVoice, steam_status_sync::SteamStatusSync,
-    sticker_blocker::StickerBlocker, text_replace::TextReplace, translate::Translate,
-    unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
-    user_messages_pronouns::UserMessagesPronouns, userpfp::UserPfp, usrbg::Usrbg,
-    valid_reply::ValidReply, valid_user::ValidUser, view_icons::ViewIcons, view_raw::ViewRaw,
-    voice_channel_log::VoiceChannelLog, voice_chat_utilities::VoiceChatUtilities,
-    voice_join_messages::VoiceJoinMessages, voice_stats::VoiceStats,
-    voice_transcriber::VoiceMessageTranscriber, who_reacted::WhoReacted,
+    status_presets::StatusPresets, status_while_in_voice::StatusWhileInVoice,
+    steam_status_sync::SteamStatusSync, sticker_blocker::StickerBlocker, text_replace::TextReplace,
+    translate::Translate, unindent::Unindent, unit_converter::UnitConverter,
+    unsuppress_embeds::UnsuppressEmbeds, user_messages_pronouns::UserMessagesPronouns,
+    userpfp::UserPfp, usrbg::Usrbg, valid_reply::ValidReply, valid_user::ValidUser,
+    view_icons::ViewIcons, view_raw::ViewRaw, voice_channel_log::VoiceChannelLog,
+    voice_chat_utilities::VoiceChatUtilities, voice_join_messages::VoiceJoinMessages,
+    voice_stats::VoiceStats, voice_transcriber::VoiceMessageTranscriber, who_reacted::WhoReacted,
     write_upper_case::WriteUpperCase, zip_preview::ZipPreview,
 };
 
@@ -402,6 +404,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(VoiceMessageTranscriber::new(surface)),
         Box::new(SteamStatusSync::default()),
         Box::new(InviteDefaults::default()),
+        Box::new(StatusPresets::default()),
     ]
 }
 

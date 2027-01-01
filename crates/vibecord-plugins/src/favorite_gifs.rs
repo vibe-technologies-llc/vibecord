@@ -11,7 +11,11 @@ use vibecord_plugin_api::{
     Fetched, HookContext, Invocation, MAX_FETCHES_PER_ROUND, Notice, Plugin, PluginMeta, Timestamp,
 };
 
-use crate::{background, exported_file, refusal};
+use crate::{
+    background, exported_file,
+    protobuf::{Field, Value as Wire, fields},
+    refusal,
+};
 
 const PLUGIN_ID: &str = "save-favorite-gifs";
 const COMMAND: &str = "favorite-gifs";
@@ -124,67 +128,6 @@ pub struct SaveFavoriteGifs {
     effects: Vec<Effect>,
 }
 
-enum Field<'a> {
-    Number(u64),
-    Bytes(&'a [u8]),
-    Fixed,
-}
-
-fn varint(bytes: &mut &[u8]) -> Option<u64> {
-    let mut value = 0;
-
-    for shift in (0..u64::BITS).step_by(7) {
-        let (&byte, rest) = bytes.split_first()?;
-
-        *bytes = rest;
-        value |= u64::from(byte & 0x7f) << shift;
-
-        if byte < 0x80 {
-            return Some(value);
-        }
-    }
-
-    None
-}
-
-fn take<'a>(bytes: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
-    let (taken, rest) = bytes.split_at_checked(length)?;
-
-    *bytes = rest;
-
-    Some(taken)
-}
-
-fn field<'a>(bytes: &mut &'a [u8]) -> Option<(u64, Field<'a>)> {
-    let key = varint(bytes)?;
-
-    let value = match key & 7 {
-        0 => Field::Number(varint(bytes)?),
-        1 => take(bytes, 8).map(|_| Field::Fixed)?,
-
-        2 => {
-            let length = usize::try_from(varint(bytes)?).ok()?;
-
-            Field::Bytes(take(bytes, length)?)
-        }
-
-        5 => take(bytes, 4).map(|_| Field::Fixed)?,
-        _ => return None,
-    };
-
-    Some((key >> 3, value))
-}
-
-fn fields(mut bytes: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
-    let mut found = Vec::new();
-
-    while !bytes.is_empty() {
-        found.push(field(&mut bytes)?);
-    }
-
-    Some(found)
-}
-
 fn favorite(entry: &[u8]) -> Option<Favorite> {
     let mut favorite = Favorite {
         link: String::new(),
@@ -192,20 +135,20 @@ fn favorite(entry: &[u8]) -> Option<Favorite> {
         order: 0,
     };
 
-    for (number, value) in fields(entry)? {
+    for Field { number, value, .. } in fields(entry)? {
         match (number, value) {
-            (KEY_FIELD, Field::Bytes(key)) => {
+            (KEY_FIELD, Wire::Bytes(key)) => {
                 favorite.link = String::from_utf8_lossy(key).into_owned();
             }
 
-            (VALUE_FIELD, Field::Bytes(gif)) => {
-                for (number, value) in fields(gif)? {
+            (VALUE_FIELD, Wire::Bytes(gif)) => {
+                for Field { number, value, .. } in fields(gif)? {
                     match (number, value) {
-                        (SOURCE_FIELD, Field::Bytes(source)) => {
+                        (SOURCE_FIELD, Wire::Bytes(source)) => {
                             favorite.source = String::from_utf8_lossy(source).into_owned();
                         }
 
-                        (ORDER_FIELD, Field::Number(order)) => favorite.order = order,
+                        (ORDER_FIELD, Wire::Number(order)) => favorite.order = order,
                         _ => {}
                     }
                 }
@@ -221,13 +164,13 @@ fn favorite(entry: &[u8]) -> Option<Favorite> {
 fn favorites(settings: &[u8]) -> Option<Vec<Favorite>> {
     let mut found = BTreeMap::new();
 
-    for (number, value) in fields(settings)? {
-        let (FAVORITES_FIELD, Field::Bytes(section)) = (number, value) else {
+    for Field { number, value, .. } in fields(settings)? {
+        let (FAVORITES_FIELD, Wire::Bytes(section)) = (number, value) else {
             continue;
         };
 
-        for (number, value) in fields(section)? {
-            let (GIF_ENTRY_FIELD, Field::Bytes(entry)) = (number, value) else {
+        for Field { number, value, .. } in fields(section)? {
+            let (GIF_ENTRY_FIELD, Wire::Bytes(entry)) = (number, value) else {
                 continue;
             };
             let favorite = favorite(entry)?;
@@ -986,7 +929,7 @@ mod tests {
         );
         assert_eq!(favorites_in(&json!({ "settings": "%%" })), None);
         assert_eq!(favorites_in(&json!({})), None);
-        assert_eq!(varint(&mut &[0xff; 11][..]), None);
+        assert!(fields(&[0xff; 11]).is_none());
     }
 
     #[test]

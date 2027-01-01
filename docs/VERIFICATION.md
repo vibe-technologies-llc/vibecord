@@ -587,6 +587,14 @@ They run with a test window and local plugin host without touching Discord or th
   experiment), which the plugin treats as a choice. **Done when** the first invite has the
   plugin's three terms in Server Settings' invite list and the second keeps what was picked.
 
+- [S] **Status Presets in the real client.** Tested on wire shapes only, with made-up settings
+  built from the public `discord-protos` definitions: Discord has never been asked for or sent
+  `settings-proto/1` by it. In the test server, with another status setting changed from its
+  default (do not disturb, say), save a status with a typed emoji and one with a server emoji,
+  set each, set one with `minutes` 1, then `/status-clear`. **Done when** the client's user area
+  shows each status and its emoji without a relaunch, the timed one goes after a minute, clearing
+  removes it, and do not disturb and the other status settings are as they were throughout.
+
 ## vibecord application
 
 - [S] **Save Favorite GIFs' check.** The settings were read only from a blob built by the tests.
