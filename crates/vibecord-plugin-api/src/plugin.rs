@@ -73,6 +73,10 @@ pub trait Plugin: Send + 'static {
         Vec::new()
     }
 
+    fn refuses_local_rpc(&self) -> bool {
+        false
+    }
+
     fn restore(&mut self, _saved: &Value) {}
 
     fn syncs_saved_state(&self) -> bool {

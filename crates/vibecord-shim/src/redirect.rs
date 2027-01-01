@@ -5,6 +5,20 @@ use std::{
 
 use vibecord_surface::{HostPattern, INTERCEPTED_PORT, SHIM_SENTINEL_ADDRESS, path_in_install};
 
+pub fn target_root() -> Option<PathBuf> {
+    std::env::var_os(vibecord_surface::SHIM_TARGET_ROOT_ENV).map(PathBuf::from)
+}
+
+pub fn executable() -> Option<PathBuf> {
+    std::fs::read_link("/proc/self/exe").ok()
+}
+
+pub fn is_outside_target(target_root: Option<&Path>, executable: Option<&Path>) -> bool {
+    target_root.is_some_and(|root| {
+        !executable.is_some_and(|executable| path_in_install(root, executable).is_some())
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Redirect {
     proxy_port: u16,
@@ -18,9 +32,7 @@ impl Redirect {
         target_root: Option<&Path>,
         executable: Option<&Path>,
     ) -> Option<Self> {
-        if let Some(root) = target_root
-            && !executable.is_some_and(|executable| path_in_install(root, executable).is_some())
-        {
+        if is_outside_target(target_root, executable) {
             return None;
         }
 
@@ -34,9 +46,8 @@ impl Redirect {
     }
 
     pub fn from_environment() -> Option<Self> {
-        let target_root =
-            std::env::var_os(vibecord_surface::SHIM_TARGET_ROOT_ENV).map(PathBuf::from);
-        let executable = std::fs::read_link("/proc/self/exe").ok();
+        let target_root = target_root();
+        let executable = executable();
 
         Self::from_parts(
             &std::env::var(vibecord_surface::SHIM_PROXY_PORT_ENV).ok()?,

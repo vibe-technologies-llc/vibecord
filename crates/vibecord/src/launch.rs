@@ -14,10 +14,14 @@ use std::{
 };
 
 use tracing::{info, warn};
+#[cfg(unix)]
+use vibecord_proxy::HostedPlugin;
 use vibecord_proxy::{
     AuthorityError, CertificateAuthority, NoUpdates, PluginHost, Proxy, ProxyError, Resolver,
     Updates, Upstream,
 };
+#[cfg(unix)]
+use vibecord_surface::LocalRpc;
 use vibecord_surface::{Surface, SurfaceError};
 
 #[cfg(unix)]
@@ -166,6 +170,8 @@ struct Session<'a> {
     port: u16,
     #[cfg(unix)]
     intercept: String,
+    #[cfg(unix)]
+    local_rpc_refusal: Option<LocalRpc>,
     #[cfg(windows)]
     certificate: Vec<u8>,
     updates: Arc<dyn Updates>,
@@ -238,6 +244,9 @@ pub async fn run(
     }
 
     #[cfg(unix)]
+    let local_rpc_refusal = local_rpc_refusal(&hosted, &surface);
+
+    #[cfg(unix)]
     let authority = {
         let authority = CertificateAuthority::load_or_create(
             &paths.authority_key,
@@ -300,6 +309,8 @@ pub async fn run(
         port,
         #[cfg(unix)]
         intercept,
+        #[cfg(unix)]
+        local_rpc_refusal,
         #[cfg(windows)]
         certificate,
         updates: match &updates {
@@ -328,6 +339,14 @@ pub async fn run(
     }
 
     outcome
+}
+
+#[cfg(unix)]
+fn local_rpc_refusal(hosted: &[HostedPlugin], surface: &Surface) -> Option<LocalRpc> {
+    hosted
+        .iter()
+        .any(|plugin| plugin.enabled && plugin.plugin.refuses_local_rpc())
+        .then(|| surface.local_rpc.clone())
 }
 
 fn set_rebuilder(plugins: &PluginHost, surface: Surface, plugin_state: PathBuf) {
@@ -363,5 +382,37 @@ fn settings_syncer(
             warn!(error = %report_chain(&error), "settings sync is unavailable for this launch");
             None
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_rpc_is_refused_only_while_a_plugin_asking_for_it_is_on() {
+        let surface = Surface::default();
+        let mut config = Config::default();
+
+        let off = config
+            .hosted_plugins(vibecord_plugins::builtin(&surface))
+            .unwrap();
+
+        assert_eq!(local_rpc_refusal(&off, &surface), None);
+
+        config
+            .plugins
+            .entry("no-rpc".to_owned())
+            .or_default()
+            .insert("enabled".to_owned(), true.into());
+
+        let on = config
+            .hosted_plugins(vibecord_plugins::builtin(&surface))
+            .unwrap();
+
+        assert_eq!(
+            local_rpc_refusal(&on, &surface),
+            Some(surface.local_rpc.clone())
+        );
     }
 }

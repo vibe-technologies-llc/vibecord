@@ -91,9 +91,8 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   - Menus, dialogs and the rest: AdvancedPermissions, BetterBanReasons,
     FlattenCopyServerInfo, StopAutoUnread, AutoJumpToMessage,
     NotificationTitle, ToastNotifications, CustomSounds (where Phoenix builds `play_sound`),
-    FontLoader, KeyboardNavigation, MiddleClickTweaks (beside `primary-paste`), Title, NoRPC
-    (the shim could refuse `bind` on `discord-ipc-*`), Dragify, NoRoleHeaders, Declutter's
-    upsells, shop and gift button.
+    FontLoader, KeyboardNavigation, MiddleClickTweaks (beside `primary-paste`), Title, Dragify,
+    NoRoleHeaders, Declutter's upsells, shop and gift button.
   **Done when** each is built or ruled out here with its reason.
 
 ## Equicord plugins on the wire

@@ -1,7 +1,7 @@
 # vibecord
 
 A client mod for **Discord Phoenix**, Discord's native Rust client, in the spirit of Vencord and
-Equicord. It comes with 155 built-in plugins and optional end-to-end encrypted settings sync.
+Equicord. It comes with 156 built-in plugins and optional end-to-end encrypted settings sync.
 
 **Linux** supports network plugins and in-client features, including a settings page inside Discord.
 **[Windows](#windows)** supports network plugins and a settings panel that appears over Phoenix
@@ -221,6 +221,8 @@ machine afterwards.
 - **No Screenshare Preview**: uploads no thumbnail of your screen share.
 - **Custom Idle**: stops Discord from setting you Idle on its own.
 - **Ignore Activities**: keeps chosen activities or whole kinds of them off your status.
+- **No RPC**: closes Discord's local RPC server, so no program on your computer can set an activity
+  or read who is signed in (Linux).
 - **Activity Editor**: rewrites the type, name, text and pictures of chosen activities.
 - **Disable Cameras**: joins calls with your camera off.
 - **Login With QR**: `/qr-login` approves another device's QR login, only after you confirm it.

@@ -24,6 +24,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `preload` | The client is not setuid/setgid, so the loader honours `LD_PRELOAD` |
 | `dns` | It imports `getaddrinfo` and `connect` from libc; warns if it also carries `hickory-proto` |
 | `trust` | It mentions `SSL_CERT_FILE`, so the per-launch bundle is read |
+| `local-rpc` | It imports `bind` from libc and holds the surface's `local_rpc.socket_prefix` (`discord-ipc-`), so the shim can refuse its local RPC server for No RPC; warns otherwise |
 | `mod-flag` | It still names the fields Hide Client Mods scrubs (taken from that plugin's configured `fields`) |
 | `gateway` | It mentions at least one of the surface's gateway compressions |
 | `app` | It mentions `/application-command-index`, `INTERACTION_SUCCESS` and `INTERACTION_MODAL_CREATE`, which the vibecord application relies on (`app.md`); warns otherwise |
@@ -58,7 +59,7 @@ makes the command exit non-zero. A probe that cannot read what it checks never p
 | `self-restart` | It mentions `--phoenix-linux-relaunch`, the helper it restarts into its own updates with, which vibecord follows (`launch.md`); warns otherwise |
 | `inject`, `hook` | With `[inject]` on: the last launch's status report when it is about the installed client, otherwise every hook tried on the client file (`vibecord_inject::check`); one warning per hook that did not install and per part one is missing, and a warning while the crash guard holds the hooks back |
 
-On Windows `system-roots`, `shim`, `preload`, `dns`, `hand-off`, `self-restart`, `inject`, `hook`,
+On Windows `system-roots`, `shim`, `preload`, `dns`, `local-rpc`, `hand-off`, `self-restart`, `inject`, `hook`,
 `menu-entry` and `autostart` do not apply. `binary` checks for a PE executable, `trust` for
 `CertGetCertificateChain`, and these are added:
 

@@ -3,7 +3,7 @@ const $ = selector => document.querySelector(selector)
 const send = (op, data = {}) => window.chrome.webview.postMessage({ op, ...data })
 const linux = new Set([
   'always-trust', 'better-gif-picker', 'bypass-pin-prompt', 'code-block-button', 'fix-discord',
-  'no-call-disconnect', 'no-middle-click-paste', 'open-in-app', 'replace-google-search'
+  'no-call-disconnect', 'no-middle-click-paste', 'no-rpc', 'open-in-app', 'replace-google-search'
 ])
 const descriptions = {
   'platform-indicators': 'Show the devices and status of recent message authors here. Windows uses the messages setting for this list.',

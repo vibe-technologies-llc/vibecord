@@ -102,6 +102,7 @@ mod no_call_disconnect;
 mod no_middle_click_paste;
 mod no_profile_themes;
 mod no_reply_mention;
+mod no_rpc;
 mod no_screenshare_preview;
 mod no_system_badge;
 mod no_track;
@@ -229,7 +230,7 @@ pub use self::{
     music_rich_presence::MusicRichPresence, mutual_group_dms::MutualGroupDms,
     new_guild_settings::NewGuildSettings, no_blocked_messages::NoBlockedMessages,
     no_call_disconnect::NoCallDisconnect, no_middle_click_paste::NoMiddleClickPaste,
-    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention,
+    no_profile_themes::NoProfileThemes, no_reply_mention::NoReplyMention, no_rpc::NoRpc,
     no_screenshare_preview::NoScreensharePreview, no_system_badge::NoSystemBadge,
     no_track::NoTrack, normalize_message_links::NormalizeMessageLinks,
     nsfw_gate_bypass::NsfwGateBypass, one_ping_per_dm::OnePingPerDm, open_in_app::OpenInApp,
@@ -417,6 +418,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(UserVoice::default()),
         Box::new(Summaries::new(surface)),
         Box::new(ToneIndicators),
+        Box::new(NoRpc),
     ]
 }
 

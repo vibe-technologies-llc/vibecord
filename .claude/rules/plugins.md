@@ -42,6 +42,10 @@ anywhere, `enabled = false` in the config is an error) and its `SettingSpec`s.
   of the plugins that are on to the surface before it builds the authority and the shim's host
   list, so turning such a plugin on or off takes effect at the next launch, which its
   description says.
+- **Refusing the client's local RPC server:** `refuses_local_rpc` returns `true` for a plugin that
+  wants it never to open (No RPC). The launch reads it from the plugins that are on, beside
+  `intercept_hosts`, and hands the shim what to refuse (`shim.md`), so it too takes effect at the
+  next launch, which the description says along with its being Linux only.
 - **Headers vs bodies:** `on_request_headers` edits the `HeaderMap` of every request it wants (including WebSocket
   upgrades) without buffering anything; prefer it over `on_request` whenever the body is irrelevant.
 - **Panics are contained:** the host catches them, disables that plugin until the user starts it again or Discord restarts, and keeps traffic flowing.

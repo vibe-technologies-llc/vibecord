@@ -185,6 +185,8 @@ const ROLE_NEEDLES: &[&[u8]] = &[b"merged_members", b"GUILD_MEMBER_UPDATE"];
 const AGE_GATE_NEEDLES: &[&[u8]] = &[b"nsfw_allowed", b"age_verification_status"];
 const STREAM_PREVIEW_NEEDLES: &[&[u8]] = &[b"/streams/", b"stream_preview_image"];
 #[cfg(unix)]
+const BIND_NEEDLE: &[u8] = b"\0bind\0";
+#[cfg(unix)]
 const HAND_OFF_NEEDLES: &[&[u8]] = &[b"app.port", b"bad token"];
 #[cfg(unix)]
 const SELF_RESTART_NEEDLES: &[&[u8]] = &[b"--phoenix-linux-relaunch"];
@@ -265,6 +267,8 @@ fn probe_binary(
     }
 
     let compression_names: Vec<&[u8]> = surface.compressions.keys().map(String::as_bytes).collect();
+    #[cfg(unix)]
+    let socket_prefix = surface.local_rpc.socket_prefix.as_bytes();
 
     let gif_route_pieces: Vec<Vec<u8>> = GIF_ROUTES
         .iter()
@@ -306,6 +310,8 @@ fn probe_binary(
     needles.extend(MEMBER_COUNTS_NEEDLES);
     needles.extend(CHANNEL_TYPING_NEEDLES);
     needles.extend(ROLE_NEEDLES);
+    #[cfg(unix)]
+    needles.extend([BIND_NEEDLE, socket_prefix]);
 
     needles.extend(&compression_names);
     needles.extend(mod_fields.iter().map(String::as_bytes));
@@ -353,6 +359,21 @@ fn probe_binary(
             "trust",
             Verdict::Fail,
             "client no longer mentions SSL_CERT_FILE; it may pin its own roots and reject the vibecord authority",
+        )
+    });
+
+    #[cfg(unix)]
+    findings.push(if has(BIND_NEEDLE) && has(socket_prefix) {
+        Finding::new(
+            "local-rpc",
+            Verdict::Pass,
+            "client binds its local RPC server through libc, which No RPC refuses",
+        )
+    } else {
+        Finding::new(
+            "local-rpc",
+            Verdict::Warn,
+            "cannot confirm how the client opens its local RPC server, so No RPC may not close it; `[surface.local_rpc]` names its sockets and ports",
         )
     });
 
@@ -1387,6 +1408,8 @@ mod tests {
             ROLE_NEEDLES,
             #[cfg(unix)]
             &[b"getaddrinfo", b"\0connect\0", b"SSL_CERT_FILE"],
+            #[cfg(unix)]
+            &[BIND_NEEDLE, b"discord-ipc-"],
             #[cfg(windows)]
             &[
                 b"proxy-se",
@@ -1465,5 +1488,7 @@ mod tests {
                 .any(|finding| finding.probe == "channel-typing")
         );
         assert!(findings.iter().any(|finding| finding.probe == "roles"));
+        #[cfg(unix)]
+        assert!(findings.iter().any(|finding| finding.probe == "local-rpc"));
     }
 }

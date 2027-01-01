@@ -5,3 +5,5 @@ mod boot;
 mod interpose;
 #[cfg(target_os = "linux")]
 mod redirect;
+#[cfg(target_os = "linux")]
+mod refusal;

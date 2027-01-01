@@ -2,12 +2,15 @@ use std::{
     ffi::{CStr, c_char, c_int, c_void},
     mem::size_of,
     net::{Ipv4Addr, SocketAddrV4},
+    slice,
     sync::OnceLock,
 };
 
-use libc::{AF_INET, AF_INET6, AF_UNSPEC, addrinfo, sockaddr, sockaddr_in, socklen_t};
+use libc::{
+    AF_INET, AF_INET6, AF_UNSPEC, addrinfo, sockaddr, sockaddr_in, sockaddr_storage, socklen_t,
+};
 
-use crate::redirect::Redirect;
+use crate::{redirect::Redirect, refusal::Refusal};
 
 type GetAddrInfo = unsafe extern "C" fn(
     *const c_char,
@@ -16,6 +19,7 @@ type GetAddrInfo = unsafe extern "C" fn(
     *mut *mut addrinfo,
 ) -> c_int;
 type Connect = unsafe extern "C" fn(c_int, *const sockaddr, socklen_t) -> c_int;
+type Bind = unsafe extern "C" fn(c_int, *const sockaddr, socklen_t) -> c_int;
 
 const SENTINEL_HOST: &CStr = c"127.86.67.1";
 
@@ -26,6 +30,11 @@ fn redirect() -> Option<&'static Redirect> {
             Redirect::from_environment().filter(|redirect| !is_refused(redirect.proxy_port()))
         })
         .as_ref()
+}
+
+fn refusal() -> Option<&'static Refusal> {
+    static REFUSAL: OnceLock<Option<Refusal>> = OnceLock::new();
+    REFUSAL.get_or_init(Refusal::from_environment).as_ref()
 }
 
 pub fn proxy_is_gone() -> bool {
@@ -87,6 +96,21 @@ fn real_connect() -> Option<Connect> {
     Some(unsafe { std::mem::transmute::<usize, Connect>(address) })
 }
 
+fn real_bind() -> Option<Bind> {
+    static REAL: OnceLock<Option<usize>> = OnceLock::new();
+
+    let address = (*REAL.get_or_init(|| next_symbol(c"bind").map(|symbol| symbol as usize)))?;
+    Some(unsafe { std::mem::transmute::<usize, Bind>(address) })
+}
+
+unsafe fn address_bytes<'a>(address: *const sockaddr, length: socklen_t) -> Option<&'a [u8]> {
+    let length = usize::try_from(length)
+        .ok()
+        .filter(|&length| length <= size_of::<sockaddr_storage>())?;
+
+    (!address.is_null()).then(|| unsafe { slice::from_raw_parts(address.cast::<u8>(), length) })
+}
+
 fn should_redirect(node: *const c_char) -> bool {
     if node.is_null() {
         return false;
@@ -125,6 +149,25 @@ pub unsafe extern "C" fn getaddrinfo(
     widened.ai_family = AF_UNSPEC;
 
     unsafe { real(SENTINEL_HOST.as_ptr(), service, &widened, result) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bind(socket: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
+    let Some(real) = real_bind() else {
+        unsafe { *libc::__errno_location() = libc::ENOSYS };
+        return -1;
+    };
+
+    let refused = refusal().is_some_and(|refusal| {
+        unsafe { address_bytes(address, length) }.is_some_and(|bytes| refusal.refuses(bytes))
+    });
+
+    if refused {
+        unsafe { *libc::__errno_location() = libc::EADDRINUSE };
+        return -1;
+    }
+
+    unsafe { real(socket, address, length) }
 }
 
 #[unsafe(no_mangle)]
@@ -167,7 +210,65 @@ pub unsafe extern "C" fn connect(
 
 #[cfg(test)]
 mod tests {
+    use std::{io::ErrorKind, os::unix::net::UnixListener, path::PathBuf, process::Command};
+
     use super::*;
+
+    const CHILD_DIRECTORY_ENV: &str = "VIBECORD_TEST_BIND_DIRECTORY";
+    const BIND_TEST: &str = "interpose::tests::the_exported_bind_refuses_only_rpc_sockets";
+
+    fn bind_in_a_child(directory: &PathBuf, target_root: Option<&str>) {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+
+        command
+            .args(["--exact", BIND_TEST])
+            .env(CHILD_DIRECTORY_ENV, directory)
+            .env(
+                vibecord_surface::SHIM_REFUSE_SOCKET_PREFIX_ENV,
+                "discord-ipc-",
+            )
+            .env_remove(vibecord_surface::SHIM_REFUSE_PORTS_ENV)
+            .env_remove(vibecord_surface::SHIM_TARGET_ROOT_ENV);
+
+        if let Some(root) = target_root {
+            command.env(vibecord_surface::SHIM_TARGET_ROOT_ENV, root);
+        }
+
+        let output = command.output().unwrap();
+
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    fn bind_as_the_child(directory: PathBuf) {
+        let rpc = UnixListener::bind(directory.join("discord-ipc-0"));
+        let other = UnixListener::bind(directory.join("other"));
+
+        if std::env::var_os(vibecord_surface::SHIM_TARGET_ROOT_ENV).is_some() {
+            assert!(rpc.is_ok());
+        } else {
+            assert_eq!(rpc.unwrap_err().kind(), ErrorKind::AddrInUse);
+            assert!(!directory.join("discord-ipc-0").exists());
+        }
+
+        assert!(other.is_ok());
+    }
+
+    #[test]
+    fn the_exported_bind_refuses_only_rpc_sockets() {
+        if let Some(directory) = std::env::var_os(CHILD_DIRECTORY_ENV) {
+            bind_as_the_child(directory.into());
+            return;
+        }
+
+        let directory = std::env::temp_dir().join(format!("vibecord-bind-{}", std::process::id()));
+
+        for target_root in [None, Some("/nonexistent/phoenix-1.0.0")] {
+            std::fs::create_dir_all(&directory).unwrap();
+            bind_in_a_child(&directory, target_root);
+            std::fs::remove_dir_all(&directory).unwrap();
+        }
+    }
 
     #[test]
     fn a_proxy_that_stopped_listening_is_refused() {

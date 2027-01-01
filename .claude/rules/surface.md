@@ -12,7 +12,8 @@ paths:
 which hosts to intercept, which of them are gateways or crash-report sinks, the gateway query parameter names, the
 encodings the bridge understands (`bridged_encoding` for JSON, `etf_encoding`), the compression it asks upstream for (`gateway_query.upstream_compression`), the transport compression names it can re-frame, the CDN and media-proxy hosts
 plugins write links to (`media_hosts`), and Discord's web host with the release-channel and legacy
-aliases its links may carry (`link_hosts`: `canonical`, `aliases`). Its defaults are built from `DEFAULT_*` constants;
+aliases its links may carry (`link_hosts`: `canonical`, `aliases`), and what the client's local RPC server binds
+(`local_rpc`: the `discord-ipc-` socket prefix and TCP ports 6463 to 6472, which No RPC has the shim refuse). Its defaults are built from `DEFAULT_*` constants;
 `SurfaceOverrides` (the `[surface]` config section) replaces or extends each one. Gateway and crash-report hosts are always
 added to the intercept list; `crash_report_hosts = []` stops intercepting Sentry. `voice_hosts` (`*.discord.media`)
 are never intercepted; the Windows proxy tunnels them on any port (`windows.md`). Plugins receive the `Surface` through
@@ -198,6 +199,11 @@ name constraints.
   A file vibecord made up on an intercepted host can therefore not be downloaded, since the browser
   asks Discord. Small text files are drawn in
   the message with their contents, a full view and a wrap switch.
+
+- Local RPC (2.0.102204): the client imports `bind` from libc and holds "every discord-ipc slot and RPC port is
+  taken; this account has no local RPC", so it copes with every `bind` being refused; not yet seen with the shim
+  refusing them. The socket prefix and port range are the ones Discord's RPC clients look for (the `local-rpc`
+  doctor probe).
 
 ## Changing assumptions
 

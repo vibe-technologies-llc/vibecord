@@ -21,7 +21,8 @@ use vibecord_inject::{
 };
 use vibecord_proxy::{About, ProxyError};
 use vibecord_surface::{
-    SHIM_INJECT_CLIENT_ENV, SHIM_INTERCEPT_ENV, SHIM_PROXY_PORT_ENV, SHIM_TARGET_ROOT_ENV,
+    LocalRpc, SHIM_INJECT_CLIENT_ENV, SHIM_INTERCEPT_ENV, SHIM_PROXY_PORT_ENV,
+    SHIM_REFUSE_PORTS_ENV, SHIM_REFUSE_SOCKET_PREFIX_ENV, SHIM_TARGET_ROOT_ENV,
 };
 
 use super::{LaunchError, Session, report_chain};
@@ -188,6 +189,7 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
         proxy,
         port,
         intercept,
+        local_rpc_refusal,
         updates,
     } = session;
 
@@ -248,6 +250,7 @@ pub(super) async fn launch(session: Session<'_>) -> Result<ExitStatus, LaunchErr
         args: config.phoenix.args.iter().chain(extra_args).collect(),
         port,
         intercept,
+        local_rpc_refusal,
         control_socket: control_path.clone(),
     };
 
@@ -298,6 +301,7 @@ struct PhoenixLaunch<'a> {
     args: Vec<&'a String>,
     port: u16,
     intercept: String,
+    local_rpc_refusal: Option<LocalRpc>,
     control_socket: Option<PathBuf>,
 }
 
@@ -385,6 +389,8 @@ impl PhoenixLaunch<'_> {
             .env(CERT_FILE_ENV, &self.paths.trust_bundle)
             .kill_on_drop(true);
 
+        set_local_rpc_refusal(&mut command, self.local_rpc_refusal.as_ref());
+
         if let Some(control) = &self.control_socket {
             command.env(CONTROL_SOCKET_ENV, control);
         }
@@ -449,6 +455,22 @@ impl PhoenixLaunch<'_> {
     }
 }
 
+fn set_local_rpc_refusal(command: &mut Command, refusal: Option<&LocalRpc>) {
+    match refusal {
+        Some(local_rpc) => {
+            command
+                .env(SHIM_REFUSE_SOCKET_PREFIX_ENV, &local_rpc.socket_prefix)
+                .env(SHIM_REFUSE_PORTS_ENV, local_rpc.ports_env());
+        }
+
+        None => {
+            command
+                .env_remove(SHIM_REFUSE_SOCKET_PREFIX_ENV)
+                .env_remove(SHIM_REFUSE_PORTS_ENV);
+        }
+    }
+}
+
 fn terminate(pid: u32) {
     if let Ok(pid) = i32::try_from(pid) {
         unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -482,7 +504,50 @@ async fn supervise(child: &mut Child, watch: &mut Watch<'_>) -> Result<ExitStatu
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
+
+    fn environment(refusal: Option<&LocalRpc>) -> BTreeMap<OsString, Option<OsString>> {
+        let mut command = Command::new("phoenix");
+
+        set_local_rpc_refusal(&mut command, refusal);
+
+        command
+            .as_std()
+            .get_envs()
+            .map(|(name, value)| (name.to_owned(), value.map(ToOwned::to_owned)))
+            .collect()
+    }
+
+    #[test]
+    fn the_shim_is_told_what_to_refuse_only_while_asked() {
+        let local_rpc = LocalRpc {
+            socket_prefix: "discord-ipc-".into(),
+            ports: vec![6463, 6464],
+        };
+
+        let on = environment(Some(&local_rpc));
+        let off = environment(None);
+
+        assert_eq!(
+            on,
+            BTreeMap::from([
+                (SHIM_REFUSE_PORTS_ENV.into(), Some("6463,6464".into())),
+                (
+                    SHIM_REFUSE_SOCKET_PREFIX_ENV.into(),
+                    Some("discord-ipc-".into())
+                ),
+            ])
+        );
+        assert_eq!(
+            off,
+            BTreeMap::from([
+                (SHIM_REFUSE_PORTS_ENV.into(), None),
+                (SHIM_REFUSE_SOCKET_PREFIX_ENV.into(), None),
+            ])
+        );
+    }
 
     #[test]
     fn reads_the_fingerprint_a_library_carries() {

@@ -74,6 +74,32 @@ impl Default for LinkHosts {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LocalRpc {
+    pub socket_prefix: String,
+    pub ports: Vec<u16>,
+}
+
+impl LocalRpc {
+    pub fn ports_env(&self) -> String {
+        self.ports
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+impl Default for LocalRpc {
+    fn default() -> Self {
+        Self {
+            socket_prefix: "discord-ipc-".into(),
+            ports: (6463..=6472).collect(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SurfaceOverrides {
@@ -86,6 +112,7 @@ pub struct SurfaceOverrides {
     pub gateway_compressions: Option<BTreeMap<String, TransportCompression>>,
     pub media_hosts: Option<MediaHosts>,
     pub link_hosts: Option<LinkHosts>,
+    pub local_rpc: Option<LocalRpc>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -117,6 +144,7 @@ pub struct Surface {
     pub compressions: BTreeMap<String, TransportCompression>,
     pub media: MediaHosts,
     pub links: LinkHosts,
+    pub local_rpc: LocalRpc,
 }
 
 impl Default for Surface {
@@ -175,6 +203,7 @@ impl Surface {
             compressions,
             media: overrides.media_hosts.clone().unwrap_or_default(),
             links: overrides.link_hosts.clone().unwrap_or_default(),
+            local_rpc: overrides.local_rpc.clone().unwrap_or_default(),
         })
     }
 
@@ -290,6 +319,11 @@ mod tests {
         assert!(!surface.is_crash_report("discord.com"));
         assert_eq!(surface.media.cdn, "cdn.discordapp.com");
         assert_eq!(surface.links.canonical, "discord.com");
+        assert_eq!(surface.local_rpc.socket_prefix, "discord-ipc-");
+        assert_eq!(
+            surface.local_rpc.ports_env(),
+            "6463,6464,6465,6466,6467,6468,6469,6470,6471,6472"
+        );
         assert!(
             surface
                 .links
@@ -318,6 +352,9 @@ mod tests {
             [media_hosts]
             cdn = "cdn.example.com"
 
+            [local_rpc]
+            ports = [7000]
+
             [gateway_compressions]
             zstd-stream-v2 = "zstd-stream"
             "#,
@@ -334,6 +371,8 @@ mod tests {
         assert!(!surface.intercepts("o1.ingest.sentry.io"));
         assert_eq!(surface.media.cdn, "cdn.example.com");
         assert_eq!(surface.media.media_proxy, "media.discordapp.net");
+        assert_eq!(surface.local_rpc.socket_prefix, "discord-ipc-");
+        assert_eq!(surface.local_rpc.ports, vec![7000]);
         assert_eq!(
             surface.compression("zstd-stream-v2"),
             Some(TransportCompression::ZstdStream)

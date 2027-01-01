@@ -764,6 +764,13 @@ They run with a test window and local plugin host without touching Discord or th
 
 ## Launching
 
+- [S] **No RPC against the real client.** The shim's `bind` is tested on address bytes and, in a
+  test process, on Unix sockets in a temporary directory; Phoenix's RPC server has never met it.
+  Turn `no-rpc` on, restart Discord, then list its listeners (`ss -lxp` for `discord-ipc-`, `ss
+  -ltnp` for ports 6463 to 6472). Check that the client starts and logs that every slot is taken,
+  that a `vibecord run -- discord://…` link still reaches it, and that turning the plugin off and
+  restarting brings the server back. **Done when** all of that holds with no crash.
+
 - [S] **The log file of a real launch.** Tested without Discord. Start it from the menu on Linux and
   from the installer on Windows, then click the menu entry again. **Done when** the path
   `vibecord paths` names holds that launch, the second click leaves it alone and the launch before
