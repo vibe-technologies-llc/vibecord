@@ -1,7 +1,7 @@
 # vibecord
 
 A client mod for **Discord Phoenix**, Discord's native Rust client, in the spirit of Vencord and
-Equicord. It comes with 148 built-in plugins and optional end-to-end encrypted settings sync.
+Equicord. It comes with 149 built-in plugins and optional end-to-end encrypted settings sync.
 
 **Linux** supports network plugins and in-client features, including a settings page inside Discord.
 **[Windows](#windows)** supports network plugins and a settings panel that appears over Phoenix
@@ -313,6 +313,7 @@ machine afterwards.
 - **Better Sessions**: `/sessions` and `/session-name`, and a notice about new logins.
 - **Friend Invites**: create, list and revoke friend invite links.
 - **Pause Invites Forever**: pause a server's invites with no end date.
+- **Invite Defaults**: your own expiry, use limit and temporary membership for new server invites.
 - **Spotify Share Commands**: `/track`, `/album` and `/artist`.
 - **Petpet**: `/petpet`, a GIF of someone's avatar being petted.
 - **Jump To Top**: `/jump-to-top`, a link to a channel's first message, and `/jump-to` for its last

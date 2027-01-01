@@ -579,6 +579,14 @@ They run with a test window and local plugin host without touching Discord or th
   two, a pause clears it, it stands beside Music Rich Presence, and AudioBookShelf's 45 second
   window neither flickers nor lingers; a service nobody can check is said so in the README.
 
+- [S] **Invite Defaults in the real client.** Tested on wire shapes only: what Phoenix puts in
+  `POST channels/<id>/invites` from each place it makes an invite has not been seen. In the test
+  server, turn Invite Defaults on with an expiry of 1 hour, 5 uses and temporary membership, then
+  make an invite with the dialog untouched and one with a hand-picked expiry. Also check whether
+  the dialog offers or preselects 14, 30 or 60 days (the client carries a default-invite-expiration
+  experiment), which the plugin treats as a choice. **Done when** the first invite has the
+  plugin's three terms in Server Settings' invite list and the second keeps what was picked.
+
 ## vibecord application
 
 - [S] **Save Favorite GIFs' check.** The settings were read only from a blob built by the tests.

@@ -87,7 +87,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
     StreamingCodecDisabler, ToggleVideoBind, VCPanelSettings, VoiceButtons,
     VoiceMessagesInBackground, VoiceRejoin, WaitForSlot (the slot watch is wire), WhosWatching,
     MicLoopbackTester, ClipsEnhancements, MusicControls (SpotifyControls' successor).
-  - Menus, dialogs and the rest: AdvancedPermissions, BetterBanReasons, InviteDefaults,
+  - Menus, dialogs and the rest: AdvancedPermissions, BetterBanReasons,
     FlattenCopyServerInfo, CustomStatusTimeouts, StatusPresets, StopAutoUnread, AutoJumpToMessage,
     NotificationTitle, ToastNotifications, CustomSounds (where Phoenix builds `play_sound`),
     FontLoader, KeyboardNavigation, MiddleClickTweaks (beside `primary-paste`), Title, NoRPC
