@@ -30,7 +30,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   CharacterCounter, QuickReply and QuickMention keybinds, MessageClickActions, PinDMs,
   BetterFolders, SortFriendRequests, ImplicitRelationships (Phoenix has implicit-relationship
   strings of its own, so check its UI first), FavoriteEmojiFirst, NoServerEmojis,
-  ServerListIndicators, MutedServersActivityBadge, UserVoiceShow, VcNarrator, VoiceMessages
+  ServerListIndicators, MutedServersActivityBadge, VcNarrator, VoiceMessages
   (sending a file as a voice message), NoOnboardingDelay,
   PermissionFreeWill, AccountPanelServerProfile, AddAttachments (adding files while editing),
   AlwaysAnimate, AlwaysExpandRoles, BetterGifAltText, BetterRoleContext, BetterRoleDot,

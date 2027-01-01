@@ -610,6 +610,13 @@ They run with a test window and local plugin host without touching Discord or th
   and an empty channel with a limit. **Done when** each wait gives exactly one notice naming the
   channel (and the server if its name is known) and the empty channel is said to have room.
 
+- [S] **User Voice in the real client.** Tested on wire shapes only. Unknown: whether
+  `GET /channels/<id>` answers as assumed when Phoenix's delta READY left the channel out, and
+  whether `READY_SUPPLEMENTAL` lists the author's voice state. In the test server, relaunch with
+  someone sitting in a voice channel and use **Apps ▸ Voice Channel** on a message of theirs,
+  then again while they are muted and streaming. **Done when** both answers name the channel,
+  company and flags (and the server if its name is known).
+
 ## vibecord application
 
 - [S] **Save Favorite GIFs' check.** The settings were read only from a blob built by the tests.
