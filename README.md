@@ -1,7 +1,7 @@
 # vibecord
 
 A client mod for **Discord Phoenix**, Discord's native Rust client, in the spirit of Vencord and
-Equicord. It comes with 143 built-in plugins and optional end-to-end encrypted settings sync.
+Equicord. It comes with 148 built-in plugins and optional end-to-end encrypted settings sync.
 
 **Linux** supports network plugins and in-client features, including a settings page inside Discord.
 **[Windows](#windows)** supports network plugins and a settings panel that appears over Phoenix
@@ -266,6 +266,7 @@ machine afterwards.
 - **Valid User**: loads mentioned users the client has never seen.
 - **Message Link Embeds**: previews the message a message link points to.
 - **Show Me Your Name**: shows usernames next to nicknames.
+- **Message Latency**: marks messages that took long to arrive, with how long (*in-client*).
 - **User Messages Pronouns**: shows pronouns next to names.
 - **Edit Users**: shows someone under a name of your choice, only to you.
 - **Who Reacted**: avatars of the reactors next to each reaction (*in-client*), and a full list.
@@ -301,6 +302,7 @@ machine afterwards.
 - **Repeat Messages**: posts a message again as you.
 - **Ask AI**: asks an AI endpoint of your own about a message and the five before it.
 - **Zip Preview**: the files inside a ZIP attachment.
+- **Export Messages**: saves a message to a file, and `/export-friends` saves your friends list.
 - **Voice Message Transcriber**: a voice message as text, from a transcription endpoint of your own.
 - **Local Time**: the author's local time, from the zone you gave them with `/set-timezone`.
 
@@ -321,6 +323,7 @@ machine afterwards.
 
 **Profiles and presence**
 
+- **Steam Status Sync**: sets your Steam status when your Discord status changes, while Steam is running.
 - **Platform Indicators**: which devices people are online from (*in-client*).
 - **No Profile Themes**: draws others' profiles without their Nitro theme.
 - **Hide Profile Cosmetics**: removes others' avatar decorations, nameplates, profile effects
@@ -363,6 +366,8 @@ machine afterwards.
 - **Ignore Calls**: chosen people and group chats do not ring you.
 - **Override Forum Defaults**: opens every forum in the layout and order you choose.
 - **Greet Sticker Picker**: welcomes new members with the sticker you choose.
+- **Member Counts**: a server's online and total members above its member list (*in-client*).
+- **Channel Typing**: marks the channels where someone is typing (*in-client*).
 
 **Quests**
 

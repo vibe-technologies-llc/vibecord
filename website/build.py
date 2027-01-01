@@ -1,3 +1,4 @@
+import hashlib
 import html
 import re
 import shutil
@@ -7,6 +8,7 @@ from pathlib import Path
 WEBSITE = Path(__file__).resolve().parent
 README = WEBSITE.parent / "README.md"
 CATEGORY = re.compile(r"^\*\*(.+)\*\*$")
+ASSET = re.compile(r"{{asset:([^}]+)}}")
 PLUGIN = re.compile(r"^- \*\*(.+?)\*\*(.*)$")
 
 
@@ -42,10 +44,16 @@ def render_category(name, plugins):
     return f'<div class="group"><h3>{render_inline(name)}</h3><dl>\n{entries}\n</dl></div>'
 
 
+def versioned_address(asset):
+    digest = hashlib.sha256((WEBSITE / "static" / asset[1]).read_bytes()).hexdigest()
+    return f"/{asset[1]}?v={digest[:12]}"
+
+
 def build(output):
     categories = read_categories(README.read_text())
     count = sum(len(plugins) for _, plugins in categories)
     page = (WEBSITE / "index.template.html").read_text()
+    page = ASSET.sub(versioned_address, page)
     page = page.replace("{{count}}", str(count))
     page = page.replace("{{plugins}}", "\n".join(render_category(*category) for category in categories))
 

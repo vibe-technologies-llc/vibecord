@@ -3,6 +3,7 @@
 `website/` is the public site at `https://vibecord.xyz`. `build.py` fills `index.template.html` with
 the plugin list and count from the **Plugins** section of `README.md` and copies `static/` beside it,
 so a plugin added to the README appears on the site at the next deployment.
+Asset addresses carry a hash of the file, so a cache never pairs a new page with an old stylesheet.
 
 ```sh
 python3 -I website/build.py <directory>
