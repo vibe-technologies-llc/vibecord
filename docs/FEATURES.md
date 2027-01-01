@@ -68,7 +68,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   when it is started.
   - Messages and markdown: BetterPollDetails, MessageColors (swatches for hex
     codes), MessageLinkTooltip, PinIcon, RichMagnetLinks, ShowBadgesInChat, ShowRolesInChat,
-    MoreUserTags, CustomTimestamps, CustomUserColors, ToneIndicators, UrlHighlighter,
+    MoreUserTags, CustomTimestamps, CustomUserColors, UrlHighlighter,
     FriendshipRanks, BetterInvites (the data is in the invite response), TidalEmbeds,
     BetterAudioPlayer, MediaPlaybackSpeed, BetterBackreading, MessageFetchTimer (the proxy can
     time `GET channels/*/messages`).

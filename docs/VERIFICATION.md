@@ -633,6 +633,11 @@ They run with a test window and local plugin host without touching Discord or th
   first two list the same summaries with links that jump to their first messages, and the third
   says there are none or none you can see.
 
+- [S] **Tone Indicators in the real client.** Tested on message shapes only. In the test server,
+  send `ok /j, really /srs` and a message with `/j` only inside a code span, then use **Apps ▸
+  Tone Indicators** on both. **Done when** the first answer lists joking then serious and the
+  second says there are none.
+
 ## vibecord application
 
 - [S] **Save Favorite GIFs' check.** The settings were read only from a blob built by the tests.

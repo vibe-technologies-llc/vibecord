@@ -163,6 +163,7 @@ mod summaries;
 mod target;
 mod terms;
 mod text_replace;
+mod tone_indicators;
 mod translate;
 mod typed_send;
 mod unindent;
@@ -248,8 +249,8 @@ pub use self::{
     split_large_messages::SplitLargeMessages, spotify_share_commands::SpotifyShareCommands,
     status_presets::StatusPresets, status_while_in_voice::StatusWhileInVoice,
     steam_status_sync::SteamStatusSync, sticker_blocker::StickerBlocker, summaries::Summaries,
-    text_replace::TextReplace, translate::Translate, unindent::Unindent,
-    unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
+    text_replace::TextReplace, tone_indicators::ToneIndicators, translate::Translate,
+    unindent::Unindent, unit_converter::UnitConverter, unsuppress_embeds::UnsuppressEmbeds,
     user_messages_pronouns::UserMessagesPronouns, user_voice::UserVoice, userpfp::UserPfp,
     usrbg::Usrbg, valid_reply::ValidReply, valid_user::ValidUser, view_icons::ViewIcons,
     view_raw::ViewRaw, voice_channel_log::VoiceChannelLog,
@@ -415,6 +416,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(WaitForSlot::new(surface)),
         Box::new(UserVoice::default()),
         Box::new(Summaries::new(surface)),
+        Box::new(ToneIndicators),
     ]
 }
 
