@@ -6,7 +6,7 @@ use vibecord_plugin_api::{ChatInvocation, Effect, Snowflake, Timestamp, Timestam
 use super::{LOG_VERSION, MessageLogger, NO_TEXT, author_name};
 use crate::markdown;
 
-const MAX_ANSWER: usize = 4000;
+pub(super) const MAX_ANSWER: usize = 4000;
 const FOOTER_RESERVE: usize = 100;
 const ENTRY_GAP: &str = "\n\n";
 

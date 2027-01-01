@@ -230,7 +230,8 @@ machine afterwards.
 **Messages**
 
 - **Message Logger**: keeps deleted messages and earlier versions of edits in view, across restarts, with
-  lists of what to log, `/message-log` and Hide From Loggers for your own messages.
+  lists of what to log, an Edit History that marks what each edit changed, `/message-log` and Hide From Loggers
+  for your own messages.
 - **No Blocked Messages**: hides blocked (and optionally ignored) users' messages entirely.
 - **Block Keywords**: hides messages containing words you list.
 - **Client-side Block**: hides chosen people's messages, typing, voice and member list rows.

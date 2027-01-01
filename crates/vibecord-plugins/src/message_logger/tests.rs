@@ -469,6 +469,160 @@ fn cache_evicts_oldest_messages() {
     assert_eq!(plugin.arrival.len(), 100);
 }
 
+fn history(settings: serde_json::Value, versions: &[&str]) -> String {
+    let session = Session::default();
+    let mut plugin = configured(MessageLogger::default(), settings);
+    let id = Snowflake::minted(NOW, 0);
+    let (first, later) = versions.split_first().unwrap();
+
+    plugin.on_dispatch(context(&session), &mut created(&id.to_string(), "9", first));
+
+    for version in later {
+        plugin.on_dispatch(context(&session), &mut edit(&id.to_string(), version));
+    }
+
+    invoke(&mut plugin, EDIT_HISTORY, id.0).content
+}
+
+fn last_version(old: &str, new: &str) -> String {
+    let report = history(json!({}), &[old, new]);
+    let (_, last) = report.rsplit_once("<t:1765400000:f>\n").unwrap();
+
+    last.to_owned()
+}
+
+#[test]
+fn edit_history_marks_the_words_that_changed() {
+    assert_eq!(
+        last_version("the cat sat", "the black cat sat"),
+        "> the **black** cat sat"
+    );
+    assert_eq!(
+        last_version("the black cat sat", "the cat sat"),
+        "> the ~~black~~ cat sat"
+    );
+    assert_eq!(
+        last_version("the cat sat", "the dog sat"),
+        "> the ~~cat~~**dog** sat"
+    );
+    assert_eq!(last_version("one two", "one"), "> one ~~two~~");
+    assert_eq!(
+        history(json!({}), &["a b", "a b c", "a c", "a c d"]),
+        "**Edit history**\n<t:1765400000:f>\n> a b\n<t:1765400000:f>\n> a b **c**\n\
+         <t:1765400000:f>\n> a ~~b~~ c\n<t:1765400000:f>\n> a c **d**"
+    );
+}
+
+#[test]
+fn edit_history_marks_close_and_reopen_at_line_breaks() {
+    assert_eq!(
+        last_version("start end", "start one\ntwo end"),
+        "> start **one**\n> **two** end"
+    );
+    assert_eq!(
+        last_version("keep\nold line\nmore", "keep"),
+        "> keep\n> ~~old line~~\n> ~~more~~"
+    );
+}
+
+#[test]
+fn whitespace_edits_are_shown_without_marks() {
+    assert_eq!(last_version("a b", "a  b"), "> a  b");
+    assert_eq!(last_version("a b", "a\nb"), "> a\n> b");
+    assert_eq!(last_version("a\nb", "a b"), "> a b");
+}
+
+#[test]
+fn edit_history_escapes_the_message_in_a_diff() {
+    let report = history(
+        json!({}),
+        &["**hi** @everyone", "**hi** @everyone ~~no~~ <@5>"],
+    );
+
+    assert!(report.contains("\n> **hi** @everyone\n"));
+    assert!(
+        report.ends_with("> \\*\\*hi\\*\\* @\u{200b}everyone **\\~\\~no\\~\\~ \\<@\u{200b}5\\>**")
+    );
+}
+
+#[test]
+fn edit_history_keeps_plain_links_usable_in_a_diff() {
+    assert_eq!(
+        last_version("see", "see https://a.example/@x/b_c_d"),
+        "> see **https://a.example/@x/b_c_d**"
+    );
+    assert_eq!(
+        last_version("see", "see https://a.example/**"),
+        "> see **https://a.example/\\*\\***"
+    );
+}
+
+#[test]
+fn edit_history_shows_a_version_in_full_when_a_diff_would_not_help() {
+    let long = "a ".repeat(600);
+    let longer = format!("{long}**more**");
+
+    assert_eq!(
+        last_version("**one** two", "three *four*"),
+        "> three *four*"
+    );
+    assert_eq!(
+        last_version("say ```x```", "say **this**"),
+        "> say **this**"
+    );
+    assert_eq!(last_version("say this", "say ```x```"), "> say ```x```");
+    assert_eq!(last_version("gone", ""), format!("> *{NO_TEXT}*"));
+    assert_eq!(last_version(&long, &longer), format!("> {longer}"));
+}
+
+#[test]
+fn edit_history_can_still_show_every_version_in_full() {
+    assert_eq!(
+        history(
+            json!({ "edit_history": "versions" }),
+            &["the **cat**", "the dog"]
+        ),
+        "**Edit history**\n<t:1765400000:f>\n> the **cat**\n<t:1765400000:f>\n> the dog"
+    );
+}
+
+#[test]
+fn a_deleted_message_keeps_its_edits_and_deletion_line() {
+    let session = Session::default();
+    let mut plugin = logger();
+    let id = Snowflake::minted(NOW, 0);
+
+    plugin.on_dispatch(context(&session), &mut created(&id.to_string(), "9", "a b"));
+    plugin.on_dispatch(context(&session), &mut edit(&id.to_string(), "a c"));
+    plugin.on_dispatch(context(&session), &mut delete(&id.to_string()));
+
+    assert_eq!(
+        invoke(&mut plugin, EDIT_HISTORY, id.0).content,
+        "**Edit history**\n<t:1765400000:f>\n> a b\n<t:1765400000:f>\n> a ~~b~~**c**\n\
+         Deleted <t:1765400000:f>"
+    );
+}
+
+#[test]
+fn a_long_diffed_history_drops_the_oldest_versions_after_the_first() {
+    let filler = "x".repeat(900);
+    let versions: Vec<String> = (0..8).map(|n| format!("{filler} v{n}")).collect();
+    let versions: Vec<&str> = versions.iter().map(String::as_str).collect();
+
+    let report = history(json!({}), &versions);
+    let full = history(json!({ "edit_history": "versions" }), &versions);
+
+    assert!(report.chars().count() <= 4000);
+    assert!(report.contains(&format!(
+        "> {filler} v0\n-# 4 versions left out to fit one message.\n"
+    )));
+    assert!(report.ends_with("~~v6~~**v7**"));
+    assert!(!report.contains("**v4**"));
+    assert!(report.contains("**v5**"));
+    assert!(full.chars().count() > 4000);
+    assert!(!full.contains("left out"));
+}
+
 #[test]
 fn edit_history_command_lists_every_version() {
     let session = Session::default();

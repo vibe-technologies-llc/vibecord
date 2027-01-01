@@ -3,6 +3,7 @@ mod dispatch;
 mod log;
 mod scope;
 mod transfer;
+mod word_diff;
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,8 @@ const FAINT_STYLE: &str = "faint";
 const RED_STYLE: &str = "red";
 const SUBTEXT_STYLE: &str = "subtext";
 const SUBTEXT_MARK: &str = "-# ";
+const VERSIONS_IN_FULL: &str = "versions";
+const WHAT_CHANGED: &str = "changes";
 const ANSI_RED: &str = "\u{1b}[31m";
 const ANSI_RESET: &str = "\u{1b}[0m";
 const SEPARATOR: &str = " · ";
@@ -276,6 +279,16 @@ static META: PluginMeta = PluginMeta {
             "(edited)",
         )
         .requires(WITH_EDITS),
+        SettingSpec::choice(
+            "edit_history",
+            "What Edit History shows for each version after the first: the whole text, or the words struck through and added since the one before.",
+            WHAT_CHANGED,
+            &[
+                (VERSIONS_IN_FULL, "Each version in full"),
+                (WHAT_CHANGED, "What changed"),
+            ],
+        )
+        .requires(WITH_EDITS),
         SettingSpec::text(
             "placeholder",
             "What Hide From Loggers leaves in your message before deleting it.",
@@ -289,6 +302,12 @@ enum DeletedStyle {
     Faint,
     Red,
     Subtext,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditHistory {
+    Versions,
+    Changes,
 }
 
 struct Remembered {
@@ -308,6 +327,7 @@ pub struct MessageLogger {
     deleted_marker: String,
     edited_prefix: String,
     edited_suffix: String,
+    edit_history: EditHistory,
     messages: HashMap<Snowflake, Remembered>,
     arrival: VecDeque<Snowflake>,
     log_size: usize,
@@ -342,6 +362,7 @@ impl MessageLogger {
             deleted_marker: String::new(),
             edited_prefix: String::new(),
             edited_suffix: String::new(),
+            edit_history: EditHistory::Changes,
             messages: HashMap::new(),
             arrival: VecDeque::new(),
             log_size: 0,
@@ -424,6 +445,10 @@ impl Plugin for MessageLogger {
         self.deleted_marker = without_subtext_mark(settings.text("deleted_marker"));
         self.edited_prefix = without_subtext_mark(settings.text("edited_prefix"));
         self.edited_suffix = without_subtext_mark(settings.text("edited_suffix"));
+        self.edit_history = match settings.text("edit_history") {
+            VERSIONS_IN_FULL => EditHistory::Versions,
+            _ => EditHistory::Changes,
+        };
         self.log_size = usize::try_from(settings.integer("log_size")).unwrap_or(usize::MAX);
 
         self.scope.configure(settings);

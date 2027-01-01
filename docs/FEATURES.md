@@ -116,7 +116,7 @@ Phoenix's drawing could do are named at the end of an entry as hook work and lef
 - [M] **Hook work left from the settings.** What the wire could not do of settings already added:
   No Reply Mention's shift inverting and DM toggle, One Ping Per DM always playing the sound,
   Platform Indicators' coloured mobile icon and console icon, Relationship Notifier's in-app
-  notice bar, Message Logger's edit diffs and collapsed deletions, No Blocked Messages
+  notice bar, Message Logger's edit diffs inside the message list and collapsed deletions, No Blocked Messages
   silencing notices from blocked people, Fake Nitro's stream quality bypass, Silent Typing hiding
   others per place (chat box, member list, DM list), Show Me Your Name outside messages (mentions,
   typing, member list, voice, reactions, profiles, colours), Questify's account panel, friends and

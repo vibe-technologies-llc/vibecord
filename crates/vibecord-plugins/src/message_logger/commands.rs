@@ -7,8 +7,18 @@ use vibecord_plugin_api::{
     Snowflake, Timestamp, TimestampStyle,
 };
 
-use super::{CLEAR_CHANNEL, CLEAR_EVERYTHING, MessageLogger, NO_TEXT, REMOVE_TAG, SCRUB_TAG};
-use crate::{background, target};
+use super::{
+    CLEAR_CHANNEL, CLEAR_EVERYTHING, EditHistory, MessageLogger, NO_TEXT, REMOVE_TAG, SCRUB_TAG,
+    log::MAX_ANSWER,
+    word_diff::{self, Hunk},
+};
+use crate::{background, markdown, target};
+
+const CODE_FENCE: &str = "```";
+const REMOVED_MARK: &str = "~~";
+const ADDED_MARK: &str = "**";
+const LINK_SCHEMES: &[&str] = &["https://", "http://"];
+const ENDS_A_LINK_OR_A_MARK: &[&str] = &["~~", "**", "||", "`", "<", ">"];
 
 impl MessageLogger {
     pub(super) fn clear(&mut self, invocation: &ChatInvocation<'_>) -> CommandReply {
@@ -136,47 +146,55 @@ impl MessageLogger {
         };
 
         let mut written_at = id.created_at();
-        let mut sections = vec!["**Edit history**".to_owned()];
+        let mut previous = None;
+        let mut versions = Vec::new();
 
-        for version in &remembered.history {
-            sections.push(Self::version_section(&version.content, written_at));
-            written_at = version.replaced_at;
+        for (content, replaced_at) in remembered
+            .history
+            .iter()
+            .map(|version| (version.content.as_str(), Some(version.replaced_at)))
+            .chain([(Self::content(&remembered.message), None)])
+        {
+            let changed = previous
+                .filter(|_| self.edit_history == EditHistory::Changes)
+                .and_then(|previous| marked_changes(previous, content));
+
+            versions.push(match changed {
+                Some(changed) => dated_quote(&changed, written_at),
+                None => version_section(content, written_at),
+            });
+            previous = Some(content);
+            written_at = replaced_at.unwrap_or(written_at);
         }
 
-        sections.push(Self::version_section(
-            Self::content(&remembered.message),
-            written_at,
-        ));
+        let mut footer = Vec::new();
 
         if let Some(deleted_at) = remembered.deleted_at {
-            sections.push(format!(
+            footer.push(format!(
                 "Deleted {}",
                 deleted_at.markdown(TimestampStyle::ShortDateTime)
             ));
         }
 
         if remembered.history.is_empty() && remembered.deleted_at.is_none() {
-            sections.push("-# Not edited while Message Logger watched.".to_owned());
+            footer.push("-# Not edited while Message Logger watched.".to_owned());
+        }
+
+        let later = versions.split_off(1);
+        let mut sections = vec!["**Edit history**".to_owned()];
+
+        sections.append(&mut versions);
+
+        match self.edit_history {
+            EditHistory::Versions => {
+                sections.extend(later);
+                sections.extend(footer);
+            }
+
+            EditHistory::Changes => append_within_limit(&mut sections, later, footer),
         }
 
         sections.join("\n")
-    }
-
-    pub(super) fn version_section(content: &str, written_at: Timestamp) -> String {
-        let quoted = if content.trim().is_empty() {
-            format!("> *{NO_TEXT}*")
-        } else {
-            content
-                .lines()
-                .map(|line| format!("> {line}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-
-        format!(
-            "{}\n{quoted}",
-            written_at.markdown(TimestampStyle::ShortDateTime)
-        )
     }
 
     pub(super) fn changes_of(&self, id: Snowflake) -> Changes {
@@ -260,6 +278,122 @@ impl MessageLogger {
 pub(super) struct Changes {
     pub(super) deleted: bool,
     pub(super) edited: bool,
+}
+
+fn version_section(content: &str, written_at: Timestamp) -> String {
+    if content.trim().is_empty() {
+        dated_quote(&format!("*{NO_TEXT}*"), written_at)
+    } else {
+        dated_quote(content, written_at)
+    }
+}
+
+fn dated_quote(text: &str, written_at: Timestamp) -> String {
+    let quoted = text
+        .lines()
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    format!(
+        "{}\n{quoted}",
+        written_at.markdown(TimestampStyle::ShortDateTime)
+    )
+}
+
+fn marked_changes(old: &str, new: &str) -> Option<String> {
+    if old.contains(CODE_FENCE) || new.contains(CODE_FENCE) {
+        return None;
+    }
+
+    let mut marked_text = String::new();
+
+    for hunk in word_diff::diff(old, new)? {
+        match hunk {
+            Hunk::Same(text) => marked_text.push_str(&escaped(text)),
+
+            Hunk::Changed { removed, added } => {
+                if !removed.trim().is_empty() {
+                    marked_text.push_str(&marked(removed, REMOVED_MARK));
+                }
+
+                marked_text.push_str(&marked(added, ADDED_MARK));
+            }
+        }
+    }
+
+    Some(marked_text)
+}
+
+fn escaped(text: &str) -> String {
+    word_diff::tokens(text)
+        .into_iter()
+        .map(|token| {
+            if token.trim().is_empty() || is_plain_link(token) {
+                token.to_owned()
+            } else {
+                markdown::literal(token, usize::MAX)
+            }
+        })
+        .collect()
+}
+
+fn is_plain_link(word: &str) -> bool {
+    LINK_SCHEMES.iter().any(|scheme| word.starts_with(scheme))
+        && !ENDS_A_LINK_OR_A_MARK
+            .iter()
+            .any(|breaker| word.contains(breaker))
+}
+
+fn marked(text: &str, mark: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let words = line.trim();
+
+            if words.is_empty() {
+                return line.to_owned();
+            }
+
+            let leading = &line[..line.len() - line.trim_start().len()];
+            let trailing = &line[line.trim_end().len()..];
+
+            format!("{leading}{mark}{}{mark}{trailing}", escaped(words))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn append_within_limit(sections: &mut Vec<String>, later: Vec<String>, footer: Vec<String>) {
+    let length = |section: &String| section.chars().count() + 1;
+    let fixed: usize = sections.iter().chain(&footer).map(length).sum();
+
+    let mut kept: usize = later.iter().map(length).sum();
+    let mut omitted = 0;
+
+    while omitted < later.len() {
+        let note = omitted_note(omitted).map_or(0, |note| length(&note));
+
+        if fixed + note + kept <= MAX_ANSWER + 1 {
+            break;
+        }
+
+        kept -= length(&later[omitted]);
+        omitted += 1;
+    }
+
+    sections.extend(omitted_note(omitted));
+    sections.extend(later.into_iter().skip(omitted));
+    sections.extend(footer);
+}
+
+fn omitted_note(omitted: usize) -> Option<String> {
+    let versions = match omitted {
+        0 => return None,
+        1 => "1 version".to_owned(),
+        _ => format!("{omitted} versions"),
+    };
+
+    Some(format!("-# {versions} left out to fit one message."))
 }
 
 fn route_of(invocation: &MessageInvocation<'_>) -> String {

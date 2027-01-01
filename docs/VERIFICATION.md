@@ -301,6 +301,13 @@ They run with a test window and local plugin host without touching Discord or th
   first carries the silent mark and the second does not, and the plugin's switch on the vibecord
   page and `enabled` in `config.toml` both read off.
 
+- [S] **Edit History's diffs in the real client.** Unit tests only. In the test server, have
+  another account (or the user's own with `ignore_own_edits` off) send a two-line message holding
+  bold text, a mention and a link with an underscore, then edit it: add a word, remove one, and
+  change one on each line. **Done when** Apps ▸ Edit History strikes through the removed words and
+  bolds the added ones on both lines, no stray `~~`, `**` or backslash shows (in the link
+  included), the mention pings nobody, and `edit_history = "versions"` shows both versions in full.
+
 - [S] **Message Logger's export and import in the real client.** Unit tests only. In the test
   server, delete a logged message, run `/message-log-export`, then `/message-log-clear` for that
   channel only and `/message-log-import` with the exported name. **Done when** the file is in
