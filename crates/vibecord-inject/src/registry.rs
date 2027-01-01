@@ -93,6 +93,12 @@ impl Found {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landing {
+    CallOrFunctionStart,
+    AnyInstruction,
+}
+
 pub trait Hook: Send + Sync {
     fn id(&self) -> &'static str;
 
@@ -104,6 +110,10 @@ pub trait Hook: Send + Sync {
 
     fn requires(&self) -> &'static [Need] {
         &[]
+    }
+
+    fn landing(&self) -> Landing {
+        Landing::CallOrFunctionStart
     }
 
     fn locate(&self, image: &MainImage, kits: &Kits, found: &mut Found) -> Located;
@@ -143,6 +153,24 @@ fn is_inside_a_function(image: &MainImage, address: usize) -> bool {
         });
 
     function.start != address && !is_call
+}
+
+fn starts_an_instruction(image: &MainImage, address: usize) -> bool {
+    image.function_code(address).is_some_and(|code| {
+        code.iter()
+            .any(|instruction| instruction.ip() as usize == address)
+    })
+}
+
+fn misplaced(image: &MainImage, address: usize, landing: Landing) -> Option<&'static str> {
+    match landing {
+        Landing::CallOrFunctionStart => is_inside_a_function(image, address)
+            .then_some("is neither a call nor the start of a function"),
+
+        Landing::AnyInstruction => {
+            (!starts_an_instruction(image, address)).then_some("is not the start of an instruction")
+        }
+    }
 }
 
 fn waiting(needs: &[Need], kits: &Kits) -> String {
@@ -190,13 +218,10 @@ fn install_one(
         Located::At(address) => {
             let target = address as *mut u8;
 
-            if is_inside_a_function(image, address) {
+            if let Some(wrong) = misplaced(image, address, hook.landing()) {
                 return Some((
                     HookState::VerifyFailed,
-                    format!(
-                        "{:#x} in the client is neither a call nor the start of a function",
-                        image.offset_of(address)
-                    ),
+                    format!("{:#x} in the client {wrong}", image.offset_of(address)),
                     None,
                 ));
             }
@@ -379,9 +404,14 @@ mod tests {
         let call = is_inside_a_function(&image, code + CALL_AT);
         let middle = is_inside_a_function(&image, code + CALL_AT + 0x10);
 
+        let between = misplaced(&image, code + CALL_AT + 0x10, Landing::AnyInstruction);
+        let torn = misplaced(&image, code + CALL_AT + 1, Landing::AnyInstruction);
+
         assert!(!start);
         assert!(!call);
         assert!(middle);
+        assert_eq!(between, None);
+        assert!(torn.is_some());
     }
 
     #[test]

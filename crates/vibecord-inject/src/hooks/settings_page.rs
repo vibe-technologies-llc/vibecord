@@ -1,3 +1,4 @@
+mod choice_stub;
 pub mod own_page;
 
 use std::{
@@ -181,11 +182,6 @@ impl SettingsPages {
             && self.candidate_pages[index].is_some_and(|page| !self.own_arms.contains(page))
     }
 
-    fn phoenix_dev_is_hosted(&self) -> bool {
-        self.candidate_pages[PLUGINS_BODY]
-            .is_some_and(|page| shares_its_arm(page, self.own_arms, self.dispatch_pages))
-    }
-
     fn plugins_page(&self) -> Option<u8> {
         let borrowed = self.candidates[PLUGINS_BODY].map(|candidate| candidate.page);
         let own = self
@@ -310,9 +306,7 @@ pub fn resolve(image: &MainImage) -> Option<SettingsPages> {
 
     let candidate_pages =
         CANDIDATE_KEYS.map(|key| candidate_page(image, title, key).part("candidates"));
-    let own_page = candidate_pages[PLUGINS_BODY]
-        .filter(|page| shares_its_arm(*page, own_arms, dispatch_pages))
-        .and_then(|page| own_page::resolve(image, table?, arms[usize::from(page)]));
+    let own_page = table.and_then(|table| own_page::resolve(image, table, &arms));
     let candidates = candidate_pages.map(|page| {
         let page = page.filter(|page| own_arms.contains(*page))?;
         let provider = provider_call(image, table?, page).part("provider")?;
@@ -831,10 +825,6 @@ fn dispatch_arms(image: &MainImage, table: usize) -> Vec<usize> {
             asm::table_target(image, table, page).filter(|arm| function.contains(arm))
         })
         .collect()
-}
-
-fn shares_its_arm(page: u8, own_arms: PageSet, dispatch_pages: PageSet) -> bool {
-    dispatch_pages.contains(page) && !own_arms.contains(page)
 }
 
 pub fn pages_with_an_arm_of_their_own(arms: &[usize]) -> PageSet {
@@ -1396,9 +1386,7 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
             return Located::NotFound;
         };
 
-        let is_drawn_by_own_page = INDEX == PLUGINS_BODY && pages.own_page.is_some();
-
-        if is_drawn_by_own_page || pages.is_spare_candidate_sharing_its_arm(INDEX) {
+        if own_page::is_installed() || pages.is_spare_candidate_sharing_its_arm(INDEX) {
             return Located::NotInThisBuild;
         }
 
@@ -1530,10 +1518,7 @@ impl Hook for SettingsSectionArms {
     }
 
     fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
-        if kits
-            .settings_pages
-            .is_some_and(|pages| pages.own_page.is_some())
-        {
+        if own_page::is_installed() {
             return Located::NotInThisBuild;
         }
 

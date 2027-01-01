@@ -56,7 +56,8 @@ an object laid out for the last build, which no check on the hook's address sees
 - `Located::NotInThisBuild` is for a place some builds do not have (the fifth copy of the member
   row); it leaves the hook out of the report rather than calling it broken.
 - `registry.rs` refuses (`VerifyFailed`) to patch an address that is neither a call nor the exact
-  start of a function.
+  start of a function. Only a hook whose `landing` is `AnyInstruction` (`settings-own-page`) may land
+  inside a function, and then on the exact start of an instruction.
 - `VIBECORD_INJECT_SCANS` hashes `functions.rs`, `image.rs`, `memo.rs`, `scan.rs` and `shape.rs`.
 
 A change to any of these is checked against every client in `~/.cache/vibecord/clients`, comparing
@@ -88,8 +89,7 @@ held back at the third launch, used again after `--retry`.
   backwards from a guessed offset until it lines up misread canary's code, so no hook does it.
 - Party Mode shares the dispatcher's common arm on canary builds from 2.0.102020, so `settings-body-party-mode` is
   `NotInThisBuild` there rather than broken. Where Phoenix Dev shares it,
-  `settings-own-page` draws the pages instead (`inject.md`), and only a dispatcher it cannot read is
-  reported, as `settings-body-phoenix-dev` and `settings-own-page` both `NotFound`.
+  the old route has no page at all, and `settings-own-page` (`inject.md`) is what draws them.
 
 Seen live on 2.0.102170 (a private X display): 51 of 51 hooks; the vibecord section with its icons, the
 plugin grid, a plugin's view redrawing on a click and its back arrow; the Silent Typing button's own
@@ -144,9 +144,9 @@ icon. The canary build has only been through `hooks --check`.
     Button grew from `0x58` to `0x68` bytes (`handler` zeroed via `xor eax, eax; mov [rsi+0x40],
     rax`, extra `Option<Rc>` at `+0x50`, `icon` `u16` at `+0x60`, `danger` `bool` at `+0x62`).
 - Its dispatcher (`0xb9130ac`, table `0x1ae9dd8`) leaves only pages 6, 7, 12, 21, 25 and 30 an arm
-  of their own. Phoenix Dev (25) is one, so the section still draws through it. A copy of the client
-  with that table entry pointed at the shared arm installs `settings-own-page` at `0xb9130ac`
-  instead, which is how to try the fallback on a build that does not need it.
+  of their own. Phoenix Dev (25) is one, but the section draws through
+  `settings-own-page` at `0xb913254` (`0xafe6c91` on 2.0.102204). To try the old route on a build
+  that does not need it, check a copy of the client whose shared arm loads another stack slot.
 - Compared offline with 2.0.102204 and matching: the switch, label, description, row, child,
   `into_any`, `div` and flex code, the switch's checked byte, click slot and field size, the click
   handler's vtable slot, the translate calls' arguments, the dispatcher arm's provider protocol, the

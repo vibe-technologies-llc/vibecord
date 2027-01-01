@@ -3,49 +3,55 @@ use std::{
     ffi::c_void,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
 use iced_x86::{Instruction, MemorySize, Mnemonic, OpKind, Register};
 
-use super::{loads_a_byte_before, resolved, role_of};
+use super::{
+    choice_stub::{ChoiceStub, MOST_STUB_BYTES, PageByte, Place},
+    loads_a_byte_before, resolved, role_of,
+};
 use crate::{
     abi::ARGUMENT_REGISTERS,
     hook::{HookError, InlineHook},
     hooks::{
         asm::{self, KEPT_REGISTERS, WORD, general_register},
-        ffi::Original,
         kits::{KitId, Kits},
         page_model::Role,
         plugin_switches, settings_view, update_watch,
     },
     image::{Located, MainImage},
     parts::Part,
-    registry::{Found, Hook, HookName, Need},
+    patch::ExecBuffer,
+    registry::{Found, Hook, HookName, Landing, Need},
 };
 
 const OUT_ARGUMENT: usize = 0;
 const CAPTURES_ARGUMENT: usize = 2;
-const DISPATCHER_ARGUMENTS: usize = 3;
 const CAPTURE_OFFSETS: [usize; 5] = [0, WORD, 2 * WORD, 3 * WORD, 4 * WORD];
 const ENTITY_ID_HALVES: [usize; 2] = [WORD, WORD + size_of::<u32>()];
-const FIRST_STACK_ARGUMENT: i64 = WORD as i64;
+const STACK_ALIGNMENT: i64 = 16;
+const FEWEST_PAGES_ON_A_SHARED_ARM: usize = 2;
+const ROLES: [Role; 4] = [Role::Combined, Role::Plugins, Role::Themes, Role::About];
+const PHOENIX_DRAWS: u32 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnPage {
-    dispatcher: usize,
-    view: usize,
-    page_at: usize,
-    window: usize,
-    cx: usize,
+    choice: usize,
+    page: PageByte,
+    overwritten: Register,
+    out: Place,
+    window: Place,
+    cx: Place,
+    drawn: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Held {
     Out,
     Captures,
-    UnknownArgument,
     Capture(usize),
     PointedAtBy(usize),
 }
@@ -61,41 +67,20 @@ struct Walk {
 struct Seen {
     captures: BTreeSet<usize>,
     halves_read: BTreeSet<(usize, usize)>,
-    changed: BTreeSet<usize>,
     window_and_cx: Option<(usize, usize)>,
 }
 
-type DispatcherFn = extern "C-unwind" fn(*mut u8, usize, *const u8) -> *mut u8;
-type DrawFn = fn(Role, *mut u8, *mut c_void, *mut c_void) -> bool;
+type DrawFn = fn(Role, *mut u8, *mut c_void, *mut c_void);
 
 #[derive(Clone, Copy)]
 struct Route {
-    page: OwnPage,
     role_of: fn(u8) -> Option<Role>,
     draw: DrawFn,
 }
 
 static ROUTE: OnceLock<Route> = OnceLock::new();
 static READY: AtomicBool = AtomicBool::new(false);
-static DISPATCHER_ORIGINAL: Original<DispatcherFn> = Original::new();
-
-fn overwrites_its_first_operand(instruction: &Instruction) -> bool {
-    match instruction.mnemonic() {
-        Mnemonic::Mov
-        | Mnemonic::Movzx
-        | Mnemonic::Movsx
-        | Mnemonic::Movsxd
-        | Mnemonic::Lea
-        | Mnemonic::Pop => true,
-
-        Mnemonic::Xor => {
-            instruction.op1_kind() == OpKind::Register
-                && instruction.op0_register() == instruction.op1_register()
-        }
-
-        _ => false,
-    }
-}
+static PHOENIX_CHOICE: AtomicUsize = AtomicUsize::new(0);
 
 fn changes_memory(instruction: &Instruction) -> bool {
     instruction.op0_kind() == OpKind::Memory
@@ -115,7 +100,6 @@ impl Walk {
                 let held = match index {
                     OUT_ARGUMENT => Held::Out,
                     CAPTURES_ARGUMENT => Held::Captures,
-                    index if index >= DISPATCHER_ARGUMENTS => Held::UnknownArgument,
                     _ => return None,
                 };
 
@@ -151,27 +135,24 @@ impl Walk {
             .then(|| instruction.memory_displacement64() as i64 - self.pushed)
     }
 
-    fn has_memory(instruction: &Instruction) -> bool {
-        (0..instruction.op_count()).any(|operand| instruction.op_kind(operand) == OpKind::Memory)
+    fn place_of(&self, wanted: Held) -> Option<Place> {
+        let register = self
+            .registers
+            .iter()
+            .find(|(register, held)| *held == wanted && KEPT_REGISTERS.contains(register))
+            .map(|(register, _)| Place::Register(*register));
+        let slot = self
+            .slots
+            .iter()
+            .filter(|(_, held)| *held == wanted)
+            .find_map(|(place, _)| u32::try_from(place + self.pushed).ok())
+            .map(Place::Stack);
+
+        register.or(slot)
     }
 
-    fn uses_an_unknown_argument(&self, instruction: &Instruction) -> bool {
-        let skipped = usize::from(overwrites_its_first_operand(instruction));
-        let in_a_register = (0..instruction.op_count())
-            .skip(skipped)
-            .filter(|operand| instruction.op_kind(*operand) == OpKind::Register)
-            .any(|operand| {
-                self.register(instruction.op_register(operand)) == Some(Held::UnknownArgument)
-            });
-        let in_an_address = [instruction.memory_base(), instruction.memory_index()]
-            .into_iter()
-            .any(|register| self.register(register) == Some(Held::UnknownArgument));
-        let on_the_stack = Self::has_memory(instruction)
-            && self
-                .stack_place(instruction)
-                .is_some_and(|place| place >= FIRST_STACK_ARGUMENT);
-
-        in_a_register || in_an_address || on_the_stack
+    fn is_aligned_for_a_call(&self) -> bool {
+        (self.pushed + WORD as i64) % STACK_ALIGNMENT == 0
     }
 
     fn loaded(&self, instruction: &Instruction) -> Option<Held> {
@@ -291,14 +272,8 @@ impl Seen {
                 self.captures.insert(at);
             }
 
-            Some(Held::Capture(capture)) => {
-                if instruction.mnemonic() == Mnemonic::Lea || changes_memory(instruction) {
-                    self.changed.insert(capture);
-                }
-
-                if instruction.memory_size() == MemorySize::UInt32 {
-                    self.halves_read.insert((capture, at));
-                }
+            Some(Held::Capture(capture)) if instruction.memory_size() == MemorySize::UInt32 => {
+                self.halves_read.insert((capture, at));
             }
 
             _ => {}
@@ -321,63 +296,145 @@ fn leaves_one_fat_pointer(known: [usize; 3]) -> bool {
     matches!(rest[..], [data, vtable] if vtable == data + WORD)
 }
 
-fn passes_out_to_its_first_call(walk: &Walk, arm: &[Instruction]) -> bool {
-    let mut walk = walk.clone();
+fn shared_arm(arms: &[usize]) -> Option<usize> {
+    let pages_on = |arm: usize| arms.iter().filter(|other| **other == arm).count();
+    let most = arms.iter().map(|arm| pages_on(*arm)).max()?;
 
-    for instruction in arm {
-        if instruction.mnemonic() == Mnemonic::Call {
-            return walk.register(ARGUMENT_REGISTERS[0]) == Some(Held::Out);
-        }
-
-        walk.step(instruction);
+    if most < FEWEST_PAGES_ON_A_SHARED_ARM {
+        return None;
     }
 
-    false
+    let busiest: BTreeSet<usize> = arms
+        .iter()
+        .copied()
+        .filter(|arm| pages_on(*arm) == most)
+        .collect();
+
+    asm::only(busiest)
 }
 
-fn returns_out(walk: &Walk, rest: &[Instruction]) -> bool {
-    let mut walk = walk.clone();
+fn code_from(code: &[Instruction], address: usize) -> Option<&[Instruction]> {
+    let at = code
+        .iter()
+        .position(|instruction| instruction.ip() as usize == address)?;
 
-    for instruction in rest {
-        if instruction.mnemonic() == Mnemonic::Ret {
-            return walk.register(Register::RAX) == Some(Held::Out);
-        }
+    Some(&code[at..])
+}
 
-        walk.step(instruction);
+fn place_read_by(instruction: &Instruction) -> Option<Place> {
+    if instruction.mnemonic() != Mnemonic::Mov {
+        return None;
     }
 
-    false
+    match instruction.op1_kind() {
+        OpKind::Register => general_register(instruction.op1_register())
+            .filter(|(_, width)| *width == WORD)
+            .map(|(register, _)| Place::Register(register)),
+
+        OpKind::Memory if instruction.memory_size() == MemorySize::UInt64 => {
+            asm::offset_from(instruction, Register::RSP)
+                .and_then(|at| u32::try_from(at).ok())
+                .map(Place::Stack)
+        }
+
+        _ => None,
+    }
 }
 
-fn read_dispatcher(code: &[Instruction], table: usize, shared_arm: usize) -> Option<OwnPage> {
-    let dispatcher = code.first()?.ip() as usize;
+fn overwrites(instruction: &Instruction, place: Place) -> bool {
+    match place {
+        Place::Register(register) => {
+            instruction.op0_kind() == OpKind::Register
+                && asm::writes_its_first_operand(instruction)
+                && general_register(instruction.op0_register())
+                    .is_some_and(|(written, _)| written == register)
+        }
+
+        Place::Stack(at) => {
+            let at = at as usize;
+
+            changes_memory(instruction)
+                && asm::offset_from(instruction, Register::RSP).is_some_and(|from| {
+                    from < at + WORD && at < from + instruction.memory_size().size()
+                })
+        }
+    }
+}
+
+fn reads_before_writing(arm: &[Instruction], place: Place) -> bool {
+    arm.iter()
+        .take_while(|instruction| !matches!(instruction.mnemonic(), Mnemonic::Jmp | Mnemonic::Ret))
+        .find_map(|instruction| {
+            if place_read_by(instruction) == Some(place) {
+                return Some(true);
+            }
+
+            overwrites(instruction, place).then_some(false)
+        })
+        .unwrap_or(false)
+}
+
+fn an_arm_still_reads(code: &[Instruction], arms: &[usize], place: Place) -> bool {
+    arms.iter()
+        .filter_map(|arm| code_from(code, *arm))
+        .any(|arm| reads_before_writing(arm, place))
+}
+
+fn return_of_the_only_call(walk: &Walk, arm: &[Instruction]) -> Option<usize> {
+    let [load_out, call, ..] = arm else {
+        return None;
+    };
+    let passes_out = load_out.mnemonic() == Mnemonic::Mov
+        && load_out.op0_register() == ARGUMENT_REGISTERS[OUT_ARGUMENT]
+        && walk.loaded(load_out) == Some(Held::Out);
+
+    (passes_out && call.mnemonic() == Mnemonic::Call).then(|| call.next_ip() as usize)
+}
+
+fn is_entered_only_at_its_start(
+    code: &[Instruction],
+    arms: &[usize],
+    start: usize,
+    end: usize,
+) -> bool {
+    let inside = |target: usize| target > start && target < end;
+    let jumps_inside = code
+        .iter()
+        .filter(|instruction| instruction.op0_kind() == OpKind::NearBranch64)
+        .any(|instruction| inside(instruction.near_branch64() as usize));
+
+    !jumps_inside && !arms.iter().copied().any(inside)
+}
+
+fn read_dispatcher(code: &[Instruction], table: usize, arms: &[usize]) -> Option<OwnPage> {
     let jump = asm::jump_tables(code)
         .into_iter()
         .find(|jump| jump.table == table && loads_a_byte_before(code, jump.at))
         .part("the page's jump table")?;
     let (before, after) = code.split_at(jump.at);
     let (page_load, before) = before.split_last()?;
-    let arm = code
-        .iter()
-        .position(|instruction| instruction.ip() as usize == shared_arm)
+    let hosted = shared_arm(arms)
+        .and_then(|arm| code_from(code, arm))
         .part("the arm hosted pages share")?;
 
     let mut walk = Walk::from_the_entry();
     let mut seen = Seen::default();
 
     for instruction in before {
-        if walk.uses_an_unknown_argument(instruction) {
-            return None.part("a dispatcher of three arguments");
-        }
-
         seen.notice(&walk, instruction);
         walk.step(instruction);
     }
 
-    let Some(Held::Capture(view)) = walk.register(page_load.memory_base()) else {
+    let base = page_load.memory_base();
+    let Some(Held::Capture(view)) = walk
+        .register(base)
+        .filter(|_| KEPT_REGISTERS.contains(&base))
+    else {
         return None.part("the settings view the page is read from");
     };
-    let page_at = asm::offset_from(page_load, page_load.memory_base()).part("the page's place")?;
+    let at = asm::offset_from(page_load, base)
+        .and_then(|at| u32::try_from(at).ok())
+        .part("the page's place")?;
     let (window, cx) = seen.window_and_cx.part("the window and the app")?;
 
     if !seen.reads_an_entity_id_from(cx) {
@@ -388,86 +445,129 @@ fn read_dispatcher(code: &[Instruction], table: usize, shared_arm: usize) -> Opt
         return None.part("the dispatcher's five captures");
     }
 
-    if seen.changed.contains(&view) {
-        return None.part("a dispatcher that picks the page before changing its view");
+    let drawn = return_of_the_only_call(&walk, hosted)
+        .part("the element the arm hosted pages share fills in")?;
+    let out = walk.place_of(Held::Out).part("the element's place")?;
+    let [window, cx] = [window, cx].map(|capture| {
+        walk.place_of(Held::Capture(capture))
+            .filter(|place| an_arm_still_reads(code, arms, *place))
+    });
+
+    let (window, cx) = window
+        .zip(cx)
+        .part("the window and the context Phoenix's pages are drawn with")?;
+
+    let choice = page_load.ip() as usize;
+    let end = after.get(asm::JUMP_LEN - 1)?.next_ip() as usize;
+
+    if !walk.is_aligned_for_a_call() {
+        return None.part("a stack a call can be made on");
     }
 
-    if !passes_out_to_its_first_call(&walk, &code[arm..]) || !returns_out(&walk, after) {
-        return None.part("the element the dispatcher fills in");
+    if !is_entered_only_at_its_start(code, arms, choice, end) {
+        return None.part("one way into the choice of page");
     }
 
     Some(OwnPage {
-        dispatcher,
-        view,
-        page_at,
+        choice,
+        page: PageByte { base, at },
+        overwritten: general_register(page_load.op0_register())?.0,
+        out,
         window,
         cx,
+        drawn,
     })
 }
 
-pub fn resolve(image: &MainImage, table: usize, shared_arm: usize) -> Option<OwnPage> {
+pub fn resolve(image: &MainImage, table: usize, arms: &[usize]) -> Option<OwnPage> {
     if cfg!(windows) {
         return None;
     }
 
     let code = image
-        .function_code(shared_arm)
+        .function_code(*arms.first()?)
         .part("the content dispatcher's code")?;
 
-    read_dispatcher(&code, table, shared_arm)
+    read_dispatcher(&code, table, arms)
 }
 
 pub fn is_installed() -> bool {
     READY.load(Ordering::Acquire)
 }
 
-unsafe fn capture(captures: *const u8, at: usize) -> *mut c_void {
-    unsafe { captures.add(at).cast::<*mut c_void>().read() }
+fn choice_of(role: Role) -> u32 {
+    ROLES
+        .iter()
+        .zip(PHOENIX_DRAWS + 1..)
+        .find(|(known, _)| **known == role)
+        .map_or(PHOENIX_DRAWS, |(_, choice)| choice)
 }
 
-unsafe fn draws_own_page(out: *mut u8, captures: *const u8) -> bool {
-    let Some(route) = ROUTE.get() else {
-        return false;
-    };
-    let layout = route.page;
-
-    let page = unsafe {
-        capture(captures, layout.view)
-            .cast::<u8>()
-            .add(layout.page_at)
-            .read()
-    };
-    let Some(role) = (route.role_of)(page) else {
-        return false;
-    };
-    let (window, cx) = unsafe {
-        (
-            capture(captures, layout.window),
-            capture(captures, layout.cx),
-        )
-    };
-
-    (route.draw)(role, out, window, cx)
+fn role_chosen(choice: u32) -> Option<Role> {
+    ROLES
+        .into_iter()
+        .zip(PHOENIX_DRAWS + 1..)
+        .find(|(_, known)| *known == choice)
+        .map(|(role, _)| role)
 }
 
-extern "C-unwind" fn dispatcher_detour(out: *mut u8, label: usize, captures: *const u8) -> *mut u8 {
-    if unsafe { draws_own_page(out, captures) } {
-        return out;
+extern "sysv64" fn choose_page(page: u32) -> u32 {
+    let role = ROUTE
+        .get()
+        .zip(u8::try_from(page).ok())
+        .and_then(|(route, page)| (route.role_of)(page));
+
+    role.map_or(PHOENIX_DRAWS, choice_of)
+}
+
+extern "sysv64-unwind" fn draw_own_page(
+    out: *mut u8,
+    window: *mut c_void,
+    cx: *mut c_void,
+    choice: u32,
+) -> *mut u8 {
+    if let Some((route, role)) = ROUTE.get().zip(role_chosen(choice)) {
+        (route.draw)(role, out, window, cx);
     }
 
-    let original = DISPATCHER_ORIGINAL.get();
-
-    original(out, label, captures)
+    out
 }
 
-unsafe fn attach(target: *mut u8, route: Route) -> Result<InlineHook, HookError> {
-    unsafe {
-        InlineHook::install_with(target, dispatcher_detour as *const u8, |trampoline| {
-            DISPATCHER_ORIGINAL.set(trampoline as usize);
+fn drawable_role(page: u8) -> Option<Role> {
+    role_of(page).filter(|_| settings_view::can_draw())
+}
 
-            let _ = ROUTE.set(route);
+unsafe fn attach(page: OwnPage, route: Route) -> Result<InlineHook, HookError> {
+    let unresolved = HookError::Unresolved {
+        ip: page.choice as u64,
+    };
+    let stub = ChoiceStub {
+        page: page.page,
+        overwritten: page.overwritten,
+        out: page.out,
+        window: page.window,
+        cx: page.cx,
+        drawn: page.drawn,
+        choose: choose_page as *const () as usize,
+        draw: draw_own_page as *const () as usize,
+        phoenix: PHOENIX_CHOICE.as_ptr() as usize,
+    };
+
+    let mut buffer = ExecBuffer::reserve_near(page.choice, MOST_STUB_BYTES)?;
+
+    buffer.seal(&stub.code().ok_or(unresolved)?)?;
+
+    let _ = ROUTE.set(route);
+
+    let installed = unsafe {
+        InlineHook::install_with(page.choice as *mut u8, buffer.as_ptr(), |trampoline| {
+            PHOENIX_CHOICE.store(trampoline as usize, Ordering::Release);
         })
-    }
+    }?;
+
+    std::mem::forget(buffer);
+
+    Ok(installed)
 }
 
 pub struct SettingsOwnPage;
@@ -482,7 +582,11 @@ impl Hook for SettingsOwnPage {
     }
 
     fn summary(&self) -> &'static str {
-        "draws vibecord's own settings pages where Phoenix Dev's page has no body to borrow"
+        "draws vibecord's own settings pages where Phoenix picks which page to draw"
+    }
+
+    fn landing(&self) -> Landing {
+        Landing::AnyInstruction
     }
 
     fn requires(&self) -> &'static [Need] {
@@ -490,17 +594,17 @@ impl Hook for SettingsOwnPage {
     }
 
     fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        if cfg!(windows) {
+            return Located::NotInThisBuild;
+        }
+
         let Some(pages) = kits.settings_pages else {
             return Located::NotFound;
         };
 
-        if !pages.phoenix_dev_is_hosted() {
-            return Located::NotInThisBuild;
-        }
-
         pages
             .own_page
-            .map_or(Located::NotFound, |page| Located::At(page.dispatcher))
+            .map_or(Located::NotFound, |page| Located::At(page.choice))
     }
 
     unsafe fn install(
@@ -520,10 +624,9 @@ impl Hook for SettingsOwnPage {
 
         let installed = unsafe {
             attach(
-                target,
+                page,
                 Route {
-                    page,
-                    role_of,
+                    role_of: drawable_role,
                     draw: settings_view::draw_page,
                 },
             )
@@ -543,25 +646,30 @@ mod tests {
 
     use super::{
         super::{
-            CANDIDATES, PLUGINS_BODY, PageSet, SettingsBody, SettingsPages, SettingsSectionArms,
-            dispatch_arms, dispatch_table, pages_with_an_arm_of_their_own, shares_its_arm,
+            CANDIDATES, PageSet, SettingsPages, dispatch_arms, dispatch_table,
+            pages_with_an_arm_of_their_own,
         },
         *,
     };
-    use crate::{parts, patch::ExecBuffer};
+    use crate::parts;
 
     const PATH: &str = "/opt/phoenix/bin/discord-phoenix";
     const WINDOW_CALL_AT: usize = 0x200;
     const EMPTY_AT: usize = 0x210;
+    const CLEAN_AT: usize = 0x220;
     const DATA_AT: usize = 0x300;
     const WINDOW_SLOT_AT: usize = DATA_AT;
     const EMPTY_SLOT_AT: usize = DATA_AT + 0x08;
-    const LOADING_ID_AT: usize = DATA_AT + 0x10;
+    const CLEAN_SLOT_AT: usize = DATA_AT + 0x10;
+    const LOADING_ID_AT: usize = DATA_AT + 0x18;
     const TABLE_AT: usize = DATA_AT + 0x40;
     const MEMORY_LEN: usize = 0x400;
 
     const WINDOW: usize = 0x5150;
     const PAGE_AT: usize = 0x30;
+    const KEPT_AT: usize = 0x40;
+    const CLEANED_AT: usize = 0x44;
+    const VIEW_LEN: usize = 0x48;
     const PAGES: u8 = 4;
     const OWN_ARM_PAGE: u8 = 1;
     const OTHER_OWN_ARM_PAGE: u8 = 2;
@@ -574,15 +682,17 @@ mod tests {
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Made {
-        LikePhoenix,
+        LikeStable,
+        LikeCanary,
         WithoutTheWindowCall,
-        ChangingTheViewFirst,
-        WithAFourthArgument,
-        WithAStackArgument,
         WithoutTheEntityId,
         WithFourCaptures,
         FillingInSomethingElse,
-        ReturningSomethingElse,
+        DoingMoreForHostedPages,
+        ForgettingTheWindow,
+        WithAnUnalignedStack,
+        JumpingIntoTheChoice,
+        WithoutHostedPages,
     }
 
     #[derive(Default)]
@@ -620,11 +730,17 @@ mod tests {
     }
 
     impl Dispatcher {
-        fn made(made: Made, phoenix_dev_is_hosted: bool) -> Self {
+        fn made(made: Made) -> Self {
+            let stack = if made == Made::WithAnUnalignedStack {
+                0x28
+            } else {
+                0x20
+            };
+
             let mut code = Assembly::default();
 
             code.put(&[0x55, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53]);
-            code.put(&[0x48, 0x83, 0xec, 0x20]);
+            code.put(&[0x48, 0x83, 0xec, stack]);
             code.put(&[0x48, 0x89, 0xd3]);
             code.put(&[0x48, 0x89, 0x7c, 0x24, 0x08]);
             code.put(&[0x4c, 0x8b, 0x23]);
@@ -632,19 +748,21 @@ mod tests {
             code.put(&[0x48, 0x8b, 0x43, 0x10, 0x48, 0x89, 0x44, 0x24, 0x18]);
             code.put(&[0x48, 0x8b, 0x7b, 0x18, 0x4c, 0x8b, 0x6b, 0x20]);
             code.put(&[0x4d, 0x8b, 0x75, 0x00, 0x48, 0x89, 0x7c, 0x24, 0x10]);
-            code.put_when(made == Made::WithAFourthArgument, &[0x49, 0x89, 0xc8]);
-            code.put_when(
-                made == Made::WithAStackArgument,
-                &[0x48, 0x8b, 0x44, 0x24, 0x50],
-            );
             code.put_when(made != Made::WithoutTheWindowCall, &[0x4c, 0x89, 0xf6]);
             code.put_to(&[0xff, 0x15], WINDOW_SLOT_AT);
             code.put(&[0x41, 0x8b, 0x5d, 0x08]);
             code.put_when(made != Made::WithoutTheEntityId, &[0x41, 0x8b, 0x6d, 0x0c]);
-            code.put_when(
-                made == Made::ChangingTheViewFirst,
-                &[0x49, 0x8d, 0x44, 0x24, 0x40],
-            );
+
+            if made != Made::LikeCanary {
+                code.put(&[0x49, 0x8d, 0x5c, 0x24, KEPT_AT as u8]);
+                code.put(&[0x41, 0x83, 0x7c, 0x24, KEPT_AT as u8, 0x00]);
+                code.put(&[0x74, 0x09, 0x48, 0x89, 0xdf]);
+                code.put_to(&[0xff, 0x15], CLEAN_SLOT_AT);
+                code.put(&[0xc7, 0x03, 0, 0, 0, 0]);
+            }
+
+            let choice = code.at();
+
             code.put(&[0x41, 0x0f, 0xb6, 0x44, 0x24, PAGE_AT as u8]);
             code.put_to(&[0x48, 0x8d, 0x0d], TABLE_AT);
             code.put(&[0x48, 0x63, 0x04, 0x81, 0x48, 0x01, 0xc8, 0xff, 0xe0]);
@@ -657,51 +775,52 @@ mod tests {
             };
 
             code.put(&[0x48, 0x8b, 0x7c, 0x24, out_slot]);
+            code.put_when(made == Made::DoingMoreForHostedPages, &[0x4c, 0x89, 0xee]);
             code.put_to(&[0xff, 0x15], EMPTY_SLOT_AT);
 
             let end = code.at();
-            let returned_slot = if made == Made::ReturningSomethingElse {
-                0x10
-            } else {
-                0x08
-            };
 
-            code.put(&[0x48, 0x8b, 0x44, 0x24, returned_slot]);
-            code.put(&[0x48, 0x83, 0xc4, 0x20]);
+            code.put(&[0x48, 0x8b, 0x44, 0x24, 0x08]);
+            code.put(&[0x48, 0x83, 0xc4, stack]);
             code.put(&[0x5b, 0x41, 0x5c, 0x41, 0x5d, 0x41, 0x5e, 0x5d, 0xc3]);
 
             let own_arms = [(); 3].map(|()| {
                 let arm = code.at();
 
                 code.put_to(&[0x48, 0x8d, 0x35], LOADING_ID_AT);
+                code.put_when(
+                    made != Made::ForgettingTheWindow,
+                    &[0x48, 0x8b, 0x74, 0x24, 0x10],
+                );
+                code.put(&[0x4c, 0x89, 0xea]);
                 code.put(&[0x48, 0x8b, 0x7c, 0x24, 0x08]);
                 code.put(&[0x48, 0xc7, 0x07, DRAWN_BY_PHOENIX as u8, 0, 0, 0]);
                 code.put_to(&[0xe9], end);
 
                 arm
             });
+
+            if made == Made::JumpingIntoTheChoice {
+                code.put_to(&[0xe9], choice + 6);
+            }
+
             let length = code.at();
 
             assert!(length <= WINDOW_CALL_AT);
 
-            let arms = [
-                hosted,
-                own_arms[0],
-                own_arms[1],
-                if phoenix_dev_is_hosted {
-                    hosted
-                } else {
-                    own_arms[2]
-                },
-            ];
+            let last = if made == Made::WithoutHostedPages {
+                own_arms[2]
+            } else {
+                hosted
+            };
+            let arms = [hosted, own_arms[0], own_arms[1], last];
 
             Self::laid_out(code.code, length, &arms)
         }
 
         fn laid_out(mut memory: Vec<u8>, length: usize, arms: &[usize]) -> Self {
             let mut buffer =
-                ExecBuffer::reserve_near(dispatcher_detour as *const () as usize, MEMORY_LEN)
-                    .unwrap();
+                ExecBuffer::reserve_near(choose_page as *const () as usize, MEMORY_LEN).unwrap();
 
             let base = buffer.as_ptr() as usize;
             let empty = [0x48, 0xc7, 0x07, DRAWN_EMPTY as u8, 0, 0, 0, 0xc3];
@@ -714,6 +833,8 @@ mod tests {
 
             put(WINDOW_CALL_AT, &[0xc3]);
             put(EMPTY_AT, &empty);
+            put(CLEAN_AT, &[0xff, 0x47, (CLEANED_AT - KEPT_AT) as u8, 0xc3]);
+            put(CLEAN_SLOT_AT, &(base + CLEAN_AT).to_le_bytes());
             put(WINDOW_SLOT_AT, &(base + WINDOW_CALL_AT).to_le_bytes());
             put(EMPTY_SLOT_AT, &(base + EMPTY_AT).to_le_bytes());
             put(LOADING_ID_AT, loading_id);
@@ -747,9 +868,7 @@ mod tests {
             let own_arms = pages_with_an_arm_of_their_own(&arms);
             let dispatch_pages: PageSet = (0..arms.len() as u8).collect();
 
-            let own_page = shares_its_arm(PHOENIX_DEV_PAGE, own_arms, dispatch_pages)
-                .then(|| resolve(&self.image, table, arms[usize::from(PHOENIX_DEV_PAGE)]))
-                .flatten();
+            let own_page = resolve(&self.image, table, &arms);
 
             assert_eq!(arms.len(), usize::from(PAGES));
 
@@ -768,17 +887,16 @@ mod tests {
             }
         }
 
-        fn draw(&self, page: u8) -> (u64, bool) {
-            let mut view = [0_u8; PAGE_AT + 1];
+        fn draw(&self, view: &mut View, page: u8) -> Drawn {
             let mut app = 0_usize;
 
             let context = [&raw mut app as usize, 7];
             let mut out = [0_u64; 4];
 
-            view[PAGE_AT] = page;
+            view.0[PAGE_AT] = page;
 
             let captures = [
-                view.as_ptr() as usize,
+                view.0.as_mut_ptr() as usize,
                 0,
                 0,
                 WINDOW,
@@ -789,8 +907,35 @@ mod tests {
             let filled = out.as_mut_ptr().cast::<u8>();
             let returned = dispatch(filled, 0, captures.as_ptr().cast());
 
-            (out[0], returned == filled)
+            assert_eq!(returned, filled);
+
+            Drawn {
+                element: out[0],
+                keeps: view.0[KEPT_AT],
+                cleaned: view.0[CLEANED_AT],
+            }
         }
+    }
+
+    type DispatcherFn = extern "sysv64" fn(*mut u8, usize, *const u8) -> *mut u8;
+
+    struct View([u8; VIEW_LEN]);
+
+    impl View {
+        fn left_by_subscriptions() -> Self {
+            let mut view = Self([0; VIEW_LEN]);
+
+            view.0[KEPT_AT] = 1;
+
+            view
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Drawn {
+        element: u64,
+        keeps: u8,
+        cleaned: u8,
     }
 
     fn borrows_phoenix_dev_and_an_own_arm(page: u8) -> Option<Role> {
@@ -799,92 +944,112 @@ mod tests {
             .then_some(Role::Plugins)
     }
 
-    fn marks_the_element(role: Role, out: *mut u8, window: *mut c_void, cx: *mut c_void) -> bool {
+    fn marks_the_element(role: Role, out: *mut u8, window: *mut c_void, cx: *mut c_void) {
         let id = unsafe { cx.cast::<usize>().add(1).read() };
 
         assert_eq!((role, window as usize, id), (Role::Plugins, WINDOW, 7));
 
         unsafe { out.cast::<u64>().write(DRAWN_BY_VIBECORD) };
-
-        true
     }
 
-    #[test]
-    fn a_hosted_phoenix_dev_still_gives_borrowed_pages_vibecord_s_body() {
-        let dispatcher = Dispatcher::made(Made::LikePhoenix, true);
-        let mut kits = Kits::default();
+    fn attached(dispatcher: &Dispatcher) -> InlineHook {
+        let page = dispatcher.pages().own_page.unwrap();
 
-        let pages = dispatcher.pages();
-        let page = pages.own_page.unwrap();
-
-        kits.settings_pages = Some(pages);
-
-        let located = SettingsOwnPage.locate(&dispatcher.image, &kits, &mut Found::default());
-
-        assert_eq!(
-            page,
-            OwnPage {
-                dispatcher: dispatcher.buffer.as_ptr() as usize,
-                view: 0,
-                page_at: PAGE_AT,
-                window: 0x18,
-                cx: 0x20,
-            }
-        );
-        assert_eq!(located, Located::At(page.dispatcher));
-        assert_eq!(dispatcher.draw(PHOENIX_DEV_PAGE), (DRAWN_EMPTY, true));
-        assert_eq!(dispatcher.draw(OWN_ARM_PAGE), (DRAWN_BY_PHOENIX, true));
-
-        let hook = unsafe {
+        unsafe {
             attach(
-                page.dispatcher as *mut u8,
+                page,
                 Route {
-                    page,
                     role_of: borrows_phoenix_dev_and_an_own_arm,
                     draw: marks_the_element,
                 },
             )
         }
-        .unwrap();
-
-        assert_eq!(dispatcher.draw(PHOENIX_DEV_PAGE), (DRAWN_BY_VIBECORD, true));
-        assert_eq!(dispatcher.draw(OWN_ARM_PAGE), (DRAWN_BY_VIBECORD, true));
-        assert_eq!(
-            dispatcher.draw(OTHER_OWN_ARM_PAGE),
-            (DRAWN_BY_PHOENIX, true)
-        );
-        assert_eq!(dispatcher.draw(HOSTED_PAGE), (DRAWN_EMPTY, true));
-
-        drop(hook);
-
-        assert_eq!(dispatcher.draw(PHOENIX_DEV_PAGE), (DRAWN_EMPTY, true));
-    }
-
-    fn located(dispatcher: &Dispatcher) -> [Located; 3] {
-        let mut kits = Kits::default();
-
-        kits.settings_pages = Some(dispatcher.pages());
-
-        let hooks: [&dyn Hook; 3] = [
-            &SettingsOwnPage,
-            &SettingsBody::<PLUGINS_BODY>,
-            &SettingsSectionArms,
-        ];
-
-        hooks.map(|hook| hook.locate(&dispatcher.image, &kits, &mut Found::default()))
+        .unwrap()
     }
 
     #[test]
-    fn the_own_page_stands_in_for_phoenix_dev_s_body_and_the_arm_stubs() {
-        let dispatcher = Dispatcher::made(Made::LikePhoenix, true);
+    fn a_vibecord_page_is_drawn_after_phoenix_cleans_up_once_and_other_pages_are_untouched() {
+        for (made, cleaned) in [(Made::LikeStable, 1), (Made::LikeCanary, 0)] {
+            let dispatcher = Dispatcher::made(made);
+            let phoenix: Vec<Drawn> = (0..PAGES)
+                .map(|page| dispatcher.draw(&mut View::left_by_subscriptions(), page))
+                .collect();
+
+            let hook = attached(&dispatcher);
+
+            let mut view = View::left_by_subscriptions();
+
+            let own = Drawn {
+                element: DRAWN_BY_VIBECORD,
+                keeps: 1 - cleaned,
+                cleaned,
+            };
+            let first = dispatcher.draw(&mut view, PHOENIX_DEV_PAGE);
+            let second = dispatcher.draw(&mut view, OWN_ARM_PAGE);
+            let redrawn = dispatcher.draw(&mut view, OWN_ARM_PAGE);
+
+            assert_eq!([first, second, redrawn], [own; 3], "{made:?}");
+
+            for page in [HOSTED_PAGE, OTHER_OWN_ARM_PAGE] {
+                let drawn = dispatcher.draw(&mut View::left_by_subscriptions(), page);
+
+                assert_eq!(drawn, phoenix[usize::from(page)], "{made:?}");
+            }
+
+            drop(hook);
+
+            let restored: Vec<Drawn> = (0..PAGES)
+                .map(|page| dispatcher.draw(&mut View::left_by_subscriptions(), page))
+                .collect();
+
+            assert_eq!(restored, phoenix, "{made:?}");
+            assert_eq!(phoenix[usize::from(HOSTED_PAGE)].element, DRAWN_EMPTY);
+            assert_eq!(
+                phoenix[usize::from(OTHER_OWN_ARM_PAGE)].element,
+                DRAWN_BY_PHOENIX
+            );
+        }
+    }
+
+    #[test]
+    fn the_choice_of_page_is_read_from_the_dispatcher_s_own_code() {
+        let dispatcher = Dispatcher::made(Made::LikeStable);
+        let mut kits = Kits::default();
+
         let pages = dispatcher.pages();
+        let page = pages.own_page.unwrap();
+        let code = dispatcher.image.function_code(page.choice).unwrap();
+
+        let choice = code
+            .iter()
+            .find(|instruction| instruction.ip() as usize == page.choice)
+            .unwrap();
+        let return_of_empty = code
+            .iter()
+            .rfind(|instruction| instruction.mnemonic() == Mnemonic::Call)
+            .unwrap();
+
+        kits.settings_pages = Some(pages);
 
         assert_eq!(
-            located(&dispatcher),
+            SettingsOwnPage.locate(&dispatcher.image, &kits, &mut Found::default()),
+            Located::At(page.choice)
+        );
+        assert_eq!(choice.mnemonic(), Mnemonic::Movzx);
+        assert_eq!(page.drawn, return_of_empty.next_ip() as usize);
+        assert_eq!(
+            page.page,
+            PageByte {
+                base: Register::R12,
+                at: PAGE_AT as u32,
+            }
+        );
+        assert_eq!(
+            [page.out, page.window, page.cx],
             [
-                Located::At(dispatcher.buffer.as_ptr() as usize),
-                Located::NotInThisBuild,
-                Located::NotInThisBuild,
+                Place::Stack(0x08),
+                Place::Stack(0x10),
+                Place::Register(Register::R13),
             ]
         );
         assert_eq!(pages.plugins_page(), Some(PHOENIX_DEV_PAGE));
@@ -896,46 +1061,53 @@ mod tests {
     }
 
     #[test]
-    fn a_phoenix_dev_with_an_arm_of_its_own_never_uses_the_own_page() {
-        let dispatcher = Dispatcher::made(Made::LikePhoenix, false);
+    fn a_role_survives_the_trip_through_the_stub() {
+        for role in ROLES {
+            assert_ne!(choice_of(role), PHOENIX_DRAWS);
+            assert_eq!(role_chosen(choice_of(role)), Some(role));
+        }
 
-        assert_eq!(dispatcher.pages().own_page, None);
-        assert_eq!(located(&dispatcher)[0], Located::NotInThisBuild);
+        assert_eq!(role_chosen(PHOENIX_DRAWS), None);
     }
 
     #[test]
     fn a_dispatcher_that_does_not_read_like_phoenix_s_is_refused() {
-        let three_arguments = "a dispatcher of three arguments";
-        let element = "the element the dispatcher fills in";
+        let element = "the element the arm hosted pages share fills in";
 
         for (made, missing) in [
             (Made::WithoutTheWindowCall, "the window and the app"),
-            (
-                Made::ChangingTheViewFirst,
-                "a dispatcher that picks the page before changing its view",
-            ),
-            (Made::WithAFourthArgument, three_arguments),
-            (Made::WithAStackArgument, three_arguments),
             (Made::WithoutTheEntityId, "the view's context"),
             (Made::WithFourCaptures, "the dispatcher's five captures"),
             (Made::FillingInSomethingElse, element),
-            (Made::ReturningSomethingElse, element),
+            (Made::DoingMoreForHostedPages, element),
+            (
+                Made::ForgettingTheWindow,
+                "the window and the context Phoenix's pages are drawn with",
+            ),
+            (Made::WithAnUnalignedStack, "a stack a call can be made on"),
+            (
+                Made::JumpingIntoTheChoice,
+                "one way into the choice of page",
+            ),
+            (Made::WithoutHostedPages, "the arm hosted pages share"),
         ] {
             parts::take_lost();
 
-            let dispatcher = Dispatcher::made(made, true);
+            let dispatcher = Dispatcher::made(made);
+            let mut kits = Kits::default();
 
-            let plugins_page = dispatcher.pages().plugins_page();
+            kits.settings_pages = Some(dispatcher.pages());
+
+            let located = SettingsOwnPage.locate(&dispatcher.image, &kits, &mut Found::default());
             let mut lost = parts::take_lost();
 
             lost.retain(|part| part.contains("(own_page.rs"));
 
-            assert_eq!(plugins_page, None, "{made:?}");
+            assert_eq!(located, Located::NotFound, "{made:?}");
             assert!(
-                matches!(&lost[..], [only] if only.starts_with(missing)),
+                matches!(&lost[..], [only] if only.starts_with(&format!("{missing} ("))),
                 "{made:?}: {lost:?}"
             );
-            assert_eq!(located(&dispatcher), [Located::NotFound; 3], "{made:?}");
         }
     }
 }

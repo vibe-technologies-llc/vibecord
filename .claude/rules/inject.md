@@ -238,25 +238,33 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   calls Phoenix's getter, so Phoenix Dev stays intact for staff. Both body hooks report
   `NotFound` unless the page view below resolved, so a broken view takes the row away rather
   than showing an empty page.
-- `settings-own-page` (`hooks/settings_page/own_page.rs`) is the fallback for a build where Phoenix
-  Dev shares the hosted pages' arm, and is `NotInThisBuild` everywhere else. No provider is borrowed:
-  the detour sits on the content dispatcher itself, and when `role_of` the view's page is `Some` it
-  fills the element with `settings_view::draw_page` and returns before Phoenix picks an arm. Every
-  other page goes on to Phoenix's dispatcher untouched, so a slot with an arm of its own needs no
-  stub either, and `settings-body-phoenix-dev` and `settings-section-arms` are `NotInThisBuild`.
-  Hosted pages still need `settings-hosted-pages` to reach the dispatcher; without it only pages
-  with an arm of their own are borrowed. Not used on Windows, where no client was read for it.
-  - The dispatcher is `(out: *mut AnyElement, label, captures) -> out`, with `captures` the five
-    words `[&mut view, dyn data, dyn vtable, window, &mut Context]`. None of that is written down in
-    the code: `read_dispatcher` follows the registers and stack slots from the entry to the page's
-    load. The view is what the page byte is read from; the window and the context are the first
-    call's `(capture, *capture)`; the context must also have its entity id read in two halves; the
-    two words left must be neighbours; the shared arm must pass `out` to its first call and the
-    first `ret` must return it. A sixth capture, a fourth argument or a stack argument refuses it.
-  - It also refuses a dispatcher that takes the address of a view field, or writes one, before the
-    page's load. Stable builds up to 2.0.102204 do: on every page they drop or hide what Nitro (26)
-    and Subscriptions (28) keep in the view, and answering first would skip that. The canary builds
-    that host those two pages (2.0.102020 on) have no such code.
+- `settings-own-page` (`hooks/settings_page/own_page.rs`, its stub in `choice_stub.rs`) draws every
+  vibecord page and borrows no provider. Where it installs, the two body hooks and
+  `settings-section-arms` are `NotInThisBuild`; they are the old route, tried only when this one is
+  refused (`own_page::is_installed`), so exactly one is ever active. Hosted pages still need
+  `settings-hosted-pages` to reach the dispatcher; without it only pages with an arm of their own are
+  borrowed. Not used on Windows, where no client was read for it.
+  - **Where.** The patch is on the load of the page byte right before the dispatcher's jump table, in
+    the middle of the function (`Landing::AnyInstruction`). Stable builds up to 2.0.102204 first drop
+    or hide what Nitro (26) and Subscriptions (28) keep in the view, on every page; the canary builds
+    that host those two (2.0.102020 on) do not. Landing after that code means Phoenix runs its own
+    cleanup, guards included, and vibecord never copies, repeats or skips a drop.
+  - **The stub** saves the caller-saved registers, asks `choose_page` whether the page is vibecord's,
+    and otherwise puts them back and goes on through the trampoline. For a vibecord page it jumps to
+    `draw_own_page(out, window, cx, choice)` with the return address of the call in the hosted pages'
+    shared arm (`mov rdi, out; call <an empty element>`). Drawing therefore stands in for that call:
+    Phoenix's own code goes on after it, drops the dispatcher's locals once and returns, and a panic
+    while drawing unwinds into the landing pad Phoenix has for that call (read from the exception
+    tables of 2.0.102204 and 2.0.102276).
+  - **What is proven first.** The dispatcher is `(out: *mut AnyElement, label, captures)`, with
+    `captures` the five words `[&mut view, dyn data, dyn vtable, window, &mut Context]`.
+    `read_dispatcher` follows registers and stack slots from the entry to the page's load. The view
+    is what the page byte is read from; the window and the context are the first call's
+    `(capture, *capture)`; the context must also have its entity id read in two halves; the two words
+    left must be neighbours. The shared arm must do nothing but pass `out` to one call. The window
+    and the context are taken from a place some arm of Phoenix's still reads before writing it, so a
+    reused stack slot is refused. The stack must be aligned for a call, and nothing may jump into the
+    instructions the patch covers. A dispatcher that misses one is `NotFound` with the part named.
 - `settings-sidebar-entry` patches the visibility closure (byte pattern, unique; `0xa79227a` in
   2.0.101652). For a
   candidate page it asks the original closure about every candidate whose body hook installed,
@@ -318,10 +326,10 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     renders `PageContent` and reaches the content dispatcher. `settings-hosted-pages` redirects that
     one GOT call site (by pointer `[rsi]` on 2.0.101652+, or by value `esi` on 2.0.101321),
     returning `false` whenever `role_of(page)` is `Some(_)` and calling Phoenix's original
-    otherwise. It runs before `settings-section-arms` so its install state decides whether hosted
+    otherwise. It runs before the section's hooks so its install state decides whether hosted
     pages are eligible in `slot_preference`, and returns `NotInThisBuild` on a build whose
     dispatcher has no shared arms.
-  - **Bodies.** (Where Phoenix Dev is hosted, `settings-own-page` above replaces all of this.) Only
+  - **Bodies.** (The old route, used only where `settings-own-page` above is refused.) Only
     Phoenix Dev's dispatcher arm can take a vibecord body (Staff Only arms use
     other provider protocols: Experiments reads state from the view, Developer Options' getter
     returns a builder of another signature), so `settings-section-arms` builds a stub per
