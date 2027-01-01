@@ -435,6 +435,10 @@ fn read_dispatcher(code: &[Instruction], table: usize, arms: &[usize]) -> Option
     let at = asm::offset_from(page_load, base)
         .and_then(|at| u32::try_from(at).ok())
         .part("the page's place")?;
+    let overwritten = general_register(page_load.op0_register())
+        .map(|(register, _)| register)
+        .filter(|register| *register != base)
+        .part("a register the page is read into")?;
     let (window, cx) = seen.window_and_cx.part("the window and the app")?;
 
     if !seen.reads_an_entity_id_from(cx) {
@@ -471,7 +475,7 @@ fn read_dispatcher(code: &[Instruction], table: usize, arms: &[usize]) -> Option
     Some(OwnPage {
         choice,
         page: PageByte { base, at },
-        overwritten: general_register(page_load.op0_register())?.0,
+        overwritten,
         out,
         window,
         cx,
@@ -692,6 +696,7 @@ mod tests {
         ForgettingTheWindow,
         WithAnUnalignedStack,
         JumpingIntoTheChoice,
+        LosingTheView,
         WithoutHostedPages,
     }
 
@@ -763,7 +768,13 @@ mod tests {
 
             let choice = code.at();
 
-            code.put(&[0x41, 0x0f, 0xb6, 0x44, 0x24, PAGE_AT as u8]);
+            let load_page = if made == Made::LosingTheView {
+                [0x45, 0x0f, 0xb6, 0x64, 0x24, PAGE_AT as u8]
+            } else {
+                [0x41, 0x0f, 0xb6, 0x44, 0x24, PAGE_AT as u8]
+            };
+
+            code.put(&load_page);
             code.put_to(&[0x48, 0x8d, 0x0d], TABLE_AT);
             code.put(&[0x48, 0x63, 0x04, 0x81, 0x48, 0x01, 0xc8, 0xff, 0xe0]);
 
@@ -1089,6 +1100,7 @@ mod tests {
                 Made::JumpingIntoTheChoice,
                 "one way into the choice of page",
             ),
+            (Made::LosingTheView, "a register the page is read into"),
             (Made::WithoutHostedPages, "the arm hosted pages share"),
         ] {
             parts::take_lost();
