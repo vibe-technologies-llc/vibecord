@@ -134,10 +134,7 @@ They run with a test window and local plugin host without touching Discord or th
   `Auto complete tasks` draw a row per option that toggles and lands in `config.toml` as an
   array, the auto-complete rows appear when **Auto complete quests** is turned on and vanish when
   it is turned off, and the panel's multi-select for the same list saves several entries at once.
-- [S] **The deletion tint beside edit history.** `deleted-message-tint` was seen live on kept
-  deletions and on an ordinary subtext message, but never beside an earlier version: the user's
-  own edits draw none in Phoenix, and nobody else edited in the test channel. **Done when** another
-  account's edited message draws its earlier version grey beside a red deletion.
+
 - [S] **No Call Disconnect in a live call.** On Phoenix 2.0.101321, the debugger confirmed that the
   hook installs at the decision before `BOT_CALL_IDLE_DISCONNECT_2`. With the switch on, the
   expired timer takes Phoenix's cleanup branch. With the switch off, it calls the original
@@ -300,13 +297,6 @@ They run with a test window and local plugin host without touching Discord or th
   the test server, turn Silent Messages and `one_send` on and send two messages. **Done when** the
   first carries the silent mark and the second does not, and the plugin's switch on the vibecord
   page and `enabled` in `config.toml` both read off.
-
-- [S] **Edit History's diffs in the real client.** Unit tests only. In the test server, have
-  another account (or the user's own with `ignore_own_edits` off) send a two-line message holding
-  bold text, a mention and a link with an underscore, then edit it: add a word, remove one, and
-  change one on each line. **Done when** Apps ▸ Edit History strikes through the removed words and
-  bolds the added ones on both lines, no stray `~~`, `**` or backslash shows (in the link
-  included), the mention pings nobody, and `edit_history = "versions"` shows both versions in full.
 
 - [S] **Message Logger's export and import in the real client.** Unit tests only. In the test
   server, delete a logged message, run `/message-log-export`, then `/message-log-clear` for that
@@ -593,13 +583,10 @@ They run with a test window and local plugin host without touching Discord or th
   two, a pause clears it, it stands beside Music Rich Presence, and AudioBookShelf's 45 second
   window neither flickers nor lingers; a service nobody can check is said so in the README.
 
-- [S] **Invite Defaults in the real client.** Tested on wire shapes only: what Phoenix puts in
-  `POST channels/<id>/invites` from each place it makes an invite has not been seen. In the test
-  server, turn Invite Defaults on with an expiry of 1 hour, 5 uses and temporary membership, then
-  make an invite with the dialog untouched and one with a hand-picked expiry. Also check whether
-  the dialog offers or preselects 14, 30 or 60 days (the client carries a default-invite-expiration
-  experiment), which the plugin treats as a choice. **Done when** the first invite has the
-  plugin's three terms in Server Settings' invite list and the second keeps what was picked.
+- [S] **Invite Defaults keeps a hand-picked expiry.** Seen live on 2.0.102204 (1 January 2027, the
+  test server): the client sends `max_age` 2592000 from an untouched dialog, and the invite came out
+  with the plugin's hour and five uses. Left: an invite with a hand-picked expiry (the dialog lists
+  the user's friends, so it was not captured). **Done when** that invite keeps what was picked.
 
 - [S] **Status Presets in the real client.** Tested on wire shapes only, with made-up settings
   built from the public `discord-protos` definitions: Discord has never been asked for or sent
@@ -609,41 +596,23 @@ They run with a test window and local plugin host without touching Discord or th
   shows each status and its emoji without a relaunch, the timed one goes after a minute, clearing
   removes it, and do not disturb and the other status settings are as they were throughout.
 
-- [S] **Wait For Slot in the real client.** Tested on wire shapes only. Unknown: whether
-  `GET /channels/<id>` answers as assumed, whether `READY_SUPPLEMENTAL` lists `voice_states` for
-  every server (a server it leaves out gets no notice and no "has room" answer), and whether a
-  notice shows. In the test server, give a voice channel a limit of 1, have someone sit in it,
-  relaunch, run `/wait-for-slot` with its link, then have them leave; also try raising the limit,
-  and an empty channel with a limit. **Done when** each wait gives exactly one notice naming the
-  channel (and the server if its name is known) and the empty channel is said to have room.
+- [S] **Wait For Slot on a full channel.** Seen live on 2.0.102204 (1 January 2027, the test
+  server): a link and an id are both read, a channel without a limit and an empty one with a limit
+  of 1 are answered right, so sign-in lists that server's voice states though nobody was in voice.
+  Left, with a second account: have it sit in a channel limited to 1, run `/wait-for-slot`, then
+  have it leave; and once more with the limit raised instead. **Done when** each wait gives exactly
+  one notice naming the channel and the server.
 
-- [S] **User Voice in the real client.** Tested on wire shapes only. Unknown: whether
-  `GET /channels/<id>` answers as assumed when Phoenix's delta READY left the channel out, and
-  whether `READY_SUPPLEMENTAL` lists the author's voice state. In the test server, relaunch with
-  someone sitting in a voice channel and use **Apps ▸ Voice Channel** on a message of theirs,
-  then again while they are muted and streaming. **Done when** both answers name the channel,
-  company and flags (and the server if its name is known).
+- [S] **User Voice on someone else.** Seen live on 2.0.102204 (1 January 2027, the test server) on
+  the user's own message: channel, server, company and mute were named. Left: relaunch with someone
+  else sitting in a voice channel, and use it on a message of theirs, then again while they stream.
+  **Done when** both answers name the channel, company and flags.
 
-- [S] **Markdown Tables in the real client.** Tested on wire shapes only: how Phoenix draws the
-  rewritten `content`, and that a wide table stays readable, have not been seen. In the test
-  server, turn Markdown Tables on and have the other account send a table with all three
-  alignments and one between two paragraphs, reply to one of them, and send one yourself. Scroll
-  away and reload the channel. **Done when** the other account's tables show as aligned code
-  blocks live, in the reply preview without breaking it and after the reload, and your own
-  message and its edit box keep the text as typed.
-
-- [S] **Summaries in the real client.** Tested on wire shapes only, taken from
-  discord-userdoccers. Unknown: whether `GET /channels/<id>/summaries` answers a user account as
-  documented, what it answers in a server without the feature, and how the list and its links look
-  in Phoenix. In a server with summaries, run `/summaries` in a summarised channel, then
-  `/summaries` with that channel's link from elsewhere, then in the test server. **Done when** the
-  first two list the same summaries with links that jump to their first messages, and the third
-  says there are none or none you can see.
-
-- [S] **Tone Indicators in the real client.** Tested on message shapes only. In the test server,
-  send `ok /j, really /srs` and a message with `/j` only inside a code span, then use **Apps ▸
-  Tone Indicators** on both. **Done when** the first answer lists joking then serious and the
-  second says there are none.
+- [S] **Summaries in a server that has them.** Seen live on 2.0.102204 (1 January 2027): the test
+  server, without the feature, answers 400, which reads as no summaries you can see. Left: in a
+  server with summaries, run `/summaries` in a summarised channel, then with that channel's link
+  from elsewhere. **Done when** both list the same summaries with links that jump to their first
+  messages.
 
 - [S] **Friendship ranks in the real client.** Tested on wire shapes only. Use **Apps ▸ Friends
   Since** on a friend's message, then turn `show_rank` off and use it again. **Done when** the
@@ -770,13 +739,6 @@ They run with a test window and local plugin host without touching Discord or th
   listed under **Voice message** with its length.
 
 ## Launching
-
-- [S] **No RPC against the real client.** The shim's `bind` is tested on address bytes and, in a
-  test process, on Unix sockets in a temporary directory; Phoenix's RPC server has never met it.
-  Turn `no-rpc` on, restart Discord, then list its listeners (`ss -lxp` for `discord-ipc-`, `ss
-  -ltnp` for ports 6463 to 6472). Check that the client starts and logs that every slot is taken,
-  that a `vibecord run -- discord://…` link still reaches it, and that turning the plugin off and
-  restarting brings the server back. **Done when** all of that holds with no crash.
 
 - [S] **The log file of a real launch.** Tested without Discord. Start it from the menu on Linux and
   from the installer on Windows, then click the menu entry again. **Done when** the path

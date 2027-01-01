@@ -86,6 +86,13 @@ Driving it there:
 - Links really open: put a directory first in `PATH` with `xdg-open`, `gio` and `open` scripts that only log their
   arguments before `vibecord run`, or a click starts the user's browser.
 - Shift and Ctrl do nothing through `xdotool` (`xdotool key ctrl+v` types a plain `v`); attach files with the composer's right-click menu, **Paste**.
+- Text with shifted characters goes in through the clipboard: `xclip -selection clipboard -i <file>`,
+  right-click the message box, **Paste**. Capture the box before pressing Return.
+- Find the test server's rail tile by image match on a rail-only capture at every launch and click
+  only on an exact match: an unread DM pushes the tiles down between two launches.
+- A webhook made in the test server's channel settings posts, edits and deletes as someone other
+  than the user, for checks that need another author. Keep its URL out of the output and delete it.
+- The invite dialog lists the user's friends: never capture it, read the channel's Invites page.
 - Frames lag on this display, by several seconds after a click; wait before `import`, and
   capture again when the modal looks half-faded. Never judge when something redrew from
   screenshots here: a page that re-rendered within milliseconds still shows its old state for

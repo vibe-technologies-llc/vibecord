@@ -11,13 +11,14 @@ const MAX_USES: &str = "max_uses";
 const TEMPORARY: &str = "temporary";
 const MAX_AGE: &str = "max_age";
 
-const EXPIRY_SECONDS: &[u64] = &[1800, 3600, 21600, 43200, 86400, 604_800, 0];
+const EXPIRY_SECONDS: &[u64] = &[1800, 3600, 21600, 43200, 86400, 604_800, 2_592_000, 0];
+const DISCORD_EXPIRIES: &[u64] = &[604_800, 1_209_600, 2_592_000, 5_184_000];
 const USE_LIMITS: &[u64] = &[0, 1, 5, 10, 25, 50, 100];
 
 static META: PluginMeta = PluginMeta {
     id: "invite-defaults",
     name: "Invite Defaults",
-    description: "Sets the expiry, use limit and temporary membership of new server invites made with Discord's own defaults (7 days, no limit, not temporary). An invite where you chose something else is left as you made it; choosing exactly those defaults by hand cannot be told apart, so your settings apply then too. Stream and activity invites are left alone.",
+    description: "Sets the expiry, use limit and temporary membership of new server invites made with Discord's own defaults (7, 14, 30 or 60 days depending on the server, no limit, not temporary). An invite where you chose something else is left as you made it; choosing exactly those defaults by hand cannot be told apart, so your settings apply then too. Stream and activity invites are left alone.",
     authors: &["vibecord"],
     enabled_by_default: false,
     required: false,
@@ -35,6 +36,7 @@ static META: PluginMeta = PluginMeta {
                 ("12h", "12 hours"),
                 ("1d", "1 day"),
                 ("7d", "7 days"),
+                ("30d", "30 days"),
                 ("never", "Never"),
             ],
         ),
@@ -95,6 +97,12 @@ impl Terms {
         })
     }
 
+    fn are_discords_own(self) -> bool {
+        DISCORD_EXPIRIES.contains(&self.max_age)
+            && self.max_uses == DISCORD_DEFAULTS.max_uses
+            && self.temporary == DISCORD_DEFAULTS.temporary
+    }
+
     fn write_into(self, body: &mut Map<String, Value>) {
         body.insert(MAX_AGE.to_owned(), self.max_age.into());
         body.insert(MAX_USES.to_owned(), self.max_uses.into());
@@ -134,7 +142,7 @@ impl Plugin for InviteDefaults {
     }
 
     fn wants_request(&self, head: &RequestHead) -> bool {
-        self.chosen != DISCORD_DEFAULTS && routes::is_invite_create(head)
+        routes::is_invite_create(head)
     }
 
     fn on_request(&mut self, _context: HookContext<'_>, request: &mut RestRequest) -> RequestFlow {
@@ -146,7 +154,7 @@ impl Plugin for InviteDefaults {
             return RequestFlow::Forward;
         };
 
-        let untouched = Terms::asked_by(body) == Some(DISCORD_DEFAULTS);
+        let untouched = Terms::asked_by(body).is_some_and(Terms::are_discords_own);
 
         if untouched && !is_for_a_stream_or_activity(body) {
             self.chosen.write_into(body);
@@ -296,13 +304,21 @@ mod tests {
     }
 
     #[test]
-    fn matching_settings_leave_the_request_as_sent() {
-        let plugin = configured(InviteDefaults::default(), json!({}));
-        let mut same = InviteDefaults::default();
+    fn every_expiry_discord_uses_by_default_is_replaced() {
+        let mut plugin = configured(InviteDefaults::default(), json!({}));
 
-        assert!(!plugin.wants_request(&head(Method::POST, CREATE)));
-        assert_eq!(forwarded(&mut same, Some(json!({}))), Some(json!({})));
-        assert_eq!(forwarded(&mut same, None), None);
+        for max_age in DISCORD_EXPIRIES {
+            let sent = json!({ "max_age": max_age, "max_uses": 0, "temporary": false, "flags": 0 });
+
+            assert_eq!(forwarded(&mut plugin, Some(sent)), Some(client_default()));
+        }
+
+        reconfigure(&mut plugin, json!({ "expire_after": "30d" }));
+
+        assert_eq!(
+            forwarded(&mut plugin, Some(client_default())).unwrap()["max_age"],
+            json!(2_592_000)
+        );
     }
 
     #[test]

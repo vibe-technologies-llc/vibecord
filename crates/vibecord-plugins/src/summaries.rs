@@ -191,7 +191,7 @@ impl Plugin for Summaries {
         let refused = fetched
             .iter()
             .filter_map(Fetched::response)
-            .any(|response| matches!(response.status, 403 | 404));
+            .any(|response| matches!(response.status, 400 | 403 | 404));
 
         if refused {
             return CommandReply::text(UNSEEN);
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(answered(&[], &[json!({ "summaries": [] })]), NONE_YET);
         assert_eq!(answered(&[], &[json!({})]), UNASKED);
 
-        for (status, expected) in [(403, UNSEEN), (404, UNSEEN), (500, UNASKED)] {
+        for (status, expected) in [(400, UNSEEN), (403, UNSEEN), (404, UNSEEN), (500, UNASKED)] {
             let fetch = asked(&[]).fetches.remove(0);
             let reply = plugin().on_fetched(
                 context(&Session::default()),
