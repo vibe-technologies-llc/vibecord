@@ -1,5 +1,17 @@
 # Features
 
+## In-client integration
+
+- [M: blocked decision] **One route for every vibecord page.** `settings-own-page` draws vibecord's
+  body at the content dispatcher, borrowing no provider, but only where Phoenix Dev has no arm of its
+  own; elsewhere the pages still go through Phoenix Dev's arm, with stubs and jump-table rewrites.
+  It already fits canary 2.0.102020, 2.0.102180 and 2.0.102276. Stable builds up to 2.0.102204 are
+  refused, because their dispatcher first clears what Nitro and Subscriptions keep in the view.
+  Decision: run that cleanup from the detour now, or wait for a stable build that hosts those two
+  pages (recommended: it needs no new code against a function every settings page goes through).
+  **Done when** the pages draw through `settings-own-page` on the newest stable build and the body
+  hook, the stubs and the jump-table rewrites are gone.
+
 ## Plugins
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.

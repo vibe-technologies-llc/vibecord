@@ -203,6 +203,11 @@ table of six sections (General, Billing, Experience, Games & Apps, Staff Only, O
 translation message plus a slice of page ids, and filters each slice through a visibility
 closure before drawing a row per page with the page's title and icon. vibecord **borrows a page
 Phoenix hides** rather than adding a value to the enum, so every `match` on the enum stays valid.
+Ids of its own (31 and up) would not be safe: a scan of 2.0.102204 found five functions that index
+a table by page with no bounds check, and vibecord answers for its pages in only three of them (title,
+icon, dispatcher). Opening a page also names its panel through a 31-entry jump table (`0xb09e3b5`),
+where a new id would jump to a garbage address, and the `Debug` name (`0x10c0b792`) reads past its
+table. 31 is probably also how `Option<Page>` stores `None`.
 Which pages are hidden depends on the account: a normal account never sees Phoenix Dev, but a
 staff account (or one with staff experiments, as the user's laptop has) sees Phoenix Dev with
 Phoenix's own body. So the borrowed page is chosen at runtime from `CANDIDATE_KEYS`, in order:
