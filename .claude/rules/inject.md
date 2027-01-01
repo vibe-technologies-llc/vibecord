@@ -233,11 +233,30 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
   calls Phoenix's getter, so Phoenix Dev stays intact for staff. Both body hooks report
   `NotFound` unless the page view below resolved, so a broken view takes the row away rather
   than showing an empty page.
+- `settings-own-page` (`hooks/settings_page/own_page.rs`) is the fallback for a build where Phoenix
+  Dev shares the hosted pages' arm, and is `NotInThisBuild` everywhere else. No provider is borrowed:
+  the detour sits on the content dispatcher itself, and when `role_of` the view's page is `Some` it
+  fills the element with `settings_view::draw_page` and returns before Phoenix picks an arm. Every
+  other page goes on to Phoenix's dispatcher untouched, so a slot with an arm of its own needs no
+  stub either, and `settings-body-phoenix-dev` and `settings-section-arms` are `NotInThisBuild`.
+  Hosted pages still need `settings-hosted-pages` to reach the dispatcher; without it only pages
+  with an arm of their own are borrowed. Not used on Windows, where no client was read for it.
+  - The dispatcher is `(out: *mut AnyElement, label, captures) -> out`, with `captures` the five
+    words `[&mut view, dyn data, dyn vtable, window, &mut Context]`. None of that is written down in
+    the code: `read_dispatcher` follows the registers and stack slots from the entry to the page's
+    load. The view is what the page byte is read from; the window and the context are the first
+    call's `(capture, *capture)`; the context must also have its entity id read in two halves; the
+    two words left must be neighbours; the shared arm must pass `out` to its first call and the
+    first `ret` must return it. A sixth capture, a fourth argument or a stack argument refuses it.
+  - It also refuses a dispatcher that takes the address of a view field, or writes one, before the
+    page's load. Stable builds up to 2.0.102204 do: on every page they drop or hide what Nitro (26)
+    and Subscriptions (28) keep in the view, and answering first would skip that. The canary builds
+    that host those two pages (2.0.102020 on) have no such code.
 - `settings-sidebar-entry` patches the visibility closure (byte pattern, unique; `0xa79227a` in
   2.0.101652). For a
   candidate page it asks the original closure about every candidate whose body hook installed,
-  records the borrowed page, and reports it visible. It requires one of the body hooks, so a
-  borrowed page can never show Phoenix's body under vibecord's name.
+  records the borrowed page, and reports it visible. It requires one of the body hooks or
+  `settings-own-page`, so a borrowed page can never show Phoenix's body under vibecord's name.
 - **The vibecord section** (`settings-hosted-pages`, `settings-section-arms`, `settings-section`). The page enum has 31
   values; its `Debug` names sit space-separated in the binary (`Profiles Account DataPrivacy
   Privacy Devices Mfa AccountStanding FamilyCenter … PartyMode Keybinds Language PhoenixSwitch
@@ -297,7 +316,8 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     otherwise. It runs before `settings-section-arms` so its install state decides whether hosted
     pages are eligible in `slot_preference`, and returns `NotInThisBuild` on a build whose
     dispatcher has no shared arms.
-  - **Bodies.** Only Phoenix Dev's dispatcher arm can take a vibecord body (Staff Only arms use
+  - **Bodies.** (Where Phoenix Dev is hosted, `settings-own-page` above replaces all of this.) Only
+    Phoenix Dev's dispatcher arm can take a vibecord body (Staff Only arms use
     other provider protocols: Experiments reads state from the view, Developer Options' getter
     returns a builder of another signature), so `settings-section-arms` builds a stub per
     preferred page (`push rax; mov rax, &OPENED_PAGE; mov byte [rax], page; pop rax; jmp

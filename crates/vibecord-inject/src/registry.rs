@@ -21,6 +21,7 @@ const LONGEST_INSTRUCTION: usize = 15;
 pub enum HookName {
     BodyPhoenixDev,
     BodyPartyMode,
+    OwnPage,
     SectionArms,
     GifPickerAnchor,
     OpenPlace,
@@ -35,6 +36,7 @@ impl HookName {
         match self {
             Self::BodyPhoenixDev => "settings-body-phoenix-dev",
             Self::BodyPartyMode => "settings-body-party-mode",
+            Self::OwnPage => "settings-own-page",
             Self::SectionArms => "settings-section-arms",
             Self::GifPickerAnchor => "gif-picker-anchor",
             Self::OpenPlace => "open-place",

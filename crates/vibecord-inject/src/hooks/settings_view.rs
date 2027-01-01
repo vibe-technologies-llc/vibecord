@@ -573,6 +573,16 @@ extern "C-unwind" fn draw_about(
     draw(Role::About, out, view, window, cx);
 }
 
+pub fn draw_page(role: Role, out: *mut u8, window: *mut c_void, cx: *mut c_void) -> bool {
+    if KIT.get().is_none() {
+        return false;
+    }
+
+    draw(role, out, std::ptr::null_mut(), window, cx);
+
+    true
+}
+
 fn draw(role: Role, out: *mut u8, _view: *mut c_void, window: *mut c_void, cx: *mut c_void) {
     let Some(kit) = KIT.get().copied() else {
         return;

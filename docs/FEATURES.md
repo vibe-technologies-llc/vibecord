@@ -1,15 +1,5 @@
 # Features
 
-## In-client integration
-
-- [M] **The vibecord pages when Phoenix hosts Phoenix Dev itself.** `settings-hosted-pages` lets
-  vibecord borrow a hosted page, but every borrowed page still jumps to Phoenix Dev's arm of the
-  content dispatcher, whose provider `settings-body-phoenix-dev` answers. A build that moves Phoenix
-  Dev to the hosted path too leaves that arm shared, and vibecord then has no page (canary
-  2.0.102276 still keeps it). Direction: take the provider call of another arm with the same
-  protocol, or answer in `PageContent` ahead of the dispatcher. **Done when** the pages install on a
-  build, or a made-up dispatcher in a test, where Phoenix Dev has no arm of its own.
-
 ## Plugins
 
 Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix.

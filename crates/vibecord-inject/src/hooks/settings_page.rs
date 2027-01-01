@@ -1,3 +1,5 @@
+pub mod own_page;
+
 use std::{
     collections::{BTreeSet, VecDeque},
     ffi::c_void,
@@ -12,6 +14,7 @@ use std::{
 use iced_x86::{Decoder, DecoderOptions, Instruction, MemorySize, Mnemonic, OpKind, Register};
 use parking_lot::Mutex;
 
+use self::own_page::OwnPage;
 use super::{
     asm::{self, decode_following, read_word},
     ffi::{Original, function},
@@ -166,6 +169,7 @@ pub struct SettingsPages {
     pub dispatch: Option<usize>,
     pub own_arms: PageSet,
     pub dispatch_pages: PageSet,
+    pub own_page: Option<OwnPage>,
     pub sections: Option<SectionTable>,
     pub view: Option<ViewKit>,
 }
@@ -177,8 +181,29 @@ impl SettingsPages {
             && self.candidate_pages[index].is_some_and(|page| !self.own_arms.contains(page))
     }
 
+    fn phoenix_dev_is_hosted(&self) -> bool {
+        self.candidate_pages[PLUGINS_BODY]
+            .is_some_and(|page| shares_its_arm(page, self.own_arms, self.dispatch_pages))
+    }
+
+    fn plugins_page(&self) -> Option<u8> {
+        let borrowed = self.candidates[PLUGINS_BODY].map(|candidate| candidate.page);
+        let own = self
+            .own_page
+            .and_then(|_| self.candidate_pages[PLUGINS_BODY]);
+
+        borrowed.or(own)
+    }
+
     pub fn has_hosted_pages(&self) -> bool {
         self.dispatch.is_some() && self.own_arms != self.dispatch_pages
+    }
+
+    fn own_page_candidates(&self, hosted_routed: bool) -> [Option<u8>; CANDIDATES] {
+        let eligible = self.eligible_pages(hosted_routed);
+
+        self.candidate_pages
+            .map(|page| page.filter(|page| eligible.contains(*page)))
     }
 
     pub fn eligible_pages(&self, hosted_routed: bool) -> PageSet {
@@ -219,7 +244,7 @@ type Slices = Vec<&'static [u8]>;
 
 struct SectionState {
     table: SectionTable,
-    arms: ArmPatch,
+    arms: Option<ArmPatch>,
     preference: Vec<u8>,
     originals: Vec<EntryWords>,
     pages: Vec<Vec<u8>>,
@@ -285,6 +310,9 @@ pub fn resolve(image: &MainImage) -> Option<SettingsPages> {
 
     let candidate_pages =
         CANDIDATE_KEYS.map(|key| candidate_page(image, title, key).part("candidates"));
+    let own_page = candidate_pages[PLUGINS_BODY]
+        .filter(|page| shares_its_arm(*page, own_arms, dispatch_pages))
+        .and_then(|page| own_page::resolve(image, table?, arms[usize::from(page)]));
     let candidates = candidate_pages.map(|page| {
         let page = page.filter(|page| own_arms.contains(*page))?;
         let provider = provider_call(image, table?, page).part("provider")?;
@@ -306,6 +334,7 @@ pub fn resolve(image: &MainImage) -> Option<SettingsPages> {
         dispatch: table,
         own_arms,
         dispatch_pages,
+        own_page,
         sections,
         view,
     })
@@ -425,12 +454,12 @@ fn hosted_route_ready() -> bool {
 
 fn slot_preference(pages: &SettingsPages, hosted_routed: bool) -> Option<Vec<u8>> {
     let table = pages.sections?;
-    let plugins = pages.candidates[PLUGINS_BODY]?;
+    let plugins_page = pages.plugins_page()?;
 
     let staff = entry_pages(table.staff);
 
     Some(preference_order(
-        plugins.page,
+        plugins_page,
         staff.get(..STAFF_SLOTS)?,
         &pages.spares,
         pages.eligible_pages(hosted_routed),
@@ -573,7 +602,11 @@ fn read_entry(entry: usize) -> EntryWords {
     std::array::from_fn(|index| unsafe { (entry as *const usize).add(index).read_volatile() })
 }
 
-fn route_arms(arms: &ArmPatch, slots: &[u8]) {
+fn route_arms(arms: Option<&ArmPatch>, slots: &[u8]) {
+    let Some(arms) = arms else {
+        return;
+    };
+
     for (page, original, stub) in &arms.entries {
         let entry = if slots.contains(page) {
             *stub
@@ -635,7 +668,7 @@ impl SectionState {
         }
 
         let Some(plan) = plan else {
-            route_arms(&self.arms, &[]);
+            route_arms(self.arms.as_ref(), &[]);
 
             for (entry, words) in self.table.entries().zip(&self.originals) {
                 write_entry(entry, words);
@@ -662,7 +695,7 @@ impl SectionState {
             write_entry(entry, &words);
         }
 
-        route_arms(&self.arms, &plan.slots);
+        route_arms(self.arms.as_ref(), &plan.slots);
         SECTION_ON.store(true, Ordering::Release);
         settings_icon::show_icons();
         self.plan = Some(plan);
@@ -798,6 +831,10 @@ fn dispatch_arms(image: &MainImage, table: usize) -> Vec<usize> {
             asm::table_target(image, table, page).filter(|arm| function.contains(arm))
         })
         .collect()
+}
+
+fn shares_its_arm(page: u8, own_arms: PageSet, dispatch_pages: PageSet) -> bool {
+    dispatch_pages.contains(page) && !own_arms.contains(page)
 }
 
 pub fn pages_with_an_arm_of_their_own(arms: &[usize]) -> PageSet {
@@ -1209,6 +1246,10 @@ pub fn choose_borrowed(
 }
 
 fn ready_candidates(pages: &SettingsPages) -> [Option<u8>; CANDIDATES] {
+    if own_page::is_installed() {
+        return pages.own_page_candidates(hosted_route_ready());
+    }
+
     std::array::from_fn(|index| {
         pages.candidates[index]
             .filter(|_| BODY_READY[index].load(Ordering::Acquire))
@@ -1355,7 +1396,9 @@ impl<const INDEX: usize> Hook for SettingsBody<INDEX> {
             return Located::NotFound;
         };
 
-        if pages.is_spare_candidate_sharing_its_arm(INDEX) {
+        let is_drawn_by_own_page = INDEX == PLUGINS_BODY && pages.own_page.is_some();
+
+        if is_drawn_by_own_page || pages.is_spare_candidate_sharing_its_arm(INDEX) {
             return Located::NotInThisBuild;
         }
 
@@ -1411,7 +1454,7 @@ impl Hook for SettingsHostedPages {
     fn requires(&self) -> &'static [Need] {
         &[
             Need::Kit(KitId::SettingsPages),
-            Need::Hook(HookName::BodyPhoenixDev),
+            Need::AnyHook(&[HookName::BodyPhoenixDev, HookName::OwnPage]),
         ]
     }
 
@@ -1482,11 +1525,18 @@ impl Hook for SettingsSectionArms {
     fn requires(&self) -> &'static [Need] {
         &[
             Need::Kit(KitId::SettingsPages),
-            Need::Hook(HookName::BodyPhoenixDev),
+            Need::AnyHook(&[HookName::BodyPhoenixDev, HookName::OwnPage]),
         ]
     }
 
     fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
+        if kits
+            .settings_pages
+            .is_some_and(|pages| pages.own_page.is_some())
+        {
+            return Located::NotInThisBuild;
+        }
+
         let found = kits
             .settings_pages
             .filter(|pages| slot_preference(pages, hosted_route_ready()).is_some())
@@ -1577,12 +1627,15 @@ impl Hook for SettingsSection {
     fn requires(&self) -> &'static [Need] {
         &[
             Need::Kit(KitId::SettingsPages),
-            Need::Hook(HookName::SectionArms),
+            Need::AnyHook(&[HookName::SectionArms, HookName::OwnPage]),
         ]
     }
 
     fn locate(&self, _image: &MainImage, kits: &Kits, _found: &mut Found) -> Located {
-        let found = kits.settings_pages.and_then(|pages| pages.sections);
+        let found = kits
+            .settings_pages
+            .filter(|pages| slot_preference(pages, hosted_route_ready()).is_some())
+            .and_then(|pages| pages.sections);
 
         found.map_or(Located::NotFound, |sections| Located::At(sections.first))
     }
@@ -1598,13 +1651,17 @@ impl Hook for SettingsSection {
         let Some(pages) = resolved() else {
             return Err(unresolved);
         };
-        let (Some(table), Some(preference), Some(arms)) = (
+        let (Some(table), Some(preference)) = (
             pages.sections,
             slot_preference(&pages, hosted_route_ready()),
-            ARMS.lock().take(),
         ) else {
             return Err(unresolved);
         };
+        let arms = ARMS.lock().take();
+
+        if arms.is_none() && !own_page::is_installed() {
+            return Err(unresolved);
+        }
 
         let originals = table.entries().map(read_entry).collect();
         let entry_lists = table
@@ -1822,7 +1879,11 @@ impl Hook for SettingsSidebarEntry {
     fn requires(&self) -> &'static [Need] {
         &[
             Need::Kit(KitId::SettingsPages),
-            Need::AnyHook(&[HookName::BodyPhoenixDev, HookName::BodyPartyMode]),
+            Need::AnyHook(&[
+                HookName::BodyPhoenixDev,
+                HookName::BodyPartyMode,
+                HookName::OwnPage,
+            ]),
         ]
     }
 
@@ -1869,7 +1930,11 @@ impl Hook for SettingsSearch {
     fn requires(&self) -> &'static [Need] {
         &[
             Need::Kit(KitId::View),
-            Need::AnyHook(&[HookName::BodyPhoenixDev, HookName::BodyPartyMode]),
+            Need::AnyHook(&[
+                HookName::BodyPhoenixDev,
+                HookName::BodyPartyMode,
+                HookName::OwnPage,
+            ]),
         ]
     }
 
@@ -2242,6 +2307,7 @@ mod tests {
             dispatch: Some(0x2000),
             own_arms,
             dispatch_pages,
+            own_page: None,
             sections: None,
             view: None,
         }

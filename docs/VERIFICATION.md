@@ -56,6 +56,13 @@ They run with a test window and local plugin host without touching Discord or th
   between them. **Done when**, signed in on 2.0.102276 or the next stable build, where every
   borrowed page but Phoenix Dev is hosted, the three pages draw on a staff and on a normal account,
   and Server Settings, which shares the frame's code there, still opens normally.
+- [S] **vibecord's own page on a build that hosts Phoenix Dev (`settings-own-page`).** No build does
+  yet. Checked with a made-up dispatcher that runs, and with `hooks --check` on copies of canary
+  2.0.102020, 2.0.102180 and 2.0.102276 whose jump table sends Phoenix Dev to the shared arm; nothing
+  was drawn in a client. **Done when**, signed in on the first build where `vibecord hooks` lists
+  `settings-own-page`, Plugins, Themes and About draw and redraw on a click on a normal and on a staff
+  account, Appearance, My Account, Connections and, for staff, Phoenix Dev keep Phoenix's own pages
+  when switching between them and vibecord's, and a build it refuses says which part it misses.
 - [S] **Reactor avatars inside a pill: the cases not seen yet.** Seen live on 2.0.102204 (30
   December 2026, the test server): the avatar between emoji and count, the pill grown to fit, a new
   reaction drawn with its avatar at once, a click on the avatar opening the profile with the

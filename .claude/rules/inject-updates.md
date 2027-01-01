@@ -87,8 +87,9 @@ held back at the third launch, used again after `--retry`.
 - `asm::decode_up_to` decodes from the exact start of the function holding a site. Decoding
   backwards from a guessed offset until it lines up misread canary's code, so no hook does it.
 - Party Mode shares the dispatcher's common arm on canary builds from 2.0.102020, so `settings-body-party-mode` is
-  `NotInThisBuild` there rather than broken. Phoenix Dev sharing it is still reported, since
-  the section's pages draw through Phoenix Dev's arm.
+  `NotInThisBuild` there rather than broken. Where Phoenix Dev shares it,
+  `settings-own-page` draws the pages instead (`inject.md`), and only a dispatcher it cannot read is
+  reported, as `settings-body-phoenix-dev` and `settings-own-page` both `NotFound`.
 
 Seen live on 2.0.102170 (a private X display): 51 of 51 hooks; the vibecord section with its icons, the
 plugin grid, a plugin's view redrawing on a click and its back arrow; the Silent Typing button's own
@@ -143,7 +144,9 @@ icon. The canary build has only been through `hooks --check`.
     Button grew from `0x58` to `0x68` bytes (`handler` zeroed via `xor eax, eax; mov [rsi+0x40],
     rax`, extra `Option<Rc>` at `+0x50`, `icon` `u16` at `+0x60`, `danger` `bool` at `+0x62`).
 - Its dispatcher (`0xb9130ac`, table `0x1ae9dd8`) leaves only pages 6, 7, 12, 21, 25 and 30 an arm
-  of their own. Phoenix Dev (25) is one, so the section still draws.
+  of their own. Phoenix Dev (25) is one, so the section still draws through it. A copy of the client
+  with that table entry pointed at the shared arm installs `settings-own-page` at `0xb9130ac`
+  instead, which is how to try the fallback on a build that does not need it.
 - Compared offline with 2.0.102204 and matching: the switch, label, description, row, child,
   `into_any`, `div` and flex code, the switch's checked byte, click slot and field size, the click
   handler's vtable slot, the translate calls' arguments, the dispatcher arm's provider protocol, the
