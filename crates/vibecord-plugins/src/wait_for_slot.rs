@@ -104,38 +104,14 @@ pub struct WaitForSlot {
 
 impl WaitForSlot {
     pub fn new(surface: &Surface) -> Self {
-        let link_hosts = std::iter::once(&surface.links.canonical)
-            .chain(&surface.links.aliases)
-            .cloned()
-            .collect();
-
         Self {
-            link_hosts,
+            link_hosts: target::link_hosts(surface),
             rooms: VoiceRooms::default(),
             names: Names::default(),
             voices_known: BTreeSet::new(),
             watches: BTreeMap::new(),
             effects: Vec::new(),
         }
-    }
-
-    fn linked_channel(&self, text: &str) -> Option<Snowflake> {
-        let link = text.trim().trim_start_matches('<').trim_end_matches('>');
-        let (host, path) = link.strip_prefix("https://")?.split_once('/')?;
-
-        if !self
-            .link_hosts
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(host))
-        {
-            return None;
-        }
-
-        path.strip_prefix("channels/")?
-            .split(['/', '?'])
-            .nth(1)?
-            .parse()
-            .ok()
     }
 
     fn refresh(&mut self, data: &Value, guild: Option<Snowflake>) {
@@ -381,7 +357,7 @@ impl Plugin for WaitForSlot {
 
         let channel = invocation
             .text(CHANNEL)
-            .and_then(|text| target::channel_id(text).or_else(|| self.linked_channel(text)));
+            .and_then(|text| target::channel_reference(text, &self.link_hosts));
 
         match channel {
             Some(id) => CommandReply::fetching(vec![

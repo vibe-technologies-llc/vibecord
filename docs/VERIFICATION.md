@@ -625,6 +625,14 @@ They run with a test window and local plugin host without touching Discord or th
   blocks live, in the reply preview without breaking it and after the reload, and your own
   message and its edit box keep the text as typed.
 
+- [S] **Summaries in the real client.** Tested on wire shapes only, taken from
+  discord-userdoccers. Unknown: whether `GET /channels/<id>/summaries` answers a user account as
+  documented, what it answers in a server without the feature, and how the list and its links look
+  in Phoenix. In a server with summaries, run `/summaries` in a summarised channel, then
+  `/summaries` with that channel's link from elsewhere, then in the test server. **Done when** the
+  first two list the same summaries with links that jump to their first messages, and the third
+  says there are none or none you can see.
+
 ## vibecord application
 
 - [S] **Save Favorite GIFs' check.** The settings were read only from a blob built by the tests.

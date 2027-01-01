@@ -48,8 +48,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   view and injects a script of its own into those pages, the one wrapping
   `HTMLMediaElement.prototype.play` after `youtube-nocookie\.com$/.test(location.hostname)`, so
   an ad-blocking script can ride along where Phoenix hands that script over; checkable only by
-  playing an embed in a channel),
-  Summaries (Phoenix carries `CONVERSATION_SUMMARY_UPDATE` and a `summaries_open` state) and
+  playing an embed in a channel) and
   NoDefaultHangStatus (Phoenix has hang statuses; on the wire the automatic one cannot be told
   from one the user picked, so it needs the code that sets it). Split one out into its own
   entry when it is started.

@@ -277,6 +277,7 @@ machine afterwards.
 - **Show Message Embeds**: previews for links that have none, shown only to you.
 - **Blur NSFW**: hides files in age-restricted places behind a spoiler.
 - **NSFW Gate Bypass**: lets the client show age-restricted channels Discord sends.
+- **Summaries**: `/summaries`, Discord's own AI summaries of a channel, where a server has them.
 
 **Message menu (Apps ▸)**
 
