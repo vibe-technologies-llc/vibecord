@@ -2,8 +2,8 @@
 
 ## In-client integration
 
-- [S: blocked vibecord's own page (`settings-own-page`)] **Remove the old route for vibecord's pages.**
-  `settings-own-page` draws them on every cached client from 2.0.101652 on, and the route through
+- [S] **Remove the old route for vibecord's pages.**
+  `settings-own-page` installs on every cached client from 2.0.101652 on, and the route through
   Phoenix Dev's arm is kept only for a dispatcher it refuses. **Done when** the two body hooks,
   `settings-section-arms`, its stubs and the jump-table rewrites are gone, with the provider code
   only they use, and a refused dispatcher leaves the vibecord rows out.

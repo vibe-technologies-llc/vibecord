@@ -265,6 +265,9 @@ taking the first one Phoenix's own visibility check hides. If both are shown, no
     and the context are taken from a place some arm of Phoenix's still reads before writing it, so a
     reused stack slot is refused. The stack must be aligned for a call, and nothing may jump into the
     instructions the patch covers. A dispatcher that misses one is `NotFound` with the part named.
+  - Seen live on 2.0.102204 (1 January 2027): Plugins, Themes and About drawn between visits to
+    Nitro and Subscriptions in both orders, a plugin's view opened and left again, and Account,
+    Connected Apps, Appearance and Phoenix Dev still Phoenix's own.
 - `settings-sidebar-entry` patches the visibility closure (byte pattern, unique; `0xa79227a` in
   2.0.101652). For a
   candidate page it asks the original closure about every candidate whose body hook installed,
