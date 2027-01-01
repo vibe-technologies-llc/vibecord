@@ -288,7 +288,7 @@ machine afterwards.
 - **View Icons**: full-size avatars, banners and server icons (also `/server-icons`).
 - **Copy Emoji Markdown**: the markdown of every custom emoji in a message.
 - **Copy User URLs**: the author's profile link.
-- **Friends Since**: since when you and the author have been friends.
+- **Friends Since**: since when you and the author have been friends, with a friendship rank.
 - **Mutual Group DMs**: the group DMs you share with the author.
 - **Show Connections**: the accounts the author linked to their profile.
 - **Permissions Viewer**: the author's roles and permissions here.

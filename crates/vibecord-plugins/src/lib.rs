@@ -324,7 +324,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(UnsuppressEmbeds),
         Box::new(CopyEmojiMarkdown::new(surface)),
         Box::new(HideAttachments::default()),
-        Box::new(FriendsSince),
+        Box::new(FriendsSince::default()),
         Box::new(ReviewDb::default()),
         Box::new(WhoReacted::default()),
         Box::new(MoreKaomoji),

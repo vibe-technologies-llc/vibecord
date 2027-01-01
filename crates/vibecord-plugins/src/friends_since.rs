@@ -2,12 +2,22 @@ use http::Method;
 use serde_json::Value;
 use vibecord_plugin_api::{
     CommandReply, Fetch, Fetched, HookContext, Invocation, MessageCommand, MessageInvocation,
-    Plugin, PluginMeta, Snowflake, Timestamp, TimestampStyle,
+    Plugin, PluginMeta, PluginSettings, SettingSpec, Snowflake, Timestamp, TimestampStyle,
 };
 
 const FRIENDS_SINCE: &str = "Friends Since";
 const RELATIONSHIPS_TAG: &str = "relationships";
 const FRIEND: u64 = 1;
+const SHOW_RANK: &str = "show_rank";
+const MILLIS_PER_DAY: i64 = 86_400_000;
+const RANKS_BY_DAYS: [(i64, &str); 5] = [
+    (5 * 365, "Besties"),
+    (2 * 365, "Royal"),
+    (365, "Star"),
+    (90, "Burning"),
+    (30, "Blooming"),
+];
+const NEWEST_RANK: &str = "Sprout";
 const UNAVAILABLE: &str =
     "Discord no longer has this message (it was deleted, or fetching it failed).";
 
@@ -24,10 +34,26 @@ static META: PluginMeta = PluginMeta {
         icon: None,
     }],
     chat_commands: &[],
-    settings: &[],
+    settings: &[SettingSpec::bool(
+        SHOW_RANK,
+        "Add a rank by how long you have been friends",
+        true,
+    )],
 };
 
-pub struct FriendsSince;
+#[derive(Default)]
+pub struct FriendsSince {
+    show_rank: bool,
+}
+
+fn rank(since: Timestamp, now: Timestamp) -> &'static str {
+    let days = (now.unix_millis - since.unix_millis).div_euclid(MILLIS_PER_DAY);
+
+    RANKS_BY_DAYS
+        .iter()
+        .find(|(least, _)| days >= *least)
+        .map_or(NEWEST_RANK, |(_, name)| name)
+}
 
 fn author(invocation: &MessageInvocation<'_>) -> Option<(Snowflake, String)> {
     let author = invocation.message?.get("author")?;
@@ -63,6 +89,10 @@ impl Plugin for FriendsSince {
         &META
     }
 
+    fn configure(&mut self, settings: &PluginSettings) {
+        self.show_rank = settings.bool(SHOW_RANK);
+    }
+
     fn on_message_command(
         &mut self,
         context: HookContext<'_>,
@@ -83,7 +113,7 @@ impl Plugin for FriendsSince {
 
     fn on_fetched(
         &mut self,
-        _context: HookContext<'_>,
+        context: HookContext<'_>,
         invocation: Invocation<'_>,
         fetched: &[Fetched],
     ) -> CommandReply {
@@ -104,11 +134,22 @@ impl Plugin for FriendsSince {
         };
 
         CommandReply::text(match friendship(&relationships, id) {
-            Some(Some(since)) => format!(
-                "You and **{name}** have been friends since {} ({}).",
-                since.markdown(TimestampStyle::ShortDateTime),
-                since.markdown(TimestampStyle::Relative)
-            ),
+            Some(Some(since)) => {
+                let mut answer = format!(
+                    "You and **{name}** have been friends since {} ({}).",
+                    since.markdown(TimestampStyle::ShortDateTime),
+                    since.markdown(TimestampStyle::Relative)
+                );
+
+                if self.show_rank {
+                    answer.push_str(&format!(
+                        "\nFriendship rank: **{}**",
+                        rank(since, context.now)
+                    ));
+                }
+
+                answer
+            }
 
             Some(None) => {
                 format!("You and **{name}** are friends, but Discord did not say since when.")
@@ -125,7 +166,7 @@ mod tests {
     use vibecord_plugin_api::{FetchResponse, Session};
 
     use super::*;
-    use crate::testing::context;
+    use crate::testing::{NOW, configured, context};
 
     fn invocation(message: &Value) -> MessageInvocation<'_> {
         MessageInvocation {
@@ -137,10 +178,18 @@ mod tests {
         }
     }
 
+    fn plugin(settings: Value) -> FriendsSince {
+        configured(FriendsSince::default(), settings)
+    }
+
     fn answer(message: &Value, relationships: Value) -> String {
+        answered(plugin(json!({ SHOW_RANK: false })), message, relationships)
+    }
+
+    fn answered(mut plugin: FriendsSince, message: &Value, relationships: Value) -> String {
         let session = Session::default();
 
-        FriendsSince
+        plugin
             .on_fetched(
                 context(&session),
                 Invocation::Message(invocation(message)),
@@ -183,6 +232,37 @@ mod tests {
     }
 
     #[test]
+    fn the_rank_follows_the_length_of_the_friendship() {
+        let ago = |millis| Timestamp::from_unix_millis(NOW.unix_millis - millis);
+
+        for (days, before, from) in [
+            (30, "Sprout", "Blooming"),
+            (90, "Blooming", "Burning"),
+            (365, "Burning", "Star"),
+            (730, "Star", "Royal"),
+            (1825, "Royal", "Besties"),
+        ] {
+            assert_eq!(rank(ago(days * MILLIS_PER_DAY - 1), NOW), before);
+            assert_eq!(rank(ago(days * MILLIS_PER_DAY), NOW), from);
+        }
+
+        assert_eq!(rank(ago(0), NOW), "Sprout");
+        assert_eq!(rank(ago(-MILLIS_PER_DAY), NOW), "Sprout");
+    }
+
+    #[test]
+    fn the_rank_is_shown_unless_turned_off() {
+        let message = json!({ "author": { "id": "7" } });
+        let friends = json!([{ "id": "7", "type": 1, "since": "2000-01-01T00:00:00+00:00" }]);
+
+        let shown = answered(plugin(json!({})), &message, friends.clone());
+        let hidden = answer(&message, friends);
+
+        assert!(shown.ends_with(").\nFriendship rank: **Besties**"));
+        assert!(hidden.ends_with(")."));
+    }
+
+    #[test]
     fn own_and_missing_messages_need_no_fetch() {
         let own = Session {
             user_id: Some(Snowflake(7)),
@@ -191,13 +271,13 @@ mod tests {
         let message = json!({ "author": { "id": "7" } });
 
         assert_eq!(
-            FriendsSince
+            plugin(json!({}))
                 .on_message_command(context(&own), &invocation(&message))
                 .content,
             "That is your own message."
         );
         assert!(
-            FriendsSince
+            plugin(json!({}))
                 .on_message_command(context(&Session::default()), &invocation(&message))
                 .is_deferred()
         );

@@ -638,6 +638,10 @@ They run with a test window and local plugin host without touching Discord or th
   Tone Indicators** on both. **Done when** the first answer lists joking then serious and the
   second says there are none.
 
+- [S] **Friendship ranks in the real client.** Tested on wire shapes only. Use **Apps ▸ Friends
+  Since** on a friend's message, then turn `show_rank` off and use it again. **Done when** the
+  first answer ends in the rank matching the date shown and the second has no rank line.
+
 ## vibecord application
 
 - [S] **Save Favorite GIFs' check.** The settings were read only from a blob built by the tests.
