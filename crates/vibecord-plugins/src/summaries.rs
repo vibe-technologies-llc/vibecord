@@ -45,6 +45,10 @@ static META: PluginMeta = PluginMeta {
     settings: &[],
 };
 
+fn is_marked_unsafe(data: &Value) -> bool {
+    data.get("unsafe").and_then(Value::as_bool) == Some(true)
+}
+
 struct Summary {
     start: Snowflake,
     topic: String,
@@ -213,7 +217,11 @@ impl Plugin for Summaries {
             return CommandReply::text(UNASKED);
         };
 
-        let mut summaries: Vec<Summary> = listed.iter().filter_map(Summary::read).collect();
+        let mut summaries: Vec<Summary> = listed
+            .iter()
+            .filter(|data| !is_marked_unsafe(data))
+            .filter_map(Summary::read)
+            .collect();
 
         summaries.sort_by_key(|summary| Reverse(summary.start));
 
@@ -355,6 +363,19 @@ mod tests {
              **Cats**: People talked about cats. (2 people, 4 messages) \
              [first message](https://discord.com/channels/7/5/10)"
         );
+    }
+
+    #[test]
+    fn summaries_discord_marks_unsafe_are_left_out() {
+        let mut marked = summary(30, "Hidden");
+
+        marked["unsafe"] = json!(true);
+
+        let mixed = json!({ "summaries": [marked.clone(), summary(10, "Cats")] });
+        let only_marked = json!({ "summaries": [marked] });
+
+        assert!(!answered(&[], &[mixed]).contains("Hidden"));
+        assert_eq!(answered(&[], &[only_marked]), NONE_YET);
     }
 
     #[test]
