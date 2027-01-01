@@ -1,7 +1,7 @@
 # vibecord
 
 A client mod for **Discord Phoenix**, Discord's native Rust client, in the spirit of Vencord and
-Equicord. It comes with 152 built-in plugins and optional end-to-end encrypted settings sync.
+Equicord. It comes with 153 built-in plugins and optional end-to-end encrypted settings sync.
 
 **Linux** supports network plugins and in-client features, including a settings page inside Discord.
 **[Windows](#windows)** supports network plugins and a settings panel that appears over Phoenix
@@ -261,6 +261,7 @@ machine afterwards.
 - **Translate**: shows a translation under a message, from its context menu, and can translate what you
   send, through Google Translate or DeepL.
 - **Auto Translate**: translates others' messages as they arrive, through Google Translate or DeepL.
+- **Markdown Tables**: shows tables in other people's messages as aligned code blocks.
 - **Unit Converter**: converts lengths, weights, temperatures and volumes in a message.
 - **Valid Reply**: loads the message a reply points to when Discord left it out.
 - **Valid User**: loads mentioned users the client has never seen.

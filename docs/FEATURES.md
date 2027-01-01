@@ -67,7 +67,7 @@ Network-layer plugins, after the Equicord plugins worth carrying over to Phoenix
   Equicord comparison of December 2026: plugins that change only how Phoenix draws or behaves,
   each needing a hook of its own, grouped by where it lands. Split one out into its own entry
   when it is started.
-  - Messages and markdown: BetterPollDetails, MarkdownTables, MessageColors (swatches for hex
+  - Messages and markdown: BetterPollDetails, MessageColors (swatches for hex
     codes), MessageLinkTooltip, PinIcon, RichMagnetLinks, ShowBadgesInChat, ShowRolesInChat,
     MoreUserTags, CustomTimestamps, CustomUserColors, ToneIndicators, UrlHighlighter,
     FriendshipRanks, BetterInvites (the data is in the invite response), TidalEmbeds,

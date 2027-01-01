@@ -617,6 +617,14 @@ They run with a test window and local plugin host without touching Discord or th
   then again while they are muted and streaming. **Done when** both answers name the channel,
   company and flags (and the server if its name is known).
 
+- [S] **Markdown Tables in the real client.** Tested on wire shapes only: how Phoenix draws the
+  rewritten `content`, and that a wide table stays readable, have not been seen. In the test
+  server, turn Markdown Tables on and have the other account send a table with all three
+  alignments and one between two paragraphs, reply to one of them, and send one yourself. Scroll
+  away and reload the channel. **Done when** the other account's tables show as aligned code
+  blocks live, in the reply preview without breaking it and after the reload, and your own
+  message and its edit box keep the text as typed.
+
 ## vibecord application
 
 - [S] **Save Favorite GIFs' check.** The settings were read only from a blob built by the tests.

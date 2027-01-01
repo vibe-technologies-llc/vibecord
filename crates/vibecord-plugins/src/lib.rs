@@ -79,6 +79,7 @@ mod local_hide;
 mod local_time;
 mod logged_images;
 mod markdown;
+mod markdown_tables;
 mod media_links;
 mod media_presence;
 mod member_counts;
@@ -219,8 +220,8 @@ pub use self::{
     ignore_activities::IgnoreActivities, ignore_calls::IgnoreCalls, in_role::InRole,
     invite_defaults::InviteDefaults, jump_to_top::JumpToTop, keyword_notify::KeywordNotify,
     last_active::LastActive, loading_quotes::LoadingQuotes, local_time::LocalTime,
-    media_links::MediaLinks, media_presence::MediaRichPresence, member_counts::MemberCounts,
-    message_burst::MessageBurst, message_latency::MessageLatency,
+    markdown_tables::MarkdownTables, media_links::MediaLinks, media_presence::MediaRichPresence,
+    member_counts::MemberCounts, message_burst::MessageBurst, message_latency::MessageLatency,
     message_link_embeds::MessageLinkEmbeds, message_logger::MessageLogger,
     message_notifier::MessageNotifier, message_tags::MessageTags, more_kaomoji::MoreKaomoji,
     music_rich_presence::MusicRichPresence, mutual_group_dms::MutualGroupDms,
@@ -287,6 +288,7 @@ pub fn builtin(surface: &Surface) -> Vec<Box<dyn Plugin>> {
         Box::new(UnitConverter::default()),
         Box::new(Translate::default()),
         Box::new(AutoTranslate::default()),
+        Box::new(MarkdownTables),
         Box::new(MediaLinks::new(surface)),
         Box::new(OriginalImages::new(surface)),
         Box::new(RelationshipNotifier::default()),
